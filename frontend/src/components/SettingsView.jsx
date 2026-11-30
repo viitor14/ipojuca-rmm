@@ -1027,7 +1027,7 @@ export function SettingsView({
                 <CardHead>
                   <div>
                     <h2>Instalador oficial do Agente Windows</h2>
-                    <p>Binário nativo com criptografia DPAPI, TLS 1.2 e verificação SHA-256 em OTA.</p>
+                    <p>Instalador corporativo por máquina (Serviço Windows + todos os usuários AD, sem aviso no boot). Suporta modo silencioso via GPO (--silent).</p>
                   </div>
                   <PrimaryBtn type="button" onClick={onDownloadAgent}>
                     <IconDownload size={14} />
@@ -1038,7 +1038,7 @@ export function SettingsView({
                   <AgentMetaGrid>
                     <div className="meta-item">
                       <span className="m-lbl">Versão publicada</span>
-                      <span className="m-val">{agentInfo?.latest_version || '2.6.2-native-exe'}</span>
+                      <span className="m-val">{agentInfo?.latest_version || '2.7.0-native-exe'}</span>
                     </div>
                     <div className="meta-item">
                       <span className="m-lbl">Tamanho</span>

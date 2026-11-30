@@ -175,3 +175,19 @@ Parecer: sem vulnerabilidade crítica nova. O risco alto de S1 exige decisão do
 | **Correção de Logout em `App.jsx`** | Corrigida chamada `loadSessionToken()` → `readSavedToken()` em `handleLogout`, garantindo invocação real de `POST /api/auth/logout` (revogação JWT) ao sair do painel. | **APROVADO** |
 
 - **Parecer do Gate de Segurança (Pós-Ciclo #59):** **APROVADO PELO `@security`** (`20/20` testes backend, `SECRET_SCAN_HITS = 0`, `S-08` remediado — operadores já podem alterar todas as senhas iniciais diretamente pela aba `Configurações`).
+
+---
+
+## 11. Auditoria de Segurança de Endpoint — Arquitetura Serviço Windows + Multi-Usuário AD (Ciclo #61 — `v2.7.0-native-exe`)
+
+**Data:** 2026-11-30 · **Responsável:** `@security` · **Skill:** `endpoint_security.md`
+
+| Vetor / Risco Avaliado | Controle Implementado no Ciclo #61 | Verificação |
+| :--- | :--- | :--- |
+| **Exposição de `AgentToken` entre usuários do mesmo PC** | Identidade armazenada exclusivamente em `C:\ProgramData\PulsoRMM\secrets\agent-identity.json` com ACL NTFS sem herança (`SetAccessRuleProtection(true, false)`) concedendo `FullControl` apenas a `NT AUTHORITY\SYSTEM` e `BUILTIN\Administrators` + criptografia **DPAPI `DataProtectionScope.LocalMachine`** (`dpapi-lm:`). Processo `--tray` não lê o arquivo nem possui o token em memória. | **APROVADO** (`TEST_2_CA164_DPAPI_LM_MIGRATION=PASS`, snapshot IPC validado sem `token`/`secret`). |
+| **Escalada Local de Privilégios (LPE) via binário do agente** | Binário instalado em `C:\Program Files\PulsoRMM\IpojucaRMM-Agent.exe` (somente leitura/execução para usuários padrão do domínio); staging de OTA isolado em `C:\ProgramData\PulsoRMM\staging\` com ACL exclusiva para `SYSTEM`/`Administrators` e validação obrigatória de SemVer + SHA-256 (64 hex). | **APROVADO** (`C:\Program Files\PulsoRMM\` + `staging` restrito + SHA-256 obrigatório). |
+| **Abuso do canal IPC (`\\.\pipe\PulsoRMM_IPC_v1`) por usuário padrão** | `PipeSecurity` concede `ReadWrite` a `Authenticated Users` e `FullControl` apenas a `SYSTEM`/`Administrators`. Leitor de stream limitado a `<= 8192` bytes (`ReadBoundedLine` com descarte sem alocação) e lista branca estrita de 6 operações (`PING`, `REPORT_IDLE`, `GET_SNAPSHOT`, `SYNC_NOW`, `GET_CHAT`, `SEND_CHAT`). Zero execução arbitrária. | **APROVADO** (`EXEC_SHELL` e payload `9.5 KB` rejeitados com `ok=false`). |
+| **Symlink / Junction Attack durante limpeza de `%TEMP%` como `LocalSystem`** | `RemoteTaskExecutor.ClearUserAndSystemTemp` valida `IsReparsePointPath` em toda a cadeia (`profileDir`, `AppData`, `Local`, `Temp`) e `CleanDirectoryRecursiveSafe` recusa qualquer `FileAttributes.ReparsePoint` em arquivos e subpastas. | **APROVADO** (teste real com `mklink /J` confirmou `canarySafe=True`). |
+| **Aviso de segurança no boot (*Mark of the Web*)** | `MachineSecurity.RemoveZoneIdentifier` remove explicitamente o ADS `:Zone.Identifier` via Win32 `kernel32.dll DeleteFileW` após cópia para `Program Files` e também no OTA legado (`%LocalAppData%`). | **APROVADO** (`TEST_1_CA162_MOTW_REMOVED=PASS`). |
+
+- **Parecer do Gate de Segurança (Pós-Ciclo #61):** **APROVADO PELO `@security`** (`21/21` testes backend, `5/5` verificações reais no binário `v2.7.0.0`, `SECRET_SCAN_HITS = 0`).

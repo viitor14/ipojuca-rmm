@@ -204,3 +204,37 @@ curl -s http://127.0.0.1:4005/api/agent/version
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:4005/api/agent/pending
 # Deve retornar 401 (autenticação de agente ativa)
 ```
+
+---
+
+## 8. Implantação Corporativa do Agente Windows `v2.7.0` por Máquina & Active Directory GPO (Ciclo #61)
+
+A partir da versão **`v2.7.0-native-exe`**, o binário único **`IpojucaRMM-Setup.exe`** instala o agente em **nível de máquina (All Users)**:
+- **Serviço Windows:** `PulsoRMMService` (`LocalSystem`, `AUTO_START` com recuperação automática `restart/15000`) instalado em `C:\Program Files\PulsoRMM\IpojucaRMM-Agent.exe`. Inicia no boot (antes mesmo do login) e continua ativo em qualquer troca de usuário do domínio AD.
+- **Bandeja Multi-Usuário:** registrada em `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\PulsoRMMTray` (`--tray`), iniciando silenciosamente e **sem aviso de execução no Windows** (`:Zone.Identifier` removido) para qualquer conta local ou do domínio.
+- **Segredos isolados:** `C:\ProgramData\PulsoRMM\secrets\agent-identity.json` (DPAPI `LocalMachine` + ACL exclusiva para `SYSTEM` e `Administrators`).
+- **Logs públicos somente leitura:** `C:\ProgramData\PulsoRMM\logs\agent.log`.
+
+### 8.1. Instalação Manual (1 única vez por computador)
+1. Baixe `IpojucaRMM-Setup.exe` em **`Configurações → Agentes e segurança`** no painel Pulso RMM.
+2. Execute `IpojucaRMM-Setup.exe` (clique duplo ou *Executar como Administrador*) e confirme o UAC **1 única vez**.
+3. Caso a máquina já possuía a versão antiga (`v2.6.x`) em `%LocalAppData%`, a identidade (`AgentUuid`, unidade e setor) é migrada automaticamente e os registros antigos de `HKCU` são limpos.
+
+### 8.2. Implantação em Massa via GPO (Active Directory — Script de Inicialização do Computador)
+1. Copie `IpojucaRMM-Setup.exe` para um compartilhamento de rede somente leitura acessível pelas contas de computador do domínio (ex.: `\\SERVIDOR-AD\NETLOGON\PulsoRMM\IpojucaRMM-Setup.exe` ou `\\SERVIDOR-AD\ShareTI\PulsoRMM\IpojucaRMM-Setup.exe`).
+2. Crie um script `.bat` ou `.ps1` em **Configuração do Computador → Políticas → Configurações do Windows → Scripts (Inicialização/Desligamento) → Inicialização**:
+   ```bat
+   @echo off
+   if not exist "C:\Program Files\PulsoRMM\IpojucaRMM-Agent.exe" (
+       "\\SERVIDOR-AD\ShareTI\PulsoRMM\IpojucaRMM-Setup.exe" --silent
+   )
+   ```
+   *(Opcionalmente, informe `--url=http://31.97.86.253:4005` e `--enroll=<CHAVE>` se desejar sobrescrever os valores padrão).*
+3. Como scripts de inicialização de GPO executam como `NT AUTHORITY\SYSTEM`, `--silent` conclui a instalação inteira sem nenhum `MessageBox` nem interface em Session 0.
+
+### 8.3. Atualizações Futuras (OTA Silencioso) e Desinstalação
+- **Atualizações futuras:** `PulsoRMMService` valida SemVer + SHA-256 em `C:\ProgramData\PulsoRMM\staging\` e aplica `--service-ota` silenciosamente em `C:\Program Files\PulsoRMM\` sem jamais pedir UAC; a bandeja `--tray` dos usuários conectados se reinicia automaticamente na nova versão.
+- **Desinstalação limpa:** via **Painel de Controle → Programas e Recursos → Pulso RMM - Agente de Monitoramento**, ou via linha de comando elevada:
+  ```cmd
+  "C:\Program Files\PulsoRMM\IpojucaRMM-Agent.exe" --uninstall --silent
+  ```

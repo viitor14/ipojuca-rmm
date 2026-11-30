@@ -6,14 +6,17 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -22,17 +25,17 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pulso RMM - Agente Windows")]
-[assembly: AssemblyDescription("Agente Nativo em Segundo Plano de Telemetria, Manutencao Remota, Auto-Update OTA Silencioso e Comunicacao Client-Server")]
+[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
-[assembly: AssemblyProduct("IpojucaRMMService")]
-[assembly: AssemblyVersion("2.6.2.0")]
+[assembly: AssemblyProduct("PulsoRMMService")]
+[assembly: AssemblyVersion("2.7.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.6.2-native-exe";
-        public const string DISPLAY_VERSION = "2.6.2";
+        public const string CURRENT_VERSION = "2.7.0-native-exe";
+        public const string DISPLAY_VERSION = "2.7.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -45,6 +48,7 @@ namespace IpojucaRMM
 
     public class ChatEntry
     {
+        public long SeqId;
         public string Timestamp;
         public string Sender;
         public string Text;
@@ -52,8 +56,14 @@ namespace IpojucaRMM
         public bool IsSystem;
 
         public ChatEntry(string sender, string text, bool isSelf, bool isSystem)
+            : this(0, DateTime.Now.ToString("HH:mm"), sender, text, isSelf, isSystem)
         {
-            Timestamp = DateTime.Now.ToString("HH:mm");
+        }
+
+        public ChatEntry(long seqId, string timestamp, string sender, string text, bool isSelf, bool isSystem)
+        {
+            SeqId = seqId;
+            Timestamp = string.IsNullOrEmpty(timestamp) ? DateTime.Now.ToString("HH:mm") : timestamp;
             Sender = sender;
             Text = text;
             IsSelf = isSelf;
@@ -74,6 +84,330 @@ namespace IpojucaRMM
         public string LastSyncClock = "—";
     }
 
+    public static class MachinePaths
+    {
+        public const string SERVICE_NAME = "PulsoRMMService";
+        public const string SERVICE_DISPLAY_NAME = "Pulso RMM - Agente de Monitoramento";
+        public const string SERVICE_DESCRIPTION = "Servico corporativo Pulso RMM para inventario, telemetria, manutencao remota segura e suporte TI em todos os usuarios.";
+        public const string TRAY_RUN_VALUE = "PulsoRMMTray";
+        public const string UNINSTALL_REG_SUBKEY = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PulsoRMM";
+        public const string RUN_REG_SUBKEY = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+        public const string IPC_PIPE_NAME = "PulsoRMM_IPC_v1";
+
+        public static string ProgramFilesDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PulsoRMM"); }
+        }
+
+        public static string InstalledServiceExePath
+        {
+            get { return Path.Combine(ProgramFilesDir, "IpojucaRMM-Agent.exe"); }
+        }
+
+        public static string ProgramDataRoot
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PulsoRMM"); }
+        }
+
+        public static string SecretsDir
+        {
+            get { return Path.Combine(ProgramDataRoot, "secrets"); }
+        }
+
+        public static string StagingDir
+        {
+            get { return Path.Combine(ProgramDataRoot, "staging"); }
+        }
+
+        public static string LogsDir
+        {
+            get { return Path.Combine(ProgramDataRoot, "logs"); }
+        }
+
+        public static string LegacyInstallDir
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IpojucaRMM"); }
+        }
+    }
+
+    public static class MachineSecurity
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteFileW(string lpFileName);
+
+        /// <summary>
+        /// Remove o fluxo alternativo NTFS :Zone.Identifier (Mark of the Web) para evitar o alerta
+        /// "Deseja executar este arquivo?" no logon do Windows.
+        /// </summary>
+        public static bool RemoveZoneIdentifier(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath)) return false;
+            try
+            {
+                return DeleteFileW(filePath + ":Zone.Identifier");
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsRunningAsLocalSystem()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    return id != null && id.IsSystem;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsMachineServiceInstalled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + MachinePaths.SERVICE_NAME, false))
+                {
+                    return key != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Cria diretorio e aplica ACL NTFS restrita exclusivamente a NT AUTHORITY\SYSTEM e BUILTIN\Administrators
+        /// (heranca desabilitada), protegendo segredos e staging OTA contra usuarios comuns do dominio (@security).
+        /// </summary>
+        public static void SecureDirectoryForSystemAndAdmins(string dirPath)
+        {
+            if (!Directory.Exists(dirPath))
+            {
+                Directory.CreateDirectory(dirPath);
+            }
+            DirectorySecurity sec = new DirectorySecurity();
+            sec.SetAccessRuleProtection(true, false);
+
+            SecurityIdentifier systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            SecurityIdentifier adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+
+            sec.AddAccessRule(new FileSystemAccessRule(
+                systemSid,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+
+            sec.AddAccessRule(new FileSystemAccessRule(
+                adminsSid,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+
+            Directory.SetAccessControl(dirPath, sec);
+        }
+
+        public static void EnsureMachineLogsDir(string dirPath)
+        {
+            if (!Directory.Exists(dirPath))
+            {
+                Directory.CreateDirectory(dirPath);
+            }
+            try
+            {
+                DirectorySecurity sec = new DirectorySecurity();
+                sec.SetAccessRuleProtection(true, false);
+
+                SecurityIdentifier systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                SecurityIdentifier adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                SecurityIdentifier authUsersSid = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+
+                sec.AddAccessRule(new FileSystemAccessRule(
+                    systemSid,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+
+                sec.AddAccessRule(new FileSystemAccessRule(
+                    adminsSid,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+
+                sec.AddAccessRule(new FileSystemAccessRule(
+                    authUsersSid,
+                    FileSystemRights.ReadAndExecute | FileSystemRights.ListDirectory,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+
+                Directory.SetAccessControl(dirPath, sec);
+            }
+            catch { }
+        }
+
+        public static int RunSc(string arguments, int timeoutMs, out string output)
+        {
+            output = "";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("sc.exe", arguments);
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return -1;
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    string stderr = p.StandardError.ReadToEnd();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        output = "TIMEOUT";
+                        return -2;
+                    }
+                    output = ((stdout ?? "") + " " + (stderr ?? "")).Trim();
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex)
+            {
+                output = ex.Message;
+                return -1;
+            }
+        }
+
+        public static bool WaitForServiceState(string serviceName, ServiceControllerStatus desired, int timeoutMs)
+        {
+            try
+            {
+                using (ServiceController sc = new ServiceController(serviceName))
+                {
+                    sc.Refresh();
+                    if (sc.Status == desired) return true;
+                    sc.WaitForStatus(desired, TimeSpan.FromMilliseconds(timeoutMs));
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void StopServiceIfRunning(string serviceName, int timeoutMs)
+        {
+            if (!IsMachineServiceInstalled()) return;
+            try
+            {
+                string scOut;
+                RunSc("stop \"" + serviceName + "\"", 8000, out scOut);
+                WaitForServiceState(serviceName, ServiceControllerStatus.Stopped, timeoutMs);
+            }
+            catch { }
+        }
+
+        public static void TerminateAgentProcessesInDirs(string[] allowedDirs, string sourceExeToSkip)
+        {
+            int currentPid = Process.GetCurrentProcess().Id;
+            string[] names = new string[] { "IpojucaRMM-Agent", "IpojucaRMM-Updater-Temp" };
+            foreach (string pName in names)
+            {
+                Process[] procs = Process.GetProcessesByName(pName);
+                foreach (Process proc in procs)
+                {
+                    try
+                    {
+                        if (proc.Id == currentPid) continue;
+                        string procPath = "";
+                        try { procPath = proc.MainModule != null ? proc.MainModule.FileName : ""; } catch { }
+
+                        bool matchesDir = string.IsNullOrEmpty(procPath);
+                        if (!matchesDir && allowedDirs != null)
+                        {
+                            foreach (string d in allowedDirs)
+                            {
+                                if (string.IsNullOrEmpty(d)) continue;
+                                string normDir = Path.GetFullPath(d).TrimEnd('\\') + "\\";
+                                if (procPath.StartsWith(normDir, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    matchesDir = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(sourceExeToSkip) &&
+                            !string.IsNullOrEmpty(procPath) &&
+                            string.Equals(Path.GetFullPath(procPath), Path.GetFullPath(sourceExeToSkip), StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchesDir = false;
+                        }
+
+                        if (matchesDir)
+                        {
+                            proc.Kill();
+                            proc.WaitForExit(2500);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        public static void CopyBinaryWithAtomicRenameFallback(string sourceExe, string targetExe, string[] dirsToTerminateOnRetry)
+        {
+            string oldBackup = targetExe + ".old";
+            try { if (File.Exists(oldBackup)) File.Delete(oldBackup); } catch { }
+
+            // Estrategia 1: Renomeia executavel em uso para .old (NTFS permite rename de imagem ativa)
+            if (File.Exists(targetExe))
+            {
+                try
+                {
+                    File.Move(targetExe, oldBackup);
+                }
+                catch { }
+            }
+
+            Exception lastErr = null;
+            for (int attempt = 0; attempt < 16; attempt++)
+            {
+                try
+                {
+                    File.Copy(sourceExe, targetExe, true);
+                    RemoveZoneIdentifier(targetExe);
+                    try { if (File.Exists(oldBackup)) File.Delete(oldBackup); } catch { }
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex;
+                    if (attempt == 1 || attempt == 5)
+                    {
+                        TerminateAgentProcessesInDirs(dirsToTerminateOnRetry, sourceExe);
+                    }
+                    Thread.Sleep(500);
+                }
+            }
+
+            if (lastErr != null) throw lastErr;
+        }
+    }
+
     public class Program
     {
         private static Mutex _singleInstanceMutex;
@@ -88,59 +422,533 @@ namespace IpojucaRMM
             }
             catch { }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
+            bool isServiceMode = false;
+            bool isTrayMode = false;
+            bool isServiceOta = false;
+            bool isUninstall = false;
+            bool isInstallMachine = false;
             bool isBackgroundMode = false;
             bool isSilentInstall = false;
+            bool isSilentRestart = false;
             bool isOtaUpdate = false;
             bool isVerifyAdminExit = false;
             string customUrl = null;
             string customEnrollKey = null;
+            string explicitLegacyDir = null;
 
             foreach (string arg in args)
             {
                 if (arg.Equals("--verify-admin-exit", StringComparison.OrdinalIgnoreCase))
                     isVerifyAdminExit = true;
+                else if (arg.Equals("--service", StringComparison.OrdinalIgnoreCase))
+                    isServiceMode = true;
+                else if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase))
+                    isTrayMode = true;
+                else if (arg.Equals("--service-ota", StringComparison.OrdinalIgnoreCase))
+                    isServiceOta = true;
+                else if (arg.Equals("--uninstall", StringComparison.OrdinalIgnoreCase))
+                    isUninstall = true;
+                else if (arg.Equals("--install-machine", StringComparison.OrdinalIgnoreCase))
+                    isInstallMachine = true;
                 else if (arg.Equals("--background", StringComparison.OrdinalIgnoreCase))
                     isBackgroundMode = true;
                 else if (arg.Equals("--silent", StringComparison.OrdinalIgnoreCase))
                     isSilentInstall = true;
                 else if (arg.Equals("--silent-restart", StringComparison.OrdinalIgnoreCase))
-                    isBackgroundMode = true;
+                    isSilentRestart = true;
                 else if (arg.Equals("--ota-update", StringComparison.OrdinalIgnoreCase))
                     isOtaUpdate = true;
                 else if (arg.StartsWith("--url=", StringComparison.OrdinalIgnoreCase))
                     customUrl = arg.Substring(6).Trim();
                 else if (arg.StartsWith("--enroll=", StringComparison.OrdinalIgnoreCase))
                     customEnrollKey = arg.Substring(9).Trim();
+                else if (arg.StartsWith("--legacy-dir=", StringComparison.OrdinalIgnoreCase))
+                    explicitLegacyDir = arg.Substring(13).Trim().Trim('"');
             }
 
-            // Modo auxiliar silencioso acionado via UAC nativo do Windows (somente quando em diretorio protegido)
+            // 1. Modo auxiliar silencioso acionado via UAC nativo do Windows
             if (isVerifyAdminExit)
             {
                 Environment.Exit(WindowsAdminAuthenticator.IsCurrentProcessElevated() ? 0 : 5);
                 return;
             }
 
-            string installDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "IpojucaRMM"
-            );
-            string installedExePath = Path.Combine(installDir, "IpojucaRMM-Agent.exe");
-            string currentExePath = Application.ExecutablePath;
-
-            // Se não foi iniciado com --background e não está rodando da pasta instalada, executa o modo Instalador/Atualizador
-            if (isOtaUpdate || (!isBackgroundMode && !string.Equals(
-                Path.GetFullPath(currentExePath).TrimEnd('\\'),
-                Path.GetFullPath(installedExePath).TrimEnd('\\'),
-                StringComparison.OrdinalIgnoreCase)))
+            // 2. Modo Servico Windows nativo (Session 0 / LocalSystem) — sem WinForms
+            if (isServiceMode)
             {
-                RunInstaller(currentExePath, installDir, installedExePath, customUrl, customEnrollKey, isSilentInstall || isOtaUpdate, isOtaUpdate);
+                ServiceBase.Run(new PulsoWindowsService());
                 return;
             }
 
-            // Limpa binário temporário remanescente de uma atualização OTA silenciosa
+            // 3. Modo aplicador de OTA silencioso do Servico (roda elevado/LocalSystem)
+            string currentExePath = Application.ExecutablePath;
+            if (isServiceOta)
+            {
+                RunServiceOtaUpdater(currentExePath);
+                return;
+            }
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            // 4. Modo Desinstalador Corporativo (--uninstall)
+            if (isUninstall)
+            {
+                RunMachineUninstaller(currentExePath, isSilentInstall);
+                return;
+            }
+
+            // 5. Modo Bandeja Interativa por Usuario (--tray) comunicando com PulsoRMMService via Named Pipe
+            if (isTrayMode)
+            {
+                RunServiceTraySession(isSilentRestart);
+                return;
+            }
+
+            // 6. Retrocompatibilidade OTA legado (v2.6.x rodando em %LocalAppData% sem elevacao)
+            string legacyDir = MachinePaths.LegacyInstallDir;
+            string legacyExePath = Path.Combine(legacyDir, "IpojucaRMM-Agent.exe");
+            if (isOtaUpdate)
+            {
+                if (MachineSecurity.IsMachineServiceInstalled() && WindowsAdminAuthenticator.IsCurrentProcessElevated())
+                {
+                    RunServiceOtaUpdater(currentExePath);
+                }
+                else
+                {
+                    RunLegacyUserInstaller(currentExePath, legacyDir, legacyExePath, customUrl, customEnrollKey, true, true);
+                }
+                return;
+            }
+
+            // 7. Retrocompatibilidade modo segundo plano legado (--background ou --silent-restart em %LocalAppData%)
+            if (isBackgroundMode || (isSilentRestart && !isInstallMachine))
+            {
+                RunLegacyBackgroundSession(currentExePath, legacyDir, customUrl, customEnrollKey, true);
+                return;
+            }
+
+            // 8. Se o usuario clicou diretamente no binario ja instalado em C:\Program Files\PulsoRMM\ e o servico ja existe, abre a bandeja
+            string installedServiceExe = MachinePaths.InstalledServiceExePath;
+            if (!isInstallMachine && !isSilentInstall &&
+                MachineSecurity.IsMachineServiceInstalled() &&
+                string.Equals(Path.GetFullPath(currentExePath).TrimEnd('\\'), Path.GetFullPath(installedServiceExe).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                RunServiceTraySession(false);
+                return;
+            }
+
+            // 9. Modo padrao: Instalador Corporativo por Maquina (Servico Windows + Todos os Usuarios AD)
+            RunMachineInstallerOrElevate(currentExePath, customUrl, customEnrollKey, explicitLegacyDir ?? legacyDir, isSilentInstall);
+        }
+
+        private static string QuoteCliArg(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "\"\"";
+            return "\"" + raw.Replace("\"", "\\\"") + "\"";
+        }
+
+        private static void RunMachineInstallerOrElevate(string sourceExe, string customUrl, string customEnrollKey, string legacyDir, bool silent)
+        {
+            if (!WindowsAdminAuthenticator.IsCurrentProcessElevated())
+            {
+                List<string> fwd = new List<string>();
+                fwd.Add("--install-machine");
+                if (silent) fwd.Add("--silent");
+                if (!string.IsNullOrEmpty(customUrl)) fwd.Add("--url=" + QuoteCliArg(customUrl));
+                if (!string.IsNullOrEmpty(customEnrollKey)) fwd.Add("--enroll=" + QuoteCliArg(customEnrollKey));
+                if (!string.IsNullOrEmpty(legacyDir)) fwd.Add("--legacy-dir=" + QuoteCliArg(legacyDir));
+
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(sourceExe, string.Join(" ", fwd.ToArray()));
+                    psi.UseShellExecute = true;
+                    psi.Verb = "runas";
+                    psi.WorkingDirectory = Path.GetDirectoryName(sourceExe);
+                    Process.Start(psi);
+                    return;
+                }
+                catch (Win32Exception wex)
+                {
+                    if (!silent && Environment.UserInteractive)
+                    {
+                        string msg = wex.NativeErrorCode == 1223
+                            ? "A instalação corporativa do Pulso RMM (Serviço do Windows para todos os usuários) exige autorização de Administrador.\n\nExecute o instalador novamente e clique em 'Sim' na confirmação do Windows."
+                            : "Não foi possível solicitar permissão de Administrador: " + wex.Message;
+                        MessageBox.Show(msg, "Pulso RMM — Permissão Necessária", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (!silent && Environment.UserInteractive)
+                    {
+                        MessageBox.Show("Erro ao iniciar a instalação elevada do Pulso RMM:\n" + ex.Message, "Pulso RMM — Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    return;
+                }
+            }
+
+            RunMachineInstallerElevated(sourceExe, customUrl, customEnrollKey, legacyDir, silent);
+        }
+
+        private static void RunMachineInstallerElevated(string sourceExe, string customUrl, string customEnrollKey, string legacyDir, bool silent)
+        {
+            string logPath = Path.Combine(MachinePaths.LogsDir, "agent.log");
+            try
+            {
+                if (!Directory.Exists(MachinePaths.ProgramFilesDir))
+                {
+                    Directory.CreateDirectory(MachinePaths.ProgramFilesDir);
+                }
+                MachineSecurity.SecureDirectoryForSystemAndAdmins(MachinePaths.SecretsDir);
+                MachineSecurity.SecureDirectoryForSystemAndAdmins(MachinePaths.StagingDir);
+                MachineSecurity.EnsureMachineLogsDir(MachinePaths.LogsDir);
+
+                // Remove Mark of the Web da origem tambem (se possivel)
+                MachineSecurity.RemoveZoneIdentifier(sourceExe);
+
+                // Para servico anterior se ja estiver instalado
+                MachineSecurity.StopServiceIfRunning(MachinePaths.SERVICE_NAME, 12000);
+
+                // Encerra instancias antigas (modo legado em %LocalAppData% e eventual --tray anterior)
+                string[] dirsToClean = new string[] { MachinePaths.ProgramFilesDir, MachinePaths.LegacyInstallDir, legacyDir };
+                MachineSecurity.TerminateAgentProcessesInDirs(dirsToClean, sourceExe);
+
+                string targetExe = MachinePaths.InstalledServiceExePath;
+                if (!string.Equals(Path.GetFullPath(sourceExe), Path.GetFullPath(targetExe), StringComparison.OrdinalIgnoreCase))
+                {
+                    MachineSecurity.CopyBinaryWithAtomicRenameFallback(sourceExe, targetExe, dirsToClean);
+                }
+                MachineSecurity.RemoveZoneIdentifier(targetExe);
+
+                // Carrega ou migra identidade legada para ProgramData\PulsoRMM\secrets com DPAPI LocalMachine
+                AgentConfig cfg = TrayAgentContext.LoadOrCreateConfig(
+                    MachinePaths.SecretsDir,
+                    customUrl,
+                    customEnrollKey,
+                    true,
+                    legacyDir
+                );
+
+                // Remove registros legados por usuario (HKCU\...\Run e Tarefa Agendada antiga)
+                DisableAutoStart();
+
+                // Registra ou reconfigura o Servico nativo do Windows (LocalSystem, AUTO_START)
+                string binPathValue = "\\\"" + targetExe + "\\\" --service";
+                string scOut;
+                int createCode = MachineSecurity.RunSc(
+                    "create " + MachinePaths.SERVICE_NAME +
+                    " binPath= \"" + binPathValue + "\"" +
+                    " start= auto" +
+                    " DisplayName= \"" + MachinePaths.SERVICE_DISPLAY_NAME + "\"",
+                    10000,
+                    out scOut
+                );
+
+                if (createCode != 0)
+                {
+                    int cfgCode = MachineSecurity.RunSc(
+                        "config " + MachinePaths.SERVICE_NAME +
+                        " binPath= \"" + binPathValue + "\"" +
+                        " start= auto" +
+                        " DisplayName= \"" + MachinePaths.SERVICE_DISPLAY_NAME + "\"",
+                        10000,
+                        out scOut
+                    );
+                    if (cfgCode != 0)
+                    {
+                        throw new Exception("Falha ao registrar servico Windows " + MachinePaths.SERVICE_NAME + " (sc.exe exit=" + cfgCode + "): " + scOut);
+                    }
+                }
+
+                MachineSecurity.RunSc("description " + MachinePaths.SERVICE_NAME + " \"" + MachinePaths.SERVICE_DESCRIPTION + "\"", 8000, out scOut);
+                MachineSecurity.RunSc("failure " + MachinePaths.SERVICE_NAME + " reset= 86400 actions= restart/15000/restart/30000/restart/60000", 8000, out scOut);
+
+                // Registra bandeja automatica para TODOS os usuarios (local e dominio AD) sem UAC no logon
+                using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                {
+                    using (RegistryKey runKey = hklm64.OpenSubKey(MachinePaths.RUN_REG_SUBKEY, true))
+                    {
+                        if (runKey != null)
+                        {
+                            runKey.SetValue(MachinePaths.TRAY_RUN_VALUE, "\"" + targetExe + "\" --tray");
+                        }
+                    }
+
+                    using (RegistryKey uninstKey = hklm64.CreateSubKey(MachinePaths.UNINSTALL_REG_SUBKEY))
+                    {
+                        if (uninstKey != null)
+                        {
+                            uninstKey.SetValue("DisplayName", MachinePaths.SERVICE_DISPLAY_NAME);
+                            uninstKey.SetValue("DisplayVersion", AgentConfig.DISPLAY_VERSION);
+                            uninstKey.SetValue("Publisher", "Pulso RMM");
+                            uninstKey.SetValue("InstallLocation", MachinePaths.ProgramFilesDir);
+                            uninstKey.SetValue("DisplayIcon", targetExe);
+                            uninstKey.SetValue("UninstallString", "\"" + targetExe + "\" --uninstall");
+                            uninstKey.SetValue("QuietUninstallString", "\"" + targetExe + "\" --uninstall --silent");
+                            uninstKey.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                            uninstKey.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                        }
+                    }
+                }
+
+                // Inicia o servico imediatamente
+                int startCode = MachineSecurity.RunSc("start " + MachinePaths.SERVICE_NAME, 12000, out scOut);
+                bool running = MachineSecurity.WaitForServiceState(MachinePaths.SERVICE_NAME, ServiceControllerStatus.Running, 12000);
+
+                try
+                {
+                    File.AppendAllText(
+                        logPath,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                        " [INSTALL MACHINE OK] v" + AgentConfig.CURRENT_VERSION +
+                        " | UUID=" + cfg.AgentUuid +
+                        " | ServiceRunning=" + running +
+                        " | StartCode=" + startCode + Environment.NewLine,
+                        Encoding.UTF8
+                    );
+                }
+                catch { }
+
+                // Lanca o icone de bandeja na sessao atual apenas se interativa (nunca em GPO Session 0)
+                if (Environment.UserInteractive && !MachineSecurity.IsRunningAsLocalSystem())
+                {
+                    try
+                    {
+                        ProcessStartInfo psiTray = new ProcessStartInfo(targetExe, "--tray");
+                        psiTray.WorkingDirectory = MachinePaths.ProgramFilesDir;
+                        psiTray.UseShellExecute = false;
+                        psiTray.CreateNoWindow = true;
+                        psiTray.WindowStyle = ProcessWindowStyle.Hidden;
+                        Process.Start(psiTray);
+                    }
+                    catch { }
+                }
+
+                if (!silent && Environment.UserInteractive && !MachineSecurity.IsRunningAsLocalSystem())
+                {
+                    MessageBox.Show(
+                        "Agente Corporativo Pulso RMM instalado com sucesso para TODOS os usuários!\n\n" +
+                        "• Versão: v" + AgentConfig.DISPLAY_VERSION + "\n" +
+                        "• Modo: Serviço do Windows (" + MachinePaths.SERVICE_NAME + ")\n" +
+                        "• Status do Serviço: " + (running ? "Ativo (inicia automaticamente no boot)" : "Registrado (iniciando)") + "\n" +
+                        "• Computador: " + Environment.MachineName + "\n" +
+                        "• Identificador: " + cfg.AgentUuid + "\n" +
+                        "• Multi-usuário AD: Ativo para qualquer conta local ou do domínio\n" +
+                        "• Inicialização: Automática e silenciosa (sem avisos ao ligar)\n" +
+                        "• Desinstalação: Painel de Controle → Programas e Recursos",
+                        "Instalação Corporativa Concluída — Pulso RMM",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    if (!Directory.Exists(MachinePaths.LogsDir)) Directory.CreateDirectory(MachinePaths.LogsDir);
+                    File.AppendAllText(
+                        logPath,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [INSTALL MACHINE ERRO] " + ex.Message + Environment.NewLine,
+                        Encoding.UTF8
+                    );
+                }
+                catch { }
+
+                if (!silent && Environment.UserInteractive && !MachineSecurity.IsRunningAsLocalSystem())
+                {
+                    MessageBox.Show(
+                        "Erro ao instalar o Agente Corporativo Pulso RMM:\n" + ex.Message,
+                        "Erro na Instalação — Pulso RMM",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }
+            }
+        }
+
+        private static void RunServiceOtaUpdater(string sourceExe)
+        {
+            string logPath = Path.Combine(MachinePaths.LogsDir, "agent.log");
+            try
+            {
+                if (!Directory.Exists(MachinePaths.LogsDir)) Directory.CreateDirectory(MachinePaths.LogsDir);
+                File.AppendAllText(
+                    logPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [SERVICE OTA] Iniciando aplicacao silenciosa da versao " + AgentConfig.CURRENT_VERSION + Environment.NewLine,
+                    Encoding.UTF8
+                );
+
+                // Aguarda breve instante para o --tray receber aviso se necessario e para o servico encerrar limpo
+                Thread.Sleep(1000);
+                MachineSecurity.StopServiceIfRunning(MachinePaths.SERVICE_NAME, 15000);
+
+                string targetExe = MachinePaths.InstalledServiceExePath;
+                MachineSecurity.RemoveZoneIdentifier(sourceExe);
+                MachineSecurity.CopyBinaryWithAtomicRenameFallback(
+                    sourceExe,
+                    targetExe,
+                    new string[] { MachinePaths.ProgramFilesDir }
+                );
+                MachineSecurity.RemoveZoneIdentifier(targetExe);
+
+                string scOut;
+                MachineSecurity.RunSc("start " + MachinePaths.SERVICE_NAME, 12000, out scOut);
+                bool running = MachineSecurity.WaitForServiceState(MachinePaths.SERVICE_NAME, ServiceControllerStatus.Running, 12000);
+
+                File.AppendAllText(
+                    logPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") +
+                    " [SERVICE OTA OK] Atualizado silenciosamente para " + AgentConfig.CURRENT_VERSION +
+                    " (ServiceRunning=" + running + ")" + Environment.NewLine,
+                    Encoding.UTF8
+                );
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    File.AppendAllText(
+                        logPath,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [SERVICE OTA ERRO] " + ex.Message + Environment.NewLine,
+                        Encoding.UTF8
+                    );
+                    string scOut;
+                    MachineSecurity.RunSc("start " + MachinePaths.SERVICE_NAME, 8000, out scOut);
+                }
+                catch { }
+            }
+        }
+
+        private static void RunMachineUninstaller(string currentExePath, bool silent)
+        {
+            if (!WindowsAdminAuthenticator.IsCurrentProcessElevated())
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(currentExePath, silent ? "--uninstall --silent" : "--uninstall");
+                    psi.UseShellExecute = true;
+                    psi.Verb = "runas";
+                    Process.Start(psi);
+                }
+                catch (Win32Exception wex)
+                {
+                    if (!silent && Environment.UserInteractive && wex.NativeErrorCode == 1223)
+                    {
+                        MessageBox.Show("A desinstalação requer autorização de Administrador.", "Pulso RMM", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }
+                catch { }
+                return;
+            }
+
+            try
+            {
+                string scOut;
+                MachineSecurity.StopServiceIfRunning(MachinePaths.SERVICE_NAME, 12000);
+                MachineSecurity.RunSc("delete " + MachinePaths.SERVICE_NAME, 10000, out scOut);
+
+                using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                {
+                    try
+                    {
+                        using (RegistryKey runKey = hklm64.OpenSubKey(MachinePaths.RUN_REG_SUBKEY, true))
+                        {
+                            if (runKey != null && runKey.GetValue(MachinePaths.TRAY_RUN_VALUE) != null)
+                            {
+                                runKey.DeleteValue(MachinePaths.TRAY_RUN_VALUE, false);
+                            }
+                        }
+                    }
+                    catch { }
+
+                    try
+                    {
+                        hklm64.DeleteSubKeyTree(MachinePaths.UNINSTALL_REG_SUBKEY, false);
+                    }
+                    catch { }
+                }
+
+                DisableAutoStart();
+                MachineSecurity.TerminateAgentProcessesInDirs(
+                    new string[] { MachinePaths.ProgramFilesDir, MachinePaths.LegacyInstallDir },
+                    currentExePath
+                );
+
+                string targetExe = MachinePaths.InstalledServiceExePath;
+                bool runningFromTarget = string.Equals(
+                    Path.GetFullPath(currentExePath).TrimEnd('\\'),
+                    Path.GetFullPath(targetExe).TrimEnd('\\'),
+                    StringComparison.OrdinalIgnoreCase
+                );
+
+                try { if (File.Exists(targetExe + ".old")) File.Delete(targetExe + ".old"); } catch { }
+
+                if (!runningFromTarget)
+                {
+                    try { if (File.Exists(targetExe)) File.Delete(targetExe); } catch { }
+                    try { if (Directory.Exists(MachinePaths.ProgramFilesDir)) Directory.Delete(MachinePaths.ProgramFilesDir, true); } catch { }
+                }
+                else
+                {
+                    // Auto-limpeza apos encerramento quando acionado via Programas e Recursos
+                    try
+                    {
+                        string cmdArgs = "/c ping 127.0.0.1 -n 3 > nul & del /f /q \"" + targetExe + "\" & rmdir /s /q \"" + MachinePaths.ProgramFilesDir + "\"";
+                        ProcessStartInfo psiDel = new ProcessStartInfo("cmd.exe", cmdArgs);
+                        psiDel.CreateNoWindow = true;
+                        psiDel.UseShellExecute = false;
+                        psiDel.WindowStyle = ProcessWindowStyle.Hidden;
+                        Process.Start(psiDel);
+                    }
+                    catch { }
+                }
+
+                if (!silent && Environment.UserInteractive && !MachineSecurity.IsRunningAsLocalSystem())
+                {
+                    MessageBox.Show(
+                        "Agente Pulso RMM desinstalado desta máquina com sucesso.",
+                        "Desinstalação Concluída — Pulso RMM",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!silent && Environment.UserInteractive && !MachineSecurity.IsRunningAsLocalSystem())
+                {
+                    MessageBox.Show("Erro ao desinstalar o Agente Pulso RMM:\n" + ex.Message, "Pulso RMM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private static void RunServiceTraySession(bool isSilentRestart)
+        {
+            bool createdNew = false;
+            int maxRetries = isSilentRestart ? 12 : 2;
+            for (int i = 0; i < maxRetries; i++)
+            {
+                // Mutex por sessao (Local\) para suportar Troca Rapida de Usuario e RDP em dominio AD
+                _singleInstanceMutex = new Mutex(true, "Local\\PulsoRMM_Tray_Mutex", out createdNew);
+                if (createdNew) break;
+                try { _singleInstanceMutex.Close(); } catch { }
+                if (i + 1 < maxRetries) Thread.Sleep(400);
+            }
+
+            if (!createdNew)
+            {
+                return;
+            }
+
+            Application.Run(new ServiceTrayContext());
+        }
+
+        private static void RunLegacyBackgroundSession(string currentExePath, string installDir, string customUrl, string customEnrollKey, bool isBackgroundMode)
+        {
+            // Limpa binario temporario remanescente de uma atualizacao OTA silenciosa
             try
             {
                 string leftoverTmp = Path.Combine(installDir, "IpojucaRMM-Updater-Temp.exe");
@@ -218,7 +1026,7 @@ namespace IpojucaRMM
             }
         }
 
-        private static void RunInstaller(string sourceExe, string installDir, string targetExe, string customUrl, string customEnrollKey, bool silent, bool isOtaUpdate)
+        private static void RunLegacyUserInstaller(string sourceExe, string installDir, string targetExe, string customUrl, string customEnrollKey, bool silent, bool isOtaUpdate)
         {
             string logPath = Path.Combine(installDir, "agent.log");
             try
@@ -228,7 +1036,9 @@ namespace IpojucaRMM
                     Directory.CreateDirectory(installDir);
                 }
 
-                // Aguarda encerramento de instância anterior instalada no diretorio oficial (@security S-09)
+                MachineSecurity.RemoveZoneIdentifier(sourceExe);
+
+                // Aguarda encerramento de instancia anterior instalada no diretorio oficial (@security S-09)
                 string fullInstallDir = Path.GetFullPath(installDir).TrimEnd('\\') + "\\";
                 string[] runningNames = new string[] { "IpojucaRMM-Agent", "IpojucaRMM-Setup", "IpojucaRMM-Updater-Temp" };
                 for (int attempt = 0; attempt < 10; attempt++)
@@ -266,6 +1076,7 @@ namespace IpojucaRMM
                     try
                     {
                         File.Copy(sourceExe, targetExe, true);
+                        MachineSecurity.RemoveZoneIdentifier(targetExe);
                         break;
                     }
                     catch
@@ -274,10 +1085,8 @@ namespace IpojucaRMM
                     }
                 }
 
-                // Salva ou atualiza configuração preservando AgentUuid e AgentToken (protegido por DPAPI)
                 AgentConfig cfg = TrayAgentContext.LoadOrCreateConfig(installDir, customUrl, customEnrollKey);
 
-                // Registra inicialização automática no Registro do Windows (HKCU\...\Run)
                 using (RegistryKey runKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
                 {
                     if (runKey != null)
@@ -286,7 +1095,6 @@ namespace IpojucaRMM
                     }
                 }
 
-                // Também tenta criar Tarefa Agendada no logon (menor privilégio para manter UAC ativo no encerramento)
                 try
                 {
                     ProcessStartInfo psiTask = new ProcessStartInfo("schtasks.exe",
@@ -299,7 +1107,6 @@ namespace IpojucaRMM
                 }
                 catch { }
 
-                // Inicia o agente em segundo plano imediatamente (silencioso em OTA)
                 string startArgs = isOtaUpdate ? "--background --silent-restart" : "--background";
                 ProcessStartInfo psiStart = new ProcessStartInfo(targetExe, startArgs);
                 psiStart.WorkingDirectory = installDir;
@@ -310,32 +1117,15 @@ namespace IpojucaRMM
 
                 if (isOtaUpdate)
                 {
-                    // OTA 100% silencioso: zero janela, zero popup ao usuário — apenas log técnico
                     try
                     {
                         File.AppendAllText(
                             logPath,
-                            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [OTA OK] Atualizado silenciosamente para " + AgentConfig.CURRENT_VERSION + " (" + cfg.AgentUuid + ")" + Environment.NewLine,
+                            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [OTA OK] Atualizado silenciosamente (legado) para " + AgentConfig.CURRENT_VERSION + " (" + cfg.AgentUuid + ")" + Environment.NewLine,
                             Encoding.UTF8
                         );
                     }
                     catch { }
-                }
-                else if (!silent)
-                {
-                    MessageBox.Show(
-                        "Agente Pulso RMM instalado e iniciado em segundo plano com sucesso!\n\n" +
-                        "• Versão: v" + AgentConfig.DISPLAY_VERSION + "\n" +
-                        "• Computador: " + Environment.MachineName + "\n" +
-                        "• Identificador: " + cfg.AgentUuid + "\n" +
-                        "• Servidor Central: " + cfg.BackendUrl + "\n" +
-                        "• Atualizações: Silenciosas em segundo plano\n" +
-                        "• Encerramento: Protegido por conta de Administrador do Windows\n\n" +
-                        "O agente está ativo perto do relógio do Windows (Bandeja do Sistema).",
-                        "Instalação Concluída — Pulso RMM",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information
-                    );
                 }
             }
             catch (Exception ex)
@@ -344,156 +1134,217 @@ namespace IpojucaRMM
                 {
                     File.AppendAllText(
                         logPath,
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [INSTALL ERRO] " + ex.Message + Environment.NewLine,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LEGACY INSTALL ERRO] " + ex.Message + Environment.NewLine,
                         Encoding.UTF8
                     );
                 }
                 catch { }
-
-                if (!silent && !isOtaUpdate)
-                {
-                    MessageBox.Show(
-                        "Erro ao instalar o Agente Pulso RMM:\n" + ex.Message,
-                        "Erro na Instalação",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error
-                    );
-                }
             }
         }
     }
 
-    public class TrayAgentContext : ApplicationContext
+    public class PulsoWindowsService : ServiceBase
     {
-        private readonly string _installDir;
+        private AgentEngine _engine;
+        private AgentIpcServer _ipcServer;
+
+        public PulsoWindowsService()
+        {
+            this.ServiceName = MachinePaths.SERVICE_NAME;
+            this.CanStop = true;
+            this.CanShutdown = true;
+            this.AutoLog = false;
+        }
+
+        protected override void OnStart(string[] args)
+        {
+            MachineSecurity.SecureDirectoryForSystemAndAdmins(MachinePaths.SecretsDir);
+            MachineSecurity.SecureDirectoryForSystemAndAdmins(MachinePaths.StagingDir);
+            MachineSecurity.EnsureMachineLogsDir(MachinePaths.LogsDir);
+
+            // Remove artefatos temporarios apos OTA silencioso
+            try
+            {
+                string leftoverTmp = Path.Combine(MachinePaths.StagingDir, "IpojucaRMM-Updater-Temp.exe");
+                if (File.Exists(leftoverTmp)) File.Delete(leftoverTmp);
+            }
+            catch { }
+            try
+            {
+                string oldExe = MachinePaths.InstalledServiceExePath + ".old";
+                if (File.Exists(oldExe)) File.Delete(oldExe);
+            }
+            catch { }
+
+            _engine = new AgentEngine(
+                MachinePaths.SecretsDir,
+                MachinePaths.StagingDir,
+                Path.Combine(MachinePaths.LogsDir, "agent.log"),
+                true,
+                null,
+                null,
+                null,
+                null
+            );
+
+            _ipcServer = new AgentIpcServer(_engine, MachinePaths.IPC_PIPE_NAME);
+            _ipcServer.Start();
+            _engine.Start();
+        }
+
+        protected override void OnStop()
+        {
+            ShutdownInternal(_engine == null || !_engine.IsPendingTrayRestart);
+        }
+
+        protected override void OnShutdown()
+        {
+            ShutdownInternal(true);
+        }
+
+        private void ShutdownInternal(bool sendDisconnect)
+        {
+            try { if (_ipcServer != null) _ipcServer.Stop(); } catch { }
+            try { if (_engine != null) _engine.Stop(sendDisconnect); } catch { }
+        }
+    }
+
+    public class AgentEngine
+    {
+        private readonly string _configDir;
+        private readonly string _stagingDir;
         private readonly string _logFile;
+        private readonly bool _isServiceMode;
         private readonly AgentConfig _config;
-        private readonly NotifyIcon _trayIcon;
-        private readonly Icon _appIcon;
-        private readonly System.Windows.Forms.Timer _heartbeatTimer;
-        private readonly System.Windows.Forms.Timer _commandPollTimer;
+        private readonly Action<string, string> _onIncomingAdminMessage;
+        private readonly Action _onLegacyOtaExit;
+
+        private System.Threading.Timer _heartbeatTimer;
+        private System.Threading.Timer _commandPollTimer;
         private readonly List<ChatEntry> _chatHistory = new List<ChatEntry>();
         private readonly HashSet<string> _executedTaskIds = new HashSet<string>();
         private readonly object _taskLock = new object();
         private readonly object _snapshotLock = new object();
         private readonly object _updateLock = new object();
+        private readonly object _idleLock = new object();
         private readonly StationSnapshot _snapshot = new StationSnapshot();
-        private SuperAgentForm _statusForm;
-        private readonly Control _uiDispatcher;
+
+        private long _chatSeq = 1;
+        private long _lastAdminMsgSeq = 0;
+        private string _lastAdminSender = "";
+        private string _lastAdminText = "";
+        private long _reportedIdleSeconds = 0;
+        private DateTime _reportedIdleAtUtc = DateTime.MinValue;
         private DateTime _lastSyncTime = DateTime.MinValue;
         private DateTime _lastUpdateFailureUtc = DateTime.MinValue;
+        private DateTime _lastPollErrorLogUtc = DateTime.MinValue;
         private string _lastDowngradeBlockedVersion = "";
-        private bool _isSending = false;
-        private bool _isUpdating = false;
-        private bool _adminDialogOpen = false;
-        private bool _suppressDisconnectOnExit = false;
+        private volatile bool _isSending = false;
+        private volatile bool _isPolling = false;
+        private volatile bool _isUpdating = false;
+        private volatile bool _pendingTrayRestart = false;
+        private volatile bool _stopped = false;
 
-        public TrayAgentContext(string installDir, string customUrl, string customEnrollKey = null)
+        public AgentConfig Config { get { return _config; } }
+        public bool IsServiceMode { get { return _isServiceMode; } }
+        public bool IsPendingTrayRestart { get { return _pendingTrayRestart; } }
+        public string LogFile { get { return _logFile; } }
+
+        public AgentEngine(
+            string configDir,
+            string stagingDir,
+            string logFile,
+            bool isServiceMode,
+            string customUrl,
+            string customEnrollKey,
+            Action<string, string> onIncomingAdminMessage,
+            Action onLegacyOtaExit)
         {
-            _installDir = installDir;
-            if (!Directory.Exists(_installDir)) Directory.CreateDirectory(_installDir);
-            _logFile = Path.Combine(_installDir, "agent.log");
-            _config = LoadOrCreateConfig(_installDir, customUrl, customEnrollKey);
-            _uiDispatcher = new Control();
-            _uiDispatcher.CreateControl();
+            _configDir = configDir;
+            _stagingDir = stagingDir;
+            _logFile = logFile;
+            _isServiceMode = isServiceMode;
+            _onIncomingAdminMessage = onIncomingAdminMessage;
+            _onLegacyOtaExit = onLegacyOtaExit;
+
+            if (!Directory.Exists(_configDir)) Directory.CreateDirectory(_configDir);
+            if (!Directory.Exists(_stagingDir)) Directory.CreateDirectory(_stagingDir);
+            string logDir = Path.GetDirectoryName(_logFile);
+            if (!string.IsNullOrEmpty(logDir) && !Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
+
+            _config = TrayAgentContext.LoadOrCreateConfig(_configDir, customUrl, customEnrollKey, isServiceMode, null);
 
             _chatHistory.Add(new ChatEntry(
+                1,
+                DateTime.Now.ToString("HH:mm"),
                 "Central TI",
                 "Use este canal sempre que precisar falar com a equipe de TI.",
                 false,
                 true
             ));
+        }
 
-            ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Renderer = new EditorialMenuRenderer();
-            menu.ShowImageMargin = false;
-            menu.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-            menu.BackColor = Color.White;
-            menu.ForeColor = Color.FromArgb(36, 41, 37);
+        public void Start()
+        {
+            _stopped = false;
+            AppendLog("[START] Agente Pulso RMM v" + AgentConfig.CURRENT_VERSION + " iniciado (" + (_isServiceMode ? "SERVICO_WINDOWS" : "LEGADO_USUARIO") + ", UUID=" + _config.AgentUuid + ")");
 
-            ToolStripMenuItem titleItem = new ToolStripMenuItem("Pulso RMM · v" + AgentConfig.DISPLAY_VERSION);
-            titleItem.Enabled = false;
-            titleItem.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            menu.Items.Add(titleItem);
-            menu.Items.Add(new ToolStripSeparator());
-
-            ToolStripMenuItem openPanelItem = new ToolStripMenuItem("Abrir painel de suporte");
-            openPanelItem.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            openPanelItem.Click += (s, e) => ShowStatusWindow();
-            menu.Items.Add(openPanelItem);
-
-            ToolStripMenuItem sendNowItem = new ToolStripMenuItem("Sincronizar telemetria agora");
-            sendNowItem.Click += (s, e) => TriggerHeartbeatAsync("MANUAL_TRAY_CLICK");
-            menu.Items.Add(sendNowItem);
-
-            ToolStripMenuItem openLogsItem = new ToolStripMenuItem("Abrir pasta de logs");
-            openLogsItem.Click += (s, e) =>
-            {
-                try { Process.Start("explorer.exe", _installDir); } catch { }
-            };
-            menu.Items.Add(openLogsItem);
-
-            menu.Items.Add(new ToolStripSeparator());
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("Encerrar agente");
-            exitItem.ForeColor = Color.FromArgb(200, 30, 30);
-            exitItem.Click += (s, e) => RequestAdminExit();
-            menu.Items.Add(exitItem);
-
-            SystemEvents.SessionEnding += (s, e) => SendDisconnectSignal();
-            Application.ApplicationExit += (s, e) =>
-            {
-                if (!_suppressDisconnectOnExit)
-                {
-                    SendDisconnectSignal();
-                }
-            };
-
-            _appIcon = CreateCustomIcon();
-            _trayIcon = new NotifyIcon();
-            _trayIcon.Icon = _appIcon;
-            _trayIcon.Text = "Pulso RMM — " + Environment.MachineName;
-            _trayIcon.ContextMenuStrip = menu;
-            _trayIcon.Visible = true;
-            _trayIcon.DoubleClick += (s, e) => ShowStatusWindow();
-            _trayIcon.BalloonTipClicked += (s, e) => ShowStatusWindow();
-
-            // 1. Dispara telemetria imediatamente ao ligar/iniciar (sem balão intrusivo ao usuário)
             TriggerHeartbeatAsync("BOOT_STARTUP");
 
-            // 2. Timer de 4 horas (14.400.000 ms)
-            _heartbeatTimer = new System.Windows.Forms.Timer();
-            _heartbeatTimer.Interval = Math.Max(60000, _config.HeartbeatIntervalMs);
-            _heartbeatTimer.Tick += (s, e) => TriggerHeartbeatAsync("PERIODIC_4H");
-            _heartbeatTimer.Start();
+            int hbMs = Math.Max(60000, _config.HeartbeatIntervalMs);
+            _heartbeatTimer = new System.Threading.Timer(_ =>
+            {
+                if (!_stopped) TriggerHeartbeatAsync("PERIODIC_4H");
+            }, null, hbMs, hbMs);
 
-            // 3. Poll calibrado (5s) para comandos remotos assinados, OTA silencioso e chat TI
-            _commandPollTimer = new System.Windows.Forms.Timer();
-            _commandPollTimer.Interval = 5000;
-            _commandPollTimer.Tick += (s, e) => PollPendingCommandsAsync();
-            _commandPollTimer.Start();
+            _commandPollTimer = new System.Threading.Timer(_ =>
+            {
+                if (!_stopped) PollPendingCommandsAsync();
+            }, null, 5000, 5000);
         }
 
-        public static Icon CreateCustomIcon()
+        public void Stop(bool sendDisconnect)
         {
-            try
+            _stopped = true;
+            try { if (_heartbeatTimer != null) _heartbeatTimer.Dispose(); } catch { }
+            try { if (_commandPollTimer != null) _commandPollTimer.Dispose(); } catch { }
+            _heartbeatTimer = null;
+            _commandPollTimer = null;
+            if (sendDisconnect)
             {
-                Bitmap bmp = new Bitmap(32, 32);
-                using (Graphics g = Graphics.FromImage(bmp))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.Clear(Color.Transparent);
-                    PulsoGraphics.DrawBrandMark(g, 1f, 1f, 30f);
-                }
-                return Icon.FromHandle(bmp.GetHicon());
+                SendDisconnectSignal();
             }
-            catch
+            AppendLog("[STOP] Agente Pulso RMM encerrado (sendDisconnect=" + sendDisconnect + ")");
+        }
+
+        public void ReportInteractiveIdleSeconds(long idleSeconds)
+        {
+            lock (_idleLock)
             {
-                return SystemIcons.Shield;
+                if (idleSeconds < 0) idleSeconds = 0;
+                if (idleSeconds > 86400000L) idleSeconds = 86400000L;
+                _reportedIdleSeconds = idleSeconds;
+                _reportedIdleAtUtc = DateTime.UtcNow;
             }
         }
 
-        private StationSnapshot GetSnapshotCopy()
+        public long GetEffectiveIdleSeconds()
+        {
+            if (!_isServiceMode)
+            {
+                return HardwareCollector.GetIdleSeconds();
+            }
+            lock (_idleLock)
+            {
+                if (_reportedIdleAtUtc != DateTime.MinValue && (DateTime.UtcNow - _reportedIdleAtUtc).TotalSeconds <= 15.0)
+                {
+                    return _reportedIdleSeconds;
+                }
+            }
+            return 0;
+        }
+
+        public StationSnapshot GetSnapshotCopy()
         {
             lock (_snapshotLock)
             {
@@ -511,7 +1362,7 @@ namespace IpojucaRMM
             }
         }
 
-        private List<ChatEntry> GetChatHistorySnapshot()
+        public List<ChatEntry> GetChatHistorySnapshot()
         {
             lock (_chatHistory)
             {
@@ -519,361 +1370,23 @@ namespace IpojucaRMM
             }
         }
 
-        private void ShowStatusWindow()
+        public long GetChatState(out long lastAdminSeq, out string lastAdminSender, out string lastAdminText)
         {
-            if (_statusForm == null || _statusForm.IsDisposed)
+            lock (_chatHistory)
             {
-                _statusForm = new SuperAgentForm(
-                    _config,
-                    _appIcon,
-                    () => TriggerHeartbeatAsync("MANUAL_UI_BUTTON"),
-                    SendClientMessageAsync,
-                    GetSnapshotCopy,
-                    GetChatHistorySnapshot
-                );
+                lastAdminSeq = _lastAdminMsgSeq;
+                lastAdminSender = _lastAdminSender;
+                lastAdminText = _lastAdminText;
+                return _chatSeq;
             }
-            if (!_statusForm.Visible)
-            {
-                _statusForm.Show();
-            }
-            if (_statusForm.WindowState == FormWindowState.Minimized)
-            {
-                _statusForm.WindowState = FormWindowState.Normal;
-            }
-            _statusForm.BringToFront();
-            _statusForm.Activate();
-        }
-
-        private void RequestAdminExit()
-        {
-            if (_adminDialogOpen) return;
-            _adminDialogOpen = true;
-            try
-            {
-                IntPtr ownerHwnd = (_statusForm != null && !_statusForm.IsDisposed && _statusForm.Visible)
-                    ? _statusForm.Handle
-                    : IntPtr.Zero;
-
-                string authMethod;
-                string detailMsg;
-                bool authorized = WindowsAdminAuthenticator.RequestAdminAuthorization(ownerHwnd, out authMethod, out detailMsg);
-
-                if (!authorized)
-                {
-                    AppendLog("[SEGURANCA] Encerramento nao autorizado (" + authMethod + "): " + detailMsg);
-                    return;
-                }
-
-                AppendLog("[SEGURANCA] Encerramento autorizado via " + authMethod + ": " + detailMsg);
-                SendDisconnectSignal();
-                if (_statusForm != null && !_statusForm.IsDisposed)
-                {
-                    _statusForm.ForceCloseFromAdmin();
-                }
-                _trayIcon.Visible = false;
-                Program.ReleaseSingleInstanceMutex();
-                Application.Exit();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("[SEGURANCA ERRO] Falha ao solicitar autorizacao administrativa do Windows: " + ex.Message);
-            }
-            finally
-            {
-                _adminDialogOpen = false;
-            }
-        }
-
-        public static bool IsRemoteVersionNewer(string remoteVersion, string localVersion)
-        {
-            int rMaj, rMin, rPat;
-            int lMaj, lMin, lPat;
-            if (!TryParseSemVer(remoteVersion, out rMaj, out rMin, out rPat)) return false;
-            if (!TryParseSemVer(localVersion, out lMaj, out lMin, out lPat)) return false;
-            if (rMaj != lMaj) return rMaj > lMaj;
-            if (rMin != lMin) return rMin > lMin;
-            return rPat > lPat;
-        }
-
-        private static bool TryParseSemVer(string raw, out int major, out int minor, out int patch)
-        {
-            major = 0;
-            minor = 0;
-            patch = 0;
-            if (string.IsNullOrEmpty(raw)) return false;
-            Match m = Regex.Match(raw.Trim(), @"^v?(\d+)\.(\d+)(?:\.(\d+))?");
-            if (!m.Success) return false;
-            if (!int.TryParse(m.Groups[1].Value, out major)) return false;
-            if (!int.TryParse(m.Groups[2].Value, out minor)) return false;
-            if (m.Groups[3].Success && !string.IsNullOrEmpty(m.Groups[3].Value))
-            {
-                int.TryParse(m.Groups[3].Value, out patch);
-            }
-            return true;
-        }
-
-        private void TriggerSilentUpdateAsync(string reason)
-        {
-            lock (_updateLock)
-            {
-                if (_isUpdating) return;
-                if (_lastUpdateFailureUtc != DateTime.MinValue &&
-                    (DateTime.UtcNow - _lastUpdateFailureUtc).TotalMinutes < 10.0)
-                {
-                    return;
-                }
-                _isUpdating = true;
-            }
-
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                string tempUpdaterPath = Path.Combine(_installDir, "IpojucaRMM-Updater-Temp.exe");
-                try
-                {
-                    AppendLog("[OTA SILENCIOSO] Verificando manifesto de versao (" + reason + ") em " + _config.BackendUrl);
-
-                    string expectedSha256 = "";
-                    string latestVer = AgentConfig.CURRENT_VERSION;
-                    HttpWebRequest vReq = (HttpWebRequest)WebRequest.Create(_config.BackendUrl.TrimEnd('/') + "/api/agent/version");
-                    vReq.Method = "GET";
-                    vReq.Timeout = 8000;
-                    vReq.Headers["X-Agent-UUID"] = _config.AgentUuid;
-                    vReq.Headers["X-Agent-Token"] = _config.AgentToken;
-                    using (HttpWebResponse vResp = (HttpWebResponse)vReq.GetResponse())
-                    using (StreamReader sr = new StreamReader(vResp.GetResponseStream(), Encoding.UTF8))
-                    {
-                        string vJson = sr.ReadToEnd();
-                        JavaScriptSerializer ser = new JavaScriptSerializer();
-                        Dictionary<string, object> vData = ser.Deserialize<Dictionary<string, object>>(vJson);
-                        if (vData != null)
-                        {
-                            if (vData.ContainsKey("latest_version") && vData["latest_version"] != null)
-                                latestVer = vData["latest_version"].ToString().Trim();
-                            if (vData.ContainsKey("sha256") && vData["sha256"] != null)
-                                expectedSha256 = vData["sha256"].ToString().Trim().ToLowerInvariant();
-                        }
-                    }
-
-                    if (!IsRemoteVersionNewer(latestVer, AgentConfig.CURRENT_VERSION))
-                    {
-                        AppendLog("[OTA ANTI-DOWNGRADE] Versao do servidor (" + latestVer + ") nao e superior a versao local (" + AgentConfig.CURRENT_VERSION + "). Downgrade bloqueado.");
-                        lock (_updateLock) { _isUpdating = false; }
-                        return;
-                    }
-
-                    // Integridade obrigatoria (@security): nunca executar binario OTA sem SHA-256 valido do manifesto
-                    if (!Regex.IsMatch(expectedSha256, @"^[0-9a-f]{64}$"))
-                    {
-                        throw new Exception("Manifesto /api/agent/version nao retornou SHA-256 valido (64 hex).");
-                    }
-
-                    if (File.Exists(tempUpdaterPath))
-                    {
-                        try { File.Delete(tempUpdaterPath); } catch { }
-                    }
-
-                    AppendLog("[OTA SILENCIOSO] Baixando nova versao " + latestVer + " em segundo plano...");
-                    string downloadUrl = _config.BackendUrl.TrimEnd('/') + "/api/agent/download";
-                    HttpWebRequest dlReq = (HttpWebRequest)WebRequest.Create(downloadUrl);
-                    dlReq.Method = "GET";
-                    dlReq.Timeout = 45000;
-                    dlReq.Headers["X-Agent-UUID"] = _config.AgentUuid;
-                    dlReq.Headers["X-Agent-Token"] = _config.AgentToken;
-                    using (HttpWebResponse dlResp = (HttpWebResponse)dlReq.GetResponse())
-                    using (Stream netStream = dlResp.GetResponseStream())
-                    using (FileStream fileStream = new FileStream(tempUpdaterPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                    {
-                        byte[] buffer = new byte[16384];
-                        int read;
-                        while ((read = netStream.Read(buffer, 0, buffer.Length)) > 0)
-                        {
-                            fileStream.Write(buffer, 0, read);
-                        }
-                    }
-
-                    FileInfo fi = new FileInfo(tempUpdaterPath);
-                    if (!fi.Exists || fi.Length < 10240)
-                    {
-                        try { File.Delete(tempUpdaterPath); } catch { }
-                        throw new Exception("Arquivo OTA baixado esta incompleto ou invalido.");
-                    }
-
-                    string actualSha;
-                    using (SHA256 sha = SHA256.Create())
-                    using (FileStream fs = File.OpenRead(tempUpdaterPath))
-                    {
-                        byte[] hashBytes = sha.ComputeHash(fs);
-                        StringBuilder sbHash = new StringBuilder(hashBytes.Length * 2);
-                        foreach (byte b in hashBytes) sbHash.Append(b.ToString("x2"));
-                        actualSha = sbHash.ToString().ToLowerInvariant();
-                    }
-
-                    if (actualSha != expectedSha256)
-                    {
-                        try { File.Delete(tempUpdaterPath); } catch { }
-                        throw new Exception("Falha na verificacao de integridade SHA-256 (esperado=" + expectedSha256 + ", obtido=" + actualSha + ").");
-                    }
-
-                    AppendLog("[OTA SILENCIOSO] SHA-256 verificado (" + (fi.Length / 1024) + " KB). Aplicando versao " + latestVer + " silenciosamente...");
-
-                    ProcessStartInfo psi = new ProcessStartInfo(tempUpdaterPath, "--ota-update --silent");
-                    psi.WorkingDirectory = _installDir;
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    psi.WindowStyle = ProcessWindowStyle.Hidden;
-                    Process.Start(psi);
-
-                    _suppressDisconnectOnExit = true;
-                    Program.ReleaseSingleInstanceMutex();
-                    try { _trayIcon.Visible = false; } catch { }
-                    Environment.Exit(0);
-                }
-                catch (Exception ex)
-                {
-                    try { if (File.Exists(tempUpdaterPath)) File.Delete(tempUpdaterPath); } catch { }
-                    AppendLog("[OTA ERRO] Falha na atualizacao silenciosa (" + reason + "): " + ex.Message);
-                    lock (_updateLock)
-                    {
-                        _lastUpdateFailureUtc = DateTime.UtcNow;
-                        _isUpdating = false;
-                    }
-                }
-            });
-        }
-
-        private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("PulsoRMM-AgentToken-v1");
-
-        public static string ProtectSecretDpapi(string plainText)
-        {
-            if (string.IsNullOrEmpty(plainText)) return "";
-            try
-            {
-                byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
-                byte[] encBytes = ProtectedData.Protect(plainBytes, DpapiEntropy, DataProtectionScope.CurrentUser);
-                return "dpapi:" + Convert.ToBase64String(encBytes);
-            }
-            catch
-            {
-                return plainText;
-            }
-        }
-
-        public static string UnprotectSecretDpapi(string stored)
-        {
-            if (string.IsNullOrEmpty(stored)) return "";
-            if (!stored.StartsWith("dpapi:", StringComparison.Ordinal)) return stored;
-            try
-            {
-                byte[] encBytes = Convert.FromBase64String(stored.Substring(6));
-                byte[] plainBytes = ProtectedData.Unprotect(encBytes, DpapiEntropy, DataProtectionScope.CurrentUser);
-                return Encoding.UTF8.GetString(plainBytes);
-            }
-            catch
-            {
-                return "";
-            }
-        }
-
-        public static void SaveConfig(string installDir, AgentConfig cfg)
-        {
-            try
-            {
-                string cfgPath = Path.Combine(installDir, "agent-identity.json");
-                JavaScriptSerializer serializer = new JavaScriptSerializer();
-                string outJson = serializer.Serialize(new Dictionary<string, object>
-                {
-                    { "BackendUrl", cfg.BackendUrl },
-                    { "EnrollmentKey", cfg.Enrolled ? "" : (cfg.EnrollmentKey ?? "") },
-                    { "Enrolled", cfg.Enrolled },
-                    { "UnitId", cfg.UnitId },
-                    { "SectorId", cfg.SectorId },
-                    { "HeartbeatIntervalMs", cfg.HeartbeatIntervalMs },
-                    { "AgentUuid", cfg.AgentUuid },
-                    { "AgentToken", ProtectSecretDpapi(cfg.AgentToken) }
-                });
-                File.WriteAllText(cfgPath, outJson, Encoding.UTF8);
-            }
-            catch { }
-        }
-
-        public static AgentConfig LoadOrCreateConfig(string installDir, string overrideUrl, string overrideEnrollKey = null)
-        {
-            string cfgPath = Path.Combine(installDir, "agent-identity.json");
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
-            AgentConfig cfg = new AgentConfig();
-
-            if (File.Exists(cfgPath))
-            {
-                try
-                {
-                    string json = File.ReadAllText(cfgPath, Encoding.UTF8);
-                    Dictionary<string, object> data = serializer.Deserialize<Dictionary<string, object>>(json);
-                    if (data != null)
-                    {
-                        if (data.ContainsKey("BackendUrl") && data["BackendUrl"] != null) cfg.BackendUrl = data["BackendUrl"].ToString();
-                        if (data.ContainsKey("Enrolled") && data["Enrolled"] != null) cfg.Enrolled = Convert.ToBoolean(data["Enrolled"]);
-                        if (data.ContainsKey("EnrollmentKey") && data["EnrollmentKey"] != null)
-                        {
-                            string savedEnroll = data["EnrollmentKey"].ToString();
-                            if (!string.IsNullOrEmpty(savedEnroll) || cfg.Enrolled) cfg.EnrollmentKey = savedEnroll;
-                        }
-                        if (data.ContainsKey("UnitId") && data["UnitId"] != null) cfg.UnitId = Convert.ToInt32(data["UnitId"]);
-                        if (data.ContainsKey("SectorId") && data["SectorId"] != null) cfg.SectorId = Convert.ToInt32(data["SectorId"]);
-                        if (data.ContainsKey("HeartbeatIntervalMs") && data["HeartbeatIntervalMs"] != null) cfg.HeartbeatIntervalMs = Convert.ToInt32(data["HeartbeatIntervalMs"]);
-                        if (data.ContainsKey("AgentUuid") && data["AgentUuid"] != null) cfg.AgentUuid = data["AgentUuid"].ToString();
-                        if (data.ContainsKey("AgentToken") && data["AgentToken"] != null) cfg.AgentToken = UnprotectSecretDpapi(data["AgentToken"].ToString());
-                    }
-                }
-                catch { }
-            }
-
-            if (!string.IsNullOrEmpty(overrideUrl))
-            {
-                cfg.BackendUrl = overrideUrl.TrimEnd('/');
-            }
-
-            if (!string.IsNullOrEmpty(overrideEnrollKey))
-            {
-                cfg.EnrollmentKey = overrideEnrollKey;
-                cfg.Enrolled = false;
-            }
-
-            string cleanHost = Environment.MachineName.ToLowerInvariant();
-            StringBuilder sbHost = new StringBuilder();
-            foreach (char c in cleanHost)
-            {
-                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')
-                    sbHost.Append(c);
-                else
-                    sbHost.Append('-');
-            }
-
-            if (string.IsNullOrEmpty(cfg.AgentUuid))
-            {
-                cfg.AgentUuid = "agt-win-" + sbHost.ToString();
-            }
-
-            if (string.IsNullOrEmpty(cfg.AgentToken))
-            {
-                byte[] randomBytes = new byte[18];
-                using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
-                {
-                    rng.GetBytes(randomBytes);
-                }
-                StringBuilder sbHex = new StringBuilder("tok_");
-                foreach (byte b in randomBytes) sbHex.Append(b.ToString("x2"));
-                cfg.AgentToken = sbHex.ToString();
-            }
-
-            SaveConfig(installDir, cfg);
-            return cfg;
         }
 
         public void TriggerHeartbeatAsync(string reason)
         {
-            if (_isSending) return;
+            if (_isSending || _stopped) return;
             ThreadPool.QueueUserWorkItem(_ =>
             {
+                if (_isSending || _stopped) return;
                 _isSending = true;
                 try
                 {
@@ -898,6 +1411,7 @@ namespace IpojucaRMM
             {
                 Dictionary<string, object> inventory = HardwareCollector.CollectInventory();
                 Dictionary<string, object> metrics = HardwareCollector.CollectMetrics();
+                metrics["idle_seconds"] = GetEffectiveIdleSeconds();
 
                 lock (_snapshotLock)
                 {
@@ -960,7 +1474,7 @@ namespace IpojucaRMM
                     {
                         _config.Enrolled = true;
                         _config.EnrollmentKey = "";
-                        SaveConfig(_installDir, _config);
+                        TrayAgentContext.SaveConfig(_configDir, _config, _isServiceMode);
                     }
                     _lastSyncTime = DateTime.Now;
                     string clock = _lastSyncTime.ToString("HH:mm:ss");
@@ -986,62 +1500,26 @@ namespace IpojucaRMM
             }
         }
 
-        [DllImport("secur32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern byte GetUserNameEx(int nameFormat, StringBuilder userName, ref uint userNameSize);
-
-        private const int EXTENDED_NAME_DISPLAY = 3;
-
-        /// <summary>
-        /// Resolve o nome do usuario logado no Windows para identificacao exclusiva no chat de suporte TI.
-        /// Prioriza Nome de Exibicao (AD/perfil via secur32.dll), com fallback para Environment.UserName.
-        /// </summary>
-        public static string ResolveLoggedUserSender()
+        public long SendClientMessageAsync(string text, string senderOverride)
         {
-            string resolved = "";
-            try
-            {
-                StringBuilder sb = new StringBuilder(256);
-                uint size = (uint)sb.Capacity;
-                if (GetUserNameEx(EXTENDED_NAME_DISPLAY, sb, ref size) != 0)
-                {
-                    resolved = sb.ToString().Trim();
-                }
-            }
-            catch { }
+            string cleanText = (text ?? "").Trim();
+            if (string.IsNullOrEmpty(cleanText)) return _chatSeq;
+            if (cleanText.Length > 2000) cleanText = cleanText.Substring(0, 2000);
 
-            if (string.IsNullOrEmpty(resolved))
-            {
-                try
-                {
-                    resolved = (Environment.UserName ?? "").Trim();
-                }
-                catch { }
-            }
+            string senderName = !string.IsNullOrEmpty(senderOverride) ? senderOverride.Trim() : TrayAgentContext.ResolveLoggedUserSender();
+            senderName = Regex.Replace(senderName ?? "", @"[\r\n\t]+", " ").Trim();
+            if (string.IsNullOrEmpty(senderName)) senderName = "Estação " + Environment.MachineName;
+            if (senderName.Length > 80) senderName = senderName.Substring(0, 80).Trim();
 
-            if (!string.IsNullOrEmpty(resolved))
-            {
-                resolved = Regex.Replace(resolved, @"[\r\n\t]+", " ").Trim();
-            }
-
-            if (string.IsNullOrEmpty(resolved))
-            {
-                resolved = "Estação " + Environment.MachineName;
-            }
-
-            if (resolved.Length > 80)
-            {
-                resolved = resolved.Substring(0, 80).Trim();
-            }
-            return resolved;
-        }
-
-        private void SendClientMessageAsync(string text)
-        {
+            long seq;
             lock (_chatHistory)
             {
-                _chatHistory.Add(new ChatEntry("Você", text, true, false));
+                _chatSeq++;
+                seq = _chatSeq;
+                _chatHistory.Add(new ChatEntry(seq, DateTime.Now.ToString("HH:mm"), "Você", cleanText, true, false));
+                if (_chatHistory.Count > 200) _chatHistory.RemoveAt(0);
             }
-            string senderName = ResolveLoggedUserSender();
+
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -1052,7 +1530,7 @@ namespace IpojucaRMM
                         { "agent_uuid", _config.AgentUuid },
                         { "hostname", Environment.MachineName },
                         { "sender", senderName },
-                        { "message", text }
+                        { "message", cleanText }
                     });
 
                     string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/message";
@@ -1076,17 +1554,19 @@ namespace IpojucaRMM
                     AppendLog("[AVISO] Mensagem armazenada localmente: " + ex.Message);
                 }
             });
+            return seq;
         }
-
-        private DateTime _lastPollErrorLogUtc = DateTime.MinValue;
 
         private void PollPendingCommandsAsync()
         {
+            if (_isPolling || _stopped) return;
             ThreadPool.QueueUserWorkItem(_ =>
             {
+                if (_isPolling || _stopped) return;
+                _isPolling = true;
                 try
                 {
-                    long currentIdleSeconds = HardwareCollector.GetIdleSeconds();
+                    long currentIdleSeconds = GetEffectiveIdleSeconds();
                     string url = _config.BackendUrl.TrimEnd('/') +
                         "/api/agent/pending?agent_uuid=" + Uri.EscapeDataString(_config.AgentUuid) +
                         "&agent_version=" + Uri.EscapeDataString(AgentConfig.CURRENT_VERSION) +
@@ -1118,7 +1598,7 @@ namespace IpojucaRMM
                             string announcedVer = (result.ContainsKey("latest_version") && result["latest_version"] != null)
                                 ? result["latest_version"].ToString().Trim()
                                 : "";
-                            if (!string.IsNullOrEmpty(announcedVer) && !IsRemoteVersionNewer(announcedVer, AgentConfig.CURRENT_VERSION))
+                            if (!string.IsNullOrEmpty(announcedVer) && !TrayAgentContext.IsRemoteVersionNewer(announcedVer, AgentConfig.CURRENT_VERSION))
                             {
                                 if (!string.Equals(_lastDowngradeBlockedVersion, announcedVer, StringComparison.OrdinalIgnoreCase))
                                 {
@@ -1174,16 +1654,16 @@ namespace IpojucaRMM
                                     string msgText = m["message"].ToString();
                                     lock (_chatHistory)
                                     {
-                                        _chatHistory.Add(new ChatEntry(sender, msgText, false, false));
+                                        _chatSeq++;
+                                        _lastAdminMsgSeq = _chatSeq;
+                                        _lastAdminSender = sender;
+                                        _lastAdminText = msgText;
+                                        _chatHistory.Add(new ChatEntry(_chatSeq, DateTime.Now.ToString("HH:mm"), sender, msgText, false, false));
+                                        if (_chatHistory.Count > 200) _chatHistory.RemoveAt(0);
                                     }
-                                    // Politica A3: notificacao de bandeja mantida exclusivamente para mensagens da TI
-                                    _trayIcon.ShowBalloonTip(5000, "Mensagem da Central de TI (" + sender + ")", msgText, ToolTipIcon.Info);
-                                    if (_uiDispatcher != null)
+                                    if (_onIncomingAdminMessage != null)
                                     {
-                                        _uiDispatcher.BeginInvoke((Action)(() =>
-                                        {
-                                            ShowStatusWindow();
-                                        }));
+                                        try { _onIncomingAdminMessage(sender, msgText); } catch { }
                                     }
                                 }
                             }
@@ -1196,6 +1676,150 @@ namespace IpojucaRMM
                     {
                         _lastPollErrorLogUtc = DateTime.UtcNow;
                         AppendLog("[POLL AVISO] Falha ao consultar comandos pendentes: " + ex.Message);
+                    }
+                }
+                finally
+                {
+                    _isPolling = false;
+                }
+            });
+        }
+
+        private void TriggerSilentUpdateAsync(string reason)
+        {
+            lock (_updateLock)
+            {
+                if (_isUpdating) return;
+                if (_lastUpdateFailureUtc != DateTime.MinValue &&
+                    (DateTime.UtcNow - _lastUpdateFailureUtc).TotalMinutes < 10.0)
+                {
+                    return;
+                }
+                _isUpdating = true;
+            }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string tempUpdaterPath = Path.Combine(_stagingDir, "IpojucaRMM-Updater-Temp.exe");
+                try
+                {
+                    AppendLog("[OTA SILENCIOSO] Verificando manifesto de versao (" + reason + ") em " + _config.BackendUrl);
+
+                    string expectedSha256 = "";
+                    string latestVer = AgentConfig.CURRENT_VERSION;
+                    HttpWebRequest vReq = (HttpWebRequest)WebRequest.Create(_config.BackendUrl.TrimEnd('/') + "/api/agent/version");
+                    vReq.Method = "GET";
+                    vReq.Timeout = 8000;
+                    vReq.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                    vReq.Headers["X-Agent-Token"] = _config.AgentToken;
+                    using (HttpWebResponse vResp = (HttpWebResponse)vReq.GetResponse())
+                    using (StreamReader sr = new StreamReader(vResp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        string vJson = sr.ReadToEnd();
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        Dictionary<string, object> vData = ser.Deserialize<Dictionary<string, object>>(vJson);
+                        if (vData != null)
+                        {
+                            if (vData.ContainsKey("latest_version") && vData["latest_version"] != null)
+                                latestVer = vData["latest_version"].ToString().Trim();
+                            if (vData.ContainsKey("sha256") && vData["sha256"] != null)
+                                expectedSha256 = vData["sha256"].ToString().Trim().ToLowerInvariant();
+                        }
+                    }
+
+                    if (!TrayAgentContext.IsRemoteVersionNewer(latestVer, AgentConfig.CURRENT_VERSION))
+                    {
+                        AppendLog("[OTA ANTI-DOWNGRADE] Versao do servidor (" + latestVer + ") nao e superior a versao local (" + AgentConfig.CURRENT_VERSION + "). Downgrade bloqueado.");
+                        lock (_updateLock) { _isUpdating = false; }
+                        return;
+                    }
+
+                    if (!Regex.IsMatch(expectedSha256, @"^[0-9a-f]{64}$"))
+                    {
+                        throw new Exception("Manifesto /api/agent/version nao retornou SHA-256 valido (64 hex).");
+                    }
+
+                    if (File.Exists(tempUpdaterPath))
+                    {
+                        try { File.Delete(tempUpdaterPath); } catch { }
+                    }
+
+                    AppendLog("[OTA SILENCIOSO] Baixando nova versao " + latestVer + " em segundo plano...");
+                    string downloadUrl = _config.BackendUrl.TrimEnd('/') + "/api/agent/download";
+                    HttpWebRequest dlReq = (HttpWebRequest)WebRequest.Create(downloadUrl);
+                    dlReq.Method = "GET";
+                    dlReq.Timeout = 45000;
+                    dlReq.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                    dlReq.Headers["X-Agent-Token"] = _config.AgentToken;
+                    using (HttpWebResponse dlResp = (HttpWebResponse)dlReq.GetResponse())
+                    using (Stream netStream = dlResp.GetResponseStream())
+                    using (FileStream fileStream = new FileStream(tempUpdaterPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        byte[] buffer = new byte[16384];
+                        int read;
+                        while ((read = netStream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            fileStream.Write(buffer, 0, read);
+                        }
+                    }
+
+                    MachineSecurity.RemoveZoneIdentifier(tempUpdaterPath);
+
+                    FileInfo fi = new FileInfo(tempUpdaterPath);
+                    if (!fi.Exists || fi.Length < 10240)
+                    {
+                        try { File.Delete(tempUpdaterPath); } catch { }
+                        throw new Exception("Arquivo OTA baixado esta incompleto ou invalido.");
+                    }
+
+                    string actualSha;
+                    using (SHA256 sha = SHA256.Create())
+                    using (FileStream fs = File.OpenRead(tempUpdaterPath))
+                    {
+                        byte[] hashBytes = sha.ComputeHash(fs);
+                        StringBuilder sbHash = new StringBuilder(hashBytes.Length * 2);
+                        foreach (byte b in hashBytes) sbHash.Append(b.ToString("x2"));
+                        actualSha = sbHash.ToString().ToLowerInvariant();
+                    }
+
+                    if (actualSha != expectedSha256)
+                    {
+                        try { File.Delete(tempUpdaterPath); } catch { }
+                        throw new Exception("Falha na verificacao de integridade SHA-256 (esperado=" + expectedSha256 + ", obtido=" + actualSha + ").");
+                    }
+
+                    AppendLog("[OTA SILENCIOSO] SHA-256 verificado (" + (fi.Length / 1024) + " KB). Aplicando versao " + latestVer + " silenciosamente...");
+
+                    if (_isServiceMode)
+                    {
+                        _pendingTrayRestart = true;
+                        ProcessStartInfo psiSvc = new ProcessStartInfo(tempUpdaterPath, "--service-ota --silent");
+                        psiSvc.WorkingDirectory = _stagingDir;
+                        psiSvc.UseShellExecute = false;
+                        psiSvc.CreateNoWindow = true;
+                        psiSvc.WindowStyle = ProcessWindowStyle.Hidden;
+                        Process.Start(psiSvc);
+                    }
+                    else
+                    {
+                        ProcessStartInfo psi = new ProcessStartInfo(tempUpdaterPath, "--ota-update --silent");
+                        psi.WorkingDirectory = _stagingDir;
+                        psi.UseShellExecute = false;
+                        psi.CreateNoWindow = true;
+                        psi.WindowStyle = ProcessWindowStyle.Hidden;
+                        Process.Start(psi);
+
+                        if (_onLegacyOtaExit != null) _onLegacyOtaExit();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    try { if (File.Exists(tempUpdaterPath)) File.Delete(tempUpdaterPath); } catch { }
+                    AppendLog("[OTA ERRO] Falha na atualizacao silenciosa (" + reason + "): " + ex.Message);
+                    lock (_updateLock)
+                    {
+                        _lastUpdateFailureUtc = DateTime.UtcNow;
+                        _isUpdating = false;
                     }
                 }
             });
@@ -1329,7 +1953,7 @@ namespace IpojucaRMM
             }
         }
 
-        private void AppendLog(string line)
+        public void AppendLog(string line)
         {
             try
             {
@@ -1339,7 +1963,7 @@ namespace IpojucaRMM
             catch { }
         }
 
-        private void SendDisconnectSignal()
+        public void SendDisconnectSignal()
         {
             try
             {
@@ -1359,6 +1983,1149 @@ namespace IpojucaRMM
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
             }
             catch { }
+        }
+    }
+
+    /// <summary>
+    /// Servidor Named Pipe local (\.\pipe\PulsoRMM_IPC_v1) com lista branca estrita de 6 operacoes,
+    /// limite de 8 KB por requisicao e isolamento total do AgentToken (@security).
+    /// </summary>
+    public class AgentIpcServer
+    {
+        public const int MaxPayloadBytes = 8192;
+        private readonly AgentEngine _engine;
+        private readonly string _pipeName;
+        private readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
+        private Thread _listenerThread;
+        private volatile bool _running = false;
+
+        public AgentIpcServer(AgentEngine engine, string pipeName)
+        {
+            _engine = engine;
+            _pipeName = string.IsNullOrEmpty(pipeName) ? MachinePaths.IPC_PIPE_NAME : pipeName;
+        }
+
+        public void Start()
+        {
+            if (_running) return;
+            _running = true;
+            _stopEvent.Reset();
+            _listenerThread = new Thread(ListenLoop);
+            _listenerThread.IsBackground = true;
+            _listenerThread.Start();
+        }
+
+        public void Stop()
+        {
+            _running = false;
+            try { _stopEvent.Set(); } catch { }
+            if (_listenerThread != null && _listenerThread.IsAlive)
+            {
+                try { _listenerThread.Join(1500); } catch { }
+            }
+        }
+
+        private static PipeSecurity CreatePipeSecurity()
+        {
+            PipeSecurity ps = new PipeSecurity();
+            SecurityIdentifier authUsersSid = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+
+            if (MachineSecurity.IsRunningAsLocalSystem() || WindowsAdminAuthenticator.IsCurrentProcessElevated())
+            {
+                SecurityIdentifier systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                SecurityIdentifier adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                ps.AddAccessRule(new PipeAccessRule(systemSid, PipeAccessRights.FullControl, AccessControlType.Allow));
+                ps.AddAccessRule(new PipeAccessRule(adminsSid, PipeAccessRights.FullControl, AccessControlType.Allow));
+                ps.AddAccessRule(new PipeAccessRule(authUsersSid, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            }
+            else
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    if (id != null && id.User != null)
+                    {
+                        ps.AddAccessRule(new PipeAccessRule(id.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+                    }
+                }
+                ps.AddAccessRule(new PipeAccessRule(authUsersSid, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            }
+            return ps;
+        }
+
+        private void ListenLoop()
+        {
+            while (_running)
+            {
+                NamedPipeServerStream server = null;
+                try
+                {
+                    PipeSecurity ps = CreatePipeSecurity();
+                    server = new NamedPipeServerStream(
+                        _pipeName,
+                        PipeDirection.InOut,
+                        4,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous,
+                        MaxPayloadBytes,
+                        MaxPayloadBytes,
+                        ps
+                    );
+
+                    IAsyncResult ar = server.BeginWaitForConnection(null, null);
+                    int signaled = WaitHandle.WaitAny(new WaitHandle[] { ar.AsyncWaitHandle, _stopEvent });
+                    if (signaled != 0 || !_running)
+                    {
+                        try { server.Dispose(); } catch { }
+                        break;
+                    }
+
+                    server.EndWaitForConnection(ar);
+                    NamedPipeServerStream connected = server;
+                    server = null;
+                    ThreadPool.QueueUserWorkItem(_ => HandleClient(connected));
+                }
+                catch
+                {
+                    if (server != null)
+                    {
+                        try { server.Dispose(); } catch { }
+                    }
+                    if (_running) Thread.Sleep(250);
+                }
+            }
+        }
+
+        private static string ReadBoundedLine(Stream stream, int maxBytes)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                byte[] buf = new byte[1];
+                bool exceeded = false;
+                int discarded = 0;
+                while (true)
+                {
+                    int read = stream.Read(buf, 0, 1);
+                    if (read <= 0) break;
+                    if (buf[0] == (byte)'\n') break;
+                    if (!exceeded)
+                    {
+                        if (buf[0] != (byte)'\r')
+                        {
+                            if (ms.Length < maxBytes)
+                            {
+                                ms.WriteByte(buf[0]);
+                            }
+                            else
+                            {
+                                exceeded = true;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // Descarta o restante da linha sem alocar memoria (limite rigido de 64 KB)
+                        discarded++;
+                        if (discarded > 65536) break;
+                    }
+                }
+                if (exceeded) return null;
+                return Encoding.UTF8.GetString(ms.ToArray());
+            }
+        }
+
+        private void HandleClient(NamedPipeServerStream pipe)
+        {
+            try
+            {
+                string line = ReadBoundedLine(pipe, MaxPayloadBytes);
+                string responseJson = ProcessRequestJson(line);
+                byte[] outBytes = Encoding.UTF8.GetBytes(responseJson + "\n");
+                pipe.Write(outBytes, 0, outBytes.Length);
+                pipe.Flush();
+                try { pipe.WaitForPipeDrain(); } catch { }
+            }
+            catch { }
+            finally
+            {
+                try { if (pipe.IsConnected) pipe.Disconnect(); } catch { }
+                try { pipe.Dispose(); } catch { }
+            }
+        }
+
+        private string ProcessRequestJson(string rawJson)
+        {
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            if (string.IsNullOrEmpty(rawJson))
+            {
+                return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "Payload IPC vazio ou acima do limite." } });
+            }
+
+            Dictionary<string, object> req;
+            try
+            {
+                req = serializer.Deserialize<Dictionary<string, object>>(rawJson);
+            }
+            catch
+            {
+                return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "JSON IPC invalido." } });
+            }
+
+            if (req == null || !req.ContainsKey("op") || req["op"] == null)
+            {
+                return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "Operacao IPC ausente." } });
+            }
+
+            string op = req["op"].ToString().Trim().ToUpperInvariant();
+            switch (op)
+            {
+                case "PING":
+                    return serializer.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "version", AgentConfig.CURRENT_VERSION },
+                        { "service", MachinePaths.SERVICE_NAME }
+                    });
+
+                case "REPORT_IDLE":
+                    if (req.ContainsKey("idle_seconds") && req["idle_seconds"] != null)
+                    {
+                        try { _engine.ReportInteractiveIdleSeconds(Convert.ToInt64(req["idle_seconds"], CultureInfo.InvariantCulture)); } catch { }
+                    }
+                    return serializer.Serialize(new Dictionary<string, object> { { "ok", true } });
+
+                case "GET_SNAPSHOT":
+                    if (req.ContainsKey("idle_seconds") && req["idle_seconds"] != null)
+                    {
+                        try { _engine.ReportInteractiveIdleSeconds(Convert.ToInt64(req["idle_seconds"], CultureInfo.InvariantCulture)); } catch { }
+                    }
+                    StationSnapshot snap = _engine.GetSnapshotCopy();
+                    long lastAdminSeq;
+                    string lastAdminSender;
+                    string lastAdminText;
+                    long chatSeq = _engine.GetChatState(out lastAdminSeq, out lastAdminSender, out lastAdminText);
+                    return serializer.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "version", AgentConfig.CURRENT_VERSION },
+                        { "pending_restart", _engine.IsPendingTrayRestart },
+                        { "cpu_pct", snap.CpuPct },
+                        { "ram_pct", snap.RamPct },
+                        { "disk_pct", snap.DiskPct },
+                        { "temperature_c", snap.TemperatureC.HasValue ? (object)snap.TemperatureC.Value : null },
+                        { "ip_address", snap.IpAddress },
+                        { "is_connected", snap.IsConnected },
+                        { "is_syncing", snap.IsSyncing },
+                        { "status_text", snap.StatusText },
+                        { "last_sync_clock", snap.LastSyncClock },
+                        { "chat_seq", chatSeq },
+                        { "last_admin_seq", lastAdminSeq },
+                        { "last_admin_sender", lastAdminSender },
+                        { "last_admin_text", lastAdminText }
+                    });
+
+                case "SYNC_NOW":
+                    _engine.TriggerHeartbeatAsync("MANUAL_TRAY_IPC");
+                    return serializer.Serialize(new Dictionary<string, object> { { "ok", true } });
+
+                case "GET_CHAT":
+                    List<ChatEntry> entries = _engine.GetChatHistorySnapshot();
+                    List<Dictionary<string, object>> msgList = new List<Dictionary<string, object>>();
+                    foreach (ChatEntry e in entries)
+                    {
+                        msgList.Add(new Dictionary<string, object>
+                        {
+                            { "seq", e.SeqId },
+                            { "timestamp", e.Timestamp },
+                            { "sender", e.Sender },
+                            { "text", e.Text },
+                            { "is_self", e.IsSelf },
+                            { "is_system", e.IsSystem }
+                        });
+                    }
+                    long aSeq;
+                    string aSender, aText;
+                    long curSeq = _engine.GetChatState(out aSeq, out aSender, out aText);
+                    return serializer.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "chat_seq", curSeq },
+                        { "messages", msgList }
+                    });
+
+                case "SEND_CHAT":
+                    string text = req.ContainsKey("text") && req["text"] != null ? req["text"].ToString().Trim() : "";
+                    string sender = req.ContainsKey("sender") && req["sender"] != null ? req["sender"].ToString().Trim() : "";
+                    if (string.IsNullOrEmpty(text))
+                    {
+                        return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "Mensagem vazia." } });
+                    }
+                    long newSeq = _engine.SendClientMessageAsync(text, sender);
+                    return serializer.Serialize(new Dictionary<string, object> { { "ok", true }, { "chat_seq", newSeq } });
+
+                default:
+                    return serializer.Serialize(new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "error", "Operacao IPC nao autorizada." }
+                    });
+            }
+        }
+    }
+
+    public class AgentIpcClient
+    {
+        private readonly string _pipeName;
+
+        public AgentIpcClient(string pipeName)
+        {
+            _pipeName = string.IsNullOrEmpty(pipeName) ? MachinePaths.IPC_PIPE_NAME : pipeName;
+        }
+
+        public Dictionary<string, object> SendRequest(Dictionary<string, object> payload, int timeoutMs)
+        {
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            string reqJson = serializer.Serialize(payload);
+            byte[] reqBytes = Encoding.UTF8.GetBytes(reqJson + "\n");
+
+            using (NamedPipeClientStream client = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut))
+            {
+                client.Connect(timeoutMs);
+                client.Write(reqBytes, 0, reqBytes.Length);
+                client.Flush();
+
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    byte[] buf = new byte[1];
+                    while (ms.Length < 65536)
+                    {
+                        int read = client.Read(buf, 0, 1);
+                        if (read <= 0) break;
+                        if (buf[0] == (byte)'\n') break;
+                        if (buf[0] != (byte)'\r') ms.WriteByte(buf[0]);
+                    }
+                    string respJson = Encoding.UTF8.GetString(ms.ToArray());
+                    if (string.IsNullOrEmpty(respJson)) return null;
+                    return serializer.Deserialize<Dictionary<string, object>>(respJson);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Bandeja interativa de menor privilegio (--tray), iniciada automaticamente para TODOS os usuarios
+    /// locais e do dominio AD via HKLM\...\Run. Sem acesso ao AgentToken; comunica via Named Pipe.
+    /// </summary>
+    public class ServiceTrayContext : ApplicationContext
+    {
+        private readonly AgentIpcClient _ipcClient = new AgentIpcClient(MachinePaths.IPC_PIPE_NAME);
+        private readonly NotifyIcon _trayIcon;
+        private readonly Icon _appIcon;
+        private readonly System.Windows.Forms.Timer _ipcPollTimer;
+        private readonly Control _uiDispatcher;
+        private readonly object _stateLock = new object();
+        private readonly StationSnapshot _snapshot = new StationSnapshot();
+        private List<ChatEntry> _chatHistory = new List<ChatEntry>();
+        private SuperAgentForm _statusForm;
+        private long _lastSyncedChatSeq = 0;
+        private long _seenAdminMsgSeq = 0;
+        private bool _initializedAdminSeq = false;
+        private volatile bool _isPollingIpc = false;
+        private volatile bool _restartingForOta = false;
+        private bool _adminDialogOpen = false;
+
+        public ServiceTrayContext()
+        {
+            _uiDispatcher = new Control();
+            _uiDispatcher.CreateControl();
+
+            _snapshot.StatusText = "Conectando ao serviço PulsoRMMService...";
+            _chatHistory.Add(new ChatEntry(
+                1,
+                DateTime.Now.ToString("HH:mm"),
+                "Central TI",
+                "Use este canal sempre que precisar falar com a equipe de TI.",
+                false,
+                true
+            ));
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Renderer = new EditorialMenuRenderer();
+            menu.ShowImageMargin = false;
+            menu.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+            menu.BackColor = Color.White;
+            menu.ForeColor = Color.FromArgb(36, 41, 37);
+
+            ToolStripMenuItem titleItem = new ToolStripMenuItem("Pulso RMM · v" + AgentConfig.DISPLAY_VERSION + " (Serviço)");
+            titleItem.Enabled = false;
+            titleItem.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            menu.Items.Add(titleItem);
+            menu.Items.Add(new ToolStripSeparator());
+
+            ToolStripMenuItem openPanelItem = new ToolStripMenuItem("Abrir painel de suporte");
+            openPanelItem.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            openPanelItem.Click += (s, e) => ShowStatusWindow();
+            menu.Items.Add(openPanelItem);
+
+            ToolStripMenuItem sendNowItem = new ToolStripMenuItem("Sincronizar telemetria agora");
+            sendNowItem.Click += (s, e) => RequestSyncNow();
+            menu.Items.Add(sendNowItem);
+
+            ToolStripMenuItem openLogsItem = new ToolStripMenuItem("Abrir pasta de logs");
+            openLogsItem.Click += (s, e) =>
+            {
+                try { Process.Start("explorer.exe", MachinePaths.LogsDir); } catch { }
+            };
+            menu.Items.Add(openLogsItem);
+
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Fechar ícone da bandeja");
+            exitItem.ForeColor = Color.FromArgb(200, 30, 30);
+            exitItem.Click += (s, e) => RequestAdminExit();
+            menu.Items.Add(exitItem);
+
+            _appIcon = TrayAgentContext.CreateCustomIcon();
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Icon = _appIcon;
+            _trayIcon.Text = "Pulso RMM — " + Environment.MachineName;
+            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.Visible = true;
+            _trayIcon.DoubleClick += (s, e) => ShowStatusWindow();
+            _trayIcon.BalloonTipClicked += (s, e) => ShowStatusWindow();
+
+            _ipcPollTimer = new System.Windows.Forms.Timer();
+            _ipcPollTimer.Interval = 2000;
+            _ipcPollTimer.Tick += (s, e) => PollServiceSnapshotAsync();
+            _ipcPollTimer.Start();
+
+            PollServiceSnapshotAsync();
+        }
+
+        private StationSnapshot GetSnapshotCopy()
+        {
+            lock (_stateLock)
+            {
+                StationSnapshot copy = new StationSnapshot();
+                copy.CpuPct = _snapshot.CpuPct;
+                copy.RamPct = _snapshot.RamPct;
+                copy.DiskPct = _snapshot.DiskPct;
+                copy.TemperatureC = _snapshot.TemperatureC;
+                copy.IpAddress = _snapshot.IpAddress;
+                copy.IsConnected = _snapshot.IsConnected;
+                copy.IsSyncing = _snapshot.IsSyncing;
+                copy.StatusText = _snapshot.StatusText;
+                copy.LastSyncClock = _snapshot.LastSyncClock;
+                return copy;
+            }
+        }
+
+        private List<ChatEntry> GetChatHistoryCopy()
+        {
+            lock (_stateLock)
+            {
+                return new List<ChatEntry>(_chatHistory);
+            }
+        }
+
+        private void RequestSyncNow()
+        {
+            lock (_stateLock)
+            {
+                _snapshot.IsSyncing = true;
+                _snapshot.StatusText = "Solicitando sincronização ao serviço...";
+            }
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    _ipcClient.SendRequest(new Dictionary<string, object> { { "op", "SYNC_NOW" } }, 1500);
+                }
+                catch { }
+            });
+        }
+
+        private void SendChatMessage(string text)
+        {
+            string cleanText = (text ?? "").Trim();
+            if (string.IsNullOrEmpty(cleanText)) return;
+            string sender = TrayAgentContext.ResolveLoggedUserSender();
+
+            lock (_stateLock)
+            {
+                _chatHistory.Add(new ChatEntry(0, DateTime.Now.ToString("HH:mm"), "Você", cleanText, true, false));
+            }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Dictionary<string, object> res = _ipcClient.SendRequest(new Dictionary<string, object>
+                    {
+                        { "op", "SEND_CHAT" },
+                        { "sender", sender },
+                        { "text", cleanText }
+                    }, 2000);
+                    if (res != null && res.ContainsKey("ok") && Convert.ToBoolean(res["ok"]))
+                    {
+                        RefreshChatFromService();
+                    }
+                }
+                catch { }
+            });
+        }
+
+        private void RefreshChatFromService()
+        {
+            try
+            {
+                Dictionary<string, object> chatRes = _ipcClient.SendRequest(new Dictionary<string, object> { { "op", "GET_CHAT" } }, 1500);
+                if (chatRes != null && chatRes.ContainsKey("ok") && Convert.ToBoolean(chatRes["ok"]) &&
+                    chatRes.ContainsKey("messages") && chatRes["messages"] is System.Collections.ArrayList)
+                {
+                    List<ChatEntry> parsed = new List<ChatEntry>();
+                    foreach (object item in (System.Collections.ArrayList)chatRes["messages"])
+                    {
+                        Dictionary<string, object> m = item as Dictionary<string, object>;
+                        if (m == null) continue;
+                        long seq = m.ContainsKey("seq") && m["seq"] != null ? Convert.ToInt64(m["seq"], CultureInfo.InvariantCulture) : 0;
+                        string ts = m.ContainsKey("timestamp") && m["timestamp"] != null ? m["timestamp"].ToString() : "";
+                        string snd = m.ContainsKey("sender") && m["sender"] != null ? m["sender"].ToString() : "Central TI";
+                        string txt = m.ContainsKey("text") && m["text"] != null ? m["text"].ToString() : "";
+                        bool isSelf = m.ContainsKey("is_self") && m["is_self"] != null && Convert.ToBoolean(m["is_self"]);
+                        bool isSys = m.ContainsKey("is_system") && m["is_system"] != null && Convert.ToBoolean(m["is_system"]);
+                        parsed.Add(new ChatEntry(seq, ts, snd, txt, isSelf, isSys));
+                    }
+                    lock (_stateLock)
+                    {
+                        _chatHistory = parsed;
+                        if (chatRes.ContainsKey("chat_seq") && chatRes["chat_seq"] != null)
+                        {
+                            _lastSyncedChatSeq = Convert.ToInt64(chatRes["chat_seq"], CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void PollServiceSnapshotAsync()
+        {
+            if (_isPollingIpc || _restartingForOta) return;
+            _isPollingIpc = true;
+            long idleSeconds = HardwareCollector.GetIdleSeconds();
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Dictionary<string, object> res = _ipcClient.SendRequest(new Dictionary<string, object>
+                    {
+                        { "op", "GET_SNAPSHOT" },
+                        { "idle_seconds", idleSeconds }
+                    }, 1200);
+
+                    if (res == null || !res.ContainsKey("ok") || !Convert.ToBoolean(res["ok"]))
+                    {
+                        MarkServiceUnavailable();
+                        return;
+                    }
+
+                    string svcVersion = res.ContainsKey("version") && res["version"] != null ? res["version"].ToString() : "";
+                    bool pendingRestart = res.ContainsKey("pending_restart") && res["pending_restart"] != null && Convert.ToBoolean(res["pending_restart"]);
+
+                    if ((pendingRestart || (!string.IsNullOrEmpty(svcVersion) && !string.Equals(svcVersion, AgentConfig.CURRENT_VERSION, StringComparison.OrdinalIgnoreCase))) &&
+                        File.Exists(MachinePaths.InstalledServiceExePath))
+                    {
+                        ScheduleSilentTraySelfRestart(pendingRestart ? 4000 : 300);
+                        return;
+                    }
+
+                    lock (_stateLock)
+                    {
+                        if (res.ContainsKey("cpu_pct") && res["cpu_pct"] != null) _snapshot.CpuPct = Convert.ToDouble(res["cpu_pct"], CultureInfo.InvariantCulture);
+                        if (res.ContainsKey("ram_pct") && res["ram_pct"] != null) _snapshot.RamPct = Convert.ToDouble(res["ram_pct"], CultureInfo.InvariantCulture);
+                        if (res.ContainsKey("disk_pct") && res["disk_pct"] != null) _snapshot.DiskPct = Convert.ToDouble(res["disk_pct"], CultureInfo.InvariantCulture);
+                        if (res.ContainsKey("temperature_c") && res["temperature_c"] != null) _snapshot.TemperatureC = Convert.ToDouble(res["temperature_c"], CultureInfo.InvariantCulture);
+                        else _snapshot.TemperatureC = null;
+                        if (res.ContainsKey("ip_address") && res["ip_address"] != null) _snapshot.IpAddress = res["ip_address"].ToString();
+                        if (res.ContainsKey("is_connected") && res["is_connected"] != null) _snapshot.IsConnected = Convert.ToBoolean(res["is_connected"]);
+                        if (res.ContainsKey("is_syncing") && res["is_syncing"] != null) _snapshot.IsSyncing = Convert.ToBoolean(res["is_syncing"]);
+                        if (res.ContainsKey("status_text") && res["status_text"] != null) _snapshot.StatusText = res["status_text"].ToString();
+                        if (res.ContainsKey("last_sync_clock") && res["last_sync_clock"] != null) _snapshot.LastSyncClock = res["last_sync_clock"].ToString();
+                    }
+
+                    long chatSeq = res.ContainsKey("chat_seq") && res["chat_seq"] != null ? Convert.ToInt64(res["chat_seq"], CultureInfo.InvariantCulture) : 0;
+                    long lastAdminSeq = res.ContainsKey("last_admin_seq") && res["last_admin_seq"] != null ? Convert.ToInt64(res["last_admin_seq"], CultureInfo.InvariantCulture) : 0;
+                    string lastAdminSender = res.ContainsKey("last_admin_sender") && res["last_admin_sender"] != null ? res["last_admin_sender"].ToString() : "Central TI";
+                    string lastAdminText = res.ContainsKey("last_admin_text") && res["last_admin_text"] != null ? res["last_admin_text"].ToString() : "";
+
+                    if (chatSeq != _lastSyncedChatSeq)
+                    {
+                        RefreshChatFromService();
+                    }
+
+                    if (!_initializedAdminSeq)
+                    {
+                        _seenAdminMsgSeq = lastAdminSeq;
+                        _initializedAdminSeq = true;
+                    }
+                    else if (lastAdminSeq > _seenAdminMsgSeq && !string.IsNullOrEmpty(lastAdminText))
+                    {
+                        _seenAdminMsgSeq = lastAdminSeq;
+                        _trayIcon.ShowBalloonTip(5000, "Mensagem da Central de TI (" + lastAdminSender + ")", lastAdminText, ToolTipIcon.Info);
+                        if (_uiDispatcher != null && !_uiDispatcher.IsDisposed)
+                        {
+                            _uiDispatcher.BeginInvoke((Action)(() => ShowStatusWindow()));
+                        }
+                    }
+                }
+                catch
+                {
+                    MarkServiceUnavailable();
+                }
+                finally
+                {
+                    _isPollingIpc = false;
+                }
+            });
+        }
+
+        private void MarkServiceUnavailable()
+        {
+            lock (_stateLock)
+            {
+                _snapshot.IsConnected = false;
+                _snapshot.IsSyncing = false;
+                _snapshot.StatusText = "Aguardando serviço PulsoRMMService...";
+            }
+        }
+
+        private void ScheduleSilentTraySelfRestart(int delayMs)
+        {
+            if (_restartingForOta) return;
+            _restartingForOta = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Thread.Sleep(delayMs);
+                    Program.ReleaseSingleInstanceMutex();
+                    ProcessStartInfo psi = new ProcessStartInfo(MachinePaths.InstalledServiceExePath, "--tray --silent-restart");
+                    psi.WorkingDirectory = MachinePaths.ProgramFilesDir;
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.WindowStyle = ProcessWindowStyle.Hidden;
+                    Process.Start(psi);
+                }
+                catch { }
+                finally
+                {
+                    try { _trayIcon.Visible = false; } catch { }
+                    Environment.Exit(0);
+                }
+            });
+        }
+
+        private void ShowStatusWindow()
+        {
+            if (_statusForm == null || _statusForm.IsDisposed)
+            {
+                // Passa configuracao vazia — bandeja nunca possui AgentToken em memoria (@security)
+                _statusForm = new SuperAgentForm(
+                    new AgentConfig(),
+                    _appIcon,
+                    RequestSyncNow,
+                    SendChatMessage,
+                    GetSnapshotCopy,
+                    GetChatHistoryCopy
+                );
+            }
+            if (!_statusForm.Visible) _statusForm.Show();
+            if (_statusForm.WindowState == FormWindowState.Minimized) _statusForm.WindowState = FormWindowState.Normal;
+            _statusForm.BringToFront();
+            _statusForm.Activate();
+        }
+
+        private void RequestAdminExit()
+        {
+            if (_adminDialogOpen) return;
+            _adminDialogOpen = true;
+            try
+            {
+                IntPtr ownerHwnd = (_statusForm != null && !_statusForm.IsDisposed && _statusForm.Visible)
+                    ? _statusForm.Handle
+                    : IntPtr.Zero;
+
+                string authMethod;
+                string detailMsg;
+                bool authorized = WindowsAdminAuthenticator.RequestAdminAuthorization(ownerHwnd, out authMethod, out detailMsg);
+                if (!authorized) return;
+
+                if (_statusForm != null && !_statusForm.IsDisposed)
+                {
+                    _statusForm.ForceCloseFromAdmin();
+                }
+                try { _ipcPollTimer.Stop(); } catch { }
+                _trayIcon.Visible = false;
+                Program.ReleaseSingleInstanceMutex();
+                Application.Exit();
+            }
+            finally
+            {
+                _adminDialogOpen = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Modo legado em segundo plano por usuario (--background em %LocalAppData%).
+    /// Mantido para retrocompatibilidade com maquinas v2.6.x que recebem OTA silencioso sem UAC.
+    /// </summary>
+    public class TrayAgentContext : ApplicationContext
+    {
+        private readonly string _installDir;
+        private readonly AgentEngine _engine;
+        private readonly NotifyIcon _trayIcon;
+        private readonly Icon _appIcon;
+        private SuperAgentForm _statusForm;
+        private readonly Control _uiDispatcher;
+        private bool _adminDialogOpen = false;
+        private bool _suppressDisconnectOnExit = false;
+
+        public TrayAgentContext(string installDir, string customUrl, string customEnrollKey = null)
+        {
+            _installDir = installDir;
+            if (!Directory.Exists(_installDir)) Directory.CreateDirectory(_installDir);
+            _uiDispatcher = new Control();
+            _uiDispatcher.CreateControl();
+
+            _engine = new AgentEngine(
+                _installDir,
+                _installDir,
+                Path.Combine(_installDir, "agent.log"),
+                false,
+                customUrl,
+                customEnrollKey,
+                OnIncomingAdminMessage,
+                OnLegacyOtaExit
+            );
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Renderer = new EditorialMenuRenderer();
+            menu.ShowImageMargin = false;
+            menu.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+            menu.BackColor = Color.White;
+            menu.ForeColor = Color.FromArgb(36, 41, 37);
+
+            ToolStripMenuItem titleItem = new ToolStripMenuItem("Pulso RMM · v" + AgentConfig.DISPLAY_VERSION);
+            titleItem.Enabled = false;
+            titleItem.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            menu.Items.Add(titleItem);
+            menu.Items.Add(new ToolStripSeparator());
+
+            ToolStripMenuItem openPanelItem = new ToolStripMenuItem("Abrir painel de suporte");
+            openPanelItem.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            openPanelItem.Click += (s, e) => ShowStatusWindow();
+            menu.Items.Add(openPanelItem);
+
+            ToolStripMenuItem sendNowItem = new ToolStripMenuItem("Sincronizar telemetria agora");
+            sendNowItem.Click += (s, e) => _engine.TriggerHeartbeatAsync("MANUAL_TRAY_CLICK");
+            menu.Items.Add(sendNowItem);
+
+            ToolStripMenuItem openLogsItem = new ToolStripMenuItem("Abrir pasta de logs");
+            openLogsItem.Click += (s, e) =>
+            {
+                try { Process.Start("explorer.exe", _installDir); } catch { }
+            };
+            menu.Items.Add(openLogsItem);
+
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Encerrar agente");
+            exitItem.ForeColor = Color.FromArgb(200, 30, 30);
+            exitItem.Click += (s, e) => RequestAdminExit();
+            menu.Items.Add(exitItem);
+
+            SystemEvents.SessionEnding += (s, e) => _engine.SendDisconnectSignal();
+            Application.ApplicationExit += (s, e) =>
+            {
+                _engine.Stop(!_suppressDisconnectOnExit);
+            };
+
+            _appIcon = CreateCustomIcon();
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Icon = _appIcon;
+            _trayIcon.Text = "Pulso RMM — " + Environment.MachineName;
+            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.Visible = true;
+            _trayIcon.DoubleClick += (s, e) => ShowStatusWindow();
+            _trayIcon.BalloonTipClicked += (s, e) => ShowStatusWindow();
+
+            _engine.Start();
+        }
+
+        private void OnIncomingAdminMessage(string sender, string msgText)
+        {
+            try
+            {
+                _trayIcon.ShowBalloonTip(5000, "Mensagem da Central de TI (" + sender + ")", msgText, ToolTipIcon.Info);
+                if (_uiDispatcher != null && !_uiDispatcher.IsDisposed)
+                {
+                    _uiDispatcher.BeginInvoke((Action)(() => ShowStatusWindow()));
+                }
+            }
+            catch { }
+        }
+
+        private void OnLegacyOtaExit()
+        {
+            _suppressDisconnectOnExit = true;
+            Program.ReleaseSingleInstanceMutex();
+            try { _trayIcon.Visible = false; } catch { }
+            Environment.Exit(0);
+        }
+
+        public static Icon CreateCustomIcon()
+        {
+            try
+            {
+                Bitmap bmp = new Bitmap(32, 32);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.Clear(Color.Transparent);
+                    PulsoGraphics.DrawBrandMark(g, 1f, 1f, 30f);
+                }
+                return Icon.FromHandle(bmp.GetHicon());
+            }
+            catch
+            {
+                return SystemIcons.Shield;
+            }
+        }
+
+        private void ShowStatusWindow()
+        {
+            if (_statusForm == null || _statusForm.IsDisposed)
+            {
+                _statusForm = new SuperAgentForm(
+                    _engine.Config,
+                    _appIcon,
+                    () => _engine.TriggerHeartbeatAsync("MANUAL_UI_BUTTON"),
+                    msg => _engine.SendClientMessageAsync(msg, null),
+                    _engine.GetSnapshotCopy,
+                    _engine.GetChatHistorySnapshot
+                );
+            }
+            if (!_statusForm.Visible)
+            {
+                _statusForm.Show();
+            }
+            if (_statusForm.WindowState == FormWindowState.Minimized)
+            {
+                _statusForm.WindowState = FormWindowState.Normal;
+            }
+            _statusForm.BringToFront();
+            _statusForm.Activate();
+        }
+
+        private void RequestAdminExit()
+        {
+            if (_adminDialogOpen) return;
+            _adminDialogOpen = true;
+            try
+            {
+                IntPtr ownerHwnd = (_statusForm != null && !_statusForm.IsDisposed && _statusForm.Visible)
+                    ? _statusForm.Handle
+                    : IntPtr.Zero;
+
+                string authMethod;
+                string detailMsg;
+                bool authorized = WindowsAdminAuthenticator.RequestAdminAuthorization(ownerHwnd, out authMethod, out detailMsg);
+
+                if (!authorized)
+                {
+                    _engine.AppendLog("[SEGURANCA] Encerramento nao autorizado (" + authMethod + "): " + detailMsg);
+                    return;
+                }
+
+                _engine.AppendLog("[SEGURANCA] Encerramento autorizado via " + authMethod + ": " + detailMsg);
+                _engine.Stop(true);
+                _suppressDisconnectOnExit = true;
+                if (_statusForm != null && !_statusForm.IsDisposed)
+                {
+                    _statusForm.ForceCloseFromAdmin();
+                }
+                _trayIcon.Visible = false;
+                Program.ReleaseSingleInstanceMutex();
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                _engine.AppendLog("[SEGURANCA ERRO] Falha ao solicitar autorizacao administrativa do Windows: " + ex.Message);
+            }
+            finally
+            {
+                _adminDialogOpen = false;
+            }
+        }
+
+        public static bool IsRemoteVersionNewer(string remoteVersion, string localVersion)
+        {
+            int rMaj, rMin, rPat;
+            int lMaj, lMin, lPat;
+            if (!TryParseSemVer(remoteVersion, out rMaj, out rMin, out rPat)) return false;
+            if (!TryParseSemVer(localVersion, out lMaj, out lMin, out lPat)) return false;
+            if (rMaj != lMaj) return rMaj > lMaj;
+            if (rMin != lMin) return rMin > lMin;
+            return rPat > lPat;
+        }
+
+        private static bool TryParseSemVer(string raw, out int major, out int minor, out int patch)
+        {
+            major = 0;
+            minor = 0;
+            patch = 0;
+            if (string.IsNullOrEmpty(raw)) return false;
+            Match m = Regex.Match(raw.Trim(), @"^v?(\d+)\.(\d+)(?:\.(\d+))?");
+            if (!m.Success) return false;
+            if (!int.TryParse(m.Groups[1].Value, out major)) return false;
+            if (!int.TryParse(m.Groups[2].Value, out minor)) return false;
+            if (m.Groups[3].Success && !string.IsNullOrEmpty(m.Groups[3].Value))
+            {
+                int.TryParse(m.Groups[3].Value, out patch);
+            }
+            return true;
+        }
+
+        private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("PulsoRMM-AgentToken-v1");
+
+        public static string ProtectSecretDpapi(string plainText)
+        {
+            return ProtectSecretDpapi(plainText, false);
+        }
+
+        public static string ProtectSecretDpapi(string plainText, bool useLocalMachineScope)
+        {
+            if (string.IsNullOrEmpty(plainText)) return "";
+            try
+            {
+                byte[] plainBytes = Encoding.UTF8.GetBytes(plainText);
+                DataProtectionScope scope = useLocalMachineScope
+                    ? DataProtectionScope.LocalMachine
+                    : DataProtectionScope.CurrentUser;
+                byte[] encBytes = ProtectedData.Protect(plainBytes, DpapiEntropy, scope);
+                return (useLocalMachineScope ? "dpapi-lm:" : "dpapi:") + Convert.ToBase64String(encBytes);
+            }
+            catch
+            {
+                return plainText;
+            }
+        }
+
+        public static string UnprotectSecretDpapi(string stored)
+        {
+            if (string.IsNullOrEmpty(stored)) return "";
+            try
+            {
+                if (stored.StartsWith("dpapi-lm:", StringComparison.Ordinal))
+                {
+                    byte[] encBytes = Convert.FromBase64String(stored.Substring(9));
+                    byte[] plainBytes = ProtectedData.Unprotect(encBytes, DpapiEntropy, DataProtectionScope.LocalMachine);
+                    return Encoding.UTF8.GetString(plainBytes);
+                }
+                if (stored.StartsWith("dpapi:", StringComparison.Ordinal))
+                {
+                    byte[] encBytes = Convert.FromBase64String(stored.Substring(6));
+                    byte[] plainBytes = ProtectedData.Unprotect(encBytes, DpapiEntropy, DataProtectionScope.CurrentUser);
+                    return Encoding.UTF8.GetString(plainBytes);
+                }
+                return stored;
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        public static void SaveConfig(string installDir, AgentConfig cfg)
+        {
+            SaveConfig(installDir, cfg, false);
+        }
+
+        public static void SaveConfig(string installDir, AgentConfig cfg, bool useLocalMachineDpapi)
+        {
+            try
+            {
+                if (!Directory.Exists(installDir)) Directory.CreateDirectory(installDir);
+                string cfgPath = Path.Combine(installDir, "agent-identity.json");
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                string outJson = serializer.Serialize(new Dictionary<string, object>
+                {
+                    { "BackendUrl", cfg.BackendUrl },
+                    { "EnrollmentKey", cfg.Enrolled ? "" : (cfg.EnrollmentKey ?? "") },
+                    { "Enrolled", cfg.Enrolled },
+                    { "UnitId", cfg.UnitId },
+                    { "SectorId", cfg.SectorId },
+                    { "HeartbeatIntervalMs", cfg.HeartbeatIntervalMs },
+                    { "AgentUuid", cfg.AgentUuid },
+                    { "AgentToken", ProtectSecretDpapi(cfg.AgentToken, useLocalMachineDpapi) }
+                });
+                File.WriteAllText(cfgPath, outJson, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static AgentConfig LoadOrCreateConfig(string installDir, string overrideUrl, string overrideEnrollKey = null)
+        {
+            return LoadOrCreateConfig(installDir, overrideUrl, overrideEnrollKey, false, null);
+        }
+
+        public static AgentConfig LoadOrCreateConfig(
+            string installDir,
+            string overrideUrl,
+            string overrideEnrollKey,
+            bool useLocalMachineDpapi,
+            string legacyMigrationDir)
+        {
+            string cfgPath = Path.Combine(installDir, "agent-identity.json");
+            string sourcePath = cfgPath;
+            bool migratedFromLegacy = false;
+
+            if (!File.Exists(cfgPath) && !string.IsNullOrEmpty(legacyMigrationDir))
+            {
+                string legacyPath = Path.Combine(legacyMigrationDir, "agent-identity.json");
+                if (File.Exists(legacyPath))
+                {
+                    sourcePath = legacyPath;
+                    migratedFromLegacy = true;
+                }
+            }
+
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            AgentConfig cfg = new AgentConfig();
+            string defaultEnrollKey = cfg.EnrollmentKey;
+
+            if (File.Exists(sourcePath))
+            {
+                try
+                {
+                    string json = File.ReadAllText(sourcePath, Encoding.UTF8);
+                    Dictionary<string, object> data = serializer.Deserialize<Dictionary<string, object>>(json);
+                    if (data != null)
+                    {
+                        if (data.ContainsKey("BackendUrl") && data["BackendUrl"] != null) cfg.BackendUrl = data["BackendUrl"].ToString();
+                        if (data.ContainsKey("Enrolled") && data["Enrolled"] != null) cfg.Enrolled = Convert.ToBoolean(data["Enrolled"]);
+                        if (data.ContainsKey("EnrollmentKey") && data["EnrollmentKey"] != null)
+                        {
+                            string savedEnroll = data["EnrollmentKey"].ToString();
+                            if (!string.IsNullOrEmpty(savedEnroll) || cfg.Enrolled) cfg.EnrollmentKey = savedEnroll;
+                        }
+                        if (data.ContainsKey("UnitId") && data["UnitId"] != null) cfg.UnitId = Convert.ToInt32(data["UnitId"]);
+                        if (data.ContainsKey("SectorId") && data["SectorId"] != null) cfg.SectorId = Convert.ToInt32(data["SectorId"]);
+                        if (data.ContainsKey("HeartbeatIntervalMs") && data["HeartbeatIntervalMs"] != null) cfg.HeartbeatIntervalMs = Convert.ToInt32(data["HeartbeatIntervalMs"]);
+                        if (data.ContainsKey("AgentUuid") && data["AgentUuid"] != null) cfg.AgentUuid = data["AgentUuid"].ToString();
+                        if (data.ContainsKey("AgentToken") && data["AgentToken"] != null) cfg.AgentToken = UnprotectSecretDpapi(data["AgentToken"].ToString());
+                    }
+                }
+                catch { }
+            }
+
+            if (!string.IsNullOrEmpty(overrideUrl))
+            {
+                cfg.BackendUrl = overrideUrl.TrimEnd('/');
+            }
+
+            if (!string.IsNullOrEmpty(overrideEnrollKey))
+            {
+                cfg.EnrollmentKey = overrideEnrollKey;
+                cfg.Enrolled = false;
+            }
+
+            string cleanHost = Environment.MachineName.ToLowerInvariant();
+            StringBuilder sbHost = new StringBuilder();
+            foreach (char c in cleanHost)
+            {
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')
+                    sbHost.Append(c);
+                else
+                    sbHost.Append('-');
+            }
+
+            if (string.IsNullOrEmpty(cfg.AgentUuid))
+            {
+                cfg.AgentUuid = "agt-win-" + sbHost.ToString();
+            }
+
+            if (string.IsNullOrEmpty(cfg.AgentToken))
+            {
+                byte[] randomBytes = new byte[18];
+                using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+                {
+                    rng.GetBytes(randomBytes);
+                }
+                StringBuilder sbHex = new StringBuilder("tok_");
+                foreach (byte b in randomBytes) sbHex.Append(b.ToString("x2"));
+                cfg.AgentToken = sbHex.ToString();
+
+                // Se migrou de outro usuario cujo DPAPI CurrentUser nao pode ser descriptografado, re-habilita enrollment
+                if (migratedFromLegacy && cfg.Enrolled && string.IsNullOrEmpty(cfg.EnrollmentKey))
+                {
+                    cfg.Enrolled = false;
+                    cfg.EnrollmentKey = defaultEnrollKey;
+                }
+            }
+
+            SaveConfig(installDir, cfg, useLocalMachineDpapi);
+            return cfg;
+        }
+
+        [DllImport("secur32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern byte GetUserNameEx(int nameFormat, StringBuilder userName, ref uint userNameSize);
+
+        private const int EXTENDED_NAME_DISPLAY = 3;
+
+        /// <summary>
+        /// Resolve o nome do usuario logado no Windows para identificacao exclusiva no chat de suporte TI.
+        /// Prioriza Nome de Exibicao (AD/perfil via secur32.dll), com fallback para Environment.UserName.
+        /// </summary>
+        public static string ResolveLoggedUserSender()
+        {
+            string resolved = "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(256);
+                uint size = (uint)sb.Capacity;
+                if (GetUserNameEx(EXTENDED_NAME_DISPLAY, sb, ref size) != 0)
+                {
+                    resolved = sb.ToString().Trim();
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrEmpty(resolved))
+            {
+                try
+                {
+                    resolved = (Environment.UserName ?? "").Trim();
+                }
+                catch { }
+            }
+
+            if (!string.IsNullOrEmpty(resolved))
+            {
+                resolved = Regex.Replace(resolved, @"[\r\n\t]+", " ").Trim();
+            }
+
+            if (string.IsNullOrEmpty(resolved))
+            {
+                resolved = "Estação " + Environment.MachineName;
+            }
+
+            if (resolved.Length > 80)
+            {
+                resolved = resolved.Substring(0, 80).Trim();
+            }
+            return resolved;
         }
     }
 
@@ -1649,7 +3416,20 @@ namespace IpojucaRMM
             }
         }
 
-        private static void CleanDirectoryRecursiveSafe(string rootDir, bool deleteRootItself, ref int deletedFiles, ref int deletedDirs, ref int skippedLocked, ref long freedBytes)
+        private static bool IsReparsePointPath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) return false;
+                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static void CleanDirectoryRecursiveSafe(string rootDir, bool deleteRootItself, ref int deletedFiles, ref int deletedDirs, ref int skippedLocked, ref long freedBytes)
         {
             if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) return;
 
@@ -1741,29 +3521,84 @@ namespace IpojucaRMM
             int skippedLocked = 0;
             long freedBytes = 0;
 
-            string userTemp = Path.GetTempPath();
-            string winTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+            HashSet<string> processedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<string> cleanedScopes = new List<string>();
+            bool isPrivileged = MachineSecurity.IsRunningAsLocalSystem() || WindowsAdminAuthenticator.IsCurrentProcessElevated();
+
+            string winTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+            string userTemp = Path.GetTempPath();
+
+            if (!string.IsNullOrEmpty(winTemp) && Directory.Exists(winTemp))
+            {
+                string normWin = Path.GetFullPath(winTemp).TrimEnd('\\');
+                try
+                {
+                    Directory.GetFileSystemEntries(normWin);
+                    CleanDirectoryRecursiveSafe(normWin, false, ref deletedFiles, ref deletedDirs, ref skippedLocked, ref freedBytes);
+                    processedDirs.Add(normWin);
+                    cleanedScopes.Add("Windows\\Temp");
+                }
+                catch { }
+            }
 
             if (!string.IsNullOrEmpty(userTemp) && Directory.Exists(userTemp))
             {
-                CleanDirectoryRecursiveSafe(userTemp, false, ref deletedFiles, ref deletedDirs, ref skippedLocked, ref freedBytes);
-                cleanedScopes.Add("%TEMP%");
+                string normUser = Path.GetFullPath(userTemp).TrimEnd('\\');
+                if (!processedDirs.Contains(normUser))
+                {
+                    CleanDirectoryRecursiveSafe(normUser, false, ref deletedFiles, ref deletedDirs, ref skippedLocked, ref freedBytes);
+                    processedDirs.Add(normUser);
+                    cleanedScopes.Add("%TEMP%");
+                }
             }
 
-            if (!string.IsNullOrEmpty(winTemp) && Directory.Exists(winTemp) &&
-                !string.Equals(Path.GetFullPath(userTemp).TrimEnd('\\'), Path.GetFullPath(winTemp).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            // No modo Servico (LocalSystem / Admin), limpa tambem AppData\Local\Temp de todos os perfis em C:\Users\*
+            if (isPrivileged)
             {
+                int cleanedProfiles = 0;
+                List<string> profileRoots = new List<string>();
+
                 try
                 {
-                    // Verifica se temos permissao de leitura antes de incluir Windows\Temp no escopo
-                    Directory.GetFileSystemEntries(winTemp);
-                    CleanDirectoryRecursiveSafe(winTemp, false, ref deletedFiles, ref deletedDirs, ref skippedLocked, ref freedBytes);
-                    cleanedScopes.Add("Windows\\Temp");
+                    string usersDir = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), "Users");
+                    if (Directory.Exists(usersDir) && !IsReparsePointPath(usersDir))
+                    {
+                        foreach (string dir in Directory.GetDirectories(usersDir))
+                        {
+                            profileRoots.Add(dir);
+                        }
+                    }
                 }
-                catch
+                catch { }
+
+                foreach (string profDir in profileRoots)
                 {
-                    // Conta padrao sem elevacao nao tem acesso a C:\Windows\Temp — relata de forma honesta
+                    try
+                    {
+                        if (IsReparsePointPath(profDir)) continue;
+                        string appData = Path.Combine(profDir, "AppData");
+                        if (!Directory.Exists(appData) || IsReparsePointPath(appData)) continue;
+                        string localDir = Path.Combine(appData, "Local");
+                        if (!Directory.Exists(localDir) || IsReparsePointPath(localDir)) continue;
+                        string profTemp = Path.Combine(localDir, "Temp");
+                        if (!Directory.Exists(profTemp) || IsReparsePointPath(profTemp)) continue;
+
+                        string normProfTemp = Path.GetFullPath(profTemp).TrimEnd('\\');
+                        if (processedDirs.Contains(normProfTemp)) continue;
+
+                        CleanDirectoryRecursiveSafe(normProfTemp, false, ref deletedFiles, ref deletedDirs, ref skippedLocked, ref freedBytes);
+                        processedDirs.Add(normProfTemp);
+                        cleanedProfiles++;
+                    }
+                    catch
+                    {
+                        skippedLocked++;
+                    }
+                }
+
+                if (cleanedProfiles > 0)
+                {
+                    cleanedScopes.Add(cleanedProfiles + (cleanedProfiles == 1 ? " perfil de usuário" : " perfis de usuários"));
                 }
             }
 

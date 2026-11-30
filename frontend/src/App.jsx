@@ -2561,7 +2561,7 @@ function DashboardApp() {
                   units={units}
                   allMachines={allMachines}
                   currentUser={auth.user}
-                  latestAgentVersion={agentInfo?.latest_version || '2.6.2-native-exe'}
+                  latestAgentVersion={agentInfo?.latest_version || '2.7.0-native-exe'}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onUpdateLocation={handleUpdateLocation}
                   onRevokeMachine={handleRevokeMachine}
