@@ -459,11 +459,12 @@ const OperationalFilterBar = styled.div`
   flex-wrap: wrap;
   justify-content: center;
   gap: 2px;
-  background: ${({ theme }) => theme.colors.bgGlassHeavy};
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(6px);
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   border-radius: ${({ theme }) => theme.radius.md};
-  box-shadow: ${({ theme }) => theme.shadows.sm};
-  padding: 3px 4px;
+  box-shadow: 0 1px 4px rgba(30, 36, 32, 0.05);
+  padding: 2px 4px;
   max-width: min(96vw, 980px);
 `;
 
@@ -471,23 +472,25 @@ const FilterChipBtn = styled.button`
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 25px;
+  height: 24px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: 5px;
   border: 1px solid
     ${({ $active, $tone }) =>
-      $active ? $tone || 'rgba(45, 106, 79, 0.48)' : 'transparent'};
+      $active ? $tone || 'rgba(45, 106, 79, 0.44)' : 'transparent'};
   background: ${({ $active, $activeBg }) =>
-    $active ? $activeBg || 'rgba(45, 106, 79, 0.10)' : 'transparent'};
+    $active ? $activeBg || 'rgba(45, 106, 79, 0.09)' : 'transparent'};
   color: ${({ $active, $tone, theme }) =>
     $active ? $tone || theme.colors.textPrimary : theme.colors.textSecondary};
-  font-size: 0.71rem;
+  opacity: ${({ $zero, $active }) => ($zero && !$active ? 0.46 : 1)};
+  font-size: 0.7rem;
   font-weight: ${({ $active }) => ($active ? 700 : 500)};
   cursor: pointer;
   white-space: nowrap;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 
   &:hover {
+    opacity: 1;
     background: ${({ $active, $activeBg, theme }) =>
       $active ? $activeBg || 'rgba(45, 106, 79, 0.14)' : theme.colors.bgSurfaceHover};
     color: ${({ $tone, theme }) => $tone || theme.colors.textPrimary};
@@ -505,13 +508,10 @@ const FilterChipBtn = styled.button`
     font-family: ${({ theme }) => theme.fonts.mono};
     font-variant-numeric: tabular-nums;
     font-size: 0.66rem;
-    font-weight: 700;
+    font-weight: ${({ $active }) => ($active ? 700 : 600)};
     color: ${({ $active, $tone, theme }) =>
       $active ? $tone || theme.colors.textPrimary : theme.colors.textMuted};
-    background: ${({ $active }) =>
-      $active ? 'rgba(255, 255, 255, 0.75)' : 'rgba(30, 36, 32, 0.05)'};
-    padding: 0px 5px;
-    border-radius: 999px;
+    margin-left: 1px;
   }
 `;
 
@@ -2330,6 +2330,7 @@ function DashboardApp() {
                       type="button"
                       data-map-filter={f.id}
                       $active={isActive}
+                      $zero={count === 0 && f.id !== 'ALL'}
                       $dot={st.dot}
                       $tone={st.tone}
                       $activeBg={st.bg}
@@ -2415,7 +2416,10 @@ function DashboardApp() {
               }
 
               return (
-                <LeftRailPanel aria-label="Resumo da rede, setores e alertas">
+                <LeftRailPanel
+                  data-twin-chrome="left-rail"
+                  aria-label="Resumo da rede, setores e alertas"
+                >
                   <RailSection>
                     <RailSectionHead>
                       <span className="sec-title">Resumo da unidade</span>

@@ -50,13 +50,22 @@ function SceneProjectionBridge({
       sectors.map((s) => {
         const bx = Number(s.bounds_x || 0);
         const bz = Number(s.bounds_z || 0);
+        const width = Number(s.width_3d || 9.0);
         const depth = Number(s.depth_3d || 5.0);
-        // Ancora sobre o topo da parede norte/corredor da sala (altura 1.56m), livre de mesas, PCs e barra superior
+        const edgeX = Math.max(0.8, width * 0.28);
+        const northZ = bz - depth / 2 + 0.14;
+        const southZ = bz + depth * 0.34;
+        // 5 âncoras espaciais dentro da própria sala (parede norte esq/centro/dir + piso frontal esq/dir)
+        // para o solver escolher sempre o ponto livre de computadores e sem cortar o nome do setor.
         return {
           id: Number(s.id),
-          x: bx,
-          y: 1.56,
-          z: bz - depth / 2 + 0.16,
+          candidates: [
+            { x: bx - edgeX, y: 1.5, z: northZ },
+            { x: bx, y: 1.5, z: northZ },
+            { x: bx + edgeX, y: 1.5, z: northZ },
+            { x: bx - edgeX * 0.9, y: 0.26, z: southZ },
+            { x: bx + edgeX * 0.9, y: 0.26, z: southZ },
+          ],
         };
       }),
     [sectors]
@@ -69,10 +78,11 @@ function SceneProjectionBridge({
         const px = slot ? slot.x : Number(m.pos_x || 0);
         const pz = slot ? slot.z : Number(m.pos_z || 0);
         const surfaceY = slot?.surfaceY ?? 0.816;
+        // Ancora logo acima da moldura do monitor (0.44m), abraçando a estação e liberando a parede traseira
         return {
           id: Number(m.id),
           x: px,
-          y: surfaceY + 0.56,
+          y: surfaceY + 0.44,
           z: pz,
         };
       }),
@@ -98,14 +108,16 @@ function SceneProjectionBridge({
     lastCamSig.current = camSig;
     lastSyncVersion.current = syncVersion;
 
-    // Classificação de zoom adaptativo com histerese (evita oscilação nas fronteiras)
+    // Classificação de zoom adaptativo com histerese:
+    // Plantas muito extensas em visão panorâmica distante (>27.5m) entram em FAR limpo (micro-pins + alertas)
+    // e abrem automaticamente em MID (tags de 1 linha) assim que o operador aproxima para inspecionar salas.
     const dx = camera.position.x - tx;
     const dy = camera.position.y - ty;
     const dz = camera.position.z - tz;
     const camDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const scaleFactor = Math.min(1.4, Math.max(1, boardBounds?.scale || 1));
+    const scale = Math.max(1, boardBounds?.scale || 1);
     const closeThreshold = 10.6;
-    const farThreshold = 22.0 * scaleFactor;
+    const farThreshold = 22.0 * Math.min(1.55, scale);
     const prevTier = lastTierRef.current;
 
     let nextTier = prevTier;
@@ -150,17 +162,29 @@ function SceneProjectionBridge({
     sPts.length = sectorAnchors.length;
     for (let i = 0; i < sectorAnchors.length; i += 1) {
       const a = sectorAnchors[i];
-      vec.set(a.x, a.y, a.z).project(camera);
-      const visible = vec.z >= -1 && vec.z <= 1;
-      const sx = (vec.x + 1) * halfW;
-      const sy = (-vec.y + 1) * halfH;
-      if (!sPts[i]) sPts[i] = { id: a.id, x: sx, y: sy, visible };
-      else {
+      if (!sPts[i]) {
+        sPts[i] = { id: a.id, x: 0, y: 0, visible: false, candidates: [] };
+      } else {
         sPts[i].id = a.id;
-        sPts[i].x = sx;
-        sPts[i].y = sy;
-        sPts[i].visible = visible;
       }
+      const cands = sPts[i].candidates;
+      cands.length = a.candidates.length;
+      for (let c = 0; c < a.candidates.length; c += 1) {
+        const pt3 = a.candidates[c];
+        vec.set(pt3.x, pt3.y, pt3.z).project(camera);
+        const visible = vec.z >= -1 && vec.z <= 1;
+        const sx = (vec.x + 1) * halfW;
+        const sy = (-vec.y + 1) * halfH;
+        if (!cands[c]) cands[c] = { x: sx, y: sy, visible };
+        else {
+          cands[c].x = sx;
+          cands[c].y = sy;
+          cands[c].visible = visible;
+        }
+      }
+      sPts[i].x = cands[0]?.x || 0;
+      sPts[i].y = cands[0]?.y || 0;
+      sPts[i].visible = cands.some((c) => c.visible);
     }
 
     bus.applyFrame({

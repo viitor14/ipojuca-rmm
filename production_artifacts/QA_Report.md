@@ -957,3 +957,31 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **CA-13** — Desempenho comparativo Antes × Depois (Chrome Headless ANGLE/SwiftShader `1440×900`) | `scratch/bench_ciclo62.mjs` (`--phase=before` vs `--phase=after`) | **APROVADO** — **12 PCs:** `20.83 ms` (`48.0 FPS`, `0` rótulos, `160+` erros) → **`18.06 ms` (`55.4 FPS`, +15.4%, `12` rótulos, `0` erros)**. **28 PCs:** `35.42 ms` (`28.2 FPS`, P95 `50.0 ms`) → **`31.25 ms` (`32.0 FPS`, +13.5%, P95 `33.4 ms`, `28` rótulos, `0` erros)**. |
 
 **Parecer do Gate de Qualidade — Ciclo #62:** **APROVADO PELO `@qa` E `@security`**.
+
+
+---
+
+## Ciclo #63 — Revisão Editorial Anti-Poluição da Maquete 3D (`@designer` + `design-taste-frontend` / tasteskill 2.5.1 + `@qa`)
+
+**Data:** 2026-12-01  
+**Escopo:** Evolução puramente visual e espacial da camada operacional sobre o Digital Twin 3D (sem alterações em planta 3D, paredes, mobiliários, `.glb`, backend ou banco de dados).  
+**Base de auditoria:** Captura real da unidade **Policlínica Camela** (`10 setores`, `12 estações`).
+
+### 1. Matriz de Critérios de Aceitação (`CA-01` a `CA-06`)
+
+| Critério | Evidência Real Verificada (`qa_ciclo63_camela.mjs` + inspeção visual) | Status |
+|---|---|---|
+| **CA-01 (Redução de poluição visual)** | Área média das etiquetas `ONLINE` saudáveis no zoom `MID` caiu de `~6.072 px²` (cartão branco 2 linhas) para **`2.505 px²`** (tag de 1 linha esbelta) — **redução real de -58,7%**. | **APROVADO** |
+| **CA-02 (Hierarquia editorial de problemas)** | Estações `CRÍTICO`, `ATENÇÃO` e `OFFLINE > 24h` ganham filete lateral semântico de `3px` e status textual direto sem pílulas aninhadas, destacando-se imediatamente sem neon e sem animações piscantes. | **APROVADO** |
+| **CA-03 (Zero sobreposições em 10 setores / 12 PCs e 28 PCs)** | `mmOverlaps = 0`, `smOverlaps = 0`, `ssOverlaps = 0` em **Policlínica Camela (10 setores / 12 PCs, visão ISO `FAR` e aproximada `MID`)**, **Unidade 1 (4 setores / 12 PCs)** e **Unidade 2 (28 PCs)**. Zero corte atrás dos painéis laterais e barra de filtros em `1440×900` e `1280×720`. | **APROVADO** |
+| **CA-04 (Setor como legenda arquitetônica)** | Selo plano translúcido em *Sentence Case* (`tasteskill`), micro-barra vertical verde-floresta, zero sombra, contagem omitida quando `0` e escolha automática entre **5 âncoras 3D reais por sala**. | **APROVADO** |
+| **CA-05 (Zero duplicação na seleção)** | Estação selecionada (`DESKTOP-KQSLN2Q`) exibe moldura `#2563EB` + hostname completo + status sem duplicar `IP / CPU / RAM` já exibidos no `DiagnosticDrawer`. | **APROVADO** |
+| **CA-06 (Zero regressão e performance)** | `npm --prefix backend test`: **`22/22` PASS**; `npm --prefix frontend run build`: **`678` módulos em `6.76s`**, `SECRET_SCAN_HITS = 0`; E2E `qa_ciclo63_camela.mjs`: **`16/16` PASS**, `jsErrors = []`, `49,3 FPS` (Camela 10 setores), `47,5 FPS` (12 PCs `MID`), `25,8 FPS` (28 PCs `MID`). | **APROVADO** |
+
+### 2. Arquivos Modificados (Somente Frontend)
+
+- `frontend/src/components/DigitalTwin3D.jsx`
+- `frontend/src/components/twin/TwinOperationalOverlay.jsx`
+- `frontend/src/utils/machineState.js`
+- `frontend/src/App.jsx`
+- `frontend/dist/*` (bundle de produção recompilado)
