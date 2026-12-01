@@ -936,3 +936,24 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **CA-163 / CA-167 / CA-168** — Backend, Testes & Build Frontend | `npm --prefix backend test` + `npm --prefix frontend run build` + `Select-String` secret scan | **APROVADO** — **21/21 PASS** (`fail 0`, `5.04s`, `latest_version = "2.7.0-native-exe"` + SHA-256), Frontend build limpo (`676` módulos, `7.47s`), `SECRET_SCAN_HITS = 0`. |
 
 **Parecer do Gate de Qualidade — Ciclo #61:** **APROVADO PELO `@qa` E `@security`**.
+
+---
+
+## Ciclo #62 — Mapa Operacional Inteligente do Digital Twin 3D (`@lead` + `@pm` + `@designer` + `@frontend` + `@engineer` + `@qa`)
+
+**Data:** 2026-12-01  
+**Escopo:** Evolução operacional do Digital Twin 3D preservando integralmente Three.js + React Three Fiber + Drei, a maquete arquitetônica e os modelos `.glb`. Substituição dos portais Drei `<Html>` (que apresentavam 160+ exceções `TypeError: Cannot read properties of undefined (reading 'sans')` por quebra de `ThemeProvider` na versão anterior) por uma camada única de projeção 2D (`TwinOperationalOverlay.jsx` + `SceneProjectionBridge`), fonte única de verdade de estados (`machineState.js`), agregação real de mensagens pendentes em `machine_messages` (`repository.js`), filtros operacionais integrados sem remover estações da planta, resumo real da unidade ativa e direcionamento direto para a aba `Chat` do `DiagnosticDrawer`.
+
+| Critério / Teste Obrigatório | Método / Cenário | Resultado |
+| :--- | :--- | :--- |
+| **CA-01** — Identificação visual dos setores | 4 setores (`Recepção e Triagem`, `Consultório Médico 01`, `Farmácia e Vacinação`, `Coordenação / Enfermagem`) ancorados sobre a parede traseira/corredor (`y = 1.56`) | **APROVADO** — `4/4` placas visíveis em `FAR`/`MID`/`CLOSE`, sem obstruir mobiliário, portas ou PCs. |
+| **CA-02 / CA-03** — Etiquetas flutuantes + texto e ícone semântico | 12 PCs (Unidade 1) e 28 PCs (Unidade 2) com `NORMAL`, `WARNING`, `CRITICAL`, `OFFLINE`, `OFFLINE_24H`, `ONLINE · OCIOSO` | **APROVADO** — `12/12` e `28/28` visíveis com ícone geométrico + texto explícito, sem animação piscante nem neon. |
+| **CA-04** — Offline > 24h baseado em dados reais | `DESKTOP-CONS03` (`OFFLINE · 2H`), `DESKTOP-CONS02` (`OFFLINE · 27H`), `DESKTOP-ADM02` (`OFFLINE · 2D`) derivados de `last_seen_at` | **APROVADO** — Destaque terracota (`#9A3412` / `#EA580C`) distinto de `CRITICAL` (vermelho) e `OFFLINE <24h` (cinza). |
+| **CA-05** — Ociosidade separada de desconexão | `DESKTOP-REC03` e `DESKTOP-FARM01` (`idle_seconds >= 180` em agente `>= 2.3.0`) | **APROVADO** — Exibidos como `ONLINE · OCIOSO` (nunca classificados como `OFFLINE`). |
+| **CA-06 / CA-07** — Mensagens pendentes reais e clique para `Chat` | Agregação real em `machine_messages` (`Teste #22`), `DESKTOP-REC01` (`1`) e `DESKTOP-REC02` (`3`), clique no selo de mensagem | **APROVADO** — Zero vazamento de conteúdo no mapa (`leaked = false`); clique foca câmera (`CLOSE`) e abre `DiagnosticDrawer` diretamente na aba `Chat`. |
+| **CA-08 / CA-09** — Seleção, câmera, Drawer e Filtros operacionais | Filtros `ALL`, `ONLINE`, `WARNING`, `CRITICAL`, `OFFLINE`, `OFFLINE_24H`, `IDLE`, `MESSAGES` + seleção azul (`#2563EB`) | **APROVADO** — Não correspondentes atenuados (`opacity: 0.28`, hardware escurecido) sem remoção da planta; seleção preservada. |
+| **CA-10 / CA-11** — Anti-sobreposição, Zoom (`FAR`/`MID`/`CLOSE`) e `1280×720` | Solver AABB determinístico por prioridade + rebaixamento para chip compacto em clusters densos | **APROVADO** — **`0` sobreposições** em `12` PCs e `28` PCs (`maxOverlapArea = 0`), `scrollW = 1280/1280` em `1280×720`, `JS_ERRORS = 0`. |
+| **CA-12 / CA-14** — Build de produção, testes backend e segurança | `npm --prefix backend test` + `npm --prefix frontend run build` + `Select-String` secret scan | **APROVADO** — **`22/22 PASS`** (`0` falhas, `5.36s`), Vite build limpo (`678` módulos, `6.35s`), `SECRET_SCAN_HITS = 0`. |
+| **CA-13** — Desempenho comparativo Antes × Depois (Chrome Headless ANGLE/SwiftShader `1440×900`) | `scratch/bench_ciclo62.mjs` (`--phase=before` vs `--phase=after`) | **APROVADO** — **12 PCs:** `20.83 ms` (`48.0 FPS`, `0` rótulos, `160+` erros) → **`18.06 ms` (`55.4 FPS`, +15.4%, `12` rótulos, `0` erros)**. **28 PCs:** `35.42 ms` (`28.2 FPS`, P95 `50.0 ms`) → **`31.25 ms` (`32.0 FPS`, +13.5%, P95 `33.4 ms`, `28` rótulos, `0` erros)**. |
+
+**Parecer do Gate de Qualidade — Ciclo #62:** **APROVADO PELO `@qa` E `@security`**.

@@ -27,11 +27,22 @@ import {
   IconCube,
   IconGrid,
   IconAlertTriangle,
+  IconAlertOctagon,
+  IconMessage,
+  IconClock,
+  IconMoon,
   IconMap,
   IconClipboardList,
   IconBell,
   IconSettings,
 } from './components/Icons';
+import {
+  OPERATIONAL_FILTERS,
+  OPERATIONAL_VISUALS,
+  MESSAGE_ACCENT,
+  computeUnitOperationalSummary,
+  matchesOperationalFilter,
+} from './utils/machineState';
 
 const DigitalTwin3D = lazy(() =>
   import('./components/DigitalTwin3D').then((m) => ({ default: m.DigitalTwin3D }))
@@ -426,17 +437,116 @@ const WorkspaceFrame = styled.div`
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 12px 16px 14px;
-  gap: 10px;
+  padding: 8px 16px 14px;
+  gap: 8px;
   pointer-events: none;
 `;
 
 const ViewportToolbarRow = styled.div`
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
+  gap: 4px;
   pointer-events: none;
   flex-shrink: 0;
+`;
+
+const OperationalFilterBar = styled.div`
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  background: ${({ theme }) => theme.colors.bgGlassHeavy};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.md};
+  box-shadow: ${({ theme }) => theme.shadows.sm};
+  padding: 3px 4px;
+  max-width: min(96vw, 980px);
+`;
+
+const FilterChipBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid
+    ${({ $active, $tone }) =>
+      $active ? $tone || 'rgba(45, 106, 79, 0.48)' : 'transparent'};
+  background: ${({ $active, $activeBg }) =>
+    $active ? $activeBg || 'rgba(45, 106, 79, 0.10)' : 'transparent'};
+  color: ${({ $active, $tone, theme }) =>
+    $active ? $tone || theme.colors.textPrimary : theme.colors.textSecondary};
+  font-size: 0.71rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+
+  &:hover {
+    background: ${({ $active, $activeBg, theme }) =>
+      $active ? $activeBg || 'rgba(45, 106, 79, 0.14)' : theme.colors.bgSurfaceHover};
+    color: ${({ $tone, theme }) => $tone || theme.colors.textPrimary};
+  }
+
+  .f-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: ${({ $dot }) => $dot || '#2D6A4F'};
+    flex-shrink: 0;
+  }
+
+  .f-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: ${({ $active, $tone, theme }) =>
+      $active ? $tone || theme.colors.textPrimary : theme.colors.textMuted};
+    background: ${({ $active }) =>
+      $active ? 'rgba(255, 255, 255, 0.75)' : 'rgba(30, 36, 32, 0.05)'};
+    padding: 0px 5px;
+    border-radius: 999px;
+  }
+`;
+
+const UnitMetaAlertsRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(30, 36, 32, 0.07);
+`;
+
+const UnitHighlightChip = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid ${({ $border }) => $border};
+  background: ${({ $bg }) => $bg};
+  color: ${({ $color }) => $color};
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 90ms ease, opacity 140ms ease;
+
+  &:hover {
+    transform: translateY(-1px);
+  }
+
+  strong {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+  }
 `;
 
 const ViewportControlPill = styled.div`
@@ -1272,6 +1382,8 @@ function DashboardApp() {
   const [socketConnected, setSocketConnected] = useState(false);
   const [cameraMode, setCameraMode] = useState('ISO');
   const [twinMode, setTwinMode] = useState('PIXEL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [drawerTabRequest, setDrawerTabRequest] = useState(null);
   const [topControlsCollapsed, setTopControlsCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem('rmm.topControlsCollapsed') === '1';
@@ -1337,6 +1449,7 @@ function DashboardApp() {
   }, [leftRailCollapsed]);
 
   const [nowTimestamp, setNowTimestamp] = useState(Date.now());
+  const [mapClockMs, setMapClockMs] = useState(() => Date.now());
   const [sceneLayers, setSceneLayers] = useState({
     furniture: true,
     labels: true,
@@ -1414,7 +1527,11 @@ function DashboardApp() {
 
   useEffect(() => {
     const timer = setInterval(() => setNowTimestamp(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const mapTimer = setInterval(() => setMapClockMs(Date.now()), 30000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(mapTimer);
+    };
   }, []);
 
   const toggleLayer = (key) => {
@@ -1544,8 +1661,31 @@ function DashboardApp() {
         }
       },
       onAgentMessage: (newMsg) => {
+        if (!newMsg || !newMsg.machine_id) return;
+        const msgMachineId = Number(newMsg.machine_id);
+        setAllMachines((prev) =>
+          prev.map((m) => {
+            if (Number(m.id) !== msgMachineId) return m;
+            if (newMsg.direction === 'CLIENT_TO_SERVER') {
+              return {
+                ...m,
+                pending_messages_count: Math.max(0, Number(m.pending_messages_count || 0)) + 1,
+                last_client_message_at: newMsg.created_at || new Date().toISOString(),
+                last_client_message_id: newMsg.id || m.last_client_message_id || null,
+              };
+            }
+            if (newMsg.direction === 'SERVER_TO_CLIENT') {
+              return {
+                ...m,
+                pending_messages_count: 0,
+              };
+            }
+            return m;
+          })
+        );
+
         const currentId = Number(selectedMachineIdRef.current);
-        if (!newMsg || !currentId || Number(newMsg.machine_id) !== currentId) {
+        if (!currentId || msgMachineId !== currentId) {
           return;
         }
         setChatMessages((prev) => {
@@ -1619,16 +1759,27 @@ function DashboardApp() {
     return persistedOpen + liveInact;
   }, [alerts, allMachines, nowTimestamp]);
 
+  const minuteBucketMs = mapClockMs;
+
+  const unitOperationalSummary = useMemo(
+    () => computeUnitOperationalSummary(machines, minuteBucketMs),
+    [machines, minuteBucketMs]
+  );
+
   const filteredMachines = useMemo(() => {
-    if (!searchQuery.trim()) return machines;
+    let list = machines;
+    if (statusFilter !== 'ALL') {
+      list = list.filter((m) => matchesOperationalFilter(m, statusFilter, minuteBucketMs));
+    }
+    if (!searchQuery.trim()) return list;
     const q = searchQuery.toLowerCase();
-    return machines.filter(
+    return list.filter(
       (m) =>
         String(m.hostname || '').toLowerCase().includes(q) ||
         String(m.ip_address || '').toLowerCase().includes(q) ||
         String(m.sector_name || '').toLowerCase().includes(q)
     );
-  }, [machines, searchQuery]);
+  }, [machines, statusFilter, minuteBucketMs, searchQuery]);
 
   const totalSummary = units.reduce(
     (acc, u) => ({
@@ -1720,6 +1871,21 @@ function DashboardApp() {
     setCameraMode('FOCUS');
     setActiveModule('MAP');
   }
+
+  const handleSelectMapMachine = useCallback((m) => {
+    if (!m) return;
+    setSelectedMachineId(m.id);
+    setSelectedSectorId(null);
+    setCameraMode('FOCUS');
+  }, []);
+
+  const handleOpenMachineChat = useCallback((m) => {
+    if (!m) return;
+    setSelectedMachineId(m.id);
+    setSelectedSectorId(null);
+    setCameraMode('FOCUS');
+    setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
+  }, []);
 
   async function handleDeleteMachine(machineId) {
     await rmmApi.deleteMachine(auth.token, machineId);
@@ -1832,17 +1998,16 @@ function DashboardApp() {
               machines={machines}
               selectedMachine={selectedMachine}
               selectedSector={selectedSector}
+              activeFilter={statusFilter}
+              nowTimestamp={minuteBucketMs}
               cameraMode={cameraMode}
               roomVariant={getReceptionVariant()}
               sceneLayers={sceneLayers}
               onUserOrbit={() => {
                 if (cameraMode !== 'FREE') setCameraMode('FREE');
               }}
-              onSelectMachine={(m) => {
-                setSelectedMachineId(m.id);
-                setSelectedSectorId(null);
-                setCameraMode('FOCUS');
-              }}
+              onSelectMachine={handleSelectMapMachine}
+              onOpenMachineChat={handleOpenMachineChat}
             />
           </Suspense>
         ))}
@@ -1924,6 +2089,7 @@ function DashboardApp() {
                           setSelectedUnitId(u.id);
                           setSelectedMachineId(null);
                           setSelectedSectorId(null);
+                          setStatusFilter('ALL');
                           setDiagnostics(null);
                           setCameraMode('ISO');
                         }}
@@ -2129,6 +2295,75 @@ function DashboardApp() {
                 </>
               )}
             </ViewportControlPill>
+
+            {(!topControlsCollapsed || statusFilter !== 'ALL') && (
+              <OperationalFilterBar role="toolbar" aria-label="Filtros operacionais do mapa">
+                {OPERATIONAL_FILTERS.filter(
+                  (f) => f.id !== 'IDLE' || unitOperationalSummary.supportsIdleCount > 0 || unitOperationalSummary.idle > 0
+                ).map((f) => {
+                  const countByFilter = {
+                    ALL: unitOperationalSummary.total,
+                    ONLINE: unitOperationalSummary.online,
+                    WARNING: unitOperationalSummary.warning,
+                    CRITICAL: unitOperationalSummary.critical,
+                    OFFLINE: unitOperationalSummary.offline,
+                    OFFLINE_24H: unitOperationalSummary.offline24h,
+                    IDLE: unitOperationalSummary.idle,
+                    MESSAGES: unitOperationalSummary.withMessages,
+                  };
+                  const styleByFilter = {
+                    ALL: { dot: theme.colors.textSecondary, tone: theme.colors.textPrimary, bg: 'rgba(30, 36, 32, 0.08)' },
+                    ONLINE: { dot: OPERATIONAL_VISUALS.NORMAL.accent, tone: OPERATIONAL_VISUALS.NORMAL.text, bg: OPERATIONAL_VISUALS.NORMAL.pillBg },
+                    WARNING: { dot: OPERATIONAL_VISUALS.WARNING.accent, tone: OPERATIONAL_VISUALS.WARNING.text, bg: OPERATIONAL_VISUALS.WARNING.pillBg },
+                    CRITICAL: { dot: OPERATIONAL_VISUALS.CRITICAL.accent, tone: OPERATIONAL_VISUALS.CRITICAL.text, bg: OPERATIONAL_VISUALS.CRITICAL.pillBg },
+                    OFFLINE: { dot: OPERATIONAL_VISUALS.OFFLINE.accent, tone: OPERATIONAL_VISUALS.OFFLINE.text, bg: OPERATIONAL_VISUALS.OFFLINE.pillBg },
+                    OFFLINE_24H: { dot: OPERATIONAL_VISUALS.OFFLINE_24H.accent, tone: OPERATIONAL_VISUALS.OFFLINE_24H.text, bg: OPERATIONAL_VISUALS.OFFLINE_24H.pillBg },
+                    IDLE: { dot: '#475569', tone: '#334155', bg: 'rgba(71, 85, 105, 0.12)' },
+                    MESSAGES: { dot: MESSAGE_ACCENT, tone: MESSAGE_ACCENT, bg: 'rgba(15, 118, 110, 0.12)' },
+                  };
+                  const st = styleByFilter[f.id] || styleByFilter.ALL;
+                  const count = countByFilter[f.id] ?? 0;
+                  const isActive = statusFilter === f.id;
+                  return (
+                    <FilterChipBtn
+                      key={f.id}
+                      type="button"
+                      data-map-filter={f.id}
+                      $active={isActive}
+                      $dot={st.dot}
+                      $tone={st.tone}
+                      $activeBg={st.bg}
+                      aria-pressed={isActive}
+                      onClick={() => setStatusFilter((prev) => (prev === f.id && f.id !== 'ALL' ? 'ALL' : f.id))}
+                    >
+                      {f.id === 'MESSAGES' ? (
+                        <IconMessage size={11} />
+                      ) : f.id === 'OFFLINE_24H' ? (
+                        <IconClock size={11} />
+                      ) : f.id === 'IDLE' ? (
+                        <IconMoon size={11} />
+                      ) : f.id === 'CRITICAL' ? (
+                        <IconAlertOctagon size={11} />
+                      ) : (
+                        <span className="f-dot" />
+                      )}
+                      <span>{f.label}</span>
+                      <span className="f-cnt">{count}</span>
+                    </FilterChipBtn>
+                  );
+                })}
+                {statusFilter !== 'ALL' && (
+                  <TextActionBtn
+                    type="button"
+                    onClick={() => setStatusFilter('ALL')}
+                    title="Limpar filtro e voltar à visão geral"
+                  >
+                    <IconRotateCcw size={11} />
+                    <span>Limpar</span>
+                  </TextActionBtn>
+                )}
+              </OperationalFilterBar>
+            )}
           </ViewportToolbarRow>
 
           <MiddleWorkspace>
@@ -2183,9 +2418,11 @@ function DashboardApp() {
                 <LeftRailPanel aria-label="Resumo da rede, setores e alertas">
                   <RailSection>
                     <RailSectionHead>
-                      <span className="sec-title">Rede global</span>
+                      <span className="sec-title">Resumo da unidade</span>
                       <div className="sec-actions">
-                        <span className="sec-meta">{totalSummary.total} PCs</span>
+                        <span className="sec-meta" title={`Total global: ${totalSummary.total} PCs`}>
+                          {unitOperationalSummary.total} PCs
+                        </span>
                         <RailIconBtn
                           type="button"
                           onClick={() => setLeftRailCollapsed(true)}
@@ -2198,24 +2435,83 @@ function DashboardApp() {
                     </RailSectionHead>
                     <KpiStrip>
                       <KpiColumn $color={theme.colors.status.NORMAL}>
-                        <span className="num">
-                          {totalSummary.NORMAL + totalSummary.WARNING + totalSummary.CRITICAL}
-                        </span>
+                        <span className="num">{unitOperationalSummary.online}</span>
                         <span className="lbl">Online</span>
                       </KpiColumn>
                       <KpiColumn $color={theme.colors.status.WARNING}>
-                        <span className="num">{totalSummary.WARNING}</span>
+                        <span className="num">{unitOperationalSummary.warning}</span>
                         <span className="lbl">Atenção</span>
                       </KpiColumn>
                       <KpiColumn $color={theme.colors.status.CRITICAL}>
-                        <span className="num">{totalSummary.CRITICAL}</span>
+                        <span className="num">{unitOperationalSummary.critical}</span>
                         <span className="lbl">Crítico</span>
                       </KpiColumn>
                       <KpiColumn $color={theme.colors.status.OFFLINE}>
-                        <span className="num">{totalSummary.OFFLINE}</span>
+                        <span className="num">{unitOperationalSummary.offline}</span>
                         <span className="lbl">Offline</span>
                       </KpiColumn>
                     </KpiStrip>
+                    {(unitOperationalSummary.offline24h > 0 ||
+                      unitOperationalSummary.totalPendingMessages > 0 ||
+                      unitOperationalSummary.idle > 0) && (
+                      <UnitMetaAlertsRow>
+                        {unitOperationalSummary.offline24h > 0 && (
+                          <UnitHighlightChip
+                            type="button"
+                            $color="#9A3412"
+                            $bg="#FFF7ED"
+                            $border="rgba(234, 88, 12, 0.42)"
+                            onClick={() =>
+                              setStatusFilter((prev) =>
+                                prev === 'OFFLINE_24H' ? 'ALL' : 'OFFLINE_24H'
+                              )
+                            }
+                            title="Filtrar máquinas offline há mais de 24 horas"
+                          >
+                            <IconClock size={11} />
+                            <span>
+                              Offline &gt;24h: <strong>{unitOperationalSummary.offline24h}</strong>
+                            </span>
+                          </UnitHighlightChip>
+                        )}
+                        {unitOperationalSummary.totalPendingMessages > 0 && (
+                          <UnitHighlightChip
+                            type="button"
+                            $color={MESSAGE_ACCENT}
+                            $bg="#F0FDFA"
+                            $border="rgba(15, 118, 110, 0.38)"
+                            onClick={() =>
+                              setStatusFilter((prev) =>
+                                prev === 'MESSAGES' ? 'ALL' : 'MESSAGES'
+                              )
+                            }
+                            title="Filtrar máquinas com mensagens pendentes de usuários"
+                          >
+                            <IconMessage size={11} />
+                            <span>
+                              Mensagens: <strong>{unitOperationalSummary.totalPendingMessages}</strong>
+                            </span>
+                          </UnitHighlightChip>
+                        )}
+                        {unitOperationalSummary.idle > 0 && (
+                          <UnitHighlightChip
+                            type="button"
+                            $color="#475569"
+                            $bg="#F8FAFC"
+                            $border="rgba(100, 116, 139, 0.32)"
+                            onClick={() =>
+                              setStatusFilter((prev) => (prev === 'IDLE' ? 'ALL' : 'IDLE'))
+                            }
+                            title="Filtrar máquinas online e ociosas"
+                          >
+                            <IconMoon size={11} />
+                            <span>
+                              Ociosos: <strong>{unitOperationalSummary.idle}</strong>
+                            </span>
+                          </UnitHighlightChip>
+                        )}
+                      </UnitMetaAlertsRow>
+                    )}
                   </RailSection>
 
                   <RailSection>
@@ -2372,6 +2668,7 @@ function DashboardApp() {
               chatMessages={chatMessages}
               taskCatalog={taskCatalog}
               currentUser={auth.user || { name: 'Operador', role: 'VIEWER' }}
+              requestedTab={drawerTabRequest}
               onDispatchTask={handleDispatchTask}
               onLoadPrinters={handleLoadPrinters}
               onRefreshTelemetryNow={handleRefreshTelemetryNow}
@@ -2517,15 +2814,37 @@ function DashboardApp() {
                     </div>
                     <div className="n-host">
                       <span>{m.hostname}</span>
-                      <span
-                        className="n-prn"
-                        title={
-                          m.spooler_running
-                            ? 'Spooler de impressão ativo'
-                            : 'Spooler de impressão parado'
-                        }
-                      >
-                        <IconPrinter size={13} />
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        {Number(m.pending_messages_count || 0) > 0 && (
+                          <span
+                            title={`${m.pending_messages_count} mensagem(ns) pendente(s)`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 2,
+                              padding: '0 5px',
+                              borderRadius: 999,
+                              background: '#F0FDFA',
+                              border: '1px solid rgba(15, 118, 110, 0.4)',
+                              color: MESSAGE_ACCENT,
+                              fontSize: '0.64rem',
+                              fontWeight: 700,
+                            }}
+                          >
+                            <IconMessage size={10} />
+                            {m.pending_messages_count}
+                          </span>
+                        )}
+                        <span
+                          className="n-prn"
+                          title={
+                            m.spooler_running
+                              ? 'Spooler de impressão ativo'
+                              : 'Spooler de impressão parado'
+                          }
+                        >
+                          <IconPrinter size={13} />
+                        </span>
                       </span>
                     </div>
                     <div className="n-metrics">

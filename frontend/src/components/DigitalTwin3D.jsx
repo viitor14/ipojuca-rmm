@@ -1,9 +1,8 @@
-import React, { useRef, useMemo } from 'react';
+import React, { useRef, useMemo, useState, useCallback, useEffect } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Html } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import styled from 'styled-components';
-import { fixTextEncoding } from '../styles/theme';
 import { WorkstationModel } from './models/WorkstationModel';
 import { DeskModel } from './models/DeskModel';
 import { ChairModel } from './models/ChairModel';
@@ -14,6 +13,8 @@ import { WaitingBenchModel } from './models/WaitingBenchModel';
 import { PlantModel } from './models/PlantModel';
 import { WaterDispenserModel } from './models/WaterDispenserModel';
 import { computeCorridorBands, computeCorridorDoors } from './twin/floorPlan';
+import { TwinOperationalOverlay } from './twin/TwinOperationalOverlay';
+import { matchesOperationalFilter } from '../utils/machineState';
 
 const StageContainer = styled.div`
   position: absolute;
@@ -24,22 +25,155 @@ const StageContainer = styled.div`
   overflow: hidden;
 `;
 
-const SectorTag3D = styled.div`
-  pointer-events: none;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
-  border: 1px solid #e4e8e3;
-  color: #43695b;
-  border-radius: 6px;
-  padding: 3px 9px;
-  font-family: ${({ theme }) => theme.fonts.sans};
-  font-size: 0.67rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-  transform: translate3d(-50%, -50%, 0);
-  white-space: nowrap;
-`;
+/**
+ * Ponte leve de projeção 3D -> 2D executada em um único useFrame (zero alocações GC por frame).
+ * Calcula coordenadas de tela das âncoras dos setores (topo da parede traseira/corredor)
+ * e das estações (acima do monitor) + nível adaptativo de zoom (FAR / MID / CLOSE).
+ */
+function SceneProjectionBridge({
+  sectors = [],
+  machines = [],
+  machineLayout,
+  controlsRef,
+  boardBounds,
+  projectionBusRef,
+  onZoomTierChange,
+  syncVersion,
+}) {
+  const tmpVec = useRef(new THREE.Vector3());
+  const lastCamSig = useRef('');
+  const lastSyncVersion = useRef(-1);
+  const lastTierRef = useRef('MID');
+
+  const sectorAnchors = useMemo(
+    () =>
+      sectors.map((s) => {
+        const bx = Number(s.bounds_x || 0);
+        const bz = Number(s.bounds_z || 0);
+        const depth = Number(s.depth_3d || 5.0);
+        // Ancora sobre o topo da parede norte/corredor da sala (altura 1.56m), livre de mesas, PCs e barra superior
+        return {
+          id: Number(s.id),
+          x: bx,
+          y: 1.56,
+          z: bz - depth / 2 + 0.16,
+        };
+      }),
+    [sectors]
+  );
+
+  const machineAnchors = useMemo(
+    () =>
+      machines.map((m) => {
+        const slot = machineLayout?.get(m.id);
+        const px = slot ? slot.x : Number(m.pos_x || 0);
+        const pz = slot ? slot.z : Number(m.pos_z || 0);
+        const surfaceY = slot?.surfaceY ?? 0.816;
+        return {
+          id: Number(m.id),
+          x: px,
+          y: surfaceY + 0.56,
+          z: pz,
+        };
+      }),
+    [machines, machineLayout]
+  );
+
+  const machinePointsBuf = useRef([]);
+  const sectorPointsBuf = useRef([]);
+
+  useFrame(({ camera, size }) => {
+    const bus = projectionBusRef?.current;
+    if (!bus) return;
+
+    const target = controlsRef?.current?.target;
+    const tx = target ? target.x : 0;
+    const ty = target ? target.y : 0.4;
+    const tz = target ? target.z : 0;
+
+    const camSig = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)}|${tx.toFixed(2)},${ty.toFixed(2)},${tz.toFixed(2)}|${size.width}x${size.height}`;
+    if (camSig === lastCamSig.current && syncVersion === lastSyncVersion.current) {
+      return;
+    }
+    lastCamSig.current = camSig;
+    lastSyncVersion.current = syncVersion;
+
+    // Classificação de zoom adaptativo com histerese (evita oscilação nas fronteiras)
+    const dx = camera.position.x - tx;
+    const dy = camera.position.y - ty;
+    const dz = camera.position.z - tz;
+    const camDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const scaleFactor = Math.min(1.4, Math.max(1, boardBounds?.scale || 1));
+    const closeThreshold = 10.6;
+    const farThreshold = 22.0 * scaleFactor;
+    const prevTier = lastTierRef.current;
+
+    let nextTier = prevTier;
+    if (prevTier === 'CLOSE') {
+      if (camDist > farThreshold + 0.8) nextTier = 'FAR';
+      else if (camDist > closeThreshold + 0.7) nextTier = 'MID';
+    } else if (prevTier === 'FAR') {
+      if (camDist < closeThreshold - 0.7) nextTier = 'CLOSE';
+      else if (camDist < farThreshold - 0.8) nextTier = 'MID';
+    } else {
+      if (camDist <= closeThreshold) nextTier = 'CLOSE';
+      else if (camDist >= farThreshold) nextTier = 'FAR';
+    }
+
+    if (nextTier !== prevTier) {
+      lastTierRef.current = nextTier;
+      if (onZoomTierChange) onZoomTierChange(nextTier);
+    }
+
+    const vec = tmpVec.current;
+    const halfW = size.width / 2;
+    const halfH = size.height / 2;
+
+    const mPts = machinePointsBuf.current;
+    mPts.length = machineAnchors.length;
+    for (let i = 0; i < machineAnchors.length; i += 1) {
+      const a = machineAnchors[i];
+      vec.set(a.x, a.y, a.z).project(camera);
+      const visible = vec.z >= -1 && vec.z <= 1;
+      const sx = (vec.x + 1) * halfW;
+      const sy = (-vec.y + 1) * halfH;
+      if (!mPts[i]) mPts[i] = { id: a.id, x: sx, y: sy, visible };
+      else {
+        mPts[i].id = a.id;
+        mPts[i].x = sx;
+        mPts[i].y = sy;
+        mPts[i].visible = visible;
+      }
+    }
+
+    const sPts = sectorPointsBuf.current;
+    sPts.length = sectorAnchors.length;
+    for (let i = 0; i < sectorAnchors.length; i += 1) {
+      const a = sectorAnchors[i];
+      vec.set(a.x, a.y, a.z).project(camera);
+      const visible = vec.z >= -1 && vec.z <= 1;
+      const sx = (vec.x + 1) * halfW;
+      const sy = (-vec.y + 1) * halfH;
+      if (!sPts[i]) sPts[i] = { id: a.id, x: sx, y: sy, visible };
+      else {
+        sPts[i].id = a.id;
+        sPts[i].x = sx;
+        sPts[i].y = sy;
+        sPts[i].visible = visible;
+      }
+    }
+
+    bus.applyFrame({
+      width: size.width,
+      height: size.height,
+      camDist,
+      machinePoints: mPts,
+      sectorPoints: sPts,
+    });
+  });
+
+  return null;
+}
 
 function computeBoardBounds(sectors = []) {
   if (!sectors.length) {
@@ -295,7 +429,7 @@ function getHabblaudeTexture(type, p1, p2) {
 }
 
 /* Base de Diorama Isométrico Adaptativa ao Tamanho da Unidade */
-function CorridorFloor({ sectors = [] }) {
+const CorridorFloor = React.memo(function CorridorFloor({ sectors = [] }) {
   const bands = useMemo(() => computeCorridorBands(sectors), [sectors]);
   if (!bands.length) return null;
 
@@ -323,9 +457,9 @@ function CorridorFloor({ sectors = [] }) {
       })}
     </group>
   );
-}
+});
 
-function IsometricBoard({ sectors = [], boardBounds }) {
+const IsometricBoard = React.memo(function IsometricBoard({ sectors = [], boardBounds }) {
   const bounds = boardBounds || computeBoardBounds(sectors);
   const { minX, maxX, minZ, maxZ, spanX, spanZ, centerX, centerZ } = bounds;
 
@@ -449,7 +583,7 @@ function IsometricBoard({ sectors = [], boardBounds }) {
       </group>
     </group>
   );
-}
+});
 
 /* Configurações visuais aconchegantes por setor */
 const SECTOR_THEMES = {
@@ -556,7 +690,7 @@ function getSectorTheme(sector, variant = null) {
 }
 
 /* Paredes arquitetônicas com vãos de portas, rodapés nobres e janelas translúcidas */
-function SectorRoomVoxel({ sector, allSectors = [], sectorMachines = [], showLabels = true, variant = null }) {
+const SectorRoomVoxel = React.memo(function SectorRoomVoxel({ sector, allSectors = [], variant = null }) {
   const baseX = Number(sector.bounds_x || 0);
   const baseZ = Number(sector.bounds_z || 0);
   const width = Number(sector.width_3d || 9.0);
@@ -1029,18 +1163,9 @@ function SectorRoomVoxel({ sector, allSectors = [], sectorMachines = [], showLab
           )}
         </group>
       )}
-
-      {/* Rótulo 3D de identificação do setor */}
-      {showLabels && (
-        <Html position={[0, 1.65, 0]} center distanceFactor={16}>
-          <SectorTag3D>
-            {fixTextEncoding(sector.name)} ({sectorMachines.length} PCs)
-          </SectorTag3D>
-        </Html>
-      )}
     </group>
   );
-}
+});
 
 /* =========================================================================
  * SALA-PILOTO (RECEPÇÃO): MOBILIÁRIO E AMBIENTAÇÃO DE ALTA FIDELIDADE
@@ -1077,7 +1202,7 @@ function ReceptionPilotFurniture({ halfW, halfD }) {
 }
 
 /* Mobiliários clínicos para os demais setores (Consultório, Farmácia, TI) */
-function ClinicalFurnitureVoxel({ sector }) {
+const ClinicalFurnitureVoxel = React.memo(function ClinicalFurnitureVoxel({ sector }) {
   const baseX = Number(sector.bounds_x || 0);
   const baseZ = Number(sector.bounds_z || 0);
   const archetype = resolveSectorArchetype(sector);
@@ -1258,7 +1383,7 @@ function ClinicalFurnitureVoxel({ sector }) {
       )}
     </group>
   );
-}
+});
 
 /* Distribui as estações de forma espacialmente coerente em cada setor */
 function computeMachineLayout(machines, sectors) {
@@ -1335,7 +1460,15 @@ function computeMachineLayout(machines, sectors) {
 /* =========================================================================
  * ESTAÇÃO DE TRABALHO: MESA, CADEIRA E COMPUTADOR EM MODELOS GLB MODULARES
  * ========================================================================= */
-function ComputerAvatarVoxel({ machine, isSelected, onSelect, layoutPos, showLabels = true }) {
+const ComputerAvatarVoxel = React.memo(function ComputerAvatarVoxel({
+  machine,
+  isSelected,
+  isDimmed,
+  onSelect,
+  onHoverChange,
+  layoutPos,
+  nowTimestamp,
+}) {
   const posX = layoutPos ? layoutPos.x : Number(machine.pos_x || 0);
   const posZ = layoutPos ? layoutPos.z : Number(machine.pos_z || 0);
   const rotY = layoutPos?.rotY || 0;
@@ -1355,13 +1488,15 @@ function ComputerAvatarVoxel({ machine, isSelected, onSelect, layoutPos, showLab
       <WorkstationModel
         machine={machine}
         isSelected={isSelected}
+        isDimmed={isDimmed}
         onSelect={onSelect}
-        showLabel={showLabels}
+        onHoverChange={onHoverChange}
+        nowTimestamp={nowTimestamp}
         position={[0, surfaceY, 0]}
       />
     </group>
   );
-}
+});
 
 /* =========================================================================
  * COMPONENTE PRINCIPAL: GÊMEO DIGITAL 3D (HABBLAUDE PREMIUM ISOMÉTRICO)
@@ -1372,6 +1507,9 @@ export function DigitalTwin3D({
   selectedMachine,
   selectedSector,
   onSelectMachine,
+  onOpenMachineChat,
+  activeFilter = 'ALL',
+  nowTimestamp,
   cameraMode = 'ISO',
   onUserOrbit,
   roomVariant = null,
@@ -1382,7 +1520,12 @@ export function DigitalTwin3D({
 }) {
   const sectors = activeUnit?.sectors || [];
   const controlsRef = useRef();
+  const projectionBusRef = useRef(null);
+  const [zoomTier, setZoomTier] = useState('MID');
+  const [hoveredMachineId, setHoveredMachineId] = useState(null);
+  const [syncVersion, setSyncVersion] = useState(0);
 
+  const effectiveNow = nowTimestamp || Date.now();
   const boardBounds = useMemo(() => computeBoardBounds(sectors), [sectors]);
 
   const validSectorIds = useMemo(
@@ -1402,6 +1545,44 @@ export function DigitalTwin3D({
     () => computeMachineLayout(unitMachines, sectors),
     [unitMachines, sectors]
   );
+
+  const sectorCounts = useMemo(() => {
+    const counts = new Map();
+    for (const m of unitMachines) {
+      const sid = Number(m.sector_id);
+      counts.set(sid, (counts.get(sid) || 0) + 1);
+    }
+    return counts;
+  }, [unitMachines]);
+
+  const matchingMachineIds = useMemo(() => {
+    if (!activeFilter || activeFilter === 'ALL') return null;
+    const matched = new Set();
+    for (const m of unitMachines) {
+      if (matchesOperationalFilter(m, activeFilter, effectiveNow)) {
+        matched.add(Number(m.id));
+      }
+    }
+    return matched;
+  }, [unitMachines, activeFilter, effectiveNow]);
+
+  // Força recálculo da projeção 2D quando mudam dados, filtro, hover, seleção ou zoomTier
+  useEffect(() => {
+    setSyncVersion((v) => v + 1);
+  }, [
+    unitMachines,
+    sectors,
+    activeFilter,
+    selectedMachine?.id,
+    selectedSector?.id,
+    hoveredMachineId,
+    zoomTier,
+    sceneLayers.labels,
+  ]);
+
+  const handleHoverMachine = useCallback((machineId) => {
+    setHoveredMachineId((prev) => (prev === machineId ? prev : machineId));
+  }, []);
 
   const isSelectedValid =
     selectedMachine && unitMachines.some((m) => m.id === selectedMachine.id);
@@ -1423,15 +1604,15 @@ export function DigitalTwin3D({
     return Number.isFinite(n) && n >= 1 && n <= 3 ? n : null;
   }, []);
 
-  // Hook de QA: ?cam=1.4 afasta a câmera isométrica para capturas de conjunto.
+  // Hook de QA: ?cam=1.6 (FAR) | ?cam=1 (MID) | ?cam=0.45 (CLOSE)
   const camScale = useMemo(() => {
     if (typeof window === 'undefined') return 1;
     const n = Number(new URLSearchParams(window.location.search).get('cam'));
-    return Number.isFinite(n) && n >= 0.6 && n <= 3 ? n : 1;
+    return Number.isFinite(n) && n >= 0.35 && n <= 3 ? n : 1;
   }, []);
 
   return (
-    <StageContainer>
+    <StageContainer data-zoom-tier={zoomTier}>
       <Canvas
         shadows
         dpr={dprOverride || [1, 2]}
@@ -1502,42 +1683,53 @@ export function DigitalTwin3D({
           camScale={camScale}
         />
 
+        {/* Ponte única de projeção 3D -> 2D para a camada operacional */}
+        <SceneProjectionBridge
+          sectors={sectors}
+          machines={unitMachines}
+          machineLayout={machineLayout}
+          controlsRef={controlsRef}
+          boardBounds={boardBounds}
+          projectionBusRef={projectionBusRef}
+          onZoomTierChange={setZoomTier}
+          syncVersion={syncVersion}
+        />
+
         {/* Base da Maquete (Adaptativa à quantidade e largura dos setores) */}
         <IsometricBoard sectors={sectors} boardBounds={boardBounds} />
         <CorridorFloor sectors={sectors} />
 
         {/* Salas e Setores da Unidade com Paredes Cutaway */}
-        {sectors.map((sector) => {
-          const sectorMachines = unitMachines.filter(
-            (m) => Number(m.sector_id) === Number(sector.id)
-          );
+        {sectors.map((sector) => (
+          <group key={`sector-${sector.id}`}>
+            <SectorRoomVoxel
+              sector={sector}
+              allSectors={sectors}
+              variant={roomVariant}
+            />
+            {sceneLayers.furniture !== false && (
+              <ClinicalFurnitureVoxel sector={sector} />
+            )}
+          </group>
+        ))}
+
+        {/* Computadores Reais sobre as Mesas (preservando layout e modelos GLB) */}
+        {unitMachines.map((machine) => {
+          const isMatch =
+            !matchingMachineIds || matchingMachineIds.has(Number(machine.id));
           return (
-            <group key={`sector-${sector.id}`}>
-              <SectorRoomVoxel
-                sector={sector}
-                allSectors={sectors}
-                sectorMachines={sectorMachines}
-                showLabels={sceneLayers.labels !== false}
-                variant={roomVariant}
-              />
-              {sceneLayers.furniture !== false && (
-                <ClinicalFurnitureVoxel sector={sector} />
-              )}
-            </group>
+            <ComputerAvatarVoxel
+              key={`machine-${machine.id}`}
+              machine={machine}
+              isSelected={selectedMachine?.id === machine.id}
+              isDimmed={Boolean(matchingMachineIds && !isMatch)}
+              onSelect={onSelectMachine}
+              onHoverChange={handleHoverMachine}
+              layoutPos={machineLayout.get(machine.id)}
+              nowTimestamp={effectiveNow}
+            />
           );
         })}
-
-        {/* Computadores Reais com Miniaturas sobre as Mesas e Identificação de Status em 3 Camadas */}
-        {unitMachines.map((machine) => (
-          <ComputerAvatarVoxel
-            key={`machine-${machine.id}`}
-            machine={machine}
-            isSelected={selectedMachine?.id === machine.id}
-            onSelect={onSelectMachine}
-            layoutPos={machineLayout.get(machine.id)}
-            showLabels={sceneLayers.labels !== false}
-          />
-        ))}
 
         <OrbitControls
           ref={controlsRef}
@@ -1551,9 +1743,28 @@ export function DigitalTwin3D({
           }}
           maxPolarAngle={Math.PI / 2.15}
           minDistance={3.5}
-          maxDistance={Math.max(28, Math.round(28 * (boardBounds.scale || 1)))}
+          maxDistance={Math.max(32, Math.round(32 * (boardBounds.scale || 1)))}
         />
       </Canvas>
+
+      {/* Camada operacional inteligente: placas de setores, etiquetas adaptativas e anti-sobreposição */}
+      <TwinOperationalOverlay
+        sectors={sectors}
+        machines={unitMachines}
+        sectorCounts={sectorCounts}
+        selectedMachineId={selectedMachine?.id || null}
+        selectedSectorId={selectedSector?.id || null}
+        hoveredMachineId={hoveredMachineId}
+        activeFilter={activeFilter}
+        matchingMachineIds={matchingMachineIds}
+        showLabels={sceneLayers.labels !== false}
+        zoomTier={zoomTier}
+        nowTimestamp={effectiveNow}
+        projectionBusRef={projectionBusRef}
+        onSelectMachine={onSelectMachine}
+        onOpenMachineChat={onOpenMachineChat}
+        onHoverMachine={handleHoverMachine}
+      />
     </StageContainer>
   );
 }

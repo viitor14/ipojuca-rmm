@@ -1612,3 +1612,63 @@ test('21. Ciclo #60: Trilha de auditoria empresarial (CLEAR_TEMP_CACHE + retorno
     repository.setAuditListener(null);
   }
 });
+
+test('22. Ciclo #62: Contagem real de mensagens pendentes por máquina em /api/machines sem vazar conteúdo', async () => {
+  const machine = await enrollTestMachine();
+  const adminLogin = await requestJson('POST', '/api/auth/login', {
+    body: { email: 'admin@ipojuca.pe.gov.br', password: 'Admin@Rmm2026' },
+  });
+  const adminHdr = { Authorization: `Bearer ${adminLogin.data.token}` };
+  const agentHdr = {
+    'X-Agent-Uuid': 'agt-usf-nso-rec01',
+    'X-Agent-Token': 'tok-usf-nso-rec01-secret',
+  };
+
+  // Inicialmente 0 mensagens pendentes
+  const beforeList = await requestJson('GET', '/api/machines', { headers: adminHdr });
+  assert.equal(beforeList.status, 200);
+  const m0 = beforeList.data.machines.find((x) => x.id === machine.id);
+  assert.equal(m0.pending_messages_count, 0);
+
+  // Usuário envia 2 mensagens pelo agente
+  const msg1 = await requestJson('POST', '/api/agent/message', {
+    headers: agentHdr,
+    body: { sender: 'Maria Souza', message: 'Impressora parou na recepção.' },
+  });
+  const msg2 = await requestJson('POST', '/api/agent/message', {
+    headers: agentHdr,
+    body: { sender: 'Maria Souza', message: 'Fila travada com 4 documentos.' },
+  });
+  assert.equal(msg1.status, 200);
+  assert.equal(msg2.status, 200);
+
+  const pendingList = await requestJson('GET', '/api/machines', { headers: adminHdr });
+  const mPending = pendingList.data.machines.find((x) => x.id === machine.id);
+  assert.equal(mPending.pending_messages_count, 2);
+  assert.ok(mPending.last_client_message_at);
+  assert.equal(
+    JSON.stringify(mPending).includes('Fila travada com 4 documentos'),
+    false,
+    'Listagem /api/machines não deve expor conteúdo da mensagem'
+  );
+
+  // TI responde: contador de pendentes zera automaticamente
+  const reply = await requestJson('POST', `/api/machines/${machine.id}/messages`, {
+    headers: adminHdr,
+    body: { message: 'Reiniciando spooler agora.' },
+  });
+  assert.equal(reply.status, 200);
+
+  const afterReply = await requestJson('GET', '/api/machines', { headers: adminHdr });
+  const mCleared = afterReply.data.machines.find((x) => x.id === machine.id);
+  assert.equal(mCleared.pending_messages_count, 0);
+
+  // Nova mensagem do usuário volta para 1
+  await requestJson('POST', '/api/agent/message', {
+    headers: agentHdr,
+    body: { sender: 'Maria Souza', message: 'Obrigado, voltou!' },
+  });
+  const afterNew = await requestJson('GET', '/api/machines', { headers: adminHdr });
+  const mOne = afterNew.data.machines.find((x) => x.id === machine.id);
+  assert.equal(mOne.pending_messages_count, 1);
+});

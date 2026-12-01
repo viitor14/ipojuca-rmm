@@ -1777,6 +1777,7 @@ export function DiagnosticDrawer({
   chatMessages = [],
   taskCatalog = [],
   currentUser,
+  requestedTab = null,
   onDispatchTask,
   onLoadPrinters,
   onRefreshTelemetryNow,
@@ -1852,6 +1853,14 @@ export function DiagnosticDrawer({
     setMoveOpen(false);
     setLastExecution(null);
   }, [machineIdForReset]);
+
+  // Permite que o clique no indicador de mensagem do mapa 3D abra o drawer direto na aba Chat
+  useEffect(() => {
+    if (requestedTab?.tab && ["DIAG", "ACTIONS", "CHAT"].includes(requestedTab.tab)) {
+      setActiveTab(requestedTab.tab);
+      setCollapsed(false);
+    }
+  }, [requestedTab?.nonce, requestedTab?.tab]);
 
   const latestTask = diagnostics?.tasks?.[0] || null;
   useEffect(() => {

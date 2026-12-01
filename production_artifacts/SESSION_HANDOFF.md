@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #61 — 2026-11-30)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #62 — 2026-12-01)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, em produção na VPS no commit **`3559866`**; **Ciclo #61 — Instalador Corporativo por Máquina `v2.7.0-native-exe` (Serviço Windows `PulsoRMMService` + Multi-Usuário de Domínio AD + Zero Aviso no Boot) pronto localmente** aguardando autorização no Gate Final para commit/push/deploy).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com o **Ciclo #62 — Mapa Operacional Inteligente do Digital Twin 3D**; redeploy na VPS pendente de autorização explícita).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -52,15 +52,15 @@
    - **Navegação Unificada na `TopBar` (Ciclo #59 — pronto localmente):** alternância instantânea sem recarregar nem desconectar o WebSocket entre **`Mapa`** (Digital Twin atual intacto), **`Inventário`** (KPIs, **Quantitativo interativo de PCs por Unidade e por Setor** com clique filtrando a tabela, filtros avançados, exportação CSV anti-Formula Injection, ações rápidas e sub-aba **`Alterações de hardware`**), **`Monitoramento`** (`Alertas da frota` + **`Trilha de auditoria`** para `ADMIN_N2`) e **`Configurações`** (**`Minha conta e senha`**, **`Usuários e permissões`** com criação/edição/redefinição de senha/exclusão + proteção anti-lockout `ADMIN_N2`, e **`Agentes e segurança`** com revogação/reativação de estações e manifesto/download autenticado do agente `v2.6.1-native-exe`).
    - **Redesign Editorial `Pulso RMM` (Ciclos #53–#56 — em produção em `f9edd5e`):**
      - Barra superior unificada (`54px`), controles centralizados `Pixel Art / 3D`, trilho esquerdo contínuo recolhível, tela de Login editorial e Painel Inspetor (`DiagnosticDrawer.jsx`) em 4 zonas com catálogo de ações agrupado e cards/modais com stepper HMAC.
-6. **Qualidade & Segurança Verificados (Ciclo #61):**
-   - `npm --prefix backend test`: **21/21 aprovados** (`fail 0`, `5.04s`, validando `latest_version = "2.7.0-native-exe"` + SHA-256).
-   - `npm --prefix frontend run build`: **APROVADO** (`676` módulos, `7.47s`, `SECRET_SCAN_HITS = 0`).
-   - Bateria real no executável `IpojucaRMM-Setup.exe` (`v2.7.0.0`): **5/5 aprovados** (`:Zone.Identifier`, DPAPI `LocalMachine` + migração legada, Named Pipe IPC + bloqueio de `EXEC_SHELL` e payload `> 8 KB`, limpeza multi-perfil anti-Junction `mklink /J` e `--verify-admin-exit`).
+6. **Qualidade & Segurança Verificados (Ciclo #62):**
+   - `npm --prefix backend test`: **22/22 aprovados** (`fail 0`, `5.36s`, incluindo Teste #22 de contagem real de mensagens pendentes via `machine_messages`).
+   - `npm --prefix frontend run build`: **APROVADO** (`678` módulos, `6.35s`, `SECRET_SCAN_HITS = 0`).
+   - Benchmark 3D Antes × Depois + Bateria E2E (14/14 verificações cobrindo os 20 testes obrigatórios, `12` e `28` PCs, zoom `FAR`/`MID`/`CLOSE`, `1440×900` e `1280×720`): **APROVADOS** (`0` sobreposições, `0` erros JS, +15.4% FPS em 12 PCs e +13.5% FPS em 28 PCs).
 
 ---
 
 ## 2. Pendências Conhecidas / Próximos Passos (Requerem Autorização Explícita)
 
-1. **Commit, Push e Redeploy do Ciclo #61 na VPS (`Gate Final`):** Somente após aprovação explícita do usuário, realizar `git commit`, `git push` e rodar `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS. Depois, rodar `IpojucaRMM-Setup.exe` (como Administrador 1 vez ou via GPO `--silent`) nas estações para ativar o Serviço Windows multi-usuário `PulsoRMMService`.
+1. **Redeploy do Ciclo #62 na VPS:** Quando desejar publicar na VPS de produção (`31.97.86.253`), rodar `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS (nenhuma migration SQL nova foi necessária neste ciclo).
 2. **Trocar senhas iniciais pelo próprio painel:** Após o deploy do Ciclo #59, abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
 3. **Ativar HTTPS/WSS quando houver domínio:** Configurar domínio + certificado TLS usando `infrastructure/nginx/vps-https.conf.example`, fechar portas `4005`/`8095` em `127.0.0.1` e atualizar `AGENT_ENROLLMENT_KEY` no `.env` da VPS.

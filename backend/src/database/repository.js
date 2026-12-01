@@ -1109,8 +1109,97 @@ class RmmRepository {
     return this.machines.find((m) => m.agent_uuid === agentUuid) || null;
   }
 
+  async getPendingMessageStatsMap(machineId = null) {
+    const stats = new Map();
+    if (this.mode === 'mysql') {
+      try {
+        const hasFilter = Number(machineId) > 0;
+        const sql = hasFilter
+          ? `SELECT
+               mm.machine_id,
+               COUNT(*) AS pending_messages_count,
+               MAX(mm.created_at) AS last_client_message_at,
+               MAX(mm.id) AS last_client_message_id
+             FROM machine_messages mm
+             LEFT JOIN (
+               SELECT machine_id, MAX(id) AS last_reply_id
+               FROM machine_messages
+               WHERE direction = 'SERVER_TO_CLIENT' AND machine_id = ?
+               GROUP BY machine_id
+             ) srv ON srv.machine_id = mm.machine_id
+             WHERE mm.machine_id = ?
+               AND mm.direction = 'CLIENT_TO_SERVER'
+               AND mm.id > COALESCE(srv.last_reply_id, 0)
+             GROUP BY mm.machine_id`
+          : `SELECT
+               mm.machine_id,
+               COUNT(*) AS pending_messages_count,
+               MAX(mm.created_at) AS last_client_message_at,
+               MAX(mm.id) AS last_client_message_id
+             FROM machine_messages mm
+             LEFT JOIN (
+               SELECT machine_id, MAX(id) AS last_reply_id
+               FROM machine_messages
+               WHERE direction = 'SERVER_TO_CLIENT'
+               GROUP BY machine_id
+             ) srv ON srv.machine_id = mm.machine_id
+             WHERE mm.direction = 'CLIENT_TO_SERVER'
+               AND mm.id > COALESCE(srv.last_reply_id, 0)
+             GROUP BY mm.machine_id`;
+        const params = hasFilter ? [Number(machineId), Number(machineId)] : [];
+        const [rows] = await this.pool.execute(sql, params);
+        for (const r of rows) {
+          stats.set(Number(r.machine_id), {
+            pending_messages_count: Number(r.pending_messages_count || 0),
+            last_client_message_at: r.last_client_message_at || null,
+            last_client_message_id: r.last_client_message_id ? Number(r.last_client_message_id) : null,
+          });
+        }
+      } catch {
+        // Fallback seguro caso a tabela ainda esteja sendo inicializada
+      }
+      return stats;
+    }
+
+    const lastReplyByMachine = new Map();
+    for (const msg of this.machineMessages) {
+      if (machineId && Number(msg.machine_id) !== Number(machineId)) continue;
+      if (msg.direction === 'SERVER_TO_CLIENT') {
+        const mid = Number(msg.machine_id);
+        const prev = lastReplyByMachine.get(mid) || 0;
+        if (Number(msg.id) > prev) lastReplyByMachine.set(mid, Number(msg.id));
+      }
+    }
+
+    for (const msg of this.machineMessages) {
+      if (machineId && Number(msg.machine_id) !== Number(machineId)) continue;
+      if (msg.direction !== 'CLIENT_TO_SERVER') continue;
+      const mid = Number(msg.machine_id);
+      const lastReplyId = lastReplyByMachine.get(mid) || 0;
+      if (Number(msg.id) <= lastReplyId) continue;
+      const cur = stats.get(mid) || {
+        pending_messages_count: 0,
+        last_client_message_at: null,
+        last_client_message_id: null,
+      };
+      cur.pending_messages_count += 1;
+      if (!cur.last_client_message_id || Number(msg.id) > cur.last_client_message_id) {
+        cur.last_client_message_id = Number(msg.id);
+        cur.last_client_message_at = msg.created_at || null;
+      }
+      stats.set(mid, cur);
+    }
+    return stats;
+  }
+
   async findMachineById(machineId) {
     const id = Number(machineId);
+    const pendingMap = await this.getPendingMessageStatsMap(id);
+    const pendingMeta = pendingMap.get(id) || {
+      pending_messages_count: 0,
+      last_client_message_at: null,
+      last_client_message_id: null,
+    };
     if (this.mode === 'mysql') {
       const [rows] = await this.pool.execute(
         `SELECT m.*, u.name AS unit_name, u.code AS unit_code, u.unit_type,
@@ -1121,7 +1210,7 @@ class RmmRepository {
          WHERE m.id = ? LIMIT 1`,
         [id]
       );
-      return rows[0] || null;
+      return rows[0] ? { ...rows[0], ...pendingMeta } : null;
     }
     const machine = this.machines.find((m) => m.id === id);
     if (!machine) return null;
@@ -1129,6 +1218,7 @@ class RmmRepository {
     const sector = this.sectors.find((s) => s.id === machine.sector_id);
     return {
       ...machine,
+      ...pendingMeta,
       unit_name: unit?.name || 'Unidade',
       unit_code: unit?.code || 'UNI',
       unit_type: unit?.unit_type || 'USF',
@@ -1180,6 +1270,15 @@ class RmmRepository {
 
   async listMachines({ unitId, sectorId, status } = {}) {
     await this.markStaleMachinesOffline(env.offlineThresholdSeconds);
+    const pendingMap = await this.getPendingMessageStatsMap();
+    const attachPending = (row) => {
+      const meta = pendingMap.get(Number(row.id)) || {
+        pending_messages_count: 0,
+        last_client_message_at: null,
+        last_client_message_id: null,
+      };
+      return { ...row, ...meta };
+    };
     if (this.mode === 'mysql') {
       let sql = `
         SELECT m.*, u.name AS unit_name, u.code AS unit_code, u.unit_type,
@@ -1204,7 +1303,7 @@ class RmmRepository {
       }
       sql += ' ORDER BY m.id ASC';
       const [rows] = await this.pool.execute(sql, params);
-      return rows.map(({ agent_token_hash, ...safe }) => safe);
+      return rows.map(({ agent_token_hash, ...safe }) => attachPending(safe));
     }
 
     return this.machines
@@ -1218,14 +1317,14 @@ class RmmRepository {
         const unit = this.units.find((u) => u.id === m.unit_id);
         const sector = this.sectors.find((s) => s.id === m.sector_id);
         const { agent_token_hash, ...safe } = m;
-        return {
+        return attachPending({
           ...safe,
           unit_name: unit?.name || 'Unidade',
           unit_code: unit?.code || 'UNI',
           unit_type: unit?.unit_type || 'USF',
           sector_name: sector?.name || 'Setor',
           sector_code: sector?.code || 'SET',
-        };
+        });
       });
   }
 
