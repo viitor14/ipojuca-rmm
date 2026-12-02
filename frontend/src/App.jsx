@@ -36,6 +36,7 @@ import {
   IconClock,
   IconMoon,
   IconMap,
+  IconActivity,
   IconClipboardList,
   IconBell,
   IconSettings,
@@ -62,6 +63,11 @@ const MonitoringAuditView = lazy(() =>
 );
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const NetworkOverviewView = lazy(() =>
+  import('./components/NetworkOverviewView').then((m) => ({
+    default: m.NetworkOverviewView,
+  }))
 );
 
 const ROLE_DISPLAY = {
@@ -106,7 +112,7 @@ const TopBar = styled.header`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
 `;
 
 const ModuleNav = styled.nav`
@@ -125,7 +131,7 @@ const ModuleTabBtn = styled.button`
   align-items: center;
   gap: 5px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 5px;
   border: 1px solid
     ${({ $active, theme }) =>
@@ -1903,6 +1909,30 @@ function DashboardApp() {
     setActiveModule('MAP');
   }
 
+  function handleOpenUnitFromOverview(unit) {
+    if (!unit) return;
+    setSelectedUnitId(Number(unit.id));
+    setNeighborhoodFilter(getUnitNeighborhoodKey(unit));
+    setSelectedMachineId(null);
+    setSelectedSectorId(null);
+    setStatusFilter('ALL');
+    setDiagnostics(null);
+    setCameraMode('ISO');
+    setActiveModule('MAP');
+  }
+
+  function handleOpenUnitChatFromOverview(unit, machine) {
+    if (!unit || !machine) return;
+    setSelectedUnitId(Number(unit.id));
+    setNeighborhoodFilter(getUnitNeighborhoodKey(unit));
+    setSelectedMachineId(Number(machine.id));
+    setSelectedSectorId(null);
+    setStatusFilter('ALL');
+    setCameraMode('FOCUS');
+    setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
+    setActiveModule('MAP');
+  }
+
   const handleSelectMapMachine = useCallback((m) => {
     if (!m) return;
     setSelectedMachineId(m.id);
@@ -2066,6 +2096,15 @@ function DashboardApp() {
           <HairlineV aria-hidden="true" />
 
           <ModuleNav aria-label="Módulos do Pulso RMM">
+            <ModuleTabBtn
+              type="button"
+              $active={activeModule === 'NETWORK'}
+              aria-current={activeModule === 'NETWORK' ? 'page' : undefined}
+              onClick={() => setActiveModule('NETWORK')}
+            >
+              <IconActivity size={13} />
+              <span>Rede</span>
+            </ModuleTabBtn>
             <ModuleTabBtn
               type="button"
               $active={activeModule === 'MAP'}
@@ -2903,6 +2942,17 @@ function DashboardApp() {
         ) : (
           <ModuleStage>
             <Suspense fallback={<ModuleLoading>Carregando módulo...</ModuleLoading>}>
+              {activeModule === 'NETWORK' && (
+                <NetworkOverviewView
+                  units={units}
+                  allMachines={allMachines}
+                  nowTimestamp={nowTimestamp}
+                  socketConnected={socketConnected}
+                  onOpenUnitInMap={handleOpenUnitFromOverview}
+                  onOpenMachineChatInMap={handleOpenUnitChatFromOverview}
+                  onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
+                />
+              )}
               {activeModule === 'INVENTORY' && (
                 <InventoryView
                   token={auth.token}

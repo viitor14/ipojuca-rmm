@@ -1,0 +1,1895 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import styled from 'styled-components';
+import { fixTextEncoding } from '../styles/theme';
+import {
+  BrandMark,
+  IconAlertOctagon,
+  IconAlertTriangle,
+  IconArrowRight,
+  IconCheckCircle,
+  IconChevronLeft,
+  IconChevronRight,
+  IconClock,
+  IconClose,
+  IconMapPin,
+  IconMessage,
+  IconMoon,
+  IconPause,
+  IconPlay,
+  IconRefresh,
+  IconSearch,
+  IconSun,
+  IconTv,
+} from './Icons';
+import {
+  NO_NEIGHBORHOOD_KEY,
+  formatNeighborhoodLabel,
+  getUnitNeighborhoodKey,
+  resolveUnitNeighborhood,
+} from './UnitNeighborhoodPicker';
+import {
+  MESSAGE_ACCENT,
+  OPERATIONAL_VISUALS,
+  computeUnitOperationalSummary,
+  deriveMachineOperationalState,
+} from '../utils/machineState';
+
+const UNIT_TYPE_LABELS = {
+  USF: 'USF',
+  POLICLINICA: 'Policlínica',
+  CAPS: 'CAPS',
+  UPA: 'UPA',
+  HOSPITAL: 'Hospital',
+  CEO: 'CEO',
+  SEDE: 'Sede',
+};
+
+const TV_ROTATION_SECONDS = 15;
+
+function normalizeText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function getUnitStatusPresentation(health) {
+  switch (health) {
+    case 'CRITICAL':
+      return {
+        label: 'Crítico',
+        color: OPERATIONAL_VISUALS.CRITICAL.text,
+        stripe: OPERATIONAL_VISUALS.CRITICAL.accent,
+      };
+    case 'OFFLINE_24H':
+      return {
+        label: 'Offline >24h',
+        color: OPERATIONAL_VISUALS.OFFLINE_24H.text,
+        stripe: OPERATIONAL_VISUALS.OFFLINE_24H.beacon,
+      };
+    case 'WARNING':
+      return {
+        label: 'Atenção',
+        color: OPERATIONAL_VISUALS.WARNING.text,
+        stripe: OPERATIONAL_VISUALS.WARNING.accent,
+      };
+    case 'OFFLINE':
+      return {
+        label: 'Offline',
+        color: OPERATIONAL_VISUALS.OFFLINE.text,
+        stripe: null,
+      };
+    case 'EMPTY':
+      return {
+        label: 'Sem estações',
+        color: '#5B655F',
+        stripe: null,
+      };
+    default:
+      return {
+        label: 'Saudável',
+        color: OPERATIONAL_VISUALS.NORMAL.text,
+        stripe: null,
+      };
+  }
+}
+
+/* ======================== ESTILOS MODO OPERACIONAL ======================== */
+
+const PageContainer = styled.div`
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 24px 28px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  color: ${({ theme }) => theme.colors.textPrimary};
+
+  @media (max-width: 900px) {
+    padding: 18px 16px 36px;
+  }
+`;
+
+const PageHeader = styled.div`
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+
+  .head-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  h1 {
+    font-size: 1.32rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  p {
+    font-size: 0.82rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+  }
+
+  .head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+`;
+
+const ActionBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid
+    ${({ $primary, theme }) =>
+      $primary ? theme.colors.brandPrimary : theme.colors.borderStrong};
+  background: ${({ $primary, theme }) =>
+    $primary ? theme.colors.brandPrimary : theme.colors.bgSurface};
+  color: ${({ $primary, theme }) =>
+    $primary ? '#FFFFFF' : theme.colors.textPrimary};
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 90ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:hover:not(:disabled) {
+    background: ${({ $primary, theme }) =>
+      $primary ? theme.colors.brandPrimaryHover : theme.colors.bgSurfaceHover};
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:active:not(:disabled) {
+      transform: none;
+    }
+  }
+`;
+
+const KpiBand = styled.section`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  overflow: hidden;
+
+  @media (max-width: 960px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+`;
+
+const KpiCell = styled.button`
+  padding: 15px 18px;
+  border: none;
+  border-right: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ $active, theme }) =>
+    $active ? 'rgba(45, 106, 79, 0.06)' : theme.colors.bgSurface};
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  cursor: ${({ $clickable }) => ($clickable ? 'pointer' : 'default')};
+  transition: background 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:last-child {
+    border-right: none;
+  }
+
+  &:hover {
+    background: ${({ $clickable, $active, theme }) =>
+      !$clickable
+        ? theme.colors.bgSurface
+        : $active
+          ? 'rgba(45, 106, 79, 0.09)'
+          : theme.colors.bgSurfaceSubtle};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: -2px;
+  }
+
+  .k-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .k-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: ${({ $color }) => $color || '#2D6A4F'};
+    flex-shrink: 0;
+  }
+
+  .k-val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 1.52rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: ${({ $valColor, theme }) => $valColor || theme.colors.textPrimary};
+    line-height: 1.1;
+  }
+
+  .k-sub {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+  }
+`;
+
+const ControlsBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.md};
+  padding: 8px 10px;
+`;
+
+const ControlsLeft = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+`;
+
+const SearchWrap = styled.div`
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  min-width: 210px;
+  max-width: 280px;
+  flex: 1;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  color: ${({ theme }) => theme.colors.textSecondary};
+
+  &:focus-within {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+    background: ${({ theme }) => theme.colors.bgSurface};
+  }
+
+  input {
+    border: none;
+    outline: none;
+    background: transparent;
+    width: 100%;
+    font-size: 0.77rem;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-family: ${({ theme }) => theme.fonts.sans};
+
+    &::placeholder {
+      color: ${({ theme }) => theme.colors.textSecondary};
+      opacity: 0.85;
+    }
+  }
+`;
+
+const FilterGroup = styled.div`
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+`;
+
+const FilterBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid
+    ${({ $active, $tone }) =>
+      $active ? $tone || 'rgba(45, 106, 79, 0.45)' : 'transparent'};
+  background: ${({ $active, $activeBg }) =>
+    $active ? $activeBg || 'rgba(45, 106, 79, 0.09)' : 'transparent'};
+  color: ${({ $active, $tone, theme }) =>
+    $active ? $tone || theme.colors.brandPrimary : theme.colors.textSecondary};
+  opacity: ${({ $zero, $active }) => ($zero && !$active ? 0.52 : 1)};
+  font-size: 0.74rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 150ms ease,
+    transform 90ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:hover {
+    opacity: 1;
+    background: ${({ $active, $activeBg, theme }) =>
+      $active ? $activeBg || 'rgba(45, 106, 79, 0.13)' : theme.colors.bgSurfaceHover};
+    color: ${({ $tone, theme }) => $tone || theme.colors.textPrimary};
+  }
+
+  &:active {
+    transform: scale(0.985);
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+
+  .f-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.69rem;
+    font-weight: 700;
+  }
+`;
+
+const SortSelect = styled.select`
+  height: 30px;
+  padding: 0 10px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  font-family: ${({ theme }) => theme.fonts.sans};
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+`;
+
+const NeighborhoodSection = styled.section`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`;
+
+const NeighborhoodHead = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+  .nh-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .nh-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .nh-meta {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .nh-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.71rem;
+    font-weight: 700;
+  }
+
+  .nh-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+`;
+
+const UnitsGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+`;
+
+const UnitCard = styled.article`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-left: ${({ $stripe, theme }) =>
+    $stripe ? `3px solid ${$stripe}` : `1px solid ${theme.colors.borderSubtle}`};
+  border-radius: ${({ theme }) => theme.radius.md};
+  padding: 14px 15px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:hover {
+    transform: translateY(-2px);
+    border-color: ${({ $stripe, theme }) => $stripe || theme.colors.borderStrong};
+    box-shadow: 0 8px 22px rgba(30, 36, 32, 0.08);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover {
+      transform: none;
+    }
+  }
+
+  .uc-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .uc-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .uc-name {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    letter-spacing: -0.015em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .uc-sub {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+  }
+
+  .uc-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: ${({ $stateColor }) => $stateColor || '#1B4332'};
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .uc-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(30, 36, 32, 0.08);
+    overflow: hidden;
+    display: flex;
+  }
+
+  .uc-seg {
+    height: 100%;
+    transition: width 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .uc-metrics {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    flex-wrap: wrap;
+  }
+
+  .uc-metrics-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .uc-m-crit {
+    color: ${OPERATIONAL_VISUALS.CRITICAL.text};
+    font-weight: 700;
+  }
+
+  .uc-m-warn {
+    color: ${OPERATIONAL_VISUALS.WARNING.text};
+    font-weight: 700;
+  }
+
+  .uc-m-off24 {
+    color: ${OPERATIONAL_VISUALS.OFFLINE_24H.text};
+    font-weight: 700;
+  }
+
+  .uc-foot {
+    margin-top: auto;
+    padding-top: 9px;
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+`;
+
+const CardActionLink = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: ${({ $accent, theme }) => $accent || theme.colors.brandPrimary};
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 150ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 90ms ease;
+
+  .m-arrow {
+    transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  &:hover {
+    color: ${({ $accent, theme }) => $accent || theme.colors.brandPrimaryHover};
+    .m-arrow {
+      transform: translateX(3px);
+    }
+  }
+
+  &:active {
+    transform: scale(0.985);
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    .m-arrow {
+      transition: none;
+    }
+    &:hover .m-arrow {
+      transform: none;
+    }
+  }
+`;
+
+const EmptyStateCard = styled.div`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 36px 20px;
+  text-align: center;
+  color: ${({ theme }) => theme.colors.textSecondary};
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.84rem;
+`;
+
+/* ======================== ESTILOS MODO TV / NOC ======================== */
+
+const TvShell = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: ${({ $dark }) => ($dark ? '#0B0D0C' : '#F4F5F2')};
+  color: ${({ $dark }) => ($dark ? '#F2F5F3' : '#1E2420')};
+`;
+
+const TvHeader = styled.header`
+  position: relative;
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: ${({ $dark }) => ($dark ? '#121514' : '#FFFFFF')};
+  border-bottom: 1px solid
+    ${({ $dark }) => ($dark ? 'rgba(242, 245, 243, 0.10)' : 'rgba(30, 36, 32, 0.10)')};
+
+  .tv-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .tv-title {
+    font-size: 0.94rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .tv-clock {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: ${({ $dark }) => ($dark ? '#B8C4BD' : '#5B655F')};
+    padding-left: 10px;
+    border-left: 1px solid
+      ${({ $dark }) => ($dark ? 'rgba(242, 245, 243, 0.12)' : 'rgba(30, 36, 32, 0.12)')};
+  }
+
+  .tv-kpis {
+    display: inline-flex;
+    align-items: center;
+    gap: 16px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  .tv-kpi {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tv-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+`;
+
+const TvProgressBar = styled.div`
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: transparent;
+
+  > i {
+    display: block;
+    height: 100%;
+    background: #2d6a4f;
+    transition: width 950ms linear;
+  }
+`;
+
+const TvControlBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid
+    ${({ $active, $dark }) =>
+      $active
+        ? '#2D6A4F'
+        : $dark
+          ? 'rgba(242, 245, 243, 0.16)'
+          : 'rgba(30, 36, 32, 0.16)'};
+  background: ${({ $active, $dark }) =>
+    $active
+      ? 'rgba(45, 106, 79, 0.22)'
+      : $dark
+        ? '#1A1F1D'
+        : '#F6F7F4'};
+  color: ${({ $dark }) => ($dark ? '#F2F5F3' : '#1E2420')};
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, transform 90ms ease;
+
+  &:hover {
+    background: ${({ $dark }) => ($dark ? '#232A27' : '#EEF1EC')};
+  }
+
+  &:active {
+    transform: scale(0.985);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2d6a4f;
+    outline-offset: 2px;
+  }
+`;
+
+const TvStage = styled.main`
+  flex: 1;
+  min-height: 0;
+  padding: 16px 20px;
+  display: grid;
+  grid-template-columns: repeat(${({ $cols }) => $cols || 4}, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  overflow: hidden;
+`;
+
+const TvCard = styled.button`
+  background: ${({ $dark }) => ($dark ? '#141816' : '#FFFFFF')};
+  border: 1px solid
+    ${({ $dark }) => ($dark ? 'rgba(242, 245, 243, 0.10)' : 'rgba(30, 36, 32, 0.10)')};
+  border-left: ${({ $stripe, $dark }) =>
+    $stripe
+      ? `4px solid ${$stripe}`
+      : $dark
+        ? '1px solid rgba(242, 245, 243, 0.10)'
+        : '1px solid rgba(30, 36, 32, 0.10)'};
+  border-radius: 10px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  min-height: 0;
+  transition: border-color 150ms ease, transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:hover {
+    transform: translateY(-2px);
+    border-color: ${({ $stripe }) => $stripe || '#2D6A4F'};
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2d6a4f;
+    outline-offset: 2px;
+  }
+
+  .tvc-bairro {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: ${({ $dark }) => ($dark ? '#B2BEB7' : '#5B655F')};
+  }
+
+  .tvc-name {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tvc-big-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .tvc-avail {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 2.05rem;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+
+  .tvc-status {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: ${({ $stateColor }) => $stateColor};
+  }
+
+  .tvc-bar {
+    height: 8px;
+    border-radius: 999px;
+    background: ${({ $dark }) =>
+      $dark ? 'rgba(242, 245, 243, 0.10)' : 'rgba(30, 36, 32, 0.08)'};
+    overflow: hidden;
+    display: flex;
+  }
+
+  .tvc-stats {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: ${({ $dark }) => ($dark ? '#C3CFC8' : '#5B655F')};
+  }
+`;
+
+export function NetworkOverviewView({
+  units = [],
+  allMachines = [],
+  nowTimestamp,
+  socketConnected = false,
+  onOpenUnitInMap,
+  onOpenMachineChatInMap,
+  onRefreshFleet,
+}) {
+  const [search, setSearch] = useState('');
+  const [severityFilter, setSeverityFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('PRIORITY');
+  const [tvMode, setTvMode] = useState(false);
+  const [tvOnlyIncidents, setTvOnlyIncidents] = useState(false);
+  const [tvDark, setTvDark] = useState(() => {
+    try {
+      return window.localStorage.getItem('rmm.tvDark') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [tvPaused, setTvPaused] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const [tvPage, setTvPage] = useState(0);
+  const [tvCountdown, setTvCountdown] = useState(TV_ROTATION_SECONDS);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  );
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('rmm.tvDark', tvDark ? '1' : '0');
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [tvDark]);
+
+  // Agregação única por unidade usando machineState.js (zero segunda fonte de verdade)
+  const unitCards = useMemo(() => {
+    const machinesByUnit = new Map();
+    for (const m of allMachines) {
+      const uid = Number(m.unit_id);
+      if (!machinesByUnit.has(uid)) machinesByUnit.set(uid, []);
+      machinesByUnit.get(uid).push(m);
+    }
+
+    return units.map((u) => {
+      const unitMachines = machinesByUnit.get(Number(u.id)) || [];
+      const summary = computeUnitOperationalSummary(unitMachines, nowTimestamp);
+      const neighborhoodKey = getUnitNeighborhoodKey(u);
+      const neighborhoodLabel = formatNeighborhoodLabel(neighborhoodKey);
+
+      let health = 'NORMAL';
+      if (summary.critical > 0) health = 'CRITICAL';
+      else if (summary.offline24h > 0) health = 'OFFLINE_24H';
+      else if (summary.warning > 0) health = 'WARNING';
+      else if (summary.total === 0) health = 'EMPTY';
+      else if (summary.online === 0 && summary.offline > 0) health = 'OFFLINE';
+
+      const hasIncident =
+        summary.critical > 0 ||
+        summary.warning > 0 ||
+        summary.offline24h > 0 ||
+        summary.totalPendingMessages > 0;
+
+      const severityScore =
+        summary.critical * 1000 +
+        summary.offline24h * 260 +
+        summary.withMessages * 140 +
+        summary.warning * 80 +
+        summary.offline * 15;
+
+      const availabilityPct =
+        summary.total > 0 ? Math.round((summary.online / summary.total) * 100) : null;
+
+      let firstMessageMachine = null;
+      for (const m of unitMachines) {
+        const st = deriveMachineOperationalState(m, nowTimestamp);
+        if (st.pendingMessages > 0) {
+          firstMessageMachine = m;
+          break;
+        }
+      }
+
+      return {
+        unit: u,
+        id: Number(u.id),
+        name: fixTextEncoding(u.name),
+        code: u.code || '',
+        typeLabel: UNIT_TYPE_LABELS[u.unit_type] || u.unit_type || 'USF',
+        neighborhoodKey,
+        neighborhoodLabel,
+        summary,
+        health,
+        hasIncident,
+        severityScore,
+        availabilityPct,
+        firstMessageMachine,
+      };
+    });
+  }, [units, allMachines, nowTimestamp]);
+
+  const globalKpis = useMemo(() => {
+    const fleet = computeUnitOperationalSummary(allMachines, nowTimestamp);
+    const unitsWithIncident = unitCards.filter((c) => c.hasIncident).length;
+    const unitsCritical = unitCards.filter((c) => c.summary.critical > 0).length;
+    const unitsOff24 = unitCards.filter((c) => c.summary.offline24h > 0).length;
+    const unitsWithMsgs = unitCards.filter((c) => c.summary.totalPendingMessages > 0).length;
+    const unitsHealthy = unitCards.filter(
+      (c) => c.summary.total > 0 && !c.hasIncident && c.summary.offline === 0
+    ).length;
+    const availabilityPct =
+      fleet.total > 0 ? Math.round((fleet.online / fleet.total) * 100) : 100;
+    const neighborhoodCount = new Set(unitCards.map((c) => c.neighborhoodKey)).size;
+
+    return {
+      ...fleet,
+      availabilityPct,
+      unitsTotal: unitCards.length,
+      unitsWithIncident,
+      unitsCritical,
+      unitsOff24,
+      unitsWithMsgs,
+      unitsHealthy,
+      neighborhoodCount,
+    };
+  }, [allMachines, unitCards, nowTimestamp]);
+
+  const filteredCards = useMemo(() => {
+    const q = normalizeText(search.trim());
+    return unitCards.filter((c) => {
+      if (severityFilter === 'ALERTS' && !c.hasIncident) return false;
+      if (severityFilter === 'CRITICAL' && c.summary.critical === 0) return false;
+      if (severityFilter === 'OFFLINE_24H' && c.summary.offline24h === 0) return false;
+      if (severityFilter === 'MESSAGES' && c.summary.totalPendingMessages === 0) return false;
+      if (
+        severityFilter === 'HEALTHY' &&
+        (c.summary.total === 0 || c.hasIncident || c.summary.offline > 0)
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = normalizeText(
+          `${c.name} ${c.code} ${c.typeLabel} ${c.neighborhoodLabel}`
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [unitCards, severityFilter, search]);
+
+  const neighborhoodGroups = useMemo(() => {
+    const map = new Map();
+    for (const card of filteredCards) {
+      if (!map.has(card.neighborhoodKey)) {
+        map.set(card.neighborhoodKey, {
+          key: card.neighborhoodKey,
+          label: card.neighborhoodLabel,
+          cards: [],
+          total: 0,
+          online: 0,
+          critical: 0,
+          warning: 0,
+          offline24h: 0,
+          pendingMessages: 0,
+          severityScore: 0,
+        });
+      }
+      const g = map.get(card.neighborhoodKey);
+      g.cards.push(card);
+      g.total += card.summary.total;
+      g.online += card.summary.online;
+      g.critical += card.summary.critical;
+      g.warning += card.summary.warning;
+      g.offline24h += card.summary.offline24h;
+      g.pendingMessages += card.summary.totalPendingMessages;
+      g.severityScore += card.severityScore;
+    }
+
+    const sortCards = (list) =>
+      [...list].sort((a, b) => {
+        if (sortBy === 'ALPHA') return a.name.localeCompare(b.name, 'pt-BR');
+        if (sortBy === 'MACHINES') {
+          return b.summary.total - a.summary.total || a.name.localeCompare(b.name, 'pt-BR');
+        }
+        return (
+          b.severityScore - a.severityScore ||
+          b.summary.total - a.summary.total ||
+          a.name.localeCompare(b.name, 'pt-BR')
+        );
+      });
+
+    const groups = [...map.values()].map((g) => ({
+      ...g,
+      availabilityPct: g.total > 0 ? Math.round((g.online / g.total) * 100) : null,
+      cards: sortCards(g.cards),
+    }));
+
+    return groups.sort((a, b) => {
+      if (sortBy === 'ALPHA') {
+        if (a.key === NO_NEIGHBORHOOD_KEY) return 1;
+        if (b.key === NO_NEIGHBORHOOD_KEY) return -1;
+        return a.label.localeCompare(b.label, 'pt-BR');
+      }
+      if (sortBy === 'MACHINES') {
+        return b.total - a.total || a.label.localeCompare(b.label, 'pt-BR');
+      }
+      if (b.severityScore !== a.severityScore) return b.severityScore - a.severityScore;
+      if (a.key === NO_NEIGHBORHOOD_KEY) return 1;
+      if (b.key === NO_NEIGHBORHOOD_KEY) return -1;
+      return a.label.localeCompare(b.label, 'pt-BR');
+    });
+  }, [filteredCards, sortBy]);
+
+  // Lista ordenada para o Modo TV / NOC (sempre por prioridade operacional)
+  const tvCards = useMemo(() => {
+    const base = tvOnlyIncidents ? unitCards.filter((c) => c.hasIncident) : unitCards;
+    return [...base].sort(
+      (a, b) =>
+        b.severityScore - a.severityScore ||
+        b.summary.total - a.summary.total ||
+        a.name.localeCompare(b.name, 'pt-BR')
+    );
+  }, [unitCards, tvOnlyIncidents]);
+
+  const tvCols = viewportWidth >= 1380 ? 4 : 3;
+  const tvPageSize = tvCols * 2;
+  const tvTotalPages = Math.max(1, Math.ceil(tvCards.length / tvPageSize));
+  const safeTvPage = tvPage % tvTotalPages;
+  const tvSlice = tvCards.slice(safeTvPage * tvPageSize, (safeTvPage + 1) * tvPageSize);
+
+  const exitTvMode = () => {
+    setTvMode(false);
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const enterTvMode = () => {
+    setTvPage(0);
+    setTvCountdown(TV_ROTATION_SECONDS);
+    setTvMode(true);
+    if (document.documentElement?.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  };
+
+  useEffect(() => {
+    if (!tvMode) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') exitTvMode();
+      else if (e.key === 'ArrowRight' && tvTotalPages > 1) {
+        setTvPage((p) => (p + 1) % tvTotalPages);
+        setTvCountdown(TV_ROTATION_SECONDS);
+      } else if (e.key === 'ArrowLeft' && tvTotalPages > 1) {
+        setTvPage((p) => (p - 1 + tvTotalPages) % tvTotalPages);
+        setTvCountdown(TV_ROTATION_SECONDS);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tvMode, tvTotalPages]);
+
+  useEffect(() => {
+    if (!tvMode || tvPaused || tvTotalPages <= 1) return undefined;
+    const id = setInterval(() => {
+      setTvCountdown((prev) => {
+        if (prev <= 1) {
+          setTvPage((p) => (p + 1) % tvTotalPages);
+          return TV_ROTATION_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [tvMode, tvPaused, tvTotalPages]);
+
+  const clockStr = new Date(nowTimestamp).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+  if (tvMode) {
+    const progressPct =
+      tvTotalPages <= 1 || tvPaused
+        ? 0
+        : Math.round(((TV_ROTATION_SECONDS - tvCountdown) / TV_ROTATION_SECONDS) * 100);
+
+    return (
+      <TvShell $dark={tvDark} data-noc-tv="active" role="region" aria-label="Painel NOC em Modo TV">
+        <TvHeader $dark={tvDark}>
+          <div className="tv-brand">
+            <BrandMark size={24} />
+            <span className="tv-title">Pulso RMM · NOC</span>
+            <span className="tv-clock" aria-label="Horário atual">
+              {clockStr}
+            </span>
+          </div>
+
+          <div className="tv-kpis">
+            <span className="tv-kpi" style={{ color: tvDark ? '#74C69D' : '#1B4332' }}>
+              {globalKpis.availabilityPct}% online ({globalKpis.online}/{globalKpis.total})
+            </span>
+            <span
+              className="tv-kpi"
+              style={{
+                color:
+                  globalKpis.critical > 0
+                    ? tvDark
+                      ? '#FCA5A5'
+                      : OPERATIONAL_VISUALS.CRITICAL.text
+                    : tvDark
+                      ? '#9BA8A0'
+                      : '#5B655F',
+              }}
+            >
+              Críticos: {globalKpis.critical}
+            </span>
+            <span
+              className="tv-kpi"
+              style={{
+                color:
+                  globalKpis.offline24h > 0
+                    ? tvDark
+                      ? '#FDBA74'
+                      : OPERATIONAL_VISUALS.OFFLINE_24H.text
+                    : tvDark
+                      ? '#9BA8A0'
+                      : '#5B655F',
+              }}
+            >
+              Offline &gt;24h: {globalKpis.offline24h}
+            </span>
+            <span
+              className="tv-kpi"
+              style={{
+                color:
+                  globalKpis.totalPendingMessages > 0
+                    ? tvDark
+                      ? '#5EEAD4'
+                      : MESSAGE_ACCENT
+                    : tvDark
+                      ? '#9BA8A0'
+                      : '#5B655F',
+              }}
+            >
+              Mensagens: {globalKpis.totalPendingMessages}
+            </span>
+          </div>
+
+          <div className="tv-controls">
+            <TvControlBtn
+              type="button"
+              $dark={tvDark}
+              $active={tvOnlyIncidents}
+              data-noc-tv-btn="incidents"
+              onClick={() => {
+                setTvOnlyIncidents((v) => !v);
+                setTvPage(0);
+              }}
+            >
+              Só incidentes ({globalKpis.unitsWithIncident})
+            </TvControlBtn>
+
+            <TvControlBtn
+              type="button"
+              $dark={tvDark}
+              data-noc-tv-btn="theme"
+              onClick={() => setTvDark((d) => !d)}
+              title="Alternar tema Claro / Escuro do Modo TV"
+            >
+              {tvDark ? <IconSun size={13} /> : <IconMoon size={13} />}
+              <span>{tvDark ? 'Claro' : 'Escuro'}</span>
+            </TvControlBtn>
+
+            {tvTotalPages > 1 && (
+              <>
+                <TvControlBtn
+                  type="button"
+                  $dark={tvDark}
+                  aria-label="Página anterior"
+                  onClick={() => {
+                    setTvPage((p) => (p - 1 + tvTotalPages) % tvTotalPages);
+                    setTvCountdown(TV_ROTATION_SECONDS);
+                  }}
+                >
+                  <IconChevronLeft size={13} />
+                </TvControlBtn>
+                <TvControlBtn
+                  type="button"
+                  $dark={tvDark}
+                  $active={tvPaused}
+                  data-noc-tv-btn="pause"
+                  onClick={() => setTvPaused((p) => !p)}
+                  title={tvPaused ? 'Retomar rotação automática' : 'Pausar rotação automática'}
+                >
+                  {tvPaused ? <IconPlay size={12} /> : <IconPause size={12} />}
+                  <span>
+                    {tvPaused ? 'Pausado' : `${safeTvPage + 1}/${tvTotalPages}`}
+                  </span>
+                </TvControlBtn>
+                <TvControlBtn
+                  type="button"
+                  $dark={tvDark}
+                  aria-label="Próxima página"
+                  onClick={() => {
+                    setTvPage((p) => (p + 1) % tvTotalPages);
+                    setTvCountdown(TV_ROTATION_SECONDS);
+                  }}
+                >
+                  <IconChevronRight size={13} />
+                </TvControlBtn>
+              </>
+            )}
+
+            <TvControlBtn
+              type="button"
+              $dark={tvDark}
+              data-noc-tv-btn="exit"
+              onClick={exitTvMode}
+              title="Sair do Modo TV (Esc)"
+            >
+              <IconClose size={13} />
+              <span>Sair</span>
+            </TvControlBtn>
+          </div>
+
+          <TvProgressBar aria-hidden="true">
+            <i style={{ width: `${progressPct}%` }} />
+          </TvProgressBar>
+        </TvHeader>
+
+        {tvSlice.length === 0 ? (
+          <div
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '10px',
+              fontSize: '1.05rem',
+              color: tvDark ? '#B2BEB7' : '#5B655F',
+            }}
+          >
+            <IconCheckCircle size={32} color="#2D6A4F" />
+            <strong>Nenhuma unidade com incidente ativo no momento.</strong>
+          </div>
+        ) : (
+          <TvStage $cols={tvCols}>
+            {tvSlice.map((card) => {
+              const pres = getUnitStatusPresentation(card.health);
+              const { summary } = card;
+              const tot = Math.max(1, summary.total);
+              const offLt24 = Math.max(0, summary.offline - summary.offline24h);
+              const darkAdjustedColor =
+                tvDark && card.health === 'CRITICAL'
+                  ? '#FCA5A5'
+                  : tvDark && card.health === 'OFFLINE_24H'
+                    ? '#FDBA74'
+                    : tvDark && card.health === 'WARNING'
+                      ? '#FCD34D'
+                      : tvDark && card.health === 'NORMAL'
+                        ? '#74C69D'
+                        : pres.color;
+
+              return (
+                <TvCard
+                  key={card.id}
+                  type="button"
+                  $dark={tvDark}
+                  $stripe={pres.stripe}
+                  $stateColor={darkAdjustedColor}
+                  onClick={() => {
+                    exitTvMode();
+                    if (onOpenUnitInMap) onOpenUnitInMap(card.unit);
+                  }}
+                >
+                  <div>
+                    <div className="tvc-bairro">
+                      <IconMapPin size={12} />
+                      <span>{card.neighborhoodLabel}</span>
+                      <span>· {card.typeLabel}</span>
+                    </div>
+                    <div className="tvc-name">{card.name}</div>
+                  </div>
+
+                  <div>
+                    <div className="tvc-big-row">
+                      <span className="tvc-avail">
+                        {card.availabilityPct === null ? '—' : `${card.availabilityPct}%`}
+                      </span>
+                      <span className="tvc-status">{pres.label}</span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div className="tvc-bar">
+                      {summary.total > 0 && (
+                        <>
+                          <div
+                            style={{
+                              width: `${(summary.normal / tot) * 100}%`,
+                              background: '#2D6A4F',
+                            }}
+                          />
+                          <div
+                            style={{
+                              width: `${(summary.warning / tot) * 100}%`,
+                              background: '#D97706',
+                            }}
+                          />
+                          <div
+                            style={{
+                              width: `${(summary.critical / tot) * 100}%`,
+                              background: '#DC2626',
+                            }}
+                          />
+                          <div
+                            style={{
+                              width: `${(summary.offline24h / tot) * 100}%`,
+                              background: '#EA580C',
+                            }}
+                          />
+                          <div
+                            style={{
+                              width: `${(offLt24 / tot) * 100}%`,
+                              background: '#64748B',
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
+                    <div className="tvc-stats">
+                      <span>
+                        {summary.online}/{summary.total} on
+                      </span>
+                      {summary.critical > 0 && (
+                        <span style={{ color: tvDark ? '#FCA5A5' : '#991B1B' }}>
+                          {summary.critical} crít
+                        </span>
+                      )}
+                      {summary.offline24h > 0 && (
+                        <span style={{ color: tvDark ? '#FDBA74' : '#9A3412' }}>
+                          {summary.offline24h} off &gt;24h
+                        </span>
+                      )}
+                      {summary.totalPendingMessages > 0 && (
+                        <span style={{ color: tvDark ? '#5EEAD4' : MESSAGE_ACCENT }}>
+                          {summary.totalPendingMessages} msg
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </TvCard>
+              );
+            })}
+          </TvStage>
+        )}
+      </TvShell>
+    );
+  }
+
+  return (
+    <PageContainer data-noc-view="root">
+      <PageHeader>
+        <div className="head-copy">
+          <h1>Saúde da rede por bairro</h1>
+          <p>
+            {globalKpis.unitsTotal}{' '}
+            {globalKpis.unitsTotal === 1 ? 'unidade' : 'unidades'} ·{' '}
+            {globalKpis.neighborhoodCount}{' '}
+            {globalKpis.neighborhoodCount === 1 ? 'bairro' : 'bairros'} ·{' '}
+            {globalKpis.total}{' '}
+            {globalKpis.total === 1 ? 'estação monitorada' : 'estações monitoradas'}
+            {socketConnected ? ' · Tempo real ativo' : ''}
+          </p>
+        </div>
+
+        <div className="head-actions">
+          <ActionBtn type="button" onClick={() => onRefreshFleet && onRefreshFleet()}>
+            <IconRefresh size={13} />
+            <span>Atualizar</span>
+          </ActionBtn>
+          <ActionBtn
+            type="button"
+            $primary
+            data-noc-action="enter-tv"
+            onClick={enterTvMode}
+            title="Abrir painel em tela cheia para monitor ou TV da sala de TI"
+          >
+            <IconTv size={14} />
+            <span>Modo TV / NOC</span>
+          </ActionBtn>
+        </div>
+      </PageHeader>
+
+      <KpiBand aria-label="Resumo global da rede">
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'ALL'}
+          $color="#2D6A4F"
+          onClick={() => setSeverityFilter('ALL')}
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Disponibilidade da rede
+          </span>
+          <span className="k-val">{globalKpis.availabilityPct}%</span>
+          <span className="k-sub">
+            {globalKpis.online} de {globalKpis.total} estações online
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'CRITICAL'}
+          $color={OPERATIONAL_VISUALS.CRITICAL.accent}
+          $valColor={
+            globalKpis.critical > 0 ? OPERATIONAL_VISUALS.CRITICAL.text : undefined
+          }
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'CRITICAL' ? 'ALL' : 'CRITICAL'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Atenção / Crítico
+          </span>
+          <span className="k-val">{globalKpis.critical + globalKpis.warning}</span>
+          <span className="k-sub">
+            {globalKpis.critical} {globalKpis.critical === 1 ? 'crítico' : 'críticos'} ·{' '}
+            {globalKpis.warning} atenção
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'OFFLINE_24H'}
+          $color={OPERATIONAL_VISUALS.OFFLINE_24H.beacon}
+          $valColor={
+            globalKpis.offline24h > 0 ? OPERATIONAL_VISUALS.OFFLINE_24H.text : undefined
+          }
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'OFFLINE_24H' ? 'ALL' : 'OFFLINE_24H'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Offline &gt;24h
+          </span>
+          <span className="k-val">{globalKpis.offline24h}</span>
+          <span className="k-sub">
+            {globalKpis.offline} offline no total · {globalKpis.unitsOff24} unid.
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'MESSAGES'}
+          $color={MESSAGE_ACCENT}
+          $valColor={
+            globalKpis.totalPendingMessages > 0 ? MESSAGE_ACCENT : undefined
+          }
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'MESSAGES' ? 'ALL' : 'MESSAGES'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Mensagens pendentes
+          </span>
+          <span className="k-val">{globalKpis.totalPendingMessages}</span>
+          <span className="k-sub">
+            em {globalKpis.unitsWithMsgs}{' '}
+            {globalKpis.unitsWithMsgs === 1 ? 'unidade' : 'unidades'}
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'ALERTS'}
+          $color="#334155"
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'ALERTS' ? 'ALL' : 'ALERTS'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Unidades com incidente
+          </span>
+          <span className="k-val">
+            {globalKpis.unitsWithIncident}/{globalKpis.unitsTotal}
+          </span>
+          <span className="k-sub">
+            {globalKpis.unitsHealthy} totalmente saudáveis
+          </span>
+        </KpiCell>
+      </KpiBand>
+
+      <ControlsBar role="toolbar" aria-label="Filtros da visão geral da rede">
+        <ControlsLeft>
+          <SearchWrap>
+            <IconSearch size={13} />
+            <input
+              type="text"
+              data-noc-search="input"
+              aria-label="Buscar bairro, unidade ou sigla"
+              placeholder="Buscar bairro, unidade ou sigla..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </SearchWrap>
+
+          <FilterGroup>
+            {[
+              { id: 'ALL', label: 'Todas', count: globalKpis.unitsTotal },
+              {
+                id: 'ALERTS',
+                label: 'Com alertas',
+                count: globalKpis.unitsWithIncident,
+                tone: '#1E2420',
+                bg: 'rgba(30, 36, 32, 0.08)',
+              },
+              {
+                id: 'CRITICAL',
+                label: 'Críticas',
+                count: globalKpis.unitsCritical,
+                tone: OPERATIONAL_VISUALS.CRITICAL.text,
+                bg: OPERATIONAL_VISUALS.CRITICAL.pillBg,
+              },
+              {
+                id: 'OFFLINE_24H',
+                label: 'Offline >24h',
+                count: globalKpis.unitsOff24,
+                tone: OPERATIONAL_VISUALS.OFFLINE_24H.text,
+                bg: OPERATIONAL_VISUALS.OFFLINE_24H.pillBg,
+              },
+              {
+                id: 'MESSAGES',
+                label: 'Com mensagens',
+                count: globalKpis.unitsWithMsgs,
+                tone: MESSAGE_ACCENT,
+                bg: 'rgba(15, 118, 110, 0.11)',
+              },
+              {
+                id: 'HEALTHY',
+                label: 'Saudáveis',
+                count: globalKpis.unitsHealthy,
+                tone: OPERATIONAL_VISUALS.NORMAL.text,
+                bg: OPERATIONAL_VISUALS.NORMAL.pillBg,
+              },
+            ].map((f) => {
+              const isActive = severityFilter === f.id;
+              return (
+                <FilterBtn
+                  key={f.id}
+                  type="button"
+                  data-noc-filter={f.id}
+                  aria-pressed={isActive}
+                  $active={isActive}
+                  $zero={f.count === 0 && f.id !== 'ALL'}
+                  $tone={f.tone}
+                  $activeBg={f.bg}
+                  onClick={() =>
+                    setSeverityFilter((prev) =>
+                      prev === f.id && f.id !== 'ALL' ? 'ALL' : f.id
+                    )
+                  }
+                >
+                  <span>{f.label}</span>
+                  <span className="f-cnt">{f.count}</span>
+                </FilterBtn>
+              );
+            })}
+          </FilterGroup>
+        </ControlsLeft>
+
+        <SortSelect
+          aria-label="Ordenar bairros e unidades"
+          data-noc-sort="select"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value)}
+        >
+          <option value="PRIORITY">Prioridade operacional</option>
+          <option value="ALPHA">Ordem alfabética</option>
+          <option value="MACHINES">Mais estações</option>
+        </SortSelect>
+      </ControlsBar>
+
+      {neighborhoodGroups.length === 0 ? (
+        <EmptyStateCard>
+          <span>Nenhuma unidade corresponde aos filtros aplicados.</span>
+          <ActionBtn
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setSeverityFilter('ALL');
+            }}
+          >
+            Limpar filtros
+          </ActionBtn>
+        </EmptyStateCard>
+      ) : (
+        neighborhoodGroups.map((group) => (
+          <NeighborhoodSection
+            key={group.key}
+            data-noc-neighborhood={group.key}
+            aria-label={`Bairro ${group.label}`}
+          >
+            <NeighborhoodHead>
+              <div className="nh-left">
+                <IconMapPin size={14} color="#2D6A4F" />
+                <span className="nh-title">{group.label}</span>
+                <span className="nh-meta">
+                  {group.cards.length}{' '}
+                  {group.cards.length === 1 ? 'unidade' : 'unidades'} · {group.total}{' '}
+                  {group.total === 1 ? 'PC' : 'PCs'}
+                  {group.availabilityPct !== null ? ` · ${group.availabilityPct}% online` : ''}
+                </span>
+              </div>
+
+              <div className="nh-badges">
+                {group.critical > 0 && (
+                  <span
+                    className="nh-stat"
+                    style={{ color: OPERATIONAL_VISUALS.CRITICAL.text }}
+                  >
+                    <IconAlertOctagon size={12} />
+                    {group.critical} crít
+                  </span>
+                )}
+                {group.warning > 0 && (
+                  <span
+                    className="nh-stat"
+                    style={{ color: OPERATIONAL_VISUALS.WARNING.text }}
+                  >
+                    <IconAlertTriangle size={12} />
+                    {group.warning} aten
+                  </span>
+                )}
+                {group.offline24h > 0 && (
+                  <span
+                    className="nh-stat"
+                    style={{ color: OPERATIONAL_VISUALS.OFFLINE_24H.text }}
+                  >
+                    <IconClock size={12} />
+                    {group.offline24h} off &gt;24h
+                  </span>
+                )}
+                {group.pendingMessages > 0 && (
+                  <span className="nh-stat" style={{ color: MESSAGE_ACCENT }}>
+                    <IconMessage size={12} />
+                    {group.pendingMessages} msg
+                  </span>
+                )}
+              </div>
+            </NeighborhoodHead>
+
+            <UnitsGrid>
+              {group.cards.map((card) => {
+                const pres = getUnitStatusPresentation(card.health);
+                const { summary } = card;
+                const tot = Math.max(1, summary.total);
+                const offLt24 = Math.max(0, summary.offline - summary.offline24h);
+
+                return (
+                  <UnitCard
+                    key={card.id}
+                    data-noc-unit-card={card.id}
+                    $stripe={pres.stripe}
+                    $stateColor={pres.color}
+                  >
+                    <div className="uc-top">
+                      <div className="uc-title-wrap">
+                        <span className="uc-name" title={card.name}>
+                          {card.name}
+                        </span>
+                        <span className="uc-sub">
+                          {card.typeLabel}
+                          {card.code ? ` · ${card.code}` : ''}
+                          {' · '}
+                          {(card.unit.sectors || []).length} setores
+                        </span>
+                      </div>
+                      <span className="uc-state">
+                        {card.health === 'CRITICAL' && <IconAlertOctagon size={11} />}
+                        {card.health === 'WARNING' && <IconAlertTriangle size={11} />}
+                        {card.health === 'OFFLINE_24H' && <IconClock size={11} />}
+                        {card.health === 'NORMAL' && <IconCheckCircle size={11} />}
+                        <span>{pres.label}</span>
+                      </span>
+                    </div>
+
+                    <div className="uc-bar" aria-hidden="true">
+                      {summary.total > 0 && (
+                        <>
+                          <div
+                            className="uc-seg"
+                            style={{
+                              width: `${(summary.normal / tot) * 100}%`,
+                              background: '#2D6A4F',
+                            }}
+                          />
+                          <div
+                            className="uc-seg"
+                            style={{
+                              width: `${(summary.warning / tot) * 100}%`,
+                              background: '#D97706',
+                            }}
+                          />
+                          <div
+                            className="uc-seg"
+                            style={{
+                              width: `${(summary.critical / tot) * 100}%`,
+                              background: '#DC2626',
+                            }}
+                          />
+                          <div
+                            className="uc-seg"
+                            style={{
+                              width: `${(summary.offline24h / tot) * 100}%`,
+                              background: '#EA580C',
+                            }}
+                          />
+                          <div
+                            className="uc-seg"
+                            style={{
+                              width: `${(offLt24 / tot) * 100}%`,
+                              background: '#94A3B8',
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
+
+                    <div className="uc-metrics">
+                      <div className="uc-metrics-left">
+                        <span>
+                          {summary.online}/{summary.total} on
+                        </span>
+                        {summary.critical > 0 && (
+                          <span className="uc-m-crit">{summary.critical} crít</span>
+                        )}
+                        {summary.warning > 0 && (
+                          <span className="uc-m-warn">{summary.warning} aten</span>
+                        )}
+                        {summary.offline24h > 0 && (
+                          <span className="uc-m-off24">
+                            {summary.offline24h} off &gt;24h
+                          </span>
+                        )}
+                        {offLt24 > 0 && <span>{offLt24} off</span>}
+                      </div>
+                      <span>
+                        {card.availabilityPct === null ? '—' : `${card.availabilityPct}%`}
+                      </span>
+                    </div>
+
+                    <div className="uc-foot">
+                      <CardActionLink
+                        type="button"
+                        data-noc-open-map={card.id}
+                        onClick={() => onOpenUnitInMap && onOpenUnitInMap(card.unit)}
+                      >
+                        <span>Abrir mapa 3D</span>
+                        <IconArrowRight size={13} className="m-arrow" />
+                      </CardActionLink>
+
+                      {summary.totalPendingMessages > 0 && card.firstMessageMachine && (
+                        <CardActionLink
+                          type="button"
+                          $accent={MESSAGE_ACCENT}
+                          data-noc-open-chat={card.id}
+                          onClick={() =>
+                            onOpenMachineChatInMap &&
+                            onOpenMachineChatInMap(card.unit, card.firstMessageMachine)
+                          }
+                          title={`Responder ${summary.totalPendingMessages} mensagem(ns) pendente(s) em ${card.name}`}
+                        >
+                          <IconMessage size={12} />
+                          <span>
+                            Chat ({summary.totalPendingMessages})
+                          </span>
+                        </CardActionLink>
+                      )}
+                    </div>
+                  </UnitCard>
+                );
+              })}
+            </UnitsGrid>
+          </NeighborhoodSection>
+        ))
+      )}
+    </PageContainer>
+  );
+}

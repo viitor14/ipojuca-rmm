@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #64 — 2026-12-01)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #65 — 2026-12-02)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com o **Ciclo #64 — Filtro por Bairro e Seletor Escalável de Unidades de Saúde**; redeploy na VPS pendente de autorização explícita).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #65 — Painel Executivo por Bairro / Visão NOC + Modo TV aprovado e enviado para `origin/main`**, pronto para `deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -46,21 +46,23 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `08` aplicadas com sucesso em produção na VPS com controle em `schema_migrations` via `infrastructure/scripts/deploy_rmm_update.sh`.
-5. **Frontend Multimódulo, Digital Twin 3D e Modo Pixel Art (`frontend/src/` — Ciclo #59 pronto localmente):**
-   - Lazy loading (`React.lazy` + `Suspense`) de `DigitalTwin3D`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`; modelo `workstation_pc.glb` corrigido.
-   - **Navegação Unificada na `TopBar` (Ciclo #59 — pronto localmente):** alternância instantânea sem recarregar nem desconectar o WebSocket entre **`Mapa`** (Digital Twin atual intacto), **`Inventário`** (KPIs, **Quantitativo interativo de PCs por Unidade e por Setor** com clique filtrando a tabela, filtros avançados, exportação CSV anti-Formula Injection, ações rápidas e sub-aba **`Alterações de hardware`**), **`Monitoramento`** (`Alertas da frota` + **`Trilha de auditoria`** para `ADMIN_N2`) e **`Configurações`** (**`Minha conta e senha`**, **`Usuários e permissões`** com criação/edição/redefinição de senha/exclusão + proteção anti-lockout `ADMIN_N2`, e **`Agentes e segurança`** com revogação/reativação de estações e manifesto/download autenticado do agente `v2.6.1-native-exe`).
+   - Migrations `02` a `09` (`09_unit_neighborhood.sql` incluída no Ciclo #64) aplicadas em produção na VPS com controle em `schema_migrations` via `infrastructure/scripts/deploy_rmm_update.sh`.
+5. **Frontend Multimódulo, Digital Twin 3D, Filtro por Bairro e Painel NOC (`frontend/src/` — Ciclo #65):**
+   - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`; modelo `workstation_pc.glb` corrigido.
+   - **Navegação Unificada na `TopBar` (`Rede | Mapa | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
+   - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a aba `Chat` de uma estação com mensagem pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
    - **Redesign Editorial `Pulso RMM` (Ciclos #53–#56 — em produção em `f9edd5e`):**
      - Barra superior unificada (`54px`), controles centralizados `Pixel Art / 3D`, trilho esquerdo contínuo recolhível, tela de Login editorial e Painel Inspetor (`DiagnosticDrawer.jsx`) em 4 zonas com catálogo de ações agrupado e cards/modais com stepper HMAC.
-6. **Qualidade & Segurança Verificados (Ciclo #64):**
-   - `npm --prefix backend test`: **23/23 aprovados** (`fail 0`, `5.45s`, incluindo Teste #23 de bairro/distrito, inferência automática e resumo operacional por unidade).
-   - `npm --prefix frontend run build`: **APROVADO** (`679` módulos, `6.47s`, `SECRET_SCAN_HITS = 0`).
-   - E2E com **18 unidades em 6 bairros + auditoria `tasteskill`** (`qa_ciclo64_bairros.mjs`): **`14/14` aprovados** (`TopBar 54px` sem corte em `1440×900` e `1280×720`, popover agrupado com entrada `200ms` + `prefers-reduced-motion`, contraste WCAG `6.05:1`/`5.63:1`, anel `:focus-visible` `#2D6A4F` validado por teclado, troca rápida `‹ ›`, modal com sugestões de Ipojuca, filtro sincronizado no `Inventário`, `0` erros JS).
+6. **Qualidade & Segurança Verificados (Ciclo #65):**
+   - `npm --prefix backend test`: **23/23 aprovados** (`fail 0`, `7.76s`).
+   - `npm --prefix frontend run build`: **APROVADO** (`680` módulos, `7.32s`, `NetworkOverviewView` lazy-loaded com `8.49 kB` gzip, `SECRET_SCAN_HITS = 0`).
+   - E2E + auditoria `tasteskill` com **18 unidades em 6 bairros** (`qa_ciclo65_noc.mjs`): **`14/14` aprovados** (priorização automática por bairro, filtros/busca, drill-down 1 clique para 3D e aba Chat, Modo TV Claro/Escuro `100vh` sem scroll + pausa + `Esc`, contraste WCAG `6.05:1`/`5.53:1`, `1280×720` sem overflow, `0` erros JS).
 
 ---
 
 ## 2. Pendências Conhecidas / Próximos Passos (Requerem Autorização Explícita)
 
-1. **Redeploy do Ciclo #64 na VPS:** Quando desejar publicar na VPS de produção (`31.97.86.253`), rodar `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS (aplica automaticamente a migration idempotente `09_unit_neighborhood.sql`).
-2. **Trocar senhas iniciais pelo próprio painel:** Após o deploy do Ciclo #59, abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
-3. **Ativar HTTPS/WSS quando houver domínio:** Configurar domínio + certificado TLS usando `infrastructure/nginx/vps-https.conf.example`, fechar portas `4005`/`8095` em `127.0.0.1` e atualizar `AGENT_ENROLLMENT_KEY` no `.env` da VPS.
+1. **Redeploy do Ciclo #65 na VPS:** Executar `git pull origin main` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS (nenhuma migration SQL nova necessária).
+2. **Próximo ciclo planejado (`Ciclo #66`):** Central Unificada de Mensagens (Inbox da TI em tempo real reunindo chats pendentes de todas as unidades e bairros).
+3. **Trocar senhas iniciais pelo próprio painel:** Abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
+4. **Ativar HTTPS/WSS quando houver domínio:** Configurar domínio + certificado TLS usando `infrastructure/nginx/vps-https.conf.example`, fechar portas `4005`/`8095` em `127.0.0.1` e atualizar `AGENT_ENROLLMENT_KEY` no `.env` da VPS.

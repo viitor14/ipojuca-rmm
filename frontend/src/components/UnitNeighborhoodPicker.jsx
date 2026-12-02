@@ -130,9 +130,9 @@ const TriggerBtn = styled.button`
     font-weight: ${({ $hasFilter }) => ($hasFilter ? 700 : 500)};
     color: ${({ $hasFilter, theme }) =>
       $hasFilter ? theme.colors.brandPrimary : theme.colors.textSecondary};
-    max-width: 152px;
-    min-width: 0;
-    flex-shrink: 1;
+    max-width: 124px;
+    min-width: 48px;
+    flex-shrink: 0;
 
     svg {
       flex-shrink: 0;

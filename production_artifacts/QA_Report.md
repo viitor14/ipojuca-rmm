@@ -1005,3 +1005,22 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **CA-05 (Troca rápida ‹ › dentro do bairro)** | Botões `‹ ›` alternaram diretamente de `Policlínica Camela` para `USF Camela I` permanecendo no bairro filtrado `Camela`. | **APROVADO** |
 | **CA-06 (Integração Inventário)** | Filtro `Bairro = Camela` no `Inventário` sincronizou o **Quantitativo por unidade** (`4`), **Quantitativo por setor** (`16`) e a tabela de máquinas (`DESKTOP-CAM01`, `DESKTOP-CAM1A`, ocultando demais bairros). | **APROVADO** |
 | **CA-07 (Qualidade, Segurança e Tasteskill)** | `npm --prefix backend test`: **`23/23` PASS** (`5.45s`); `npm --prefix frontend run build`: **`679` módulos em `7.88s`**, `SECRET_SCAN_HITS = 0`; E2E `qa_ciclo64_bairros.mjs`: **`14/14` PASS**, `jsErrors = []`, animação do popover `200ms` (desativada em `prefers-reduced-motion: reduce`), contraste WCAG real `6.05:1` / `5.63:1` (`>= 4.5:1`) e `:focus-visible` (`2px solid #2D6A4F`) validado por `Tab`. | **APROVADO** |
+
+
+---
+
+## Ciclo #65 — Painel Executivo por Bairro (Visão Geral da Rede / NOC + Modo TV) (`@designer` + `tasteskill 2.5.1` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-02  
+**Escopo:** Novo módulo lazy-loaded `NetworkOverviewView.jsx` (`8,49 kB` gzip), aba `Rede` na `TopBar`, priorização automática de bairros/unidades com incidente, drill-down 1 clique para Mapa 3D e Chat, e **Modo TV / NOC** em tela cheia (Claro / Escuro + paginação com pausa). Zero alteração de backend ou migration SQL.
+
+### 1. Matriz de Critérios de Aceitação (`CA-01` a `CA-06`)
+
+| Critério | Evidência Real Verificada (`qa_ciclo65_noc.mjs` + inspeção visual) | Status |
+|---|---|---|
+| **CA-01 (Agrupamento por bairro)** | 18 unidades exibidas nos 6 bairros reais com métricas idênticas às do `machineState.js` (disponibilidade, críticos, atenção, offline >24h e mensagens). | **APROVADO** |
+| **CA-02 (Priorização automática)** | No modo `Prioridade operacional`, `Camela` (`Policlínica Camela`: 1 crítico, 1 offline >24h, 1 mensagem) posicionou-se automaticamente em 1º lugar. | **APROVADO** |
+| **CA-03 (Filtros, busca e ordenação)** | Filtros `Com alertas (4)`, `Críticas (1)`, `Offline >24h (2)`, `Com mensagens (2)` e busca `Serrambi (2)` validados em tempo real. | **APROVADO** |
+| **CA-04 (Drill-down para Mapa 3D e Chat)** | Clique em `Chat (1)` no cartão de `Policlínica Camela` abriu diretamente o Mapa 3D focado em `DESKTOP-CAM03` na aba **Chat** com a mensagem real do usuário. | **APROVADO** |
+| **CA-05 (Modo TV / NOC)** | Tela cheia `100vh` com `scrollHeight <= clientHeight` (zero scroll vertical), 8 cartões por página em `1440×900` (`1/3`), alternância **Claro / Escuro** (`#0B0D0C`), botão **Pausar/Retomar** (`prefers-reduced-motion`) e saída limpa por `Esc`. | **APROVADO** |
+| **CA-06 (Qualidade & `tasteskill`)** | `npm --prefix backend test`: **`23/23` PASS**; `vite build`: **`680` módulos em `7.32s`**, `SECRET_SCAN_HITS = 0`; E2E `qa_ciclo65_noc.mjs`: **`14/14` PASS**, `jsErrors = []`, contraste WCAG AA real **`6.05:1` / `5.53:1`**, zero overflow em `1440×900` e `1280×720`. | **APROVADO** |

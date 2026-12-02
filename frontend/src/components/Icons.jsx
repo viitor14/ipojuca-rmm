@@ -493,3 +493,46 @@ export function IconCheckCircle(props) {
     </Svg>
   );
 }
+
+export function IconTv(props) {
+  return (
+    <Svg {...props}>
+      <rect x="2.5" y="4.5" width="19" height="13" rx="2" />
+      <path d="M8 20.5h8M12 17.5v3" />
+    </Svg>
+  );
+}
+
+export function IconPause(props) {
+  return (
+    <Svg {...props}>
+      <rect x="6.5" y="5" width="3.5" height="14" rx="1" />
+      <rect x="14" y="5" width="3.5" height="14" rx="1" />
+    </Svg>
+  );
+}
+
+export function IconPlay(props) {
+  return (
+    <Svg {...props}>
+      <polygon points="7 5 19 12 7 19 7 5" />
+    </Svg>
+  );
+}
+
+export function IconSun(props) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2M12 19.5v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2.5 12h2M19.5 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </Svg>
+  );
+}
+
+export function IconArrowRight(props) {
+  return (
+    <Svg {...props}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </Svg>
+  );
+}
