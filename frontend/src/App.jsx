@@ -9,6 +9,10 @@ import { getReceptionVariant } from './components/twin/receptionThemes';
 import { DiagnosticDrawer } from './components/DiagnosticDrawer';
 import { UnitSectorManagerModal } from './components/UnitSectorManagerModal';
 import {
+  UnitNeighborhoodPicker,
+  getUnitNeighborhoodKey,
+} from './components/UnitNeighborhoodPicker';
+import {
   BrandMark,
   IconPlus,
   IconEdit,
@@ -91,6 +95,8 @@ const HudOverlay = styled.div`
 `;
 
 const TopBar = styled.header`
+  position: relative;
+  z-index: 30;
   pointer-events: auto;
   height: 54px;
   flex-shrink: 0;
@@ -510,8 +516,17 @@ const FilterChipBtn = styled.button`
     font-size: 0.66rem;
     font-weight: ${({ $active }) => ($active ? 700 : 600)};
     color: ${({ $active, $tone, theme }) =>
-      $active ? $tone || theme.colors.textPrimary : theme.colors.textMuted};
+      $active ? $tone || theme.colors.textPrimary : theme.colors.textSecondary};
     margin-left: 1px;
+  }
+
+  &:active {
+    transform: scale(0.985);
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
   }
 `;
 
@@ -1418,6 +1433,22 @@ function DashboardApp() {
     selectedMachineIdRef.current = selectedMachineId;
   }, [selectedMachineId]);
 
+  const [neighborhoodFilter, setNeighborhoodFilter] = useState(() => {
+    try {
+      return window.localStorage.getItem('rmm.neighborhoodFilter') || 'ALL';
+    } catch {
+      return 'ALL';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('rmm.neighborhoodFilter', neighborhoodFilter || 'ALL');
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [neighborhoodFilter]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem('rmm.dockCollapsed', dockCollapsed ? '1' : '0');
@@ -1897,6 +1928,12 @@ function DashboardApp() {
     const res = await rmmApi.createUnit(auth.token, payload);
     if (Array.isArray(res.units)) setUnits(res.units);
     const nextUnitId = res.unit?.id || selectedUnitId;
+    if (res.unit && neighborhoodFilter !== 'ALL') {
+      const nextKey = getUnitNeighborhoodKey(res.unit);
+      if (nextKey !== neighborhoodFilter) {
+        setNeighborhoodFilter(nextKey);
+      }
+    }
     setSelectedUnitId(nextUnitId);
     setSelectedMachineId(null);
     setSelectedSectorId(null);
@@ -2074,32 +2111,20 @@ function DashboardApp() {
             <>
               <HairlineV aria-hidden="true" />
               <UnitNavCluster aria-label="Unidades de Saúde">
-                <UnitTabsScroller>
-                  {units.map((u) => {
-                    const isUnitActive = u.id === Number(selectedUnitId);
-                    const unitLabel = fixTextEncoding(u.name);
-                    return (
-                      <UnitTabBtn
-                        key={u.id}
-                        type="button"
-                        $active={isUnitActive}
-                        aria-current={isUnitActive ? 'page' : undefined}
-                        title={`${unitLabel} (${u.summary?.total || 0} estações)`}
-                        onClick={() => {
-                          setSelectedUnitId(u.id);
-                          setSelectedMachineId(null);
-                          setSelectedSectorId(null);
-                          setStatusFilter('ALL');
-                          setDiagnostics(null);
-                          setCameraMode('ISO');
-                        }}
-                      >
-                        <span className="u-name">{unitLabel}</span>
-                        <span className="u-count">{u.summary?.total || 0}</span>
-                      </UnitTabBtn>
-                    );
-                  })}
-                </UnitTabsScroller>
+                <UnitNeighborhoodPicker
+                  units={units}
+                  selectedUnitId={selectedUnitId}
+                  neighborhoodFilter={neighborhoodFilter}
+                  onNeighborhoodFilterChange={setNeighborhoodFilter}
+                  onSelectUnit={(nextUnitId) => {
+                    setSelectedUnitId(nextUnitId);
+                    setSelectedMachineId(null);
+                    setSelectedSectorId(null);
+                    setStatusFilter('ALL');
+                    setDiagnostics(null);
+                    setCameraMode('ISO');
+                  }}
+                />
                 {canManageStructure && (
                   <UnitManageGroup>
                     <SubtleIconBtn

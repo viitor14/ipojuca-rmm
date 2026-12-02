@@ -3,6 +3,12 @@ import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
 import { rmmApi } from '../services/api';
 import {
+  NO_NEIGHBORHOOD_KEY,
+  formatNeighborhoodLabel,
+  getUnitNeighborhoodKey,
+  resolveUnitNeighborhood,
+} from './UnitNeighborhoodPicker';
+import {
   IconDownload,
   IconRefresh,
   IconSearch,
@@ -760,6 +766,7 @@ export function InventoryView({
 }) {
   const [activeTab, setActiveTab] = useState('EQUIPMENT');
   const [search, setSearch] = useState('');
+  const [neighborhoodFilter, setNeighborhoodFilter] = useState('ALL');
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -798,14 +805,41 @@ export function InventoryView({
     loadChanges();
   }, [token]);
 
-  // Quantitativo por Unidade (inclui unidades com 0 PCs)
-  const unitCounts = useMemo(() => {
+  // Bairros disponíveis para filtragem no Inventário
+  const availableNeighborhoods = useMemo(() => {
     const map = new Map();
     for (const u of units) {
+      const key = getUnitNeighborhoodKey(u);
+      const entry = map.get(key) || { key, label: formatNeighborhoodLabel(key), count: 0 };
+      entry.count += 1;
+      map.set(key, entry);
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === NO_NEIGHBORHOOD_KEY) return 1;
+      if (b.key === NO_NEIGHBORHOOD_KEY) return -1;
+      return a.label.localeCompare(b.label, 'pt-BR');
+    });
+  }, [units]);
+
+  const unitsInSelectedNeighborhood = useMemo(() => {
+    if (neighborhoodFilter === 'ALL') return units;
+    return units.filter((u) => getUnitNeighborhoodKey(u) === neighborhoodFilter);
+  }, [units, neighborhoodFilter]);
+
+  const allowedUnitIdSet = useMemo(
+    () => new Set(unitsInSelectedNeighborhood.map((u) => Number(u.id))),
+    [unitsInSelectedNeighborhood]
+  );
+
+  // Quantitativo por Unidade (respeita filtro de bairro e inclui unidades com 0 PCs)
+  const unitCounts = useMemo(() => {
+    const map = new Map();
+    for (const u of unitsInSelectedNeighborhood) {
       map.set(Number(u.id), {
         id: Number(u.id),
         name: fixTextEncoding(u.name),
         code: u.code || '',
+        neighborhood: resolveUnitNeighborhood(u),
         total: 0,
         normal: 0,
         warning: 0,
@@ -815,11 +849,13 @@ export function InventoryView({
     }
     for (const m of allMachines) {
       const uid = Number(m.unit_id);
+      if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(uid)) continue;
       if (!map.has(uid)) {
         map.set(uid, {
           id: uid,
           name: fixTextEncoding(m.unit_name || `Unidade #${uid}`),
           code: '',
+          neighborhood: fixTextEncoding(m.unit_neighborhood || ''),
           total: 0,
           normal: 0,
           warning: 0,
@@ -837,15 +873,15 @@ export function InventoryView({
     return Array.from(map.values()).sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
-  }, [units, allMachines]);
+  }, [unitsInSelectedNeighborhood, allMachines, neighborhoodFilter, allowedUnitIdSet]);
 
-  // Quantitativo por Setor (respeita a unidade clicada ou mostra todos)
+  // Quantitativo por Setor (respeita bairro e unidade clicada)
   const sectorCounts = useMemo(() => {
     const map = new Map();
     const targetUnits =
       unitFilter === 'ALL'
-        ? units
-        : units.filter((u) => Number(u.id) === Number(unitFilter));
+        ? unitsInSelectedNeighborhood
+        : unitsInSelectedNeighborhood.filter((u) => Number(u.id) === Number(unitFilter));
 
     for (const u of targetUnits) {
       for (const s of u.sectors || []) {
@@ -865,6 +901,7 @@ export function InventoryView({
     }
 
     for (const m of allMachines) {
+      if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) continue;
       if (unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) continue;
       const sid = Number(m.sector_id);
       if (!map.has(sid)) {
@@ -892,7 +929,7 @@ export function InventoryView({
     return Array.from(map.values()).sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
-  }, [units, allMachines, unitFilter]);
+  }, [unitsInSelectedNeighborhood, allMachines, unitFilter, neighborhoodFilter, allowedUnitIdSet]);
 
   const maxUnitTotal = Math.max(1, ...unitCounts.map((u) => u.total));
   const maxSectorTotal = Math.max(1, ...sectorCounts.map((s) => s.total));
@@ -919,23 +956,24 @@ export function InventoryView({
 
   const availableSectorsForDropdown = useMemo(() => {
     if (unitFilter === 'ALL') {
-      return units.flatMap((u) =>
+      return unitsInSelectedNeighborhood.flatMap((u) =>
         (u.sectors || []).map((s) => ({
           ...s,
           unitName: fixTextEncoding(u.name),
         }))
       );
     }
-    const u = units.find((item) => Number(item.id) === Number(unitFilter));
+    const u = unitsInSelectedNeighborhood.find((item) => Number(item.id) === Number(unitFilter));
     return (u?.sectors || []).map((s) => ({
       ...s,
       unitName: fixTextEncoding(u.name),
     }));
-  }, [units, unitFilter]);
+  }, [unitsInSelectedNeighborhood, unitFilter]);
 
   const filteredMachines = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMachines.filter((m) => {
+      if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) return false;
       if (unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) return false;
       if (sectorFilter !== 'ALL' && Number(m.sector_id) !== Number(sectorFilter)) return false;
       if (statusFilter === 'REVOKED') {
@@ -959,6 +997,7 @@ export function InventoryView({
           m.hardware_model,
           m.os_version,
           m.unit_name,
+          m.unit_neighborhood,
           m.sector_name,
           m.sector_code,
         ]
@@ -968,7 +1007,17 @@ export function InventoryView({
       }
       return true;
     });
-  }, [allMachines, unitFilter, sectorFilter, statusFilter, versionFilter, search, latestAgentVersion]);
+  }, [
+    allMachines,
+    neighborhoodFilter,
+    allowedUnitIdSet,
+    unitFilter,
+    sectorFilter,
+    statusFilter,
+    versionFilter,
+    search,
+    latestAgentVersion,
+  ]);
 
   const filteredChanges = useMemo(() => {
     const q = changeSearch.trim().toLowerCase();
@@ -982,6 +1031,7 @@ export function InventoryView({
   }, [changes, changeSearch]);
 
   const hasActiveFilter =
+    neighborhoodFilter !== 'ALL' ||
     unitFilter !== 'ALL' ||
     sectorFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
@@ -1233,7 +1283,12 @@ export function InventoryView({
                   <div className="qr-top">
                     <div className="qr-name-wrap">
                       <span className="qr-name">{u.name}</span>
-                      {u.code && <span className="qr-sub">{u.code}</span>}
+                      {(u.neighborhood || u.code) && (
+                        <span className="qr-sub">
+                          {u.neighborhood || u.code}
+                          {u.neighborhood && u.code ? ` · ${u.code}` : ''}
+                        </span>
+                      )}
                     </div>
                     <span className="qr-total">
                       {u.total} {u.total === 1 ? 'PC' : 'PCs'}
@@ -1420,6 +1475,24 @@ export function InventoryView({
             </div>
 
             <select
+              aria-label="Filtrar por bairro"
+              data-inventory-filter="neighborhood"
+              value={neighborhoodFilter}
+              onChange={(e) => {
+                setNeighborhoodFilter(e.target.value);
+                setUnitFilter('ALL');
+                setSectorFilter('ALL');
+              }}
+            >
+              <option value="ALL">Todos os bairros ({availableNeighborhoods.length})</option>
+              {availableNeighborhoods.map((nb) => (
+                <option key={nb.key} value={nb.key}>
+                  {nb.label} ({nb.count})
+                </option>
+              ))}
+            </select>
+
+            <select
               aria-label="Filtrar por unidade"
               value={unitFilter}
               onChange={(e) => {
@@ -1428,7 +1501,7 @@ export function InventoryView({
               }}
             >
               <option value="ALL">Todas as unidades</option>
-              {units.map((u) => (
+              {unitsInSelectedNeighborhood.map((u) => (
                 <option key={u.id} value={String(u.id)}>
                   {fixTextEncoding(u.name)}
                 </option>
@@ -1477,6 +1550,7 @@ export function InventoryView({
                 type="button"
                 onClick={() => {
                   setSearch('');
+                  setNeighborhoodFilter('ALL');
                   setUnitFilter('ALL');
                   setSectorFilter('ALL');
                   setStatusFilter('ALL');

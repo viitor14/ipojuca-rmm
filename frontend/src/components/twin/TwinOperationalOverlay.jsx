@@ -72,7 +72,7 @@ const SectorPlate = styled.div`
     font-variant-numeric: tabular-nums;
     font-size: 0.6rem;
     font-weight: 600;
-    color: ${({ $selected }) => ($selected ? '#2D6A4F' : '#6B7570')};
+    color: ${({ $selected }) => ($selected ? '#2D6A4F' : '#5B655F')};
   }
 `;
 

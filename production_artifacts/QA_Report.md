@@ -985,3 +985,23 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/utils/machineState.js`
 - `frontend/src/App.jsx`
 - `frontend/dist/*` (bundle de produção recompilado)
+
+
+---
+
+## Ciclo #64 — Filtro por Bairro e Seletor Escalável de Unidades de Saúde (`@dba` + `@engineer` + `@designer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-01  
+**Escopo:** Evolução full-stack (MySQL migration `09`, API/repositório, seletor escalável na `TopBar`, cadastro/edição de unidade e filtro por bairro no `Inventário`).
+
+### 1. Matriz de Critérios de Aceitação (`CA-01` a `CA-07`)
+
+| Critério | Evidência Real Verificada | Status |
+|---|---|---|
+| **CA-01 (Persistência + auditoria de bairro)** | Teste #23 (`backend/tests/api.test.js`): `POST /api/units` e `PUT /api/units/:id` validam, sanitizam e persistem `neighborhood` com registro em `audit_logs` e retorno em `GET /api/units`. | **APROVADO** |
+| **CA-02 (Migration 09 + backfill seguro)** | `infrastructure/mysql/09_unit_neighborhood.sql` idempotente (coluna `neighborhood VARCHAR(80)`, índice `idx_health_units_neighborhood` e backfill não-destrutivo), espelhada em `01_schema_and_seed.sql`, `ensureMysqlSeedData()` e `deploy_rmm_update.sh`. | **APROVADO** |
+| **CA-03 (Escalabilidade da TopBar com 18+ unidades)** | `qa_ciclo64_bairros.mjs`: 18 unidades em 6 bairros renderizadas com `TopBar` fixa em `54px` e `scrollWidth === clientWidth` em `1440×900` e `1280×720`. | **APROVADO** |
+| **CA-04 (Popover por bairro + busca + teclado)** | Popover lista 6 bairros + `Todos`, exibe indicadores de `CRITICAL`, `OFFLINE_24H` e `pending_messages`, filtra `Camela (4)`, busca instantânea `Serrambi (2)` e fecha ao selecionar unidade. | **APROVADO** |
+| **CA-05 (Troca rápida ‹ › dentro do bairro)** | Botões `‹ ›` alternaram diretamente de `Policlínica Camela` para `USF Camela I` permanecendo no bairro filtrado `Camela`. | **APROVADO** |
+| **CA-06 (Integração Inventário)** | Filtro `Bairro = Camela` no `Inventário` sincronizou o **Quantitativo por unidade** (`4`), **Quantitativo por setor** (`16`) e a tabela de máquinas (`DESKTOP-CAM01`, `DESKTOP-CAM1A`, ocultando demais bairros). | **APROVADO** |
+| **CA-07 (Qualidade, Segurança e Tasteskill)** | `npm --prefix backend test`: **`23/23` PASS** (`5.45s`); `npm --prefix frontend run build`: **`679` módulos em `7.88s`**, `SECRET_SCAN_HITS = 0`; E2E `qa_ciclo64_bairros.mjs`: **`14/14` PASS**, `jsErrors = []`, animação do popover `200ms` (desativada em `prefers-reduced-motion: reduce`), contraste WCAG real `6.05:1` / `5.63:1` (`>= 4.5:1`) e `:focus-visible` (`2px solid #2D6A4F`) validado por `Tab`. | **APROVADO** |

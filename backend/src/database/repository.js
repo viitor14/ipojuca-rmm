@@ -75,6 +75,41 @@ function normalizeRoomTheme(roomTheme, code = '', name = '') {
   return 'ADM';
 }
 
+const KNOWN_IPOJUCA_NEIGHBORHOODS = [
+  { label: 'Nossa Senhora do Ó', tokens: ['nossa senhora do', 'ns do o', 'n.s. do o', 'nso'] },
+  { label: 'Porto de Galinhas', tokens: ['porto de galinhas'] },
+  { label: 'Camela', tokens: ['camela'] },
+  { label: 'Serrambi', tokens: ['serrambi'] },
+  { label: 'Maracaípe', tokens: ['maracaipe'] },
+  { label: 'Rurópolis', tokens: ['ruropolis'] },
+  { label: 'Muro Alto', tokens: ['muro alto'] },
+  { label: 'Cupe', tokens: ['cupe'] },
+  { label: 'Engenho Maranhão', tokens: ['maranhao'] },
+  { label: 'Suape', tokens: ['suape'] },
+  { label: 'Ipojuca Centro', tokens: ['ipojuca centro', 'centro'] },
+];
+
+function sanitizeNeighborhood(raw) {
+  return String(raw || '')
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function inferUnitNeighborhood(name = '', address = '') {
+  const hay = `${name} ${address}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  for (const item of KNOWN_IPOJUCA_NEIGHBORHOODS) {
+    if (item.tokens.some((t) => hay.includes(t))) {
+      return item.label;
+    }
+  }
+  return '';
+}
+
 /**
  * Repositório Unificado (MySQL 8.0 + Store Relacional em Memória).
  * Contém apenas as Unidades de Saúde, Setores e Operadores reais;
@@ -94,6 +129,7 @@ class RmmRepository {
         code: 'USF-NSO',
         name: 'USF Nossa Senhora do Ó',
         unit_type: 'USF',
+        neighborhood: 'Nossa Senhora do Ó',
         address: 'Av. Principal, Nossa Senhora do Ó, Ipojuca - PE',
         is_active: 1,
       },
@@ -102,6 +138,7 @@ class RmmRepository {
         code: 'POLI-CEN',
         name: 'Policlínica Municipal de Ipojuca',
         unit_type: 'POLICLINICA',
+        neighborhood: 'Ipojuca Centro',
         address: 'Centro, Ipojuca - PE',
         is_active: 1,
       },
@@ -110,6 +147,7 @@ class RmmRepository {
         code: 'CAPS-IPO',
         name: 'CAPS Porto de Galinhas / Ipojuca',
         unit_type: 'CAPS',
+        neighborhood: 'Porto de Galinhas',
         address: 'Porto de Galinhas, Ipojuca - PE',
         is_active: 1,
       },
@@ -232,6 +270,36 @@ class RmmRepository {
       );
     } catch {
       // Coluna já existe
+    }
+    try {
+      await this.pool.query(
+        "ALTER TABLE health_units ADD COLUMN neighborhood VARCHAR(80) NOT NULL DEFAULT '' AFTER unit_type"
+      );
+    } catch {
+      // Coluna já existe
+    }
+    try {
+      await this.pool.query(
+        'ALTER TABLE health_units ADD INDEX idx_health_units_neighborhood (neighborhood)'
+      );
+    } catch {
+      // Índice já existe
+    }
+    try {
+      const [blankUnits] = await this.pool.query(
+        "SELECT id, name, address FROM health_units WHERE TRIM(COALESCE(neighborhood, '')) = ''"
+      );
+      for (const bu of blankUnits) {
+        const inferred = inferUnitNeighborhood(bu.name, bu.address);
+        if (inferred) {
+          await this.pool.execute('UPDATE health_units SET neighborhood = ? WHERE id = ?', [
+            inferred,
+            bu.id,
+          ]);
+        }
+      }
+    } catch {
+      // Backfill opcional de bairro
     }
 
     // Ciclo #27: identidade de hardware (espelha infrastructure/mysql/02_hardware_identity_upsert.sql)
@@ -1229,25 +1297,50 @@ class RmmRepository {
 
   async listUnitsWithSummary() {
     await this.markStaleMachinesOffline(env.offlineThresholdSeconds);
+    const pendingMap = await this.getPendingMessageStatsMap();
+    const nowMs = Date.now();
+    const buildSummary = (unitMachines) => {
+      let offline24h = 0;
+      let pendingMessages = 0;
+      for (const m of unitMachines) {
+        if (m.health_status === 'OFFLINE' && m.last_seen_at) {
+          const seenMs = Date.parse(m.last_seen_at);
+          if (Number.isFinite(seenMs) && (nowMs - seenMs) / 1000 >= 86400) {
+            offline24h += 1;
+          }
+        }
+        const pMeta = pendingMap.get(Number(m.id));
+        if (pMeta && pMeta.pending_messages_count > 0) {
+          pendingMessages += pMeta.pending_messages_count;
+        }
+      }
+      return {
+        total: unitMachines.length,
+        NORMAL: unitMachines.filter((m) => m.health_status === 'NORMAL').length,
+        WARNING: unitMachines.filter((m) => m.health_status === 'WARNING').length,
+        CRITICAL: unitMachines.filter((m) => m.health_status === 'CRITICAL').length,
+        OFFLINE: unitMachines.filter((m) => m.health_status === 'OFFLINE').length,
+        OFFLINE_24H: offline24h,
+        pending_messages: pendingMessages,
+      };
+    };
+
     if (this.mode === 'mysql') {
       const [units] = await this.pool.query(
         'SELECT * FROM health_units WHERE is_active = 1 ORDER BY id ASC'
       );
       const [sectors] = await this.pool.query('SELECT * FROM sectors ORDER BY id ASC');
-      const [machines] = await this.pool.query('SELECT id, unit_id, health_status FROM machines');
+      const [machines] = await this.pool.query(
+        'SELECT id, unit_id, health_status, last_seen_at FROM machines'
+      );
 
       return units.map((u) => {
         const unitMachines = machines.filter((m) => m.unit_id === u.id);
         return {
           ...u,
+          neighborhood: sanitizeNeighborhood(u.neighborhood),
           sectors: sectors.filter((s) => s.unit_id === u.id),
-          summary: {
-            total: unitMachines.length,
-            NORMAL: unitMachines.filter((m) => m.health_status === 'NORMAL').length,
-            WARNING: unitMachines.filter((m) => m.health_status === 'WARNING').length,
-            CRITICAL: unitMachines.filter((m) => m.health_status === 'CRITICAL').length,
-            OFFLINE: unitMachines.filter((m) => m.health_status === 'OFFLINE').length,
-          },
+          summary: buildSummary(unitMachines),
         };
       });
     }
@@ -1256,14 +1349,9 @@ class RmmRepository {
       const unitMachines = this.machines.filter((m) => m.unit_id === u.id);
       return {
         ...u,
+        neighborhood: sanitizeNeighborhood(u.neighborhood),
         sectors: this.sectors.filter((s) => s.unit_id === u.id),
-        summary: {
-          total: unitMachines.length,
-          NORMAL: unitMachines.filter((m) => m.health_status === 'NORMAL').length,
-          WARNING: unitMachines.filter((m) => m.health_status === 'WARNING').length,
-          CRITICAL: unitMachines.filter((m) => m.health_status === 'CRITICAL').length,
-          OFFLINE: unitMachines.filter((m) => m.health_status === 'OFFLINE').length,
-        },
+        summary: buildSummary(unitMachines),
       };
     });
   }
@@ -1282,6 +1370,7 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       let sql = `
         SELECT m.*, u.name AS unit_name, u.code AS unit_code, u.unit_type,
+               COALESCE(u.neighborhood, '') AS unit_neighborhood,
                s.name AS sector_name, s.code AS sector_code
         FROM machines m
         JOIN health_units u ON u.id = m.unit_id
@@ -1322,6 +1411,7 @@ class RmmRepository {
           unit_name: unit?.name || 'Unidade',
           unit_code: unit?.code || 'UNI',
           unit_type: unit?.unit_type || 'USF',
+          unit_neighborhood: sanitizeNeighborhood(unit?.neighborhood),
           sector_name: sector?.name || 'Setor',
           sector_code: sector?.code || 'SET',
         });
@@ -2349,6 +2439,7 @@ class RmmRepository {
     name,
     code = '',
     unitType = 'USF',
+    neighborhood = '',
     address = '',
     createDefaultSectors = true,
   }) {
@@ -2366,6 +2457,9 @@ class RmmRepository {
     }
 
     const cleanAddress = String(address || '').trim().slice(0, 255) || 'Ipojuca - PE';
+    const explicitNeighborhood = sanitizeNeighborhood(neighborhood);
+    const cleanNeighborhood =
+      explicitNeighborhood || inferUnitNeighborhood(cleanName, cleanAddress);
     const allUnits = await this.listUnitsWithSummary();
     const existingCodes = new Set(allUnits.map((u) => String(u.code || '').toUpperCase()));
 
@@ -2389,9 +2483,9 @@ class RmmRepository {
     let createdUnitId;
     if (this.mode === 'mysql') {
       const [result] = await this.pool.execute(
-        `INSERT INTO health_units (code, name, unit_type, address, is_active)
-         VALUES (?, ?, ?, ?, 1)`,
-        [finalCode, cleanName, cleanType, cleanAddress]
+        `INSERT INTO health_units (code, name, unit_type, neighborhood, address, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)`,
+        [finalCode, cleanName, cleanType, cleanNeighborhood, cleanAddress]
       );
       createdUnitId = Number(result.insertId);
     } else {
@@ -2402,6 +2496,7 @@ class RmmRepository {
         code: finalCode,
         name: cleanName,
         unit_type: cleanType,
+        neighborhood: cleanNeighborhood,
         address: cleanAddress,
         is_active: 1,
       });
@@ -2435,7 +2530,7 @@ class RmmRepository {
     return units.find((u) => u.id === createdUnitId) || null;
   }
 
-  async updateUnit(unitId, { name, code, unitType, address } = {}) {
+  async updateUnit(unitId, { name, code, unitType, neighborhood, address } = {}) {
     const id = Number(unitId);
     const existing = await this.findUnitById(id);
     if (!existing) {
@@ -2461,6 +2556,11 @@ class RmmRepository {
         ? String(address || '').trim().slice(0, 255) || 'Ipojuca - PE'
         : existing.address;
 
+    const cleanNeighborhood =
+      neighborhood !== undefined
+        ? sanitizeNeighborhood(neighborhood)
+        : sanitizeNeighborhood(existing.neighborhood);
+
     let finalCode = existing.code;
     if (code !== undefined && String(code).trim()) {
       finalCode = normalizeCode(code, cleanName, existing.code);
@@ -2472,13 +2572,14 @@ class RmmRepository {
 
     if (this.mode === 'mysql') {
       await this.pool.execute(
-        `UPDATE health_units SET code = ?, name = ?, unit_type = ?, address = ? WHERE id = ?`,
-        [finalCode, cleanName, cleanType, cleanAddress, id]
+        `UPDATE health_units SET code = ?, name = ?, unit_type = ?, neighborhood = ?, address = ? WHERE id = ?`,
+        [finalCode, cleanName, cleanType, cleanNeighborhood, cleanAddress, id]
       );
     } else {
       existing.code = finalCode;
       existing.name = cleanName;
       existing.unit_type = cleanType;
+      existing.neighborhood = cleanNeighborhood;
       existing.address = cleanAddress;
     }
 

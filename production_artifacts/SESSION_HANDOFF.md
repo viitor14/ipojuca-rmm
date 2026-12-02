@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #63 — 2026-12-01)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #64 — 2026-12-01)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com o **Ciclo #63 — Revisão Editorial Anti-Poluição da Maquete 3D**; redeploy na VPS pendente de autorização explícita).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com o **Ciclo #64 — Filtro por Bairro e Seletor Escalável de Unidades de Saúde**; redeploy na VPS pendente de autorização explícita).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -52,15 +52,15 @@
    - **Navegação Unificada na `TopBar` (Ciclo #59 — pronto localmente):** alternância instantânea sem recarregar nem desconectar o WebSocket entre **`Mapa`** (Digital Twin atual intacto), **`Inventário`** (KPIs, **Quantitativo interativo de PCs por Unidade e por Setor** com clique filtrando a tabela, filtros avançados, exportação CSV anti-Formula Injection, ações rápidas e sub-aba **`Alterações de hardware`**), **`Monitoramento`** (`Alertas da frota` + **`Trilha de auditoria`** para `ADMIN_N2`) e **`Configurações`** (**`Minha conta e senha`**, **`Usuários e permissões`** com criação/edição/redefinição de senha/exclusão + proteção anti-lockout `ADMIN_N2`, e **`Agentes e segurança`** com revogação/reativação de estações e manifesto/download autenticado do agente `v2.6.1-native-exe`).
    - **Redesign Editorial `Pulso RMM` (Ciclos #53–#56 — em produção em `f9edd5e`):**
      - Barra superior unificada (`54px`), controles centralizados `Pixel Art / 3D`, trilho esquerdo contínuo recolhível, tela de Login editorial e Painel Inspetor (`DiagnosticDrawer.jsx`) em 4 zonas com catálogo de ações agrupado e cards/modais com stepper HMAC.
-6. **Qualidade & Segurança Verificados (Ciclo #63):**
-   - `npm --prefix backend test`: **22/22 aprovados** (`fail 0`, `8.08s`).
-   - `npm --prefix frontend run build`: **APROVADO** (`678` módulos, `6.76s`, `SECRET_SCAN_HITS = 0`).
-   - Revisão Editorial Anti-Poluição (`design-taste-frontend` / tasteskill 2.5.1 + `@designer`): **-58,7% na área ocupada por etiquetas `ONLINE`** (`~6.072 → 2.505 px²`), eliminação de caixas aninhadas e duplicação de telemetria na seleção, 5 âncoras 3D por setor + zonas de exclusão contra painéis laterais e barra de filtros, **`16/16` checks E2E aprovados** (`0` sobreposições máquina×máquina, setor×máquina e setor×setor em **Policlínica Camela 10 setores / 12 PCs**, **12 PCs operacionais** e **28 PCs**, `0` erros JS).
+6. **Qualidade & Segurança Verificados (Ciclo #64):**
+   - `npm --prefix backend test`: **23/23 aprovados** (`fail 0`, `5.45s`, incluindo Teste #23 de bairro/distrito, inferência automática e resumo operacional por unidade).
+   - `npm --prefix frontend run build`: **APROVADO** (`679` módulos, `6.47s`, `SECRET_SCAN_HITS = 0`).
+   - E2E com **18 unidades em 6 bairros + auditoria `tasteskill`** (`qa_ciclo64_bairros.mjs`): **`14/14` aprovados** (`TopBar 54px` sem corte em `1440×900` e `1280×720`, popover agrupado com entrada `200ms` + `prefers-reduced-motion`, contraste WCAG `6.05:1`/`5.63:1`, anel `:focus-visible` `#2D6A4F` validado por teclado, troca rápida `‹ ›`, modal com sugestões de Ipojuca, filtro sincronizado no `Inventário`, `0` erros JS).
 
 ---
 
 ## 2. Pendências Conhecidas / Próximos Passos (Requerem Autorização Explícita)
 
-1. **Redeploy do Ciclo #63 na VPS:** Quando desejar publicar na VPS de produção (`31.97.86.253`), rodar `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS (nenhuma migration SQL nova foi necessária neste ciclo).
+1. **Redeploy do Ciclo #64 na VPS:** Quando desejar publicar na VPS de produção (`31.97.86.253`), rodar `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS (aplica automaticamente a migration idempotente `09_unit_neighborhood.sql`).
 2. **Trocar senhas iniciais pelo próprio painel:** Após o deploy do Ciclo #59, abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
 3. **Ativar HTTPS/WSS quando houver domínio:** Configurar domínio + certificado TLS usando `infrastructure/nginx/vps-https.conf.example`, fechar portas `4005`/`8095` em `127.0.0.1` e atualizar `AGENT_ENROLLMENT_KEY` no `.env` da VPS.

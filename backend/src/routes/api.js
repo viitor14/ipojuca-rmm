@@ -645,6 +645,7 @@ router.post(
         name,
         code,
         unit_type = "USF",
+        neighborhood = "",
         address = "",
         create_default_sectors = true,
       } = req.body || {};
@@ -653,6 +654,7 @@ router.post(
         name,
         code,
         unitType: unit_type,
+        neighborhood,
         address,
         createDefaultSectors: create_default_sectors !== false,
       });
@@ -666,6 +668,7 @@ router.post(
           code: unit.code,
           name: unit.name,
           unit_type: unit.unit_type,
+          neighborhood: unit.neighborhood || "",
           sectors_count: (unit.sectors || []).length,
         },
       });
@@ -687,11 +690,12 @@ router.put(
   requireRole(["TECH_N1", "ADMIN_N2"]),
   async (req, res) => {
     try {
-      const { name, code, unit_type, address } = req.body || {};
+      const { name, code, unit_type, neighborhood, address } = req.body || {};
       const unit = await repository.updateUnit(req.params.id, {
         name,
         code,
         unitType: unit_type,
+        neighborhood,
         address,
       });
 
@@ -704,6 +708,7 @@ router.put(
           code: unit.code,
           name: unit.name,
           unit_type: unit.unit_type,
+          neighborhood: unit.neighborhood || "",
         },
       });
 

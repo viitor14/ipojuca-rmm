@@ -1672,3 +1672,65 @@ test('22. Ciclo #62: Contagem real de mensagens pendentes por máquina em /api/m
   const mOne = afterNew.data.machines.find((x) => x.id === machine.id);
   assert.equal(mOne.pending_messages_count, 1);
 });
+
+
+test('23. Ciclo #64: Bairro/Distrito de unidades (CRUD, inferência automática, auditoria e resumo operacional)', async () => {
+  repository.resetMemoryStore();
+  const adminLogin = await requestJson('POST', '/api/auth/login', {
+    body: { email: 'admin@ipojuca.pe.gov.br', password: 'Admin@Rmm2026' },
+  });
+  const adminHdr = { Authorization: `Bearer ${adminLogin.data.token}` };
+
+  // 1. Seed inicial já expõe neighborhood e resumo enriquecido
+  const initUnits = await requestJson('GET', '/api/units', { headers: adminHdr });
+  assert.equal(initUnits.status, 200);
+  const nso = initUnits.data.units.find((u) => u.code === 'USF-NSO');
+  assert.equal(nso.neighborhood, 'Nossa Senhora do Ó');
+  assert.equal(typeof nso.summary.OFFLINE_24H, 'number');
+  assert.equal(typeof nso.summary.pending_messages, 'number');
+
+  // 2. Criar unidade com bairro explícito (sanitizado) e registrar em audit_logs
+  const createExplicit = await requestJson('POST', '/api/units', {
+    headers: adminHdr,
+    body: {
+      name: 'Policlínica Camela',
+      code: 'POLI-CAM',
+      unit_type: 'POLICLINICA',
+      neighborhood: '  Camela  ',
+      address: 'Av. Central, 45',
+    },
+  });
+  assert.equal(createExplicit.status, 201);
+  assert.equal(createExplicit.data.unit.neighborhood, 'Camela');
+  assert.ok(
+    repository.auditLogs.some(
+      (l) => l.action_type === 'UNIT_CREATED' && l.details_json?.neighborhood === 'Camela'
+    )
+  );
+
+  // 3. Criar unidade omitindo bairro -> inferência automática por endereço conhecido de Ipojuca
+  const createInferred = await requestJson('POST', '/api/units', {
+    headers: adminHdr,
+    body: {
+      name: 'USF Praia Nova',
+      code: 'USF-SER',
+      unit_type: 'USF',
+      address: 'Distrito de Serrambi, Ipojuca - PE',
+    },
+  });
+  assert.equal(createInferred.status, 201);
+  assert.equal(createInferred.data.unit.neighborhood, 'Serrambi');
+
+  // 4. Editar bairro da unidade e verificar persistência + auditoria
+  const updateRes = await requestJson('PUT', `/api/units/${createInferred.data.unit.id}`, {
+    headers: adminHdr,
+    body: { neighborhood: 'Porto de Galinhas' },
+  });
+  assert.equal(updateRes.status, 200);
+  assert.equal(updateRes.data.unit.neighborhood, 'Porto de Galinhas');
+  assert.ok(
+    repository.auditLogs.some(
+      (l) => l.action_type === 'UNIT_UPDATED' && l.details_json?.neighborhood === 'Porto de Galinhas'
+    )
+  );
+});

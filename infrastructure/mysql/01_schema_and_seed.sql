@@ -19,9 +19,11 @@ CREATE TABLE IF NOT EXISTS health_units (
   code VARCHAR(32) NOT NULL UNIQUE,
   name VARCHAR(120) NOT NULL,
   unit_type VARCHAR(32) NOT NULL DEFAULT 'USF',
+  neighborhood VARCHAR(80) NOT NULL DEFAULT '',
   address VARCHAR(255) NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_health_units_neighborhood (neighborhood)
 ) ENGINE=InnoDB;
 
 -- 2. Setores de cada Unidade (com coordenadas de referencia 3D)
@@ -228,10 +230,10 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 -- =============================================================================
 -- SEED INICIAL - UNIDADES DE SAUDE E SETORES DE IPOJUCA
 -- =============================================================================
-INSERT IGNORE INTO health_units (id, code, name, unit_type, address) VALUES
-  (1, 'USF-NSO', 'USF Nossa Senhora do Ó', 'USF', 'Av. Principal, Nossa Senhora do Ó, Ipojuca - PE'),
-  (2, 'POLI-CEN', 'Policlínica Municipal de Ipojuca', 'POLICLINICA', 'Centro, Ipojuca - PE'),
-  (3, 'CAPS-IPO', 'CAPS Porto de Galinhas / Ipojuca', 'CAPS', 'Porto de Galinhas, Ipojuca - PE');
+INSERT IGNORE INTO health_units (id, code, name, unit_type, neighborhood, address) VALUES
+  (1, 'USF-NSO', 'USF Nossa Senhora do Ó', 'USF', 'Nossa Senhora do Ó', 'Av. Principal, Nossa Senhora do Ó, Ipojuca - PE'),
+  (2, 'POLI-CEN', 'Policlínica Municipal de Ipojuca', 'POLICLINICA', 'Ipojuca Centro', 'Centro, Ipojuca - PE'),
+  (3, 'CAPS-IPO', 'CAPS Porto de Galinhas / Ipojuca', 'CAPS', 'Porto de Galinhas', 'Porto de Galinhas, Ipojuca - PE');
 
 INSERT IGNORE INTO sectors (id, unit_id, code, name, room_theme, bounds_x, bounds_z, width_3d, depth_3d) VALUES
   (1, 1, 'REC', 'Recepção e Triagem', 'REC', -4.5, -5.5, 9.0, 5.0),
@@ -252,4 +254,5 @@ INSERT IGNORE INTO schema_migrations (version) VALUES
   ('05_sector_layout_contiguous.sql'),
   ('06_sector_layout_compact.sql'),
   ('07_sector_layout_corridor.sql'),
-  ('08_messages_and_migrations_control.sql');
+  ('08_messages_and_migrations_control.sql'),
+  ('09_unit_neighborhood.sql');

@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import {
+  IPOJUCA_NEIGHBORHOOD_SUGGESTIONS,
+  resolveUnitNeighborhood,
+} from './UnitNeighborhoodPicker';
 
 const UNIT_TYPE_OPTIONS = [
   { value: 'USF', label: 'USF — Unidade de Saúde da Família' },
@@ -397,9 +401,19 @@ export function UnitSectorManagerModal({
   const [unitCode, setUnitCode] = useState('');
   const [unitCodeTouched, setUnitCodeTouched] = useState(false);
   const [unitType, setUnitType] = useState('USF');
+  const [unitNeighborhood, setUnitNeighborhood] = useState('');
   const [unitAddress, setUnitAddress] = useState('');
   const [createDefaultSectors, setCreateDefaultSectors] = useState(true);
   const [targetUnitForReloc, setTargetUnitForReloc] = useState('');
+
+  const neighborhoodOptions = useMemo(() => {
+    const set = new Set(IPOJUCA_NEIGHBORHOOD_SUGGESTIONS);
+    for (const u of units) {
+      const nb = resolveUnitNeighborhood(u);
+      if (nb) set.add(nb);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [units]);
 
   // Campos de Setor
   const [sectorName, setSectorName] = useState('');
@@ -449,6 +463,7 @@ export function UnitSectorManagerModal({
       setUnitCode('');
       setUnitCodeTouched(false);
       setUnitType('USF');
+      setUnitNeighborhood('');
       setUnitAddress('');
       setCreateDefaultSectors(true);
     } else if (initialMode === 'EDIT_UNIT' && activeUnit) {
@@ -456,6 +471,7 @@ export function UnitSectorManagerModal({
       setUnitCode(activeUnit.code || '');
       setUnitCodeTouched(true);
       setUnitType(activeUnit.unit_type || 'USF');
+      setUnitNeighborhood(resolveUnitNeighborhood(activeUnit));
       setUnitAddress(fixTextEncoding(activeUnit.address || ''));
     } else if (initialMode === 'DELETE_UNIT') {
       setTargetUnitForReloc(otherUnits[0]?.id ? String(otherUnits[0].id) : '');
@@ -499,6 +515,7 @@ export function UnitSectorManagerModal({
       setUnitCode('');
       setUnitCodeTouched(false);
       setUnitType('USF');
+      setUnitNeighborhood('');
       setUnitAddress('');
       setCreateDefaultSectors(true);
     } else if (nextMode === 'EDIT_UNIT' && activeUnit) {
@@ -506,6 +523,7 @@ export function UnitSectorManagerModal({
       setUnitCode(activeUnit.code || '');
       setUnitCodeTouched(true);
       setUnitType(activeUnit.unit_type || 'USF');
+      setUnitNeighborhood(resolveUnitNeighborhood(activeUnit));
       setUnitAddress(fixTextEncoding(activeUnit.address || ''));
     } else if (nextMode === 'DELETE_UNIT') {
       setTargetUnitForReloc(otherUnits[0]?.id ? String(otherUnits[0].id) : '');
@@ -547,6 +565,7 @@ export function UnitSectorManagerModal({
           name: unitName,
           code: unitCode,
           unit_type: unitType,
+          neighborhood: unitNeighborhood,
           address: unitAddress,
           create_default_sectors: createDefaultSectors,
         });
@@ -555,6 +574,7 @@ export function UnitSectorManagerModal({
           name: unitName,
           code: unitCode,
           unit_type: unitType,
+          neighborhood: unitNeighborhood,
           address: unitAddress,
         });
       } else if (mode === 'DELETE_UNIT' && activeUnit) {
@@ -725,7 +745,7 @@ export function UnitSectorManagerModal({
                 </FieldGroup>
               </FieldRow>
 
-              <FieldRow $cols="1fr 1.4fr">
+              <FieldRow $cols="1fr 1fr">
                 <FieldGroup>
                   <label>Tipo de Estabelecimento</label>
                   <select value={unitType} onChange={(e) => setUnitType(e.target.value)}>
@@ -737,15 +757,34 @@ export function UnitSectorManagerModal({
                   </select>
                 </FieldGroup>
                 <FieldGroup>
-                  <label>Endereço / Bairro</label>
+                  <label>
+                    Bairro / Distrito
+                    <span className="hint">Filtro da navbar</span>
+                  </label>
                   <input
                     type="text"
-                    placeholder="Ex: Distrito de Camela, Ipojuca - PE"
-                    value={unitAddress}
-                    onChange={(e) => setUnitAddress(e.target.value)}
+                    list="rmm-ipojuca-neighborhoods"
+                    placeholder="Ex: Camela, Nossa Senhora do Ó..."
+                    value={unitNeighborhood}
+                    onChange={(e) => setUnitNeighborhood(e.target.value)}
                   />
+                  <datalist id="rmm-ipojuca-neighborhoods">
+                    {neighborhoodOptions.map((nb) => (
+                      <option key={nb} value={nb} />
+                    ))}
+                  </datalist>
                 </FieldGroup>
               </FieldRow>
+
+              <FieldGroup>
+                <label>Endereço / Referência</label>
+                <input
+                  type="text"
+                  placeholder="Ex: Av. Principal, próximo à praça central"
+                  value={unitAddress}
+                  onChange={(e) => setUnitAddress(e.target.value)}
+                />
+              </FieldGroup>
 
               {mode === 'CREATE_UNIT' && (
                 <ToggleBox>
