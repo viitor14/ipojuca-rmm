@@ -359,6 +359,7 @@ const ACTION_LABELS = {
   AGENT_AUTH_FAILED: 'Auth de agente recusada',
   AGENT_MESSAGE_SENT: 'Mensagem enviada (TI)',
   AGENT_MESSAGE_RECEIVED: 'Mensagem recebida (PC)',
+  AGENT_MESSAGES_ACKNOWLEDGED: 'Conversa marcada como atendida',
   MACHINE_RELOCATED: 'Estação movida',
   MACHINE_DELETED: 'Estação removida',
   UNIT_CREATED: 'Unidade criada',

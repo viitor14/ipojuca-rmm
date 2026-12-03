@@ -67,6 +67,7 @@ const NetworkOverviewView = lazy(() =>
     default: m.NetworkOverviewView,
   }))
 );
+const MessagesInboxView = lazy(() => import('./components/MessagesInboxView'));
 
 const ROLE_DISPLAY = {
   ADMIN_N2: 'Admin N2',
@@ -162,9 +163,15 @@ const ModuleTabBtn = styled.button`
     color: #c81e1e;
   }
 
-  @media (max-width: 1360px) {
-    padding: 0 8px;
-    font-size: 0.73rem;
+  .m-badge.msg {
+    background: rgba(15, 118, 110, 0.14);
+    color: #0f766e;
+  }
+
+  @media (max-width: 1380px) {
+    padding: 0 7px;
+    font-size: 0.72rem;
+    gap: 4px;
   }
 `;
 
@@ -172,7 +179,7 @@ const ModuleStage = styled.main`
   pointer-events: auto;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow-y: ${({ $lockScroll }) => ($lockScroll ? 'hidden' : 'auto')};
   background: ${({ theme }) => theme.colors.bgCanvas};
 `;
 
@@ -1392,6 +1399,11 @@ function DashboardApp() {
   const [activeModule, setActiveModule] = useState('MAP');
   const [agentInfo, setAgentInfo] = useState(null);
   const [latestAuditEvent, setLatestAuditEvent] = useState(null);
+  const [inboxTargetRequest, setInboxTargetRequest] = useState(null);
+  const [latestMessageEvent, setLatestMessageEvent] = useState(null);
+  const [latestAckEvent, setLatestAckEvent] = useState(null);
+  const [latestDeliveredEvent, setLatestDeliveredEvent] = useState(null);
+  const [latestTaskEvent, setLatestTaskEvent] = useState(null);
   const [selectedMachineId, setSelectedMachineId] = useState(null);
   const [selectedSectorId, setSelectedSectorId] = useState(null);
   const [diagnostics, setDiagnostics] = useState(null);
@@ -1680,6 +1692,9 @@ function DashboardApp() {
         setAlerts((prev) => [newAlert, ...prev.filter((a) => a.id !== newAlert.id).slice(0, 99)]);
       },
       onTaskUpdated: (updatedTask) => {
+        if (updatedTask) {
+          setLatestTaskEvent({ event: updatedTask, nonce: Date.now() });
+        }
         const currentSelectedMachineId = selectedMachineIdRef.current;
         if (updatedTask && updatedTask.machine_id) {
           setDiagnostics((prev) => {
@@ -1711,6 +1726,7 @@ function DashboardApp() {
       onAgentMessage: (newMsg) => {
         if (!newMsg || !newMsg.machine_id) return;
         const msgMachineId = Number(newMsg.machine_id);
+        setLatestMessageEvent({ event: newMsg, nonce: Date.now() });
         setAllMachines((prev) =>
           prev.map((m) => {
             if (Number(m.id) !== msgMachineId) return m;
@@ -1731,6 +1747,7 @@ function DashboardApp() {
             return m;
           })
         );
+        rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
 
         const currentId = Number(selectedMachineIdRef.current);
         if (!currentId || msgMachineId !== currentId) {
@@ -1742,6 +1759,31 @@ function DashboardApp() {
           }
           return [...prev, newMsg];
         });
+      },
+      onAgentMessagesAck: (ackPayload) => {
+        if (!ackPayload || !ackPayload.machine_id) return;
+        const ackMachineId = Number(ackPayload.machine_id);
+        setLatestAckEvent({ event: ackPayload, nonce: Date.now() });
+        setAllMachines((prev) =>
+          prev.map((m) =>
+            Number(m.id) === ackMachineId ? { ...m, pending_messages_count: 0 } : m
+          )
+        );
+        rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+      },
+      onAgentMessagesDelivered: (deliveredPayload) => {
+        if (!deliveredPayload || !deliveredPayload.machine_id) return;
+        const deliveredMachineId = Number(deliveredPayload.machine_id);
+        setLatestDeliveredEvent({ event: deliveredPayload, nonce: Date.now() });
+        if (
+          Number(selectedMachineIdRef.current) === deliveredMachineId &&
+          Array.isArray(deliveredPayload.message_ids)
+        ) {
+          const idSet = new Set(deliveredPayload.message_ids.map((x) => Number(x)));
+          setChatMessages((prev) =>
+            prev.map((m) => (idSet.has(Number(m.id)) ? { ...m, delivered_to_agent: 1 } : m))
+          );
+        }
       },
       onUnitsUpdated: (payload) => {
         if (Array.isArray(payload?.units)) {
@@ -1806,6 +1848,22 @@ function DashboardApp() {
     }).length;
     return persistedOpen + liveInact;
   }, [alerts, allMachines, nowTimestamp]);
+
+  const globalPendingMessagesCount = useMemo(
+    () =>
+      allMachines.reduce(
+        (acc, m) => acc + Math.max(0, Number(m.pending_messages_count || 0)),
+        0
+      ),
+    [allMachines]
+  );
+
+  useEffect(() => {
+    document.title =
+      globalPendingMessagesCount > 0
+        ? `(${globalPendingMessagesCount}) Pulso RMM — Prefeitura do Ipojuca`
+        : 'Pulso RMM — Prefeitura do Ipojuca';
+  }, [globalPendingMessagesCount]);
 
   const minuteBucketMs = mapClockMs;
 
@@ -1937,11 +1995,8 @@ function DashboardApp() {
     setSelectedUnitId(Number(unit.id));
     setNeighborhoodFilter(getUnitNeighborhoodKey(unit));
     setSelectedMachineId(Number(machine.id));
-    setSelectedSectorId(null);
-    setStatusFilter('ALL');
-    setCameraMode('FOCUS');
-    setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
-    setActiveModule('MAP');
+    setInboxTargetRequest({ machineId: Number(machine.id), nonce: Date.now() });
+    setActiveModule('MESSAGES');
   }
 
   const handleSelectMapMachine = useCallback((m) => {
@@ -2156,6 +2211,21 @@ function DashboardApp() {
             >
               <IconMap size={13} />
               <span>Mapa</span>
+            </ModuleTabBtn>
+            <ModuleTabBtn
+              type="button"
+              $active={activeModule === 'MESSAGES'}
+              aria-current={activeModule === 'MESSAGES' ? 'page' : undefined}
+              onClick={() => setActiveModule('MESSAGES')}
+              data-testid="nav-messages-tab"
+            >
+              <IconMessage size={13} />
+              <span>Mensagens</span>
+              {globalPendingMessagesCount > 0 && (
+                <span className="m-badge msg" data-testid="nav-messages-badge">
+                  {globalPendingMessagesCount}
+                </span>
+              )}
             </ModuleTabBtn>
             <ModuleTabBtn
               type="button"
@@ -3021,7 +3091,7 @@ function DashboardApp() {
           </DockShell>
         </WorkspaceFrame>
         ) : (
-          <ModuleStage>
+          <ModuleStage $lockScroll={activeModule === 'MESSAGES'}>
             <Suspense fallback={<ModuleLoading>Carregando módulo...</ModuleLoading>}>
               {activeModule === 'NETWORK' && (
                 <NetworkOverviewView
@@ -3032,6 +3102,25 @@ function DashboardApp() {
                   onOpenUnitInMap={handleOpenUnitFromOverview}
                   onOpenMachineChatInMap={handleOpenUnitChatFromOverview}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
+                />
+              )}
+              {activeModule === 'MESSAGES' && (
+                <MessagesInboxView
+                  token={auth.token}
+                  currentUser={auth.user}
+                  units={units}
+                  allMachines={allMachines}
+                  alerts={alerts}
+                  nowTimestamp={nowTimestamp}
+                  targetMachineRequest={inboxTargetRequest}
+                  latestMessageEvent={latestMessageEvent}
+                  latestAckEvent={latestAckEvent}
+                  latestDeliveredEvent={latestDeliveredEvent}
+                  latestTaskEvent={latestTaskEvent}
+                  onOpenMachineInMap={handleOpenMachineInMap}
+                  onRefreshUnits={() =>
+                    rmmApi.getUnits(auth.token).then((uRes) => setUnits(uRes.units || [])).catch(() => {})
+                  }
                 />
               )}
               {activeModule === 'INVENTORY' && (

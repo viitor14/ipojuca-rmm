@@ -1042,3 +1042,17 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **CA-04 (Fidelidade 1:1 e 6 Estados Operacionais)** | Zero máquinas fictícias; todos os 6 estados validados simultaneamente (`ONLINE`, `WARNING`, `CRITICAL`, `OFFLINE`, `OCIOSO`, `OFFLINE > 24h`) + mensagens pendentes + drill-down da aba `Rede` (Ciclo #65) → `Chat (1)` preservado sem regressão. | **APROVADO** |
 | **CA-05 (Qualidade Adaptativa & Responsividade)** | Alternância `Realista (HIGH)` ↔ `Equilibrado (BALANCED)` com auto-detecção segura e persistência em `localStorage`; `0` overflow horizontal em `1440×900` e `1280×720` tanto em `ISO` quanto em `FIRST_PERSON`. | **APROVADO** |
 | **CA-06 (Regressão Backend, Build & Segurança)** | `npm --prefix backend test`: **`23/23` PASS** (`6,43s`); `npm --prefix frontend run build`: **`678` módulos em `6,75s`**, `SECRET_SCAN_HITS = 0`, `jsErrors = []`, `failedLocal = []`, `externalReqs = []`, `frontend/nginx.conf` atualizado com `'wasm-unsafe-eval'` e headers preservados em `/textures/` e `/draco/`. | **APROVADO** |
+
+
+---
+
+## Ciclo #66 — Central Unificada de Mensagens (Inbox da TI em Tempo Real) — 2026-12-03
+
+**Escopo Homologado:** Migration SQL `10_inbox_messages_read_state.sql` (`read_at`, `read_by_user_id`, índices compostos e backfill seguro), endpoints `GET /api/messages/inbox` e `POST /api/machines/:id/messages/ack`, eventos Socket.io `agent:messages_ack` e `agent:messages_delivered`, módulo lazy-loaded `MessagesInboxView.jsx` em 3 colunas (fila unificada multi-unidade/bairro, thread em tempo real com status *Na fila* → *Entregue no PC* e respostas rápidas, coluna retrátil de telemetria e ações rápidas de suporte), badge global na `TopBar` + `document.title` dinâmico, drill-down `Rede → Mensagens → Mapa 3D` e modo somente leitura para `VIEWER`.
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`24/24` PASS** (`fail 0`, `5,88s`), incluindo suíte #24 (listagem consolidada, busca por histórico completo, filtros por bairro/unidade/status, `ack` auditado `AGENT_MESSAGES_ACKNOWLEDGED`, RBAC `403` para `VIEWER`, reabertura em nova mensagem, `delivered_to_agent` após polling e zero vazamento de `agent_token_hash`). | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`679` módulos em `7,11s`**, chunk lazy `MessagesInboxView` (`47,51 kB` / `11,83 kB` gzip), `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Tempo Real & Entrega (Chrome Headless)** | `qa_ciclo66_inbox.mjs`: **`ALL_CICLO66_INBOX_QA_PASSED`** — badge global `TopBar` + `document.title` (`4 → 5 → 4 → 3`), drill-down `Rede → Chat (2) → Mensagens`, resposta rápida `queued → delivered` em tempo real após `/api/agent/pending`, `Marcar atendida` sem resposta em estação offline com banner contextual, ação rápida `RESTART_SPOOLER` inline e filtro por bairro. | **APROVADO** |
+| **RBAC `VIEWER` & Responsividade `1280×720`** | Perfil `gestao@ipojuca.pe.gov.br` (`VIEWER`) exibe banner somente leitura sem botões de envio/ack; zero overflow horizontal (`scrollWidth = 1280 / 1280`) e zero clipping na `TopBar` com 6 abas em `Mensagens` e `Mapa`; `jsErrors = []`, `failedLocal = []`, `externalReqs = []`. | **APROVADO** |

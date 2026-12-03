@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS discovered_printers (
   INDEX idx_discovered_printers_unit (unit_id, last_seen_at)
 ) ENGINE=InnoDB;
 
--- 3.4 Mensagens persistidas entre Central de TI e Super Agente (Ciclo #48)
+-- 3.4 Mensagens persistidas entre Central de TI e Super Agente (Ciclo #48 / #66)
 CREATE TABLE IF NOT EXISTS machine_messages (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   machine_id INT NOT NULL,
@@ -140,10 +140,14 @@ CREATE TABLE IF NOT EXISTS machine_messages (
   sender VARCHAR(100) NOT NULL,
   message VARCHAR(500) NOT NULL,
   delivered_to_agent TINYINT(1) NOT NULL DEFAULT 0,
+  read_at DATETIME NULL DEFAULT NULL,
+  read_by_user_id INT NULL DEFAULT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_machine_messages_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
   INDEX idx_machine_messages_machine_time (machine_id, created_at DESC),
-  INDEX idx_machine_messages_pending (agent_uuid, direction, delivered_to_agent)
+  INDEX idx_machine_messages_pending (agent_uuid, direction, delivered_to_agent),
+  INDEX idx_machine_messages_inbox (machine_id, direction, id),
+  INDEX idx_machine_messages_unread (direction, read_at, machine_id)
 ) ENGINE=InnoDB;
 
 -- 3.5 Controle de migrations aplicadas (evita re-execucao de migrations de layout)
@@ -255,4 +259,5 @@ INSERT IGNORE INTO schema_migrations (version) VALUES
   ('06_sector_layout_compact.sql'),
   ('07_sector_layout_corridor.sql'),
   ('08_messages_and_migrations_control.sql'),
-  ('09_unit_neighborhood.sql');
+  ('09_unit_neighborhood.sql'),
+  ('10_inbox_messages_read_state.sql');

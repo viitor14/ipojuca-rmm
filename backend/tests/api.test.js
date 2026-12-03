@@ -1734,3 +1734,173 @@ test('23. Ciclo #64: Bairro/Distrito de unidades (CRUD, inferência automática,
     )
   );
 });
+
+test('24. Ciclo #66: Central Unificada de Mensagens (Inbox multi-unidade, filtros, ack auditado, RBAC e entrega)', async () => {
+  repository.resetMemoryStore();
+
+  // Semeia 2 estações em unidades/bairros distintos
+  const machine1 = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-inbox-nso-01',
+    agentToken: 'tok-inbox-nso-01-secret',
+    unitId: 1,
+    sectorId: 1,
+    inventory: {
+      hostname: 'USF-REC-01',
+      ip_address: '10.20.1.11',
+      agent_version: '2.7.0-native-exe',
+    },
+  });
+  const machine2 = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-inbox-cen-02',
+    agentToken: 'tok-inbox-cen-02-secret',
+    unitId: 2,
+    sectorId: 5,
+    inventory: {
+      hostname: 'POLI-REC-02',
+      ip_address: '10.20.2.21',
+      agent_version: '2.7.0-native-exe',
+    },
+  });
+
+  const adminLogin = await requestJson('POST', '/api/auth/login', {
+    body: { email: 'admin@ipojuca.pe.gov.br', password: 'Admin@Rmm2026' },
+  });
+  const techLogin = await requestJson('POST', '/api/auth/login', {
+    body: { email: 'suporte@ipojuca.pe.gov.br', password: 'Suporte@Rmm2026' },
+  });
+  const viewerLogin = await requestJson('POST', '/api/auth/login', {
+    body: { email: 'gestao@ipojuca.pe.gov.br', password: 'Gestao@Rmm2026' },
+  });
+  const adminHdr = { Authorization: `Bearer ${adminLogin.data.token}` };
+  const techHdr = { Authorization: `Bearer ${techLogin.data.token}` };
+  const viewerHdr = { Authorization: `Bearer ${viewerLogin.data.token}` };
+
+  const agent1Hdr = {
+    'X-Agent-Uuid': 'agt-inbox-nso-01',
+    'X-Agent-Token': 'tok-inbox-nso-01-secret',
+  };
+  const agent2Hdr = {
+    'X-Agent-Uuid': 'agt-inbox-cen-02',
+    'X-Agent-Token': 'tok-inbox-cen-02-secret',
+  };
+
+  // 1. Endpoint exige autenticação
+  const unauthInbox = await requestJson('GET', '/api/messages/inbox');
+  assert.equal(unauthInbox.status, 401);
+
+  // 2. Mensagens chegam de duas unidades/bairros diferentes
+  await requestJson('POST', '/api/agent/message', {
+    headers: agent1Hdr,
+    body: { sender: 'Maria Silva', message: 'Impressora de etiquetas travou na recepção.' },
+  });
+  await requestJson('POST', '/api/agent/message', {
+    headers: agent1Hdr,
+    body: { sender: 'Maria Silva', message: 'Temos pacientes aguardando ficha.' },
+  });
+  await requestJson('POST', '/api/agent/message', {
+    headers: agent2Hdr,
+    body: { sender: 'João Pedro', message: 'Sistema e-SUS ficou lento após atualização.' },
+  });
+
+  // 3. Listagem consolidada do Inbox + resumo global + zero vazamento de segredos
+  const inboxAll = await requestJson('GET', '/api/messages/inbox', { headers: techHdr });
+  assert.equal(inboxAll.status, 200);
+  assert.equal(inboxAll.data.summary.total_conversations, 2);
+  assert.equal(inboxAll.data.summary.pending_conversations, 2);
+  assert.equal(inboxAll.data.summary.pending_messages, 3);
+  assert.equal(inboxAll.data.summary.answered_conversations, 0);
+  assert.equal(inboxAll.data.conversations.length, 2);
+  assert.equal(
+    JSON.stringify(inboxAll.data).includes('agent_token_hash'),
+    false,
+    'Inbox nunca deve vazar agent_token_hash'
+  );
+
+  // 4. Filtros por bairro, unidade e busca textual (sem acento)
+  const byNeighborhood = await requestJson(
+    'GET',
+    `/api/messages/inbox?neighborhood=${encodeURIComponent('Ipojuca Centro')}`,
+    { headers: techHdr }
+  );
+  assert.equal(byNeighborhood.status, 200);
+  assert.equal(byNeighborhood.data.conversations.length, 1);
+  assert.equal(byNeighborhood.data.conversations[0].hostname, 'POLI-REC-02');
+
+  const byQuery = await requestJson(
+    'GET',
+    `/api/messages/inbox?q=${encodeURIComponent('etiquetas')}`,
+    { headers: viewerHdr }
+  );
+  assert.equal(byQuery.status, 200);
+  assert.equal(byQuery.data.conversations.length, 1);
+  assert.equal(byQuery.data.conversations[0].machine_id, machine1.id);
+  assert.equal(byQuery.data.conversations[0].last_client_sender, 'Maria Silva');
+
+  // 5. RBAC: VIEWER é bloqueado (403) ao tentar marcar como atendida
+  const viewerAck = await requestJson('POST', `/api/machines/${machine1.id}/messages/ack`, {
+    headers: viewerHdr,
+  });
+  assert.equal(viewerAck.status, 403);
+
+  // 6. TECH_N1 marca conversa 1 como atendida sem enviar nova resposta + gera auditoria
+  const techAck = await requestJson('POST', `/api/machines/${machine1.id}/messages/ack`, {
+    headers: techHdr,
+  });
+  assert.equal(techAck.status, 200);
+  assert.equal(techAck.data.acknowledged_count, 2);
+  assert.ok(
+    repository.auditLogs.some(
+      (l) =>
+        l.action_type === 'AGENT_MESSAGES_ACKNOWLEDGED' &&
+        Number(l.machine_id) === Number(machine1.id) &&
+        Number(l.details_json?.acknowledged_count) === 2
+    )
+  );
+
+  // Filtro PENDING agora retorna apenas machine2; ANSWERED retorna machine1
+  const pendingOnly = await requestJson('GET', '/api/messages/inbox?filter=PENDING', {
+    headers: adminHdr,
+  });
+  assert.equal(pendingOnly.data.summary.pending_conversations, 1);
+  assert.equal(pendingOnly.data.summary.pending_messages, 1);
+  assert.equal(pendingOnly.data.summary.answered_conversations, 1);
+  assert.equal(pendingOnly.data.conversations.length, 1);
+  assert.equal(pendingOnly.data.conversations[0].machine_id, machine2.id);
+
+  const answeredOnly = await requestJson('GET', '/api/messages/inbox?filter=ANSWERED', {
+    headers: adminHdr,
+  });
+  assert.equal(answeredOnly.data.conversations.length, 1);
+  assert.equal(answeredOnly.data.conversations[0].machine_id, machine1.id);
+
+  // 7. Nova mensagem do usuário reabre conversa 1 automaticamente como pendente
+  await requestJson('POST', '/api/agent/message', {
+    headers: agent1Hdr,
+    body: { sender: 'Maria Silva', message: 'Voltou a dar erro na bandeja.' },
+  });
+  const afterReopen = await requestJson('GET', '/api/messages/inbox?filter=PENDING', {
+    headers: adminHdr,
+  });
+  assert.equal(afterReopen.data.summary.pending_conversations, 2);
+  assert.equal(afterReopen.data.summary.pending_messages, 2);
+
+  // 8. Resposta da TI marca entregue somente após polling do agente (/api/agent/pending)
+  const tiReply = await requestJson('POST', `/api/machines/${machine2.id}/messages`, {
+    headers: techHdr,
+    body: { message: 'Verificamos a rede, pode testar o e-SUS agora.' },
+  });
+  assert.equal(tiReply.status, 200);
+  assert.equal(tiReply.data.message.delivered_to_agent, 0);
+
+  const poll2 = await requestJson('GET', '/api/agent/pending?version=2.7.0-native-exe', {
+    headers: agent2Hdr,
+  });
+  assert.equal(poll2.status, 200);
+  assert.equal(poll2.data.messages.length, 1);
+
+  const hist2 = await requestJson('GET', `/api/machines/${machine2.id}/messages`, {
+    headers: techHdr,
+  });
+  const deliveredMsg = hist2.data.messages.find((m) => m.id === tiReply.data.message.id);
+  assert.equal(Number(deliveredMsg.delivered_to_agent), 1);
+});

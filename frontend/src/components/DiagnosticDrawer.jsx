@@ -13,6 +13,7 @@ import {
   IconClose,
   IconCopy,
   IconCheck,
+  IconCheckDouble,
   IconMapPin,
   IconActivity,
   IconUploadCloud,
@@ -2699,6 +2700,30 @@ export function DiagnosticDrawer({
                           {timeStr && <span className="cb-time">{timeStr}</span>}
                         </div>
                         <div>{fixTextEncoding(m.message)}</div>
+                        {fromTi && (
+                          <div
+                            style={{
+                              marginTop: 4,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              fontSize: "0.64rem",
+                              opacity: 0.82,
+                            }}
+                          >
+                            {Number(m.delivered_to_agent) ? (
+                              <>
+                                <IconCheckDouble size={11} />
+                                <span>Entregue no PC</span>
+                              </>
+                            ) : (
+                              <>
+                                <IconClock size={10} />
+                                <span>Na fila do agente</span>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </ChatBubble>
                     </ChatBubbleRow>
                   );

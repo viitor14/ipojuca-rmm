@@ -88,6 +88,7 @@ const TriggerBtn = styled.button`
   padding: 0 9px;
   max-width: min(410px, 100%);
   min-width: 0;
+  overflow: hidden;
   border-radius: ${({ theme }) => theme.radius.sm};
   border: 1px solid
     ${({ $open, $hasFilter, theme }) =>
@@ -197,12 +198,15 @@ const TriggerBtn = styled.button`
     }
   }
 
-  @media (max-width: 1340px) {
-    .p-bairro {
-      max-width: 108px;
+  @media (max-width: 1380px) {
+    gap: 5px;
+    padding: 0 8px;
+    .p-bairro,
+    .p-sep {
+      display: none;
     }
     .p-unit {
-      max-width: 148px;
+      max-width: 155px;
     }
   }
 `;
@@ -213,6 +217,11 @@ const StepGroup = styled.div`
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   border-radius: ${({ theme }) => theme.radius.sm};
   background: ${({ theme }) => theme.colors.bgSurface};
+  flex-shrink: 0;
+
+  @media (max-width: 1340px) {
+    display: none;
+  }
   flex-shrink: 0;
 `;
 

@@ -359,11 +359,19 @@ class RmmRepository {
         sender VARCHAR(100) NOT NULL,
         message VARCHAR(500) NOT NULL,
         delivered_to_agent TINYINT(1) NOT NULL DEFAULT 0,
+        read_at DATETIME NULL DEFAULT NULL,
+        read_by_user_id INT NULL DEFAULT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CONSTRAINT fk_machine_messages_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
         INDEX idx_machine_messages_machine_time (machine_id, created_at DESC),
-        INDEX idx_machine_messages_pending (agent_uuid, direction, delivered_to_agent)
+        INDEX idx_machine_messages_pending (agent_uuid, direction, delivered_to_agent),
+        INDEX idx_machine_messages_inbox (machine_id, direction, id),
+        INDEX idx_machine_messages_unread (direction, read_at, machine_id)
       ) ENGINE=InnoDB`,
+      `ALTER TABLE machine_messages ADD COLUMN read_at DATETIME NULL DEFAULT NULL AFTER delivered_to_agent`,
+      `ALTER TABLE machine_messages ADD COLUMN read_by_user_id INT NULL DEFAULT NULL AFTER read_at`,
+      `ALTER TABLE machine_messages ADD INDEX idx_machine_messages_inbox (machine_id, direction, id)`,
+      `ALTER TABLE machine_messages ADD INDEX idx_machine_messages_unread (direction, read_at, machine_id)`,
       `CREATE TABLE IF NOT EXISTS schema_migrations (
         version VARCHAR(64) PRIMARY KEY,
         applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -1186,6 +1194,7 @@ class RmmRepository {
           ? `SELECT
                mm.machine_id,
                COUNT(*) AS pending_messages_count,
+               MIN(mm.created_at) AS oldest_pending_at,
                MAX(mm.created_at) AS last_client_message_at,
                MAX(mm.id) AS last_client_message_id
              FROM machine_messages mm
@@ -1197,11 +1206,13 @@ class RmmRepository {
              ) srv ON srv.machine_id = mm.machine_id
              WHERE mm.machine_id = ?
                AND mm.direction = 'CLIENT_TO_SERVER'
+               AND mm.read_at IS NULL
                AND mm.id > COALESCE(srv.last_reply_id, 0)
              GROUP BY mm.machine_id`
           : `SELECT
                mm.machine_id,
                COUNT(*) AS pending_messages_count,
+               MIN(mm.created_at) AS oldest_pending_at,
                MAX(mm.created_at) AS last_client_message_at,
                MAX(mm.id) AS last_client_message_id
              FROM machine_messages mm
@@ -1212,6 +1223,7 @@ class RmmRepository {
                GROUP BY machine_id
              ) srv ON srv.machine_id = mm.machine_id
              WHERE mm.direction = 'CLIENT_TO_SERVER'
+               AND mm.read_at IS NULL
                AND mm.id > COALESCE(srv.last_reply_id, 0)
              GROUP BY mm.machine_id`;
         const params = hasFilter ? [Number(machineId), Number(machineId)] : [];
@@ -1219,6 +1231,7 @@ class RmmRepository {
         for (const r of rows) {
           stats.set(Number(r.machine_id), {
             pending_messages_count: Number(r.pending_messages_count || 0),
+            oldest_pending_at: r.oldest_pending_at || null,
             last_client_message_at: r.last_client_message_at || null,
             last_client_message_id: r.last_client_message_id ? Number(r.last_client_message_id) : null,
           });
@@ -1242,15 +1255,23 @@ class RmmRepository {
     for (const msg of this.machineMessages) {
       if (machineId && Number(msg.machine_id) !== Number(machineId)) continue;
       if (msg.direction !== 'CLIENT_TO_SERVER') continue;
+      if (msg.read_at) continue;
       const mid = Number(msg.machine_id);
       const lastReplyId = lastReplyByMachine.get(mid) || 0;
       if (Number(msg.id) <= lastReplyId) continue;
       const cur = stats.get(mid) || {
         pending_messages_count: 0,
+        oldest_pending_at: null,
         last_client_message_at: null,
         last_client_message_id: null,
       };
       cur.pending_messages_count += 1;
+      if (
+        !cur.oldest_pending_at ||
+        (msg.created_at && Date.parse(msg.created_at) < Date.parse(cur.oldest_pending_at))
+      ) {
+        cur.oldest_pending_at = msg.created_at || cur.oldest_pending_at;
+      }
       if (!cur.last_client_message_id || Number(msg.id) > cur.last_client_message_id) {
         cur.last_client_message_id = Number(msg.id);
         cur.last_client_message_at = msg.created_at || null;
@@ -1874,19 +1895,36 @@ class RmmRepository {
     sender,
     message,
     deliveredToAgent = false,
+    readByUserId = null,
   }) {
     const cleanDir = direction === 'SERVER_TO_CLIENT' ? 'SERVER_TO_CLIENT' : 'CLIENT_TO_SERVER';
     const cleanSender = String(sender || 'Sistema').trim().slice(0, 100);
     const cleanMessage = String(message || '').trim().slice(0, 500);
     const deliveredFlag = deliveredToAgent ? 1 : 0;
+    const numericMachineId = Number(machineId);
+    const numericReaderId = readByUserId ? Number(readByUserId) : null;
 
     if (this.mode === 'mysql') {
       const [result] = await this.pool.execute(
         `INSERT INTO machine_messages
           (machine_id, agent_uuid, direction, sender, message, delivered_to_agent)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [Number(machineId), String(agentUuid), cleanDir, cleanSender, cleanMessage, deliveredFlag]
+        [numericMachineId, String(agentUuid), cleanDir, cleanSender, cleanMessage, deliveredFlag]
       );
+      if (cleanDir === 'SERVER_TO_CLIENT') {
+        try {
+          await this.pool.execute(
+            `UPDATE machine_messages
+                SET read_at = NOW(), read_by_user_id = ?
+              WHERE machine_id = ?
+                AND direction = 'CLIENT_TO_SERVER'
+                AND read_at IS NULL`,
+            [numericReaderId, numericMachineId]
+          );
+        } catch {
+          // Coluna read_at pode estar em migracao
+        }
+      }
       const [rows] = await this.pool.execute(
         'SELECT * FROM machine_messages WHERE id = ? LIMIT 1',
         [result.insertId]
@@ -1894,21 +1932,403 @@ class RmmRepository {
       return rows[0];
     }
 
+    const nowIso = new Date().toISOString();
+    const nextId =
+      this.machineMessages.length > 0
+        ? Math.max(...this.machineMessages.map((m) => Number(m.id) || 0)) + 1
+        : 1;
     const entry = {
-      id: this.machineMessages.length + 1,
-      machine_id: Number(machineId),
+      id: nextId,
+      machine_id: numericMachineId,
       agent_uuid: String(agentUuid),
       direction: cleanDir,
       sender: cleanSender,
       message: cleanMessage,
       delivered_to_agent: deliveredFlag,
-      created_at: new Date().toISOString(),
+      read_at: null,
+      read_by_user_id: null,
+      created_at: nowIso,
     };
+    if (cleanDir === 'SERVER_TO_CLIENT') {
+      for (const m of this.machineMessages) {
+        if (
+          Number(m.machine_id) === numericMachineId &&
+          m.direction === 'CLIENT_TO_SERVER' &&
+          !m.read_at
+        ) {
+          m.read_at = nowIso;
+          m.read_by_user_id = numericReaderId;
+        }
+      }
+    }
     this.machineMessages.push(entry);
     if (this.machineMessages.length > 2000) {
       this.machineMessages.shift();
     }
     return entry;
+  }
+
+  async acknowledgeMachineMessages(machineId, userId = null) {
+    const id = Number(machineId);
+    const readerId = userId ? Number(userId) : null;
+    const nowIso = new Date().toISOString();
+
+    if (this.mode === 'mysql') {
+      const [[meta]] = await this.pool.execute(
+        `SELECT MAX(id) AS last_message_id
+           FROM machine_messages
+          WHERE machine_id = ?
+            AND direction = 'CLIENT_TO_SERVER'
+            AND read_at IS NULL`,
+        [id]
+      );
+      const [result] = await this.pool.execute(
+        `UPDATE machine_messages
+            SET read_at = NOW(), read_by_user_id = ?
+          WHERE machine_id = ?
+            AND direction = 'CLIENT_TO_SERVER'
+            AND read_at IS NULL`,
+        [readerId, id]
+      );
+      return {
+        machine_id: id,
+        acknowledged_count: Number(result.affectedRows || 0),
+        last_message_id: meta?.last_message_id ? Number(meta.last_message_id) : null,
+        read_at: nowIso,
+        read_by_user_id: readerId,
+      };
+    }
+
+    let acknowledgedCount = 0;
+    let lastMessageId = null;
+    for (const m of this.machineMessages) {
+      if (Number(m.machine_id) === id && m.direction === 'CLIENT_TO_SERVER' && !m.read_at) {
+        m.read_at = nowIso;
+        m.read_by_user_id = readerId;
+        acknowledgedCount += 1;
+        if (!lastMessageId || Number(m.id) > lastMessageId) {
+          lastMessageId = Number(m.id);
+        }
+      }
+    }
+    return {
+      machine_id: id,
+      acknowledged_count: acknowledgedCount,
+      last_message_id: lastMessageId,
+      read_at: nowIso,
+      read_by_user_id: readerId,
+    };
+  }
+
+  async listMessageConversations({
+    filter = 'ALL',
+    unitId = null,
+    neighborhood = '',
+    q = '',
+    sort = 'RECENT',
+    limit = 100,
+  } = {}) {
+    await this.markStaleMachinesOffline(env.offlineThresholdSeconds);
+    const pendingMap = await this.getPendingMessageStatsMap();
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
+    const normFilter = String(filter || 'ALL').toUpperCase();
+    const normSort = String(sort || 'RECENT').toUpperCase();
+    const normUnitId = unitId ? Number(unitId) : null;
+    const normNeighborhood = String(neighborhood || '').trim();
+    const normQ = String(q || '')
+      .trim()
+      .slice(0, 80)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+    let rawConversations = [];
+    const matchedMsgMachineIds = new Set();
+
+    if (this.mode === 'mysql') {
+      if (normQ) {
+        const likePattern = `%${String(q || '').trim().slice(0, 80).toLowerCase()}%`;
+        const [hitRows] = await this.pool.execute(
+          `SELECT DISTINCT machine_id
+             FROM machine_messages
+            WHERE LOWER(message) LIKE ? OR LOWER(sender) LIKE ?`,
+          [likePattern, likePattern]
+        );
+        for (const hr of hitRows) {
+          matchedMsgMachineIds.add(Number(hr.machine_id));
+        }
+      }
+
+      const [aggRows] = await this.pool.query(
+        `SELECT
+           mm.machine_id,
+           COUNT(*) AS total_messages_count,
+           MAX(mm.id) AS last_message_id,
+           MAX(CASE WHEN mm.direction = 'CLIENT_TO_SERVER' THEN mm.id ELSE 0 END) AS last_client_message_id,
+           m.hostname,
+           m.ip_address,
+           m.health_status,
+           m.is_revoked,
+           m.last_seen_at,
+           m.idle_seconds,
+           m.agent_version,
+           m.cpu_usage_pct,
+           m.ram_usage_pct,
+           m.disk_usage_pct,
+           m.temperature_c,
+           m.spooler_running,
+           m.unit_id,
+           u.name AS unit_name,
+           u.code AS unit_code,
+           u.unit_type,
+           COALESCE(u.neighborhood, '') AS unit_neighborhood,
+           m.sector_id,
+           s.name AS sector_name,
+           s.code AS sector_code
+         FROM machine_messages mm
+         JOIN machines m ON m.id = mm.machine_id
+         JOIN health_units u ON u.id = m.unit_id
+         JOIN sectors s ON s.id = m.sector_id
+         GROUP BY
+           mm.machine_id,
+           m.hostname, m.ip_address, m.health_status, m.is_revoked, m.last_seen_at,
+           m.idle_seconds, m.agent_version, m.cpu_usage_pct, m.ram_usage_pct,
+           m.disk_usage_pct, m.temperature_c, m.spooler_running,
+           m.unit_id, u.name, u.code, u.unit_type, u.neighborhood,
+           m.sector_id, s.name, s.code`
+      );
+
+      const lookupIds = new Set();
+      for (const r of aggRows) {
+        if (Number(r.last_message_id) > 0) lookupIds.add(Number(r.last_message_id));
+        if (Number(r.last_client_message_id) > 0) lookupIds.add(Number(r.last_client_message_id));
+      }
+
+      const msgById = new Map();
+      if (lookupIds.size > 0) {
+        const idList = Array.from(lookupIds);
+        const placeholders = idList.map(() => '?').join(',');
+        const [msgRows] = await this.pool.query(
+          `SELECT id, machine_id, direction, sender, message, delivered_to_agent, read_at, read_by_user_id, created_at
+             FROM machine_messages
+            WHERE id IN (${placeholders})`,
+          idList
+        );
+        for (const row of msgRows) {
+          msgById.set(Number(row.id), row);
+        }
+      }
+
+      rawConversations = aggRows.map((r) => {
+        const mid = Number(r.machine_id);
+        const pendingMeta = pendingMap.get(mid) || {
+          pending_messages_count: 0,
+          oldest_pending_at: null,
+          last_client_message_at: null,
+          last_client_message_id: null,
+        };
+        const lastMsg = msgById.get(Number(r.last_message_id)) || null;
+        const lastClientMsg = msgById.get(Number(r.last_client_message_id)) || null;
+        return {
+          machine_id: mid,
+          hostname: r.hostname,
+          ip_address: r.ip_address,
+          health_status: r.health_status,
+          is_revoked: Number(r.is_revoked || 0),
+          last_seen_at: r.last_seen_at || null,
+          idle_seconds: Number(r.idle_seconds || 0),
+          agent_version: r.agent_version || null,
+          cpu_usage_pct: Number(r.cpu_usage_pct || 0),
+          ram_usage_pct: Number(r.ram_usage_pct || 0),
+          disk_usage_pct: Number(r.disk_usage_pct || 0),
+          temperature_c: r.temperature_c !== null && r.temperature_c !== undefined ? Number(r.temperature_c) : null,
+          spooler_running: Number(r.spooler_running || 0),
+          unit_id: Number(r.unit_id),
+          unit_name: r.unit_name,
+          unit_code: r.unit_code,
+          unit_type: r.unit_type,
+          unit_neighborhood: sanitizeNeighborhood(r.unit_neighborhood),
+          sector_id: Number(r.sector_id),
+          sector_name: r.sector_name,
+          sector_code: r.sector_code,
+          pending_messages_count: pendingMeta.pending_messages_count,
+          oldest_pending_at: pendingMeta.oldest_pending_at,
+          total_messages_count: Number(r.total_messages_count || 0),
+          last_client_sender: lastClientMsg?.sender || null,
+          last_message: lastMsg
+            ? {
+                id: Number(lastMsg.id),
+                direction: lastMsg.direction,
+                sender: lastMsg.sender,
+                message: lastMsg.message,
+                delivered_to_agent: Number(lastMsg.delivered_to_agent || 0),
+                read_at: lastMsg.read_at || null,
+                read_by_user_id: lastMsg.read_by_user_id ? Number(lastMsg.read_by_user_id) : null,
+                created_at: lastMsg.created_at || null,
+              }
+            : null,
+          last_activity_at: lastMsg?.created_at || null,
+        };
+      });
+    } else {
+      const grouped = new Map();
+      const normalizeForHistory = (val) =>
+        String(val || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+      for (const msg of this.machineMessages) {
+        const mid = Number(msg.machine_id);
+        let bucket = grouped.get(mid);
+        if (!bucket) {
+          bucket = { total: 0, lastMsg: null, lastClientMsg: null };
+          grouped.set(mid, bucket);
+        }
+        bucket.total += 1;
+        if (
+          normQ &&
+          (normalizeForHistory(msg.message).includes(normQ) ||
+            normalizeForHistory(msg.sender).includes(normQ))
+        ) {
+          matchedMsgMachineIds.add(mid);
+        }
+        if (!bucket.lastMsg || Number(msg.id) > Number(bucket.lastMsg.id)) {
+          bucket.lastMsg = msg;
+        }
+        if (
+          msg.direction === 'CLIENT_TO_SERVER' &&
+          (!bucket.lastClientMsg || Number(msg.id) > Number(bucket.lastClientMsg.id))
+        ) {
+          bucket.lastClientMsg = msg;
+        }
+      }
+
+      for (const [mid, bucket] of grouped.entries()) {
+        const machine = this.machines.find((m) => Number(m.id) === mid);
+        if (!machine) continue;
+        const unit = this.units.find((u) => Number(u.id) === Number(machine.unit_id));
+        const sector = this.sectors.find((s) => Number(s.id) === Number(machine.sector_id));
+        const pendingMeta = pendingMap.get(mid) || {
+          pending_messages_count: 0,
+          oldest_pending_at: null,
+          last_client_message_at: null,
+          last_client_message_id: null,
+        };
+        const lastMsg = bucket.lastMsg;
+        rawConversations.push({
+          machine_id: mid,
+          hostname: machine.hostname,
+          ip_address: machine.ip_address,
+          health_status: machine.health_status,
+          is_revoked: Number(machine.is_revoked || 0),
+          last_seen_at: machine.last_seen_at || null,
+          idle_seconds: Number(machine.idle_seconds || 0),
+          agent_version: machine.agent_version || null,
+          cpu_usage_pct: Number(machine.cpu_usage_pct || 0),
+          ram_usage_pct: Number(machine.ram_usage_pct || 0),
+          disk_usage_pct: Number(machine.disk_usage_pct || 0),
+          temperature_c:
+            machine.temperature_c !== null && machine.temperature_c !== undefined
+              ? Number(machine.temperature_c)
+              : null,
+          spooler_running: Number(machine.spooler_running || 0),
+          unit_id: Number(machine.unit_id),
+          unit_name: unit?.name || 'Unidade',
+          unit_code: unit?.code || 'UNI',
+          unit_type: unit?.unit_type || 'USF',
+          unit_neighborhood: sanitizeNeighborhood(unit?.neighborhood || ''),
+          sector_id: Number(machine.sector_id),
+          sector_name: sector?.name || 'Setor',
+          sector_code: sector?.code || 'SET',
+          pending_messages_count: pendingMeta.pending_messages_count,
+          oldest_pending_at: pendingMeta.oldest_pending_at,
+          total_messages_count: bucket.total,
+          last_client_sender: bucket.lastClientMsg?.sender || null,
+          last_message: lastMsg
+            ? {
+                id: Number(lastMsg.id),
+                direction: lastMsg.direction,
+                sender: lastMsg.sender,
+                message: lastMsg.message,
+                delivered_to_agent: Number(lastMsg.delivered_to_agent || 0),
+                read_at: lastMsg.read_at || null,
+                read_by_user_id: lastMsg.read_by_user_id ? Number(lastMsg.read_by_user_id) : null,
+                created_at: lastMsg.created_at || null,
+              }
+            : null,
+          last_activity_at: lastMsg?.created_at || null,
+        });
+      }
+    }
+
+    const summary = {
+      total_conversations: rawConversations.length,
+      pending_conversations: rawConversations.filter((c) => c.pending_messages_count > 0).length,
+      pending_messages: rawConversations.reduce((acc, c) => acc + c.pending_messages_count, 0),
+      answered_conversations: rawConversations.filter((c) => c.pending_messages_count === 0).length,
+    };
+
+    const normalizeSearch = (val) =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+
+    const filtered = rawConversations.filter((c) => {
+      if (normFilter === 'PENDING' && c.pending_messages_count <= 0) return false;
+      if (normFilter === 'ANSWERED' && c.pending_messages_count > 0) return false;
+      if (normUnitId && Number(c.unit_id) !== normUnitId) return false;
+      if (normNeighborhood) {
+        if (normNeighborhood === '__NONE__') {
+          if (c.unit_neighborhood) return false;
+        } else if (normalizeSearch(c.unit_neighborhood) !== normalizeSearch(normNeighborhood)) {
+          return false;
+        }
+      }
+      if (normQ) {
+        const haystack = normalizeSearch(
+          [
+            c.hostname,
+            c.ip_address,
+            c.unit_name,
+            c.unit_code,
+            c.unit_neighborhood,
+            c.sector_name,
+            c.sector_code,
+            c.last_client_sender,
+            c.last_message?.sender,
+            c.last_message?.message,
+          ].join(' ')
+        );
+        if (!haystack.includes(normQ) && !matchedMsgMachineIds.has(Number(c.machine_id))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const toMs = (val) => {
+      const ms = Date.parse(val || '');
+      return Number.isFinite(ms) ? ms : 0;
+    };
+
+    filtered.sort((a, b) => {
+      const aPending = a.pending_messages_count > 0 ? 1 : 0;
+      const bPending = b.pending_messages_count > 0 ? 1 : 0;
+      if (aPending !== bPending) return bPending - aPending;
+      if (aPending && normSort === 'OLDEST_PENDING') {
+        const diff = toMs(a.oldest_pending_at || a.last_activity_at) - toMs(b.oldest_pending_at || b.last_activity_at);
+        if (diff !== 0) return diff;
+      }
+      const timeDiff = toMs(b.last_activity_at) - toMs(a.last_activity_at);
+      if (timeDiff !== 0) return timeDiff;
+      return Number(b.last_message?.id || 0) - Number(a.last_message?.id || 0);
+    });
+
+    return {
+      summary,
+      conversations: filtered.slice(0, safeLimit),
+    };
   }
 
   async listMachineMessages(machineId, limit = 100) {

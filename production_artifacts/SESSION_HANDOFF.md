@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado na Revisão do Ciclo #21 — 2026-12-03)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #66 — 2026-12-03)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com a **Revisão do Ciclo #21 — Digital Twin Realista ArchViz PBR + 1ª Pessoa + Biblioteca Draco/IA** pronta para redeploy na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com o **Ciclo #66 — Central Unificada de Mensagens / Inbox da TI em Tempo Real** pronto para redeploy na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -46,23 +46,22 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `09` (`09_unit_neighborhood.sql` incluída no Ciclo #64) aplicadas em produção na VPS com controle em `schema_migrations` via `infrastructure/scripts/deploy_rmm_update.sh`.
-5. **Frontend Multimódulo, Digital Twin 3D Realista ArchViz PBR, 1ª Pessoa e Painel NOC (`frontend/src/` — Revisão Ciclo #21):**
-   - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
-   - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — Fases A–D prontas localmente):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`), **15 modelos `.glb` PBR+Draco (`5,07 MB`, `workstation_pc_v2.glb` com `4` meshes)** e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
-   - **Navegação Unificada na `TopBar` (`Rede | Mapa | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
-   - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a aba `Chat` de uma estação com mensagem pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Revisão Ciclo #21 — Fase D):**
-   - `npm --prefix backend test`: **23/23 aprovados** (`fail 0`, `6,43s`).
-   - `npm --prefix frontend run build`: **APROVADO** (`678` módulos, `6,75s`, `SECRET_SCAN_HITS = 0`, `LEGACY_REFINED_IN_DIST = False`).
-   - Auditoria de assets (`audit_archviz_assets.mjs`): **15/15 GLBs com PBR + Draco (`5,07 MB`), `workstation_pc_v2.glb = 4` meshes (`-93%` draw calls)**.
-   - Homologação E2E Chrome Headless (`qa_faseD_homologacao.mjs`): **`ALL_FASE_D_HOMOLOGATION_PASSED`** (todos os 6 estados reais + mensagens, alternância `Realista / Equilibrado`, drill-down `Rede → Chat`, walkthrough completo em 1ª Pessoa Recepção/Consultório/Farmácia + `Esc`, `1280×720` sem overflow, `0` erros JS, `0` requisições externas CDN).
+   - Migrations `02` a `10` (`10_inbox_messages_read_state.sql` adicionada no Ciclo #66 com colunas `read_at`/`read_by_user_id`, índices de inbox e backfill idempotente) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations`.
+5. **Frontend Multimódulo, Digital Twin 3D Realista ArchViz PBR, 1ª Pessoa, Painel NOC e Central Unificada de Mensagens (`frontend/src/` — Ciclo #66):**
+   - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
+   - **Central Unificada de Mensagens (`MessagesInboxView.jsx`, Ciclo #66 — publicado em `origin/main`):** módulo `Mensagens` na `TopBar` com badge global em tempo real e `document.title` dinâmico (`(N) Pulso RMM`), layout em 3 colunas independentes (fila filtrável por status/bairro/unidade/texto + ordenação por espera + modal `+ Nova conversa` + som opcional Web Audio; thread com separadores de data, 4 respostas rápidas homologadas, banner para estações offline, botão auditado `Marcar atendida` sem resposta artificial e recibo em tempo real *Na fila do agente* → *Entregue no PC* via `agent:messages_delivered`; coluna retrátil de telemetria e ações rápidas de suporte 1 clique), integrado ao drill-down `Rede → Chat (N) → Mensagens → Mapa 3D` e com RBAC somente leitura para `VIEWER`.
+   - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`), **15 modelos `.glb` PBR+Draco (`5,07 MB`, `workstation_pc_v2.glb` com `4` meshes)** e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
+   - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
+   - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
+6. **Qualidade & Segurança Verificados (Ciclo #66):**
+   - `npm --prefix backend test`: **24/24 aprovados** (`fail 0`, `5,88s`).
+   - `npm --prefix frontend run build`: **APROVADO** (`679` módulos, `7,11s`, `SECRET_SCAN_HITS = 0`, chunk lazy `MessagesInboxView` `11,83 kB` gzip).
+   - Homologação E2E Chrome Headless (`qa_ciclo66_inbox.mjs`): **`ALL_CICLO66_INBOX_QA_PASSED`** (tempo real WebSocket `agent:message` / `agent:messages_ack` / `agent:messages_delivered`, drill-down `Rede → Mensagens → Mapa 3D`, ação rápida inline, RBAC `VIEWER`, `1280×720` zero overflow/clipping, `0` erros JS, `0` falhas locais).
 
 ---
 
 ## 2. Pendências Conhecidas / Próximos Passos (Requerem Autorização Explícita)
 
-1. **Redeploy da Revisão do Ciclo #21 na VPS (`31.97.86.253`):** Na VPS, executar `git pull origin main && bash infrastructure/scripts/deploy_rmm_update.sh` (recria o container frontend com o novo `nginx.conf` + `dist/`; nenhuma migration SQL nova necessária).
-2. **Ciclo ativo em especificação (`Ciclo #66`):** Central Unificada de Mensagens (Inbox da TI em tempo real reunindo chats pendentes de todas as unidades e bairros).
+1. **Redeploy na VPS (`31.97.86.253` — Revisão Ciclo #21 + Ciclo #66):** Na VPS, executar `git pull origin main && bash infrastructure/scripts/deploy_rmm_update.sh` (aplica automaticamente a migration idempotente `10_inbox_messages_read_state.sql` em `schema_migrations` e recria backend e frontend com o novo `nginx.conf` + `dist/`).
 3. **Trocar senhas iniciais pelo próprio painel:** Abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
 4. **Ativar HTTPS/WSS quando houver domínio:** Configurar domínio + certificado TLS usando `infrastructure/nginx/vps-https.conf.example`, fechar portas `4005`/`8095` em `127.0.0.1` e atualizar `AGENT_ENROLLMENT_KEY` no `.env` da VPS.

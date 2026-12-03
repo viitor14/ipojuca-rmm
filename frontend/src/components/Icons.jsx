@@ -547,3 +547,40 @@ export function IconDoorOpen(props) {
     </Svg>
   );
 }
+
+export function IconCheckDouble(props) {
+  return (
+    <Svg {...props}>
+      <path d="M18 6L7 17l-5-5" />
+      <path d="M22 10l-7.5 7.5L13 16" />
+    </Svg>
+  );
+}
+
+export function IconVolume2(props) {
+  return (
+    <Svg {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </Svg>
+  );
+}
+
+export function IconVolumeX(props) {
+  return (
+    <Svg {...props}>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M22 9l-6 6M16 9l6 6" />
+    </Svg>
+  );
+}
+
+export function IconPanelRight(props) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </Svg>
+  );
+}

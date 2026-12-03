@@ -1465,6 +1465,13 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     compareAgentSemVer(currentAgentVersion, installerInfo.latest_version) < 0;
 
   const queuedMsgs = await repository.consumePendingAgentMessages(agentUuid);
+  if (queuedMsgs.length > 0) {
+    socketHub.broadcastToDashboard("agent:messages_delivered", {
+      machine_id: req.machine.id,
+      message_ids: queuedMsgs.map((m) => Number(m.id)),
+      delivered_at: new Date().toISOString(),
+    });
+  }
 
   const nowMs = Date.now();
   const rawTasks = pendingTasksByAgent.get(agentUuid) || [];
@@ -1694,7 +1701,29 @@ router.post("/agent/message", agentMessageLimiter, requireAgentAuth, asyncHandle
   return res.json({ status: "ok", message: entry });
 }));
 
-// 14. Canal Super Agente Servidor -> Cliente (Histórico persistido e envio restrito a TECH_N1/ADMIN_N2)
+// 14. Central Unificada de Mensagens (Inbox da TI — Ciclo #66)
+router.get("/messages/inbox", requireAuth, asyncHandler(async (req, res) => {
+  const filter = String(req.query?.filter || "ALL").toUpperCase();
+  const safeFilter = ["ALL", "PENDING", "ANSWERED"].includes(filter) ? filter : "ALL";
+  const sort = String(req.query?.sort || "RECENT").toUpperCase();
+  const safeSort = ["RECENT", "OLDEST_PENDING"].includes(sort) ? sort : "RECENT";
+  const unitId = req.query?.unit_id ? Number(req.query.unit_id) : null;
+  const neighborhood = String(req.query?.neighborhood || "").trim().slice(0, 80);
+  const q = String(req.query?.q || "").trim().slice(0, 80);
+  const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 100));
+
+  const payload = await repository.listMessageConversations({
+    filter: safeFilter,
+    unitId: Number.isFinite(unitId) && unitId > 0 ? unitId : null,
+    neighborhood,
+    q,
+    sort: safeSort,
+    limit,
+  });
+  return res.json(payload);
+}));
+
+// 14.1 Canal Super Agente Servidor -> Cliente (Histórico persistido e envio restrito a TECH_N1/ADMIN_N2)
 router.get("/machines/:id/messages", requireAuth, asyncHandler(async (req, res) => {
   const machineId = Number(req.params.id);
   const messages = await repository.listMachineMessages(machineId, 100);
@@ -1722,6 +1751,7 @@ router.post(
       sender: req.user?.name || "Central TI",
       message: messageText,
       deliveredToAgent: false,
+      readByUserId: req.user?.id || null,
     });
 
     await repository.recordAuditLog({
@@ -1734,6 +1764,39 @@ router.post(
 
     socketHub.broadcastToDashboard("agent:message", entry);
     return res.json({ status: "ok", message: entry });
+  }),
+);
+
+// 14.2 Marcar conversa como atendida/lida sem necessidade de enviar nova resposta (Ciclo #66)
+router.post(
+  "/machines/:id/messages/ack",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const machine = await repository.findMachineById(req.params.id);
+    if (!machine) {
+      return res.status(404).json({ error: "Computador não encontrado." });
+    }
+
+    const ackResult = await repository.acknowledgeMachineMessages(machine.id, req.user.id);
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: machine.id,
+      actionType: "AGENT_MESSAGES_ACKNOWLEDGED",
+      ipAddress: req.ip,
+      details: {
+        acknowledged_count: ackResult.acknowledged_count,
+        last_message_id: ackResult.last_message_id,
+      },
+    });
+
+    const eventPayload = {
+      ...ackResult,
+      read_by_name: req.user?.name || "Central TI",
+    };
+    socketHub.broadcastToDashboard("agent:messages_ack", eventPayload);
+    return res.json({ status: "ok", ...eventPayload });
   }),
 );
 

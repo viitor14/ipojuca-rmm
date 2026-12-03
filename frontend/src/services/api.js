@@ -197,6 +197,17 @@ export const rmmApi = {
       token,
     });
   },
+  getMessagesInbox(token, { filter, unitId, neighborhood, q, sort, limit } = {}) {
+    const params = new URLSearchParams();
+    if (filter && filter !== 'ALL') params.set('filter', filter);
+    if (unitId) params.set('unit_id', String(unitId));
+    if (neighborhood) params.set('neighborhood', neighborhood);
+    if (q) params.set('q', q);
+    if (sort) params.set('sort', sort);
+    if (limit) params.set('limit', String(limit));
+    const qs = params.toString();
+    return request(`/api/messages/inbox${qs ? `?${qs}` : ''}`, { token });
+  },
   getMachineMessages(token, machineId) {
     return request(`/api/machines/${machineId}/messages`, { token });
   },
@@ -205,6 +216,12 @@ export const rmmApi = {
       method: 'POST',
       token,
       body: { message },
+    });
+  },
+  ackMachineMessages(token, machineId) {
+    return request(`/api/machines/${machineId}/messages/ack`, {
+      method: 'POST',
+      token,
     });
   },
   updateMachineLocation(token, machineId, { unitId, sectorId }) {
@@ -276,6 +293,12 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onAgentMessage) {
     socket.on('agent:message', handlers.onAgentMessage);
+  }
+  if (handlers.onAgentMessagesAck) {
+    socket.on('agent:messages_ack', handlers.onAgentMessagesAck);
+  }
+  if (handlers.onAgentMessagesDelivered) {
+    socket.on('agent:messages_delivered', handlers.onAgentMessagesDelivered);
   }
   if (handlers.onUnitsUpdated) {
     socket.on('units:updated', handlers.onUnitsUpdated);
