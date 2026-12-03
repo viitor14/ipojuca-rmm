@@ -3,9 +3,7 @@ import styled, { ThemeProvider } from 'styled-components';
 import { theme, STATUS_LABELS, fixTextEncoding, isAgentOutdated } from './styles/theme';
 import { GlobalStyles } from './styles/GlobalStyles';
 import { rmmApi, connectDashboardSocket } from './services/api';
-import { PixelArtTwin } from './components/PixelArtTwin';
 import { LoginScreen } from './components/LoginScreen';
-import { getReceptionVariant } from './components/twin/receptionThemes';
 import { DiagnosticDrawer } from './components/DiagnosticDrawer';
 import { UnitSectorManagerModal } from './components/UnitSectorManagerModal';
 import {
@@ -28,8 +26,7 @@ import {
   IconLayers,
   IconTag,
   IconPanelLeft,
-  IconCube,
-  IconGrid,
+  IconSparkles,
   IconAlertTriangle,
   IconAlertOctagon,
   IconMessage,
@@ -40,6 +37,7 @@ import {
   IconClipboardList,
   IconBell,
   IconSettings,
+  IconDoorOpen,
 } from './components/Icons';
 import {
   OPERATIONAL_FILTERS,
@@ -1402,7 +1400,20 @@ function DashboardApp() {
   const [alerts, setAlerts] = useState([]);
   const [socketConnected, setSocketConnected] = useState(false);
   const [cameraMode, setCameraMode] = useState('ISO');
-  const [twinMode, setTwinMode] = useState('PIXEL');
+  const [fpEntryNonce, setFpEntryNonce] = useState(0);
+  const cameraModeRef = useRef(cameraMode);
+  cameraModeRef.current = cameraMode;
+  const [qualityMode, setQualityMode] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('rmm.twinQuality');
+      if (saved === 'BALANCED' || saved === 'HIGH') return saved;
+      // Auto-deteccao segura: maquinas modestas (<= 4 nucleos) iniciam em Equilibrado
+      const cores = Number(window.navigator?.hardwareConcurrency || 8);
+      return cores <= 4 ? 'BALANCED' : 'HIGH';
+    } catch {
+      return 'HIGH';
+    }
+  });
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [drawerTabRequest, setDrawerTabRequest] = useState(null);
   const [topControlsCollapsed, setTopControlsCollapsed] = useState(() => {
@@ -1936,17 +1947,55 @@ function DashboardApp() {
   const handleSelectMapMachine = useCallback((m) => {
     if (!m) return;
     setSelectedMachineId(m.id);
-    setSelectedSectorId(null);
-    setCameraMode('FOCUS');
+    if (cameraModeRef.current !== 'FIRST_PERSON') {
+      setSelectedSectorId(null);
+      setCameraMode('FOCUS');
+    }
   }, []);
 
   const handleOpenMachineChat = useCallback((m) => {
     if (!m) return;
     setSelectedMachineId(m.id);
-    setSelectedSectorId(null);
-    setCameraMode('FOCUS');
+    if (cameraModeRef.current !== 'FIRST_PERSON') {
+      setSelectedSectorId(null);
+      setCameraMode('FOCUS');
+    }
     setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
   }, []);
+
+  const handleSelectSector = useCallback((sec) => {
+    if (!sec) return;
+    setSelectedSectorId(Number(sec.id));
+    setCameraMode('SECTOR');
+  }, []);
+
+  const handleEnterSector = useCallback((sec) => {
+    if (sec?.id) {
+      setSelectedSectorId(Number(sec.id));
+    }
+    setFpEntryNonce((n) => n + 1);
+    setCameraMode('FIRST_PERSON');
+  }, []);
+
+  const handleExitToOverview = useCallback(() => {
+    setSelectedSectorId(null);
+    setCameraMode('ISO');
+  }, []);
+
+  // Tecla Esc sai da 1ª Pessoa e retorna suavemente à visão geral isométrica
+  useEffect(() => {
+    if (activeModule !== 'MAP' || cameraMode !== 'FIRST_PERSON') return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (managerModal.open || updateAllConfirm.open) return;
+      e.preventDefault();
+      handleExitToOverview();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModule, cameraMode, managerModal.open, updateAllConfirm.open, handleExitToOverview]);
 
   async function handleDeleteMachine(machineId) {
     await rmmApi.deleteMachine(auth.token, machineId);
@@ -2045,39 +2094,33 @@ function DashboardApp() {
     <ThemeProvider theme={theme}>
       <GlobalStyles />
 
-      {/* MAQUETE 3D ISOMÉTRICA EM TELA CHEIA (ESTILO HABBLAUDE) */}
-      {activeModule === 'MAP' &&
-        (twinMode === 'PIXEL' ? (
-          <PixelArtTwin
+      {/* DIGITAL TWIN ARQUITETÔNICO 3D EM TELA CHEIA */}
+      {activeModule === 'MAP' && (
+        <Suspense fallback={<StageFallback>Carregando Gêmeo Digital 3D...</StageFallback>}>
+          <DigitalTwin3D
             activeUnit={activeUnit}
             machines={machines}
             selectedMachine={selectedMachine}
             selectedSector={selectedSector}
-            onSelectMachine={(m) => {
-              setSelectedMachineId(m.id);
-              setSelectedSectorId(null);
+            activeFilter={statusFilter}
+            nowTimestamp={minuteBucketMs}
+            cameraMode={cameraMode}
+            fpEntryNonce={fpEntryNonce}
+            qualityMode={qualityMode}
+            sceneLayers={sceneLayers}
+            onUserOrbit={() => {
+              if (cameraMode !== 'FREE' && cameraMode !== 'FIRST_PERSON') {
+                setCameraMode('FREE');
+              }
             }}
+            onSelectMachine={handleSelectMapMachine}
+            onOpenMachineChat={handleOpenMachineChat}
+            onSelectSector={handleSelectSector}
+            onEnterSector={handleEnterSector}
+            onExitToOverview={handleExitToOverview}
           />
-        ) : (
-          <Suspense fallback={<StageFallback>Carregando Gêmeo Digital 3D...</StageFallback>}>
-            <DigitalTwin3D
-              activeUnit={activeUnit}
-              machines={machines}
-              selectedMachine={selectedMachine}
-              selectedSector={selectedSector}
-              activeFilter={statusFilter}
-              nowTimestamp={minuteBucketMs}
-              cameraMode={cameraMode}
-              roomVariant={getReceptionVariant()}
-              sceneLayers={sceneLayers}
-              onUserOrbit={() => {
-                if (cameraMode !== 'FREE') setCameraMode('FREE');
-              }}
-              onSelectMachine={handleSelectMapMachine}
-              onOpenMachineChat={handleOpenMachineChat}
-            />
-          </Suspense>
-        ))}
+        </Suspense>
+      )}
 
       {/* INTERFACE ADMINISTRATIVA EDITORIAL */}
       <HudOverlay>
@@ -2253,7 +2296,7 @@ function DashboardApp() {
                       padding: '0 8px',
                     }}
                   >
-                    {twinMode === 'PIXEL' ? 'Pixel Art' : `3D · ${cameraMode}`}
+                    {`3D · ${cameraMode}`}
                   </span>
                   <SegmentedBtn
                     type="button"
@@ -2269,81 +2312,106 @@ function DashboardApp() {
                 <>
                   <SegmentedBtn
                     type="button"
-                    $active={twinMode === 'PIXEL'}
-                    onClick={() => setTwinMode('PIXEL')}
-                    title="Planta isométrica em Pixel Art"
+                    $active={cameraMode === 'ISO'}
+                    onClick={() => {
+                      setSelectedSectorId(null);
+                      setCameraMode('ISO');
+                    }}
+                    title="Visão geral isométrica da unidade"
                   >
-                    <IconGrid size={13} />
-                    <span>Pixel Art</span>
+                    Geral
                   </SegmentedBtn>
                   <SegmentedBtn
                     type="button"
-                    $active={twinMode === '3D'}
-                    onClick={() => setTwinMode('3D')}
-                    title="Maquete tridimensional interativa"
+                    $active={cameraMode === 'TOP'}
+                    onClick={() => setCameraMode('TOP')}
+                    title="Vista superior em planta baixa"
                   >
-                    <IconCube size={13} />
-                    <span>3D</span>
+                    Planta
                   </SegmentedBtn>
-
-                  {twinMode === '3D' && (
-                    <>
-                      <HairlineV aria-hidden="true" />
-                      <SegmentedBtn
-                        type="button"
-                        $active={cameraMode === 'ISO'}
-                        onClick={() => {
-                          setSelectedSectorId(null);
-                          setCameraMode('ISO');
-                        }}
-                      >
-                        ISO
-                      </SegmentedBtn>
-                      <SegmentedBtn
-                        type="button"
-                        $active={cameraMode === 'TOP'}
-                        onClick={() => setCameraMode('TOP')}
-                      >
-                        Topo
-                      </SegmentedBtn>
-                      <SegmentedBtn
-                        type="button"
-                        $active={cameraMode === 'FOCUS'}
-                        onClick={() => setCameraMode('FOCUS')}
-                      >
-                        Foco
-                      </SegmentedBtn>
-                      <SegmentedBtn
-                        type="button"
-                        $active={cameraMode === 'ORBIT'}
-                        onClick={() =>
-                          setCameraMode((prev) => (prev === 'ORBIT' ? 'ISO' : 'ORBIT'))
+                  <SegmentedBtn
+                    type="button"
+                    $active={cameraMode === 'FIRST_PERSON'}
+                    data-toolbar-action="toggle-fp"
+                    onClick={() => {
+                      if (cameraMode === 'FIRST_PERSON') {
+                        handleExitToOverview();
+                      } else {
+                        const targetSec =
+                          selectedSector ||
+                          (activeUnit?.sectors || []).find(
+                            (s) => Number(s.id) === Number(selectedMachine?.sector_id)
+                          ) ||
+                          (activeUnit?.sectors || [])[0] ||
+                          null;
+                        handleEnterSector(targetSec);
+                      }
+                    }}
+                    title={
+                      cameraMode === 'FIRST_PERSON'
+                        ? 'Sair da 1ª pessoa e voltar à visão geral (Esc)'
+                        : 'Entrar na sala selecionada e navegar em 1ª pessoa'
+                    }
+                  >
+                    <IconDoorOpen size={13} />
+                    <span>{cameraMode === 'FIRST_PERSON' ? '1ª Pessoa' : 'Entrar'}</span>
+                  </SegmentedBtn>
+                  <SegmentedBtn
+                    type="button"
+                    $active={cameraMode === 'FOCUS'}
+                    onClick={() => setCameraMode('FOCUS')}
+                    title="Aproximar no computador selecionado"
+                  >
+                    Foco
+                  </SegmentedBtn>
+                  <SegmentedBtn
+                    type="button"
+                    $active={cameraMode === 'ORBIT'}
+                    onClick={() =>
+                      setCameraMode((prev) => (prev === 'ORBIT' ? 'ISO' : 'ORBIT'))
+                    }
+                    title="Giro orbital suave ao redor da unidade"
+                  >
+                    360°
+                  </SegmentedBtn>
+                  <HairlineV aria-hidden="true" />
+                  <SegmentedBtn
+                    type="button"
+                    $active={sceneLayers.furniture}
+                    onClick={() => toggleLayer('furniture')}
+                    title="Alternar mobiliário 3D"
+                  >
+                    <IconLayers size={13} />
+                    <span>Mobiliário</span>
+                  </SegmentedBtn>
+                  <SegmentedBtn
+                    type="button"
+                    $active={sceneLayers.labels}
+                    onClick={() => toggleLayer('labels')}
+                    title="Alternar rótulos das estações"
+                  >
+                    <IconTag size={13} />
+                    <span>Rótulos</span>
+                  </SegmentedBtn>
+                  <SegmentedBtn
+                    type="button"
+                    $active={qualityMode === 'HIGH'}
+                    onClick={() => {
+                      setQualityMode((prev) => {
+                        const next = prev === 'HIGH' ? 'BALANCED' : 'HIGH';
+                        try {
+                          window.localStorage.setItem('rmm.twinQuality', next);
+                        } catch {
+                          // ignore
                         }
-                        title="Giro orbital suave ao redor da maquete"
-                      >
-                        360°
-                      </SegmentedBtn>
-                      <HairlineV aria-hidden="true" />
-                      <SegmentedBtn
-                        type="button"
-                        $active={sceneLayers.furniture}
-                        onClick={() => toggleLayer('furniture')}
-                        title="Alternar mobiliário 3D"
-                      >
-                        <IconLayers size={13} />
-                        <span>Mobiliário</span>
-                      </SegmentedBtn>
-                      <SegmentedBtn
-                        type="button"
-                        $active={sceneLayers.labels}
-                        onClick={() => toggleLayer('labels')}
-                        title="Alternar rótulos das estações"
-                      >
-                        <IconTag size={13} />
-                        <span>Rótulos</span>
-                      </SegmentedBtn>
-                    </>
-                  )}
+                        return next;
+                      });
+                    }}
+                    title="Alternar qualidade gráfica entre Realista (sombras 2K) e Equilibrado (GPUs integradas)"
+                  >
+                    <IconSparkles size={13} />
+                    <span>{qualityMode === 'HIGH' ? 'Realista' : 'Equilibrado'}</span>
+                  </SegmentedBtn>
 
                   <HairlineV aria-hidden="true" />
 
@@ -2648,33 +2716,46 @@ function DashboardApp() {
                               </div>
                               <div className="s-right">
                                 <span className="s-count">{secNodes.length}</span>
-                                {canManageStructure && (
-                                  <div className="s-controls">
-                                    <RailIconBtn
-                                      type="button"
-                                      title={`Editar setor ${fixTextEncoding(sec.name)}`}
-                                      aria-label={`Editar setor ${fixTextEncoding(sec.name)}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openManagerModal('EDIT_SECTOR', sec);
-                                      }}
-                                    >
-                                      <IconEdit size={13} />
-                                    </RailIconBtn>
-                                    <RailIconBtn
-                                      type="button"
-                                      $danger
-                                      title={`Excluir setor ${fixTextEncoding(sec.name)}`}
-                                      aria-label={`Excluir setor ${fixTextEncoding(sec.name)}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openManagerModal('DELETE_SECTOR', sec);
-                                      }}
-                                    >
-                                      <IconTrash size={13} />
-                                    </RailIconBtn>
-                                  </div>
-                                )}
+                                <div className="s-controls">
+                                  <RailIconBtn
+                                    type="button"
+                                    title={`Entrar em ${fixTextEncoding(sec.name)} (1ª pessoa)`}
+                                    aria-label={`Entrar em ${fixTextEncoding(sec.name)} em primeira pessoa`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleEnterSector(sec);
+                                    }}
+                                  >
+                                    <IconDoorOpen size={13} />
+                                  </RailIconBtn>
+                                  {canManageStructure && (
+                                    <>
+                                      <RailIconBtn
+                                        type="button"
+                                        title={`Editar setor ${fixTextEncoding(sec.name)}`}
+                                        aria-label={`Editar setor ${fixTextEncoding(sec.name)}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openManagerModal('EDIT_SECTOR', sec);
+                                        }}
+                                      >
+                                        <IconEdit size={13} />
+                                      </RailIconBtn>
+                                      <RailIconBtn
+                                        type="button"
+                                        $danger
+                                        title={`Excluir setor ${fixTextEncoding(sec.name)}`}
+                                        aria-label={`Excluir setor ${fixTextEncoding(sec.name)}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openManagerModal('DELETE_SECTOR', sec);
+                                        }}
+                                      >
+                                        <IconTrash size={13} />
+                                      </RailIconBtn>
+                                    </>
+                                  )}
+                                </div>
                               </div>
                             </SectorListRow>
                           );

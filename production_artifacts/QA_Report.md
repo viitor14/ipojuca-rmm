@@ -1024,3 +1024,21 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **CA-04 (Drill-down para Mapa 3D e Chat)** | Clique em `Chat (1)` no cartão de `Policlínica Camela` abriu diretamente o Mapa 3D focado em `DESKTOP-CAM03` na aba **Chat** com a mensagem real do usuário. | **APROVADO** |
 | **CA-05 (Modo TV / NOC)** | Tela cheia `100vh` com `scrollHeight <= clientHeight` (zero scroll vertical), 8 cartões por página em `1440×900` (`1/3`), alternância **Claro / Escuro** (`#0B0D0C`), botão **Pausar/Retomar** (`prefers-reduced-motion`) e saída limpa por `Esc`. | **APROVADO** |
 | **CA-06 (Qualidade & `tasteskill`)** | `npm --prefix backend test`: **`23/23` PASS**; `vite build`: **`680` módulos em `7.32s`**, `SECRET_SCAN_HITS = 0`; E2E `qa_ciclo65_noc.mjs`: **`14/14` PASS**, `jsErrors = []`, contraste WCAG AA real **`6.05:1` / `5.53:1`**, zero overflow em `1440×900` e `1280×720`. | **APROVADO** |
+
+---
+
+## Revisão do Ciclo #21 — Digital Twin com Realismo Arquitetônico Artístico PBR + 1ª Pessoa + Pipeline IA/Blender (`@lead`, `@designer`, `@frontend`, `@security`, `@qa`)
+
+**Data:** 2026-12-03  
+**Escopo (Fases A, B, C e D concluídas):** Refatoração modular do Digital Twin 3D (`DigitalTwin3D.jsx` reduzido de `1.794` → `~370` linhas), arquitetura realista PBR com 29 mapas CC0 auto-hospedados (`1,79 MB`), iluminação IBL local via `<Environment>`/`<Lightformer>` + `<ContactShadows frames={1}>` (zero CDN), navegação completa (`ISO`, `Planta`, `Sala`, **`1ª Pessoa`** com `WASD`/arrastar mouse/clique-no-piso/colisão AABB/forro e luminárias LED `4000K`/`Esc`), biblioteca completa de **15 modelos `.glb` ArchViz PBR + Draco (`5,07 MB` totais, `workstation_pc_v2.glb` reduzido de `60` → `4` meshes)**, pipeline plug-and-play para ativos de IA (`curate_ai_asset.py` + `manifest.json`), remoção integral do modo Pixel Art e dos GLBs legados sem textura, e endurecimento da CSP no `frontend/nginx.conf` (`'wasm-unsafe-eval'` para `/draco/` local).
+
+### Matriz de Homologação Final (`Fases A → D`)
+
+| Critério | Evidência Real Verificada (`audit_archviz_assets.mjs` + `qa_faseD_homologacao.mjs`) | Status |
+|---|---|---|
+| **CA-01 (Realismo Arquitetônico PBR + Remoção Pixel Art)** | 10 conjuntos CC0 PBR reais (`1,79 MB`, `LICENSES.md`) + 15/15 GLBs com texturas PBR embutidas e `KHR_draco_mesh_compression` (`5,07 MB` totais); `hasPixelBtn = false`; `LEGACY_REFINED_IN_DIST = False`; zero blocos `<boxGeometry>` no mobiliário. | **APROVADO** |
+| **CA-02 (Otimização de Draw Calls & Draco Local)** | `workstation_pc_v2.glb` reduzido de **`60` → `4` meshes (-93,3%)** preservando `ScreenDisplay`, `StatusLed` e `ActivityLed`; decodificador `/draco/draco_decoder.wasm` servido localmente com HTTP 200 e zero chamadas a CDN externo (`externalReqs = []`). | **APROVADO** |
+| **CA-03 (Navegação Isométrica + 1ª Pessoa)** | Seleção via placa de sala ou lista lateral → `Entrar na sala` → `FIRST_PERSON` com pé-direito `2,85 m`, forro/luminárias LED `4000K`, `WASD`/arrastar mouse/clique no piso, colisão AABB passando por portas, troca de sala no HUD, clique em PC atualizando `DiagnosticDrawer` mantendo 1ª Pessoa e `Esc` retornando a `ISO`. | **APROVADO** |
+| **CA-04 (Fidelidade 1:1 e 6 Estados Operacionais)** | Zero máquinas fictícias; todos os 6 estados validados simultaneamente (`ONLINE`, `WARNING`, `CRITICAL`, `OFFLINE`, `OCIOSO`, `OFFLINE > 24h`) + mensagens pendentes + drill-down da aba `Rede` (Ciclo #65) → `Chat (1)` preservado sem regressão. | **APROVADO** |
+| **CA-05 (Qualidade Adaptativa & Responsividade)** | Alternância `Realista (HIGH)` ↔ `Equilibrado (BALANCED)` com auto-detecção segura e persistência em `localStorage`; `0` overflow horizontal em `1440×900` e `1280×720` tanto em `ISO` quanto em `FIRST_PERSON`. | **APROVADO** |
+| **CA-06 (Regressão Backend, Build & Segurança)** | `npm --prefix backend test`: **`23/23` PASS** (`6,43s`); `npm --prefix frontend run build`: **`678` módulos em `6,75s`**, `SECRET_SCAN_HITS = 0`, `jsErrors = []`, `failedLocal = []`, `externalReqs = []`, `frontend/nginx.conf` atualizado com `'wasm-unsafe-eval'` e headers preservados em `/textures/` e `/draco/`. | **APROVADO** |

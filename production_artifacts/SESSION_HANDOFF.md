@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #65 — 2026-12-02)
+## 1. Status Atual do Projeto (Atualizado na Revisão do Ciclo #21 — 2026-12-03)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #65 — Painel Executivo por Bairro / Visão NOC + Modo TV aprovado e enviado para `origin/main`**, pronto para `deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, atualizado com a **Revisão do Ciclo #21 — Digital Twin Realista ArchViz PBR + 1ª Pessoa + Biblioteca Draco/IA** pronta para redeploy na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -47,22 +47,22 @@
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
    - Migrations `02` a `09` (`09_unit_neighborhood.sql` incluída no Ciclo #64) aplicadas em produção na VPS com controle em `schema_migrations` via `infrastructure/scripts/deploy_rmm_update.sh`.
-5. **Frontend Multimódulo, Digital Twin 3D, Filtro por Bairro e Painel NOC (`frontend/src/` — Ciclo #65):**
-   - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`; modelo `workstation_pc.glb` corrigido.
+5. **Frontend Multimódulo, Digital Twin 3D Realista ArchViz PBR, 1ª Pessoa e Painel NOC (`frontend/src/` — Revisão Ciclo #21):**
+   - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
+   - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — Fases A–D prontas localmente):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`), **15 modelos `.glb` PBR+Draco (`5,07 MB`, `workstation_pc_v2.glb` com `4` meshes)** e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a aba `Chat` de uma estação com mensagem pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-   - **Redesign Editorial `Pulso RMM` (Ciclos #53–#56 — em produção em `f9edd5e`):**
-     - Barra superior unificada (`54px`), controles centralizados `Pixel Art / 3D`, trilho esquerdo contínuo recolhível, tela de Login editorial e Painel Inspetor (`DiagnosticDrawer.jsx`) em 4 zonas com catálogo de ações agrupado e cards/modais com stepper HMAC.
-6. **Qualidade & Segurança Verificados (Ciclo #65):**
-   - `npm --prefix backend test`: **23/23 aprovados** (`fail 0`, `7.76s`).
-   - `npm --prefix frontend run build`: **APROVADO** (`680` módulos, `7.32s`, `NetworkOverviewView` lazy-loaded com `8.49 kB` gzip, `SECRET_SCAN_HITS = 0`).
-   - E2E + auditoria `tasteskill` com **18 unidades em 6 bairros** (`qa_ciclo65_noc.mjs`): **`14/14` aprovados** (priorização automática por bairro, filtros/busca, drill-down 1 clique para 3D e aba Chat, Modo TV Claro/Escuro `100vh` sem scroll + pausa + `Esc`, contraste WCAG `6.05:1`/`5.53:1`, `1280×720` sem overflow, `0` erros JS).
+6. **Qualidade & Segurança Verificados (Revisão Ciclo #21 — Fase D):**
+   - `npm --prefix backend test`: **23/23 aprovados** (`fail 0`, `6,43s`).
+   - `npm --prefix frontend run build`: **APROVADO** (`678` módulos, `6,75s`, `SECRET_SCAN_HITS = 0`, `LEGACY_REFINED_IN_DIST = False`).
+   - Auditoria de assets (`audit_archviz_assets.mjs`): **15/15 GLBs com PBR + Draco (`5,07 MB`), `workstation_pc_v2.glb = 4` meshes (`-93%` draw calls)**.
+   - Homologação E2E Chrome Headless (`qa_faseD_homologacao.mjs`): **`ALL_FASE_D_HOMOLOGATION_PASSED`** (todos os 6 estados reais + mensagens, alternância `Realista / Equilibrado`, drill-down `Rede → Chat`, walkthrough completo em 1ª Pessoa Recepção/Consultório/Farmácia + `Esc`, `1280×720` sem overflow, `0` erros JS, `0` requisições externas CDN).
 
 ---
 
 ## 2. Pendências Conhecidas / Próximos Passos (Requerem Autorização Explícita)
 
-1. **Redeploy do Ciclo #65 na VPS:** Executar `git pull origin main` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS (nenhuma migration SQL nova necessária).
-2. **Próximo ciclo planejado (`Ciclo #66`):** Central Unificada de Mensagens (Inbox da TI em tempo real reunindo chats pendentes de todas as unidades e bairros).
+1. **Redeploy da Revisão do Ciclo #21 na VPS (`31.97.86.253`):** Na VPS, executar `git pull origin main && bash infrastructure/scripts/deploy_rmm_update.sh` (recria o container frontend com o novo `nginx.conf` + `dist/`; nenhuma migration SQL nova necessária).
+2. **Ciclo ativo em especificação (`Ciclo #66`):** Central Unificada de Mensagens (Inbox da TI em tempo real reunindo chats pendentes de todas as unidades e bairros).
 3. **Trocar senhas iniciais pelo próprio painel:** Abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
 4. **Ativar HTTPS/WSS quando houver domínio:** Configurar domínio + certificado TLS usando `infrastructure/nginx/vps-https.conf.example`, fechar portas `4005`/`8095` em `127.0.0.1` e atualizar `AGENT_ENROLLMENT_KEY` no `.env` da VPS.

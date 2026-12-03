@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "frontend/tools/blender/build_archviz_assets.py (Blender 5.3 + Draco + CC0 PBR)",
+  "dracoPath": "/draco/",
+  "assets": {
+    "workstation_pc": {
+      "path": "/models/archviz/workstation_pc_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 4,
+      "triangles": 3122,
+      "sizeKb": 310.0,
+      "dimsMeters": [
+        0.788,
+        0.451,
+        0.497
+      ]
+    },
+    "office_desk": {
+      "path": "/models/archviz/office_desk_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 2368,
+      "sizeKb": 428.3,
+      "dimsMeters": [
+        1.536,
+        0.817,
+        0.78
+      ]
+    },
+    "ergonomic_chair": {
+      "path": "/models/archviz/ergonomic_chair_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 3836,
+      "sizeKb": 308.1,
+      "dimsMeters": [
+        0.599,
+        1.079,
+        0.612
+      ]
+    },
+    "reception_counter": {
+      "path": "/models/archviz/reception_counter_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 3832,
+      "sizeKb": 587.4,
+      "dimsMeters": [
+        2.16,
+        1.184,
+        1.68
+      ]
+    },
+    "waiting_bench": {
+      "path": "/models/archviz/waiting_bench_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 2532,
+      "sizeKb": 469.6,
+      "dimsMeters": [
+        1.736,
+        0.799,
+        0.5
+      ]
+    },
+    "storage_cabinet": {
+      "path": "/models/archviz/storage_cabinet_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 1188,
+      "sizeKb": 419.0,
+      "dimsMeters": [
+        0.92,
+        1.82,
+        0.485
+      ]
+    },
+    "thermal_printer": {
+      "path": "/models/archviz/thermal_printer_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 2,
+      "triangles": 860,
+      "sizeKb": 185.6,
+      "dimsMeters": [
+        0.22,
+        0.203,
+        0.261
+      ]
+    },
+    "water_dispenser": {
+      "path": "/models/archviz/water_dispenser_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 2,
+      "triangles": 1216,
+      "sizeKb": 186.2,
+      "dimsMeters": [
+        0.35,
+        1.128,
+        0.42
+      ]
+    },
+    "decorative_plant": {
+      "path": "/models/archviz/decorative_plant_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 2128,
+      "sizeKb": 586.0,
+      "dimsMeters": [
+        0.555,
+        1.107,
+        0.522
+      ]
+    },
+    "exam_bed": {
+      "path": "/models/archviz/exam_bed_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 3044,
+      "sizeKb": 267.6,
+      "dimsMeters": [
+        1.851,
+        0.936,
+        1.13
+      ]
+    },
+    "clinical_sink_cabinet": {
+      "path": "/models/archviz/clinical_sink_cabinet_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 2052,
+      "sizeKb": 341.9,
+      "dimsMeters": [
+        1.34,
+        1.275,
+        0.59
+      ]
+    },
+    "privacy_screen": {
+      "path": "/models/archviz/privacy_screen_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 1500,
+      "sizeKb": 234.3,
+      "dimsMeters": [
+        1.692,
+        1.68,
+        0.794
+      ]
+    },
+    "pharmacy_shelf": {
+      "path": "/models/archviz/pharmacy_shelf_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 7992,
+      "sizeKb": 472.1,
+      "dimsMeters": [
+        2.2,
+        1.96,
+        0.46
+      ]
+    },
+    "vaccine_fridge": {
+      "path": "/models/archviz/vaccine_fridge_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 2564,
+      "sizeKb": 202.1,
+      "dimsMeters": [
+        0.72,
+        1.88,
+        0.718
+      ]
+    },
+    "server_rack": {
+      "path": "/models/archviz/server_rack_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 2348,
+      "sizeKb": 195.6,
+      "dimsMeters": [
+        1.15,
+        2.02,
+        0.944
+      ]
+    }
+  }
+}

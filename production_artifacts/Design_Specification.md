@@ -275,3 +275,19 @@ Para assegurar credibilidade visual de maquete arquitetônica premium (estética
 - **Modal Unificado `UnitSectorManagerModal` ([UnitSectorManagerModal.jsx](file:///c:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/UnitSectorManagerModal.jsx)):**
   - Segue rigorosamente o Design System (`Plus Jakarta Sans`, `JetBrains Mono`, superfícies `#FFFFFF`/`#F8FAF8`, acento institucional `#52796B` e alertas `#DC2626`/`#D97706`).
   - Sugestão automática de sigla editável ao digitar o nome, seletor visual em 5 cartões de estilo 3D (`Recepção`, `Consultório`, `Farmácia / Vacina`, `Admin / Enfermagem`, `Sala Técnica / TI`), seção avançada retrátil de medidas/coordenadas 3D e painel de confirmação com escolha de destino ao excluir unidades ou setores que contenham computadores.
+
+---
+
+## 14. Revisão da Direção Visual — Digital Twin Realista ArchViz PBR (Atualização do Ciclo #21)
+
+**Data:** 2026-12-03 · **Responsáveis:** `@designer`, `@frontend`, `@lead`, `@security`
+
+- **Abandono definitivo da estética Pixel Art / Voxel / Habbo:** removido `PixelArtTwin.jsx` e o alternador `Pixel Art | 3D` da barra do Mapa, bem como os 9 modelos `.glb` sem textura (`models/refined/`) e o mobiliário em `<boxGeometry>`.
+- **Identidade ArchViz Institucional Humanizada (`ArchitecturalShell.jsx` + `pbrMaterials.js` + `LightingEnvironment.jsx`):**
+  - Paredes minerais off-white com micro-relevo PBR, rodapé arquitetônico (`12 cm`), divisórias de corredor em meia-alvenaria + vidro temperado com faixa jateada clínica, portas reais em carvalho entreabertas com visor hospitalar e maçaneta inox, janelas em vão real com esquadria alumínio grafite e persianas horizontais.
+  - Pisos diferenciados por `room_theme` usando texturas CC0 reais (`frontend/public/textures/pbr/`, `LICENSES.md`): porcelanato acetinado (`REC` / Corredor), vinílico amadeirado carvalho (`CONS` / `ADM`), porcelanato clínico claro (`FARM`) e piso técnico elevado grafite (`TI`).
+  - **Altura adaptativa (Cutaway ↔ Interior):** cutaway limpo na visão isométrica e pé-direito integral `2,85 m` com forro de gesso + painéis LED embutidos `4000K` + iluminação interna suave ao entrar em **1ª Pessoa**.
+  - **IBL 100% auto-hospedado:** `<Environment>` composto exclusivamente por `<Lightformer>` locais + `<ContactShadows frames={1}>` (zero CDN externo).
+- **Biblioteca PBR + Draco (`frontend/public/models/archviz/`, 15 modelos, `5,07 MB` totais):**
+  - Gerada em Blender 5.3 ([build_archviz_assets.py](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/tools/blender/build_archviz_assets.py)) com curadoria plug-and-play para modelos externos de IA ([curate_ai_asset.py](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/tools/blender/curate_ai_asset.py) + [manifest.json](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/public/models/archviz/manifest.json)).
+  - `workstation_pc_v2.glb`: monitor 24" slim com tela realista em 3 estados (*Online*, *Ocioso*, *Offline*), gabinete SFF corporativo, deskmat, teclado e mouse em apenas `4` meshes (`-93%` *draw calls*), com filete de status discreto na base substituindo a antiga moldura CAD.

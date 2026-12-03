@@ -536,3 +536,14 @@ export function IconArrowRight(props) {
     </Svg>
   );
 }
+
+export function IconDoorOpen(props) {
+  return (
+    <Svg {...props}>
+      <path d="M13 4h4a2 2 0 0 1 2 2v14" />
+      <path d="M2 20h20" />
+      <path d="M13 20V4.5a1 1 0 0 0-1.26-.97L5.74 5.1A1 1 0 0 0 5 6.07V20" />
+      <circle cx="10.2" cy="12" r="0.8" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}

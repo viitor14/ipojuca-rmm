@@ -38,18 +38,18 @@ const SectorAnchorWrap = styled.div`
 `;
 
 /* Legenda arquitetônica de planta baixa (tasteskill: sentence case, sem caixa aninhada,
-   sem sombra flutuante, visualmente distinta dos equipamentos) */
-const SectorPlate = styled.div`
+   clicável para selecionar sala e duplo-clique para entrar em 1ª Pessoa) */
+const SectorPlate = styled.button`
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: ${({ $compact }) => ($compact ? '1px 6px' : '2px 7px 2px 6px')};
   border-radius: 4px;
   background: ${({ $selected }) =>
-    $selected ? 'rgba(232, 243, 237, 0.94)' : 'rgba(244, 245, 242, 0.86)'};
+    $selected ? 'rgba(232, 243, 237, 0.94)' : 'rgba(244, 245, 242, 0.88)'};
   backdrop-filter: blur(4px);
   border: 1px solid
-    ${({ $selected }) => ($selected ? 'rgba(45, 106, 79, 0.44)' : 'rgba(30, 36, 32, 0.10)')};
+    ${({ $selected }) => ($selected ? 'rgba(45, 106, 79, 0.44)' : 'rgba(30, 36, 32, 0.12)')};
   color: ${({ $selected }) => ($selected ? '#1B4332' : '#34403A')};
   font-family: ${({ theme }) => theme.fonts.sans};
   font-size: ${({ $compact }) => ($compact ? '0.6rem' : '0.66rem')};
@@ -58,6 +58,20 @@ const SectorPlate = styled.div`
   line-height: 1.25;
   white-space: nowrap;
   transform: translate(-50%, -100%);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+
+  &:hover {
+    background: rgba(232, 243, 237, 0.98);
+    border-color: rgba(45, 106, 79, 0.52);
+    color: #1b4332;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2d6a4f;
+    outline-offset: 2px;
+  }
 
   .sec-tick {
     width: 2.5px;
@@ -364,11 +378,15 @@ export function TwinOperationalOverlay({
   matchingMachineIds = null,
   showLabels = true,
   zoomTier = 'MID',
+  isFirstPerson = false,
+  currentRoomSectorId = null,
   nowTimestamp,
   projectionBusRef,
   onSelectMachine,
   onOpenMachineChat,
   onHoverMachine,
+  onSelectSector,
+  onEnterSector,
 }) {
   const sectorNodeRefs = useRef(new Map());
   const machineNodeRefs = useRef(new Map());
@@ -518,6 +536,10 @@ export function TwinOperationalOverlay({
   showLabelsRef.current = showLabels;
   const selectedSectorIdRef = useRef(selectedSectorId);
   selectedSectorIdRef.current = selectedSectorId;
+  const isFirstPersonRef = useRef(isFirstPerson);
+  isFirstPersonRef.current = isFirstPerson;
+  const currentRoomSectorIdRef = useRef(currentRoomSectorId);
+  currentRoomSectorIdRef.current = currentRoomSectorId;
 
   useEffect(() => {
     if (!projectionBusRef) return undefined;
@@ -551,13 +573,22 @@ export function TwinOperationalOverlay({
           const stem = machineStemRefs.current.get(pt.id);
           if (!el) continue;
 
+          const fpMode = isFirstPersonRef.current;
+          const roomSecId = currentRoomSectorIdRef.current;
+          // Em 1ª Pessoa dentro de uma sala fechada, oculta etiquetas de outras salas atrás das paredes
+          const occludedByRoomWall =
+            fpMode &&
+            roomSecId !== null &&
+            Number(meta.machine.sector_id) !== Number(roomSecId);
+
           const mustShow =
-            labelsVisible ||
-            meta.isSelected ||
-            meta.isHovered ||
-            meta.state.rawHealth === 'CRITICAL' ||
-            meta.state.isOffline24h ||
-            meta.state.pendingMessages > 0;
+            !occludedByRoomWall &&
+            (labelsVisible ||
+              meta.isSelected ||
+              meta.isHovered ||
+              meta.state.rawHealth === 'CRITICAL' ||
+              meta.state.isOffline24h ||
+              meta.state.pendingMessages > 0);
 
           const inView =
             pt.visible &&
@@ -683,7 +714,7 @@ export function TwinOperationalOverlay({
               c.y < height - 22
           );
 
-          if (!labelsVisible || validCandidates.length === 0) {
+          if (!labelsVisible || isFirstPersonRef.current || validCandidates.length === 0) {
             el.style.opacity = '0';
             el.style.visibility = 'hidden';
             continue;
@@ -772,7 +803,20 @@ export function TwinOperationalOverlay({
               else sectorNodeRefs.current.delete(Number(sec.id));
             }}
           >
-            <SectorPlate $compact={isFar} $selected={isSecSelected}>
+            <SectorPlate
+              type="button"
+              $compact={isFar}
+              $selected={isSecSelected}
+              title={`Clique para aproximar em ${fixTextEncoding(sec.name)} · Duplo clique para entrar na sala`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onSelectSector) onSelectSector(sec);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                if (onEnterSector) onEnterSector(sec);
+              }}
+            >
               <span className="sec-tick" aria-hidden="true" />
               <span>{fixTextEncoding(sec.name)}</span>
               {!isFar && count > 0 && <span className="sec-count">· {count}</span>}

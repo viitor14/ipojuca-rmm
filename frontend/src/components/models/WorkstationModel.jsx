@@ -1,165 +1,156 @@
 import React, { useMemo, useEffect } from 'react';
 import * as THREE from 'three';
-import { useGLTF } from '@react-three/drei';
 import {
   MESSAGE_ACCENT,
   SELECTION_ACCENT,
   deriveMachineOperationalState,
 } from '../../utils/machineState';
+import { useArchVizModel } from '../twin/assetLoader';
 
-const _sharedFrameBoxGeometry = new THREE.BoxGeometry(1.44, 0.008, 0.72);
-
-/** Moldura CAD de seleção (azul) ou alerta operacional (sem confundir seleção com saúde) */
-function StatusPerimeterFrame({ isSelected, isDimmed, visualKey, hasPendingMessages }) {
+/**
+ * Filete arquitetonico discreto sob a base do monitor para selecao ou desvio operacional.
+ * Substitui a antiga moldura aramada estilo CAD/videogame, preservando leitura limpa
+ * de mesas saudaveis (ONLINE) tanto na visao isometrica quanto em 1ª Pessoa.
+ */
+function DiscreetDeskIndicator({ isSelected, isDimmed, visualKey, hasPendingMessages }) {
   if (isDimmed && !isSelected) return null;
 
-  let frameColor = null;
-  let bracketColor = null;
-
+  let color = null;
   if (isSelected) {
-    frameColor = SELECTION_ACCENT;
-    bracketColor = '#60A5FA';
+    color = SELECTION_ACCENT;
   } else if (visualKey === 'CRITICAL') {
-    frameColor = '#C81E1E';
-    bracketColor = '#DC2626';
+    color = '#DC2626';
   } else if (visualKey === 'OFFLINE_24H') {
-    frameColor = '#EA580C';
-    bracketColor = '#C2410C';
+    color = '#EA580C';
   } else if (visualKey === 'WARNING') {
-    frameColor = '#B45309';
-    bracketColor = '#D97706';
+    color = '#D97706';
   } else if (hasPendingMessages) {
-    frameColor = MESSAGE_ACCENT;
-    bracketColor = '#14B8A6';
+    color = MESSAGE_ACCENT;
   }
 
-  if (!frameColor) return null;
+  if (!color) return null;
 
   return (
-    <group position={[0, 0.004, 0]}>
-      <lineSegments>
-        <edgesGeometry args={[_sharedFrameBoxGeometry]} />
-        <lineBasicMaterial color={frameColor} linewidth={2} />
-      </lineSegments>
-      {[-0.72, 0.72].map((cx) =>
-        [-0.36, 0.36].map((cz) => (
-          <mesh key={`bracket-${cx}-${cz}`} position={[cx, 0.006, cz]}>
-            <boxGeometry args={[0.055, 0.01, 0.055]} />
-            <meshBasicMaterial color={bracketColor} />
-          </mesh>
-        ))
+    <group position={[-0.06, 0.003, -0.02]}>
+      {/* Filete slim frontal discreto sobre o deskmat */}
+      <mesh position={[0, 0, 0.145]}>
+        <boxGeometry args={[0.52, 0.005, 0.018]} />
+        <meshStandardMaterial
+          color={color}
+          emissive={color}
+          emissiveIntensity={isSelected ? 0.65 : 0.85}
+          roughness={0.3}
+        />
+      </mesh>
+      {/* Halo sutil sob a base do monitor apenas quando selecionado ou critico */}
+      {(isSelected || visualKey === 'CRITICAL') && (
+        <mesh position={[0, -0.001, -0.065]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.145, 0.168, 32]} />
+          <meshBasicMaterial color={color} transparent opacity={0.72} />
+        </mesh>
       )}
     </group>
   );
 }
 
-/** Friso luminoso discreto centralizado no topo do gabinete (visível em 360°) */
-function StatusBeacon3D({ visual, isOffline, isDimmed }) {
-  const emissiveIntensity = isOffline || isDimmed ? 0.0 : visual.emissive;
-  return (
-    <group>
-      <mesh position={[0.36, 0.404, 0.0]}>
-        <boxGeometry args={[0.042, 0.006, 0.26]} />
-        <meshStandardMaterial
-          color={isDimmed ? '#94A3B8' : visual.beacon}
-          emissive={isDimmed ? '#000000' : visual.beacon}
-          emissiveIntensity={emissiveIntensity}
-          roughness={0.25}
-        />
-      </mesh>
-    </group>
-  );
-}
-
 /**
- * Gera textura de tela realista de SO profissional em Canvas (evita telas monocromáticas neon)
+ * Textura de tela realista em Canvas com 3 estados reais:
+ *  - 'ONLINE': area de trabalho clinica limpa e sobria (zero neon)
+ *  - 'IDLE': tela de descanso escurecida suave (estacao ociosa)
+ *  - 'OFFLINE': vidro escuro desligado com reflexo fisico do IBL
  */
-function createDesktopScreenTexture(isOffline) {
+function createDesktopScreenTexture(mode) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 288;
   const ctx = canvas.getContext('2d');
 
-  if (isOffline) {
-    ctx.fillStyle = '#090D16';
-    ctx.fillRect(0, 0, 512, 288);
-    ctx.fillStyle = '#1E293B';
-    ctx.beginPath();
-    ctx.arc(256, 144, 24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-  } else {
+  if (mode === 'OFFLINE') {
     const grad = ctx.createLinearGradient(0, 0, 512, 288);
-    grad.addColorStop(0, '#0F172A');
-    grad.addColorStop(0.5, '#1E293B');
-    grad.addColorStop(1, '#0B1329');
+    grad.addColorStop(0, '#0C1015');
+    grad.addColorStop(1, '#07090C');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 288);
+  } else if (mode === 'IDLE') {
+    const grad = ctx.createLinearGradient(0, 0, 512, 288);
+    grad.addColorStop(0, '#141B24');
+    grad.addColorStop(1, '#0D131A');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 288);
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.font = '600 42px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('14:30', 256, 146);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.font = '500 13px sans-serif';
+    ctx.fillText('Estação em espera', 256, 174);
+  } else {
+    // ONLINE: interface institucional clara de prontuario/saude sobria
+    const bg = ctx.createLinearGradient(0, 0, 512, 288);
+    bg.addColorStop(0, '#E8EFEA');
+    bg.addColorStop(1, '#D7E3DC');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 288);
 
-    ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
-    ctx.beginPath();
-    ctx.moveTo(0, 240);
-    ctx.bezierCurveTo(160, 120, 320, 280, 512, 140);
-    ctx.lineTo(512, 288);
-    ctx.lineTo(0, 288);
-    ctx.fill();
-
-    ctx.fillStyle = '#1E2430';
-    ctx.strokeStyle = '#334155';
+    // Janela principal de sistema clinico
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#C8D3CD';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(40, 36, 260, 160, 6);
-    } else {
-      ctx.rect(40, 36, 260, 160);
-    }
+    if (ctx.roundRect) ctx.roundRect(26, 24, 460, 224, 8);
+    else ctx.rect(26, 24, 460, 224);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#262F40';
-    ctx.fillRect(40, 36, 260, 24);
+    // Cabecalho institucional verde-floresta
+    ctx.fillStyle = '#2D6A4F';
+    ctx.fillRect(26, 24, 460, 28);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(42, 34, 96, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(410, 34, 60, 8);
 
-    ctx.fillStyle = '#EF4444'; ctx.beginPath(); ctx.arc(54, 48, 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#F59E0B'; ctx.beginPath(); ctx.arc(66, 48, 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#10B981'; ctx.beginPath(); ctx.arc(78, 48, 3.5, 0, Math.PI * 2); ctx.fill();
+    // Sidebar + cards limpos de prontuario
+    ctx.fillStyle = '#F4F6F4';
+    ctx.fillRect(28, 52, 92, 194);
+    ctx.fillStyle = '#CBD5CF';
+    ctx.fillRect(40, 68, 64, 7);
+    ctx.fillRect(40, 86, 56, 7);
+    ctx.fillRect(40, 104, 68, 7);
+    ctx.fillRect(40, 122, 50, 7);
 
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(56, 74, 110, 6);
-    ctx.fillRect(56, 88, 190, 5);
-    ctx.fillRect(56, 100, 170, 5);
-    ctx.fillRect(56, 112, 140, 5);
+    // Area de conteudo com linhas de dados
+    ctx.fillStyle = '#F8FAF8';
+    ctx.fillRect(136, 68, 334, 68);
+    ctx.fillStyle = '#2D6A4F';
+    ctx.fillRect(150, 82, 110, 8);
+    ctx.fillStyle = '#94A39B';
+    ctx.fillRect(150, 98, 240, 6);
+    ctx.fillRect(150, 112, 190, 6);
 
-    ctx.fillStyle = '#1E2430';
-    ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(320, 48, 150, 136, 6);
-    } else {
-      ctx.rect(320, 48, 150, 136);
-    }
-    ctx.fill();
-    ctx.stroke();
+    ctx.fillStyle = '#F8FAF8';
+    ctx.fillRect(136, 150, 160, 82);
+    ctx.fillRect(310, 150, 160, 82);
+    ctx.fillStyle = '#52796F';
+    ctx.fillRect(152, 192, 20, 28);
+    ctx.fillRect(182, 178, 20, 42);
+    ctx.fillRect(212, 186, 20, 34);
+    ctx.fillRect(242, 170, 20, 50);
 
-    ctx.fillStyle = '#262F40';
-    ctx.fillRect(320, 48, 150, 22);
+    ctx.fillStyle = '#94A39B';
+    ctx.fillRect(326, 168, 116, 7);
+    ctx.fillRect(326, 184, 100, 6);
+    ctx.fillRect(326, 198, 126, 6);
+    ctx.fillRect(326, 212, 84, 6);
 
-    ctx.fillStyle = '#3B82F6'; ctx.fillRect(340, 120, 16, 40);
-    ctx.fillStyle = '#10B981'; ctx.fillRect(368, 100, 16, 60);
-    ctx.fillStyle = '#6366F1'; ctx.fillRect(396, 112, 16, 48);
-
-    ctx.fillStyle = '#090D16';
-    ctx.fillRect(0, 256, 512, 32);
-    ctx.fillStyle = '#3B82F6';
-    ctx.fillRect(16, 263, 16, 16);
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(40, 266, 12, 12);
-    ctx.fillRect(58, 266, 12, 12);
-    ctx.fillRect(76, 266, 12, 12);
-
+    // Barra de tarefas Windows 11 sobria
+    ctx.fillStyle = '#1E2420';
+    ctx.fillRect(0, 260, 512, 28);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(228, 267, 14, 14);
     ctx.fillStyle = '#94A3B8';
-    ctx.font = '11px sans-serif';
-    ctx.fillText('12:00', 466, 276);
+    ctx.fillRect(250, 268, 12, 12);
+    ctx.fillRect(270, 268, 12, 12);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -171,40 +162,34 @@ function createDesktopScreenTexture(isOffline) {
   return texture;
 }
 
-// Cache estático de texturas de tela para evitar memory leak de CanvasTexture no WebGL
-let _desktopTextureOnline = null;
-let _desktopTextureOffline = null;
-
-function getCachedDesktopTexture(isOffline) {
-  if (isOffline) {
-    if (!_desktopTextureOffline) {
-      _desktopTextureOffline = createDesktopScreenTexture(true);
-    }
-    return _desktopTextureOffline;
+const _screenTexCache = {};
+function getCachedScreenTexture(mode) {
+  if (!_screenTexCache[mode]) {
+    _screenTexCache[mode] = createDesktopScreenTexture(mode);
   }
-  if (!_desktopTextureOnline) {
-    _desktopTextureOnline = createDesktopScreenTexture(false);
-  }
-  return _desktopTextureOnline;
+  return _screenTexCache[mode];
 }
 
 /**
- * MODELO PROFISSIONAL GLB DO BLENDER — ESTAÇÃO DE TRABALHO RMM
- * Sub-nós dinâmicos: ScreenDisplay, StatusLed, ActivityLed.
- * As etiquetas flutuantes agora são renderizadas pela camada unificada TwinOperationalOverlay
- * (sem portais Drei <Html>, evitando sobreposição e overhead em GPUs modestas).
+ * ESTACAO DE TRABALHO ARCHVIZ v2 (workstation_pc_v2.glb — Draco + PBR CC0, <= 4 meshes).
+ * Preserva 100% do contrato RMM: ScreenDisplay, StatusLed, ActivityLed + clique/hover.
  */
 export const WorkstationModel = React.memo(function WorkstationModel({
   machine,
   isSelected = false,
   isDimmed = false,
+  qualityMode = 'HIGH',
   onSelect,
   onHoverChange,
   nowTimestamp,
-  position = [0, 0.76, 0],
+  position = [0, 0.816, 0],
   rotation = [0, 0, 0],
 }) {
-  const { scene } = useGLTF('/models/refined/workstation_pc.glb?v=48b');
+  const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
+  const modelInstance = useArchVizModel('workstation_pc', {
+    cloneMaterials: true,
+    anisotropy,
+  });
 
   const opState = useMemo(
     () => deriveMachineOperationalState(machine, nowTimestamp),
@@ -218,22 +203,9 @@ export const WorkstationModel = React.memo(function WorkstationModel({
     ]
   );
 
-  const { visual, isOffline, visualKey, pendingMessages } = opState;
-  const screenTexture = useMemo(() => getCachedDesktopTexture(isOffline), [isOffline]);
-
-  const modelInstance = useMemo(() => {
-    const clone = scene.clone(true);
-    clone.traverse((child) => {
-      if (child.isMesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
-        if (child.material) {
-          child.material = child.material.clone();
-        }
-      }
-    });
-    return clone;
-  }, [scene]);
+  const { visual, isOffline, isOnlineIdle, visualKey, pendingMessages } = opState;
+  const screenMode = isOffline ? 'OFFLINE' : isOnlineIdle ? 'IDLE' : 'ONLINE';
+  const screenTexture = useMemo(() => getCachedScreenTexture(screenMode), [screenMode]);
 
   useEffect(() => {
     const effectiveDim = isDimmed && !isSelected;
@@ -241,16 +213,24 @@ export const WorkstationModel = React.memo(function WorkstationModel({
       if (child.name === 'ScreenDisplay' && child.material) {
         child.material.map = screenTexture;
         child.material.emissiveMap = screenTexture;
-        child.material.color.set(effectiveDim ? '#A0AEC0' : '#FFFFFF');
+        child.material.color.set(effectiveDim ? '#94A3B8' : '#FFFFFF');
         child.material.emissive.set(isOffline ? '#000000' : '#FFFFFF');
-        child.material.emissiveIntensity = isOffline ? 0.0 : effectiveDim ? 0.05 : 0.22;
-        child.material.roughness = 0.25;
+        child.material.emissiveIntensity = isOffline
+          ? 0.0
+          : effectiveDim
+            ? 0.05
+            : isOnlineIdle
+              ? 0.14
+              : 0.28;
+        child.material.roughness = isOffline ? 0.12 : 0.22;
+        child.material.metalness = isOffline ? 0.12 : 0.04;
         child.material.needsUpdate = true;
       }
       if (child.name === 'StatusLed' && child.material) {
-        child.material.color.set(effectiveDim ? '#94A3B8' : visual.beacon);
+        const ledColor = isOnlineIdle && !isOffline ? '#64748B' : visual.beacon;
+        child.material.color.set(effectiveDim ? '#94A3B8' : ledColor);
         if ('emissive' in child.material) {
-          child.material.emissive.set(effectiveDim ? '#000000' : visual.beacon);
+          child.material.emissive.set(effectiveDim ? '#000000' : ledColor);
           child.material.emissiveIntensity = isOffline || effectiveDim ? 0.0 : visual.emissive;
         }
         child.material.needsUpdate = true;
@@ -258,28 +238,22 @@ export const WorkstationModel = React.memo(function WorkstationModel({
       if (child.name === 'ActivityLed' && child.material) {
         child.material.color.set(isOffline || effectiveDim ? '#374151' : visual.beacon);
         if ('emissive' in child.material) {
-          child.material.emissive.set(isOffline || effectiveDim ? '#000000' : visual.beacon);
+          child.material.emissive.set(effectiveDim ? '#000000' : visual.beacon);
           child.material.emissiveIntensity =
-            isOffline || effectiveDim ? 0.0 : visual.emissive * 0.85;
+            isOffline || effectiveDim ? 0.0 : visual.emissive * 0.8;
         }
         child.material.needsUpdate = true;
       }
     });
-  }, [modelInstance, screenTexture, isOffline, visual, isDimmed, isSelected]);
+  }, [modelInstance, screenTexture, isOffline, isOnlineIdle, visual, isDimmed, isSelected]);
 
   return (
     <group position={position} rotation={rotation}>
-      <StatusPerimeterFrame
+      <DiscreetDeskIndicator
         isSelected={isSelected}
         isDimmed={isDimmed}
         visualKey={visualKey}
         hasPendingMessages={pendingMessages > 0}
-      />
-
-      <StatusBeacon3D
-        visual={visual}
-        isOffline={isOffline}
-        isDimmed={isDimmed && !isSelected}
       />
 
       <primitive
@@ -300,10 +274,8 @@ export const WorkstationModel = React.memo(function WorkstationModel({
   );
 });
 
-useGLTF.preload('/models/refined/workstation_pc.glb?v=48b');
-
 /**
- * MODELO PROCEDURAL DE FALLBACK (Preservado para contingência de carregamento)
+ * MODELO PROCEDURAL DE FALLBACK (Preservado para contingencia de carregamento)
  */
 export function FallbackWorkstationModel({
   machine,
@@ -312,7 +284,7 @@ export function FallbackWorkstationModel({
   onSelect,
   onHoverChange,
   nowTimestamp,
-  position = [0, 0.76, 0],
+  position = [0, 0.816, 0],
   rotation = [0, 0, 0],
 }) {
   const opState = useMemo(
@@ -322,16 +294,11 @@ export function FallbackWorkstationModel({
 
   return (
     <group position={position} rotation={rotation}>
-      <StatusPerimeterFrame
+      <DiscreetDeskIndicator
         isSelected={isSelected}
         isDimmed={isDimmed}
         visualKey={opState.visualKey}
         hasPendingMessages={opState.pendingMessages > 0}
-      />
-      <StatusBeacon3D
-        visual={opState.visual}
-        isOffline={opState.isOffline}
-        isDimmed={isDimmed && !isSelected}
       />
       <group
         onClick={(e) => {
@@ -346,33 +313,13 @@ export function FallbackWorkstationModel({
           if (onHoverChange) onHoverChange(null);
         }}
       >
-        <mesh position={[0, 0.22, -0.08]} castShadow>
-          <boxGeometry args={[0.54, 0.32, 0.024]} />
-          <meshStandardMaterial color="#1E232A" roughness={0.6} />
-        </mesh>
-        <mesh position={[0, 0.22, -0.066]}>
-          <boxGeometry args={[0.49, 0.27, 0.005]} />
-          <meshStandardMaterial color="#1E293B" roughness={0.3} />
-        </mesh>
-        <mesh position={[0, 0.06, -0.08]}>
-          <cylinderGeometry args={[0.016, 0.016, 0.12, 12]} />
-          <meshStandardMaterial color="#94A3B8" metalness={0.8} />
-        </mesh>
-        <mesh position={[0, 0.01, -0.08]}>
-          <boxGeometry args={[0.22, 0.015, 0.16]} />
-          <meshStandardMaterial color="#334155" />
-        </mesh>
-        <mesh position={[0.42, 0.18, -0.06]} castShadow receiveShadow>
-          <boxGeometry args={[0.16, 0.36, 0.36]} />
+        <mesh position={[-0.06, 0.24, -0.05]} castShadow>
+          <boxGeometry args={[0.54, 0.32, 0.022]} />
           <meshStandardMaterial color="#1E232A" roughness={0.5} />
         </mesh>
-        <mesh position={[-0.04, 0.01, 0.14]}>
-          <boxGeometry args={[0.38, 0.015, 0.13]} />
-          <meshStandardMaterial color="#334155" />
-        </mesh>
-        <mesh position={[0.22, 0.015, 0.14]}>
-          <boxGeometry args={[0.06, 0.02, 0.1]} />
-          <meshStandardMaterial color="#1E293B" />
+        <mesh position={[0.35, 0.18, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.16, 0.35, 0.36]} />
+          <meshStandardMaterial color="#1E232A" roughness={0.48} />
         </mesh>
       </group>
     </group>

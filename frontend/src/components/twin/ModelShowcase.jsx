@@ -1,42 +1,26 @@
-import React, { Suspense, useMemo, useLayoutEffect } from 'react';
+import React, { Suspense, useLayoutEffect } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
-import { useGLTF, Environment, ContactShadows, Html } from '@react-three/drei';
+import { Environment, Lightformer, ContactShadows, Html } from '@react-three/drei';
 import * as THREE from 'three';
+import { preloadCoreArchVizAssets, useArchVizModel } from './assetLoader';
+
+preloadCoreArchVizAssets();
 
 /**
- * Cena isolada de homologacao (Ciclo #35).
- * Mesa + cadeira + computador + impressora, sem paredes e sem geometria de caixa.
+ * Cena isolada de homologacao da nova estacao ArchViz PBR v2 (Draco local).
  * Acesso: /?showcase=1&angle=iso|front|close
- *
- * Orientacao medida nos GLBs:
- *  - mesa: gavetas em -Z (lado do usuario), painel de modestia em +Z
- *  - monitor: tela em +Z, teclado/mouse em -Z
- *  - cadeira: encosto em +Z por padrao, portanto rotacao PI para o usuario olhar o monitor
  */
-
-const REFINED = '/models/refined';
-
-function Piece({ file, version = '35', position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }) {
-  const { scene } = useGLTF(`${REFINED}/${file}.glb?v=${version}`);
-  const clone = useMemo(() => {
-    const c = scene.clone(true);
-    c.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-      }
-    });
-    return c;
-  }, [scene]);
-  return <primitive object={clone} position={position} rotation={rotation} scale={scale} />;
+function Piece({ slot, position = [0, 0, 0], rotation = [0, 0, 0], scale = 1 }) {
+  const model = useArchVizModel(slot, { anisotropy: 8 });
+  return <primitive object={model} position={position} rotation={rotation} scale={scale} />;
 }
 
 function Workstation() {
   return (
     <group position={[0, 0, 0]} rotation={[0, Math.PI, 0]}>
-      <Piece file="office_desk" />
-      <Piece file="ergonomic_chair" position={[-0.15, 0, -0.52]} rotation={[0, Math.PI, 0]} />
-      <Piece file="workstation_pc" version="48b" position={[0, 0.816, 0]} />
+      <Piece slot="office_desk" />
+      <Piece slot="ergonomic_chair" position={[-0.14, 0, -0.54]} rotation={[0, Math.PI, 0]} />
+      <Piece slot="workstation_pc" position={[0, 0.816, 0]} />
     </group>
   );
 }
@@ -78,6 +62,7 @@ function Ground() {
         blur={2.4}
         far={2.2}
         resolution={1024}
+        frames={1}
         color="#3B3A36"
       />
     </>
@@ -96,7 +81,7 @@ export default function ModelShowcase({ angle = 'iso' }) {
           powerPreference: 'high-performance',
           alpha: false,
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.05,
+          toneMappingExposure: 1.02,
           outputColorSpace: THREE.SRGBColorSpace,
         }}
       >
@@ -106,7 +91,7 @@ export default function ModelShowcase({ angle = 'iso' }) {
         <hemisphereLight args={['#FFFFFF', '#D9D2C5', 0.55]} />
         <directionalLight
           position={[5.5, 9.5, 6.5]}
-          intensity={2.2}
+          intensity={2.15}
           color="#FFF4E6"
           castShadow
           shadow-mapSize-width={2048}
@@ -116,18 +101,22 @@ export default function ModelShowcase({ angle = 'iso' }) {
         >
           <orthographicCamera attach="shadow-camera" args={[-5, 5, 5, -5, 0.5, 30]} />
         </directionalLight>
-        <directionalLight position={[-6, 5, -4]} intensity={0.65} color="#DFE9F5" />
+        <directionalLight position={[-6, 5, -4]} intensity={0.6} color="#DFE9F5" />
 
         <Suspense
           fallback={
             <Html center>
               <span style={{ fontFamily: 'monospace', fontSize: 12, color: '#4A5058' }}>
-                carregando modelos…
+                carregando modelos ArchViz…
               </span>
             </Html>
           }
         >
-          <Environment preset="city" environmentIntensity={0.45} />
+          <Environment resolution={256} frames={1} environmentIntensity={0.62}>
+            <Lightformer form="rect" intensity={2.0} color="#F7FAFF" position={[0, 8, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[14, 14, 1]} />
+            <Lightformer form="rect" intensity={2.2} color="#FFF3DF" position={[8, 4, 6]} rotation={[0, -Math.PI / 3, 0]} scale={[10, 6, 1]} />
+            <Lightformer form="rect" intensity={1.1} color="#E4EEF7" position={[-8, 4, -6]} rotation={[0, Math.PI / 3, 0]} scale={[10, 6, 1]} />
+          </Environment>
           <Ground />
           <Workstation />
         </Suspense>
@@ -135,8 +124,3 @@ export default function ModelShowcase({ angle = 'iso' }) {
     </div>
   );
 }
-
-['office_desk', 'ergonomic_chair'].forEach((f) => {
-  useGLTF.preload(`${REFINED}/${f}.glb?v=35`);
-});
-useGLTF.preload(`${REFINED}/workstation_pc.glb?v=48b`);
