@@ -648,6 +648,7 @@ router.post(
         neighborhood = "",
         address = "",
         create_default_sectors = true,
+        corporate_template = null,
       } = req.body || {};
 
       const unit = await repository.createUnit({
@@ -657,6 +658,8 @@ router.post(
         neighborhood,
         address,
         createDefaultSectors: create_default_sectors !== false,
+        corporateTemplate:
+          typeof corporate_template === "boolean" ? corporate_template : null,
       });
 
       await repository.recordAuditLog({
@@ -767,6 +770,44 @@ router.delete(
   },
 );
 
+// 4.35. Aplicar Planta Empresarial de 2 Andares (Ciclo #67 — ADMIN_N2)
+router.post(
+  "/units/:unitId/apply-corporate-template",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  async (req, res) => {
+    try {
+      const result = await repository.applyCorporateTemplate(req.params.unitId);
+
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "UNIT_CORPORATE_TEMPLATE_APPLIED",
+        ipAddress: req.ip,
+        details: {
+          unit_id: Number(req.params.unitId),
+          created_sectors: result.createdCount,
+          removed_empty_sectors: result.removedEmptyCount,
+          preserved_occupied_sectors: result.preservedOccupiedSectors,
+        },
+      });
+
+      const units = await broadcastUnitsAndRelocations();
+      return res.json({
+        status: "applied",
+        unit: result.unit,
+        created_count: result.createdCount,
+        removed_empty_count: result.removedEmptyCount,
+        preserved_occupied_sectors: result.preservedOccupiedSectors,
+        units,
+      });
+    } catch (err) {
+      return res
+        .status(err.statusCode || 500)
+        .json({ error: err.message || "Erro ao aplicar planta empresarial de 2 andares." });
+    }
+  },
+);
+
 // 4.4. Criação de Novo Setor na Unidade com Alocador Espacial 3D (TECH_N1 / ADMIN_N2)
 router.post(
   "/units/:unitId/sectors",
@@ -778,6 +819,7 @@ router.post(
         name,
         code,
         room_theme,
+        floor_level,
         bounds_x,
         bounds_z,
         width_3d,
@@ -789,6 +831,7 @@ router.post(
         name,
         code,
         roomTheme: room_theme,
+        floorLevel: floor_level,
         boundsX: bounds_x,
         boundsZ: bounds_z,
         width3d: width_3d,
@@ -806,6 +849,7 @@ router.post(
           code: sector.code,
           name: sector.name,
           room_theme: sector.room_theme,
+          floor_level: sector.floor_level || 1,
           bounds: [sector.bounds_x, sector.bounds_z, sector.width_3d, sector.depth_3d],
         },
       });
@@ -831,6 +875,7 @@ router.put(
         name,
         code,
         room_theme,
+        floor_level,
         bounds_x,
         bounds_z,
         width_3d,
@@ -841,6 +886,7 @@ router.put(
         name,
         code,
         roomTheme: room_theme,
+        floorLevel: floor_level,
         boundsX: bounds_x,
         boundsZ: bounds_z,
         width3d: width_3d,
@@ -859,6 +905,7 @@ router.put(
           code: sector.code,
           name: sector.name,
           room_theme: sector.room_theme,
+          floor_level: sector.floor_level || 1,
           bounds: [sector.bounds_x, sector.bounds_z, sector.width_3d, sector.depth_3d],
         },
       });

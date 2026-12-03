@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { resolveRoomAtPosition } from './floorPlan';
+import {
+  getFloorElevation,
+  getSectorFloorLevel,
+  resolveRoomAtPosition,
+} from './floorPlan';
 
 const PLAYER_EYE_Y = 1.62;
 const PLAYER_RADIUS = 0.34;
@@ -67,7 +71,7 @@ function resolveSlideCollision(prevX, prevZ, nextX, nextZ, colliders, bounds) {
 /**
  * Marcador discreto no piso ao clicar para caminhar (Point-and-Walk) em 1ª Pessoa.
  */
-function WalkTargetMarker({ target }) {
+function WalkTargetMarker({ target, baseY = 0 }) {
   const ringRef = useRef();
 
   useFrame((_, delta) => {
@@ -85,7 +89,7 @@ function WalkTargetMarker({ target }) {
   if (!target) return null;
 
   return (
-    <group position={[target.x, 0.042, target.z]}>
+    <group position={[target.x, baseY + 0.042, target.z]}>
       <mesh rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.11, 0.16, 32]} />
         <meshBasicMaterial color="#2D6A4F" transparent opacity={0.78} />
@@ -109,6 +113,8 @@ export function CameraController({
   selectedMachine = null,
   selectedSector = null,
   sectors = [],
+  activeFloor = 'ALL',
+  isMultiFloor = false,
   navigationGraph,
   controlsRef,
   boardBounds,
@@ -164,20 +170,36 @@ export function CameraController({
       entry = entries.values().next().value;
     }
 
+    const fpBaseY = navigationGraph?.baseY || 0;
     if (entry) {
       return {
-        pos: new THREE.Vector3(entry.entry[0], PLAYER_EYE_Y, entry.entry[2]),
+        pos: new THREE.Vector3(entry.entry[0], entry.entry[1], entry.entry[2]),
         lookAt: new THREE.Vector3(entry.lookAt[0], entry.lookAt[1], entry.lookAt[2]),
-        room: { type: 'SECTOR', sectorId: entry.sectorId, name: entry.name },
+        room: {
+          type: 'SECTOR',
+          sectorId: entry.sectorId,
+          name: entry.name,
+          floorLevel: entry.floorLevel || navigationGraph?.floorLevel || 1,
+        },
+        baseY: entry.floorY ?? fpBaseY,
       };
     }
 
     const cx = boardBounds?.centerX || 0;
     const cz = boardBounds?.centerZ || 0;
     return {
-      pos: new THREE.Vector3(cx, PLAYER_EYE_Y, cz + 2.0),
-      lookAt: new THREE.Vector3(cx, 1.2, cz - 1.0),
-      room: { type: 'CORRIDOR', sectorId: null, name: 'Corredor Central' },
+      pos: new THREE.Vector3(cx, fpBaseY + PLAYER_EYE_Y, cz + 2.0),
+      lookAt: new THREE.Vector3(cx, fpBaseY + 1.2, cz - 1.0),
+      room: {
+        type: 'CORRIDOR',
+        sectorId: null,
+        name:
+          (navigationGraph?.floorLevel || 1) > 1
+            ? `Corredor ${navigationGraph.floorLevel}º Andar`
+            : 'Corredor Central',
+        floorLevel: navigationGraph?.floorLevel || 1,
+      },
+      baseY: fpBaseY,
     };
   };
 
@@ -198,11 +220,11 @@ export function CameraController({
       return;
     }
 
-    const sig = `${selectedSector?.id || 'auto'}-${fpEntryNonce}`;
+    const sig = `${selectedSector?.id || 'auto'}-${navigationGraph?.floorLevel || 1}-${fpEntryNonce}`;
     if (fpInitializedEntryRef.current === sig) return;
     fpInitializedEntryRef.current = sig;
 
-    const { pos, lookAt, room } = resolveEntryPose();
+    const { pos, lookAt, room, baseY } = resolveEntryPose();
     fpGoalPos.current.copy(pos);
 
     tmpMat.lookAt(pos, lookAt, tmpUp);
@@ -220,12 +242,11 @@ export function CameraController({
       camera.updateProjectionMatrix();
       fpTransitioningRef.current = false;
     } else {
-      // Se veio de fora (acima do forro 2.85m), inicia a aproximacao suavemente ja abaixo do pe-direito
-      // para nunca atravessar a laje do teto durante o voo de entrada.
-      if (camera.position.y > 2.65) {
+      // Se veio de fora (acima do forro do andar atual), inicia a aproximação suavemente abaixo do pé-direito
+      if (camera.position.y > baseY + 2.65 || camera.position.y < baseY + 0.5) {
         const approachOffset = new THREE.Vector3(0, 0.35, 1.15).applyQuaternion(fpGoalQuat.current);
         camera.position.copy(pos).add(approachOffset);
-        camera.position.y = Math.min(2.45, Math.max(1.55, camera.position.y));
+        camera.position.y = Math.min(baseY + 2.45, Math.max(baseY + 1.55, camera.position.y));
       }
       fpTransitioningRef.current = true;
     }
@@ -233,7 +254,7 @@ export function CameraController({
     const roomKey = `${room.type}:${room.sectorId || ''}:${room.name}`;
     lastReportedRoomKey.current = roomKey;
     if (onCurrentRoomChange) onCurrentRoomChange(room);
-  }, [cameraMode, selectedSector?.id, fpEntryNonce]);
+  }, [cameraMode, selectedSector?.id, navigationGraph?.floorLevel, fpEntryNonce]);
 
   // Se o operador clicar em um computador enquanto está em 1ª Pessoa, gira o olhar suavemente para ele
   useEffect(() => {
@@ -248,7 +269,8 @@ export function CameraController({
     const mz = Number(selectedMachine.pos_z);
     if (!Number.isFinite(mx) || !Number.isFinite(mz)) return;
 
-    const target = new THREE.Vector3(mx, 1.05, mz);
+    const mFloorY = Number(selectedMachine.floor_y ?? navigationGraph?.baseY ?? 0);
+    const target = new THREE.Vector3(mx, mFloorY + 1.05, mz);
     const from = fpTransitioningRef.current ? fpGoalPos.current : camera.position;
     if (from.distanceTo(target) < 0.25) return;
 
@@ -428,6 +450,8 @@ export function CameraController({
         }
       }
 
+      const fpEyeY = (navigationGraph?.baseY || 0) + PLAYER_EYE_Y;
+
       if (nextX !== camera.position.x || nextZ !== camera.position.z) {
         const resolved = resolveSlideCollision(
           camera.position.x,
@@ -437,7 +461,7 @@ export function CameraController({
           colliders,
           bounds
         );
-        camera.position.set(resolved.x, PLAYER_EYE_Y, resolved.z);
+        camera.position.set(resolved.x, fpEyeY, resolved.z);
 
         // Se o ponto clicado ficou bloqueado por parede, limpa target para não ficar "empurrando"
         if (
@@ -448,16 +472,17 @@ export function CameraController({
           if (onClearWalkTarget) onClearWalkTarget();
         }
       } else {
-        camera.position.y = THREE.MathUtils.lerp(camera.position.y, PLAYER_EYE_Y, alpha);
+        camera.position.y = THREE.MathUtils.lerp(camera.position.y, fpEyeY, alpha);
       }
 
-      // 6. Atualiza sala atual (sem re-render desnecessário)
+      // 6. Atualiza sala atual no pavimento ativo (sem re-render desnecessário)
       if (onCurrentRoomChange) {
         const room = resolveRoomAtPosition(
           camera.position.x,
           camera.position.z,
           sectors,
-          navigationGraph?.corridorBands || []
+          navigationGraph?.corridorBands || [],
+          navigationGraph?.floorLevel || 1
         );
         const key = `${room.type}:${room.sectorId || ''}:${room.name}`;
         if (key !== lastReportedRoomKey.current) {
@@ -479,34 +504,54 @@ export function CameraController({
     const cx = boardBounds?.centerX || 0;
     const cz = boardBounds?.centerZ || 0;
     const scale = boardBounds?.scale || 1;
+    const viewFloorY =
+      activeFloor !== 'ALL' ? getFloorElevation(activeFloor) : isMultiFloor ? 1.65 : 0;
 
     if (cameraMode === 'FOCUS' && selectedMachine) {
       const posX = Number(selectedMachine.pos_x || 0);
       const posZ = Number(selectedMachine.pos_z || 0);
-      targetLookAt.current.set(posX, 0.82, posZ);
-      targetCamPos.current.set(posX - 3.6, 3.6, posZ + 3.6);
+      const fy = Number(selectedMachine.floor_y ?? 0);
+      targetLookAt.current.set(posX, fy + 0.82, posZ);
+      targetCamPos.current.set(posX - 3.6, fy + 3.6, posZ + 3.6);
     } else if (cameraMode === 'SECTOR' && selectedSector) {
       const secX = Number(selectedSector.bounds_x || 0);
       const secZ = Number(selectedSector.bounds_z || 0);
-      targetLookAt.current.set(secX, 0.72, secZ);
-      targetCamPos.current.set(secX - 5.4, 6.2, secZ + 5.4);
+      const fy = getFloorElevation(getSectorFloorLevel(selectedSector));
+      targetLookAt.current.set(secX, fy + 0.72, secZ);
+      targetCamPos.current.set(secX - 5.4, fy + 6.2, secZ + 5.4);
     } else if (cameraMode === 'TOP') {
-      targetLookAt.current.set(cx, 0, cz);
-      targetCamPos.current.set(cx, 22.0 * scale, cz + 0.01);
+      targetLookAt.current.set(cx, viewFloorY, cz);
+      targetCamPos.current.set(cx, viewFloorY + 22.0 * scale, cz + 0.01);
     } else if (cameraMode === 'ORBIT') {
       const time = Date.now() * 0.00035;
-      const radius = 17.5 * scale;
-      targetLookAt.current.set(cx, 0.5, cz);
+      const radius = (isMultiFloor && activeFloor === 'ALL' ? 19.8 : 17.5) * scale;
+      targetLookAt.current.set(cx, viewFloorY + 0.5, cz);
       targetCamPos.current.set(
         cx + Math.cos(time) * radius,
-        12.4 * Math.min(1.6, scale),
+        viewFloorY + 12.6 * Math.min(1.6, scale),
         cz + Math.sin(time) * radius
       );
+    } else if (isMultiFloor && activeFloor === 'ALL') {
+      // Enquadramento arquitetônico amplo do prédio completo (2 andares + fachada + elevador/escada)
+      targetLookAt.current.set(cx + 1.2, 2.15, cz + 0.3);
+      targetCamPos.current.set(
+        cx - 21.8 * scale * camScale,
+        16.4 * Math.min(1.65, scale) * camScale,
+        cz + 22.8 * scale * camScale
+      );
+    } else if (isMultiFloor) {
+      // Andar isolado em edifício amplo (21m+) — enquadra todas as 4 salas + núcleo vertical entre os painéis
+      targetLookAt.current.set(cx + 0.9, viewFloorY + 0.55, cz + 0.2);
+      targetCamPos.current.set(
+        cx - 18.6 * scale * camScale,
+        viewFloorY + 15.2 * Math.min(1.65, scale) * camScale,
+        cz + 18.6 * scale * camScale
+      );
     } else {
-      targetLookAt.current.set(cx, 0.45, cz);
+      targetLookAt.current.set(cx, viewFloorY + 0.45, cz);
       targetCamPos.current.set(
         cx - 15.0 * scale * camScale,
-        13.4 * Math.min(1.65, scale) * camScale,
+        viewFloorY + 13.4 * Math.min(1.65, scale) * camScale,
         cz + 15.0 * scale * camScale
       );
     }
@@ -535,10 +580,12 @@ export function CameraController({
           }}
           maxPolarAngle={Math.PI / 2.12}
           minDistance={3.2}
-          maxDistance={Math.max(34, Math.round(34 * (boardBounds?.scale || 1)))}
+          maxDistance={Math.max(38, Math.round(38 * (boardBounds?.scale || 1)))}
         />
       )}
-      {cameraMode === 'FIRST_PERSON' && <WalkTargetMarker target={markerTarget} />}
+      {cameraMode === 'FIRST_PERSON' && (
+        <WalkTargetMarker target={markerTarget} baseY={navigationGraph?.baseY || 0} />
+      )}
     </>
   );
 }

@@ -2,6 +2,7 @@ import React from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../../styles/theme';
 import { IconDoorOpen, IconRotateCcw } from '../Icons';
+import { getSectorFloorLevel, getUnitFloors } from './floorPlan';
 
 const HudDock = styled.div`
   position: absolute;
@@ -148,11 +149,16 @@ export function FirstPersonHud({
   onEnterSector,
   onExitToOverview,
 }) {
+  const floors = getUnitFloors(sectors);
+  const isMultiFloor = floors.length > 1;
+
   if (cameraMode === 'SECTOR' && selectedSector) {
+    const secFloor = getSectorFloorLevel(selectedSector);
     return (
       <HudDock data-fp-hud="sector-prompt" role="region" aria-label="Ações da sala selecionada">
         <LocationBadge>
           <span className="loc-dot" aria-hidden="true" />
+          {isMultiFloor && <span className="loc-eyebrow">{secFloor}º Andar</span>}
           <span className="loc-name">{fixTextEncoding(selectedSector.name)}</span>
         </LocationBadge>
         <Divider aria-hidden="true" />
@@ -182,12 +188,17 @@ export function FirstPersonHud({
       : selectedSector?.name
         ? fixTextEncoding(selectedSector.name)
         : 'Interior da unidade';
+    const activeFloorNum =
+      currentRoom?.floorLevel ||
+      (selectedSector ? getSectorFloorLevel(selectedSector) : 1);
 
     return (
       <HudDock data-fp-hud="first-person" role="region" aria-label="Controles de primeira pessoa">
         <LocationBadge>
           <span className="loc-dot" aria-hidden="true" />
-          <span className="loc-eyebrow">1ª Pessoa</span>
+          <span className="loc-eyebrow">
+            {isMultiFloor ? `1ª Pessoa · ${activeFloorNum}º Andar` : '1ª Pessoa'}
+          </span>
           {sectors.length <= 1 && (
             <span className="loc-name" data-fp-room-name>
               {activeName}
@@ -210,11 +221,26 @@ export function FirstPersonHud({
                 {activeName}
               </option>
             )}
-            {sectors.map((s) => (
-              <option key={s.id} value={s.id}>
-                {fixTextEncoding(s.name)}
-              </option>
-            ))}
+            {isMultiFloor
+              ? floors.map((fl) => (
+                  <optgroup
+                    key={`fp-fl-${fl}`}
+                    label={fl === 1 ? '1º Andar (Térreo)' : `${fl}º Andar`}
+                  >
+                    {sectors
+                      .filter((s) => getSectorFloorLevel(s) === fl)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {fixTextEncoding(s.name)}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))
+              : sectors.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {fixTextEncoding(s.name)}
+                  </option>
+                ))}
           </RoomSelect>
         )}
 

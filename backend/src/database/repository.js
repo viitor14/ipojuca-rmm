@@ -18,7 +18,36 @@ const ALLOWED_UNIT_TYPES = new Set([
   'SEDE',
 ]);
 
-const ALLOWED_ROOM_THEMES = new Set(['REC', 'CONS', 'FARM', 'ADM', 'TI']);
+const ALLOWED_ROOM_THEMES = new Set([
+  'REC',
+  'CONS',
+  'FARM',
+  'ADM',
+  'TI',
+  'LOBBY',
+  'OPEN',
+  'EXEC',
+  'MEET',
+]);
+
+const CORPORATE_2FLOOR_TEMPLATE = [
+  // 1º Andar (Térreo — Atendimento, Operação e Infraestrutura)
+  { code: 'HALL-REC', name: 'Recepção & Protocolo', roomTheme: 'LOBBY', floorLevel: 1, boundsX: -5.25, boundsZ: -3.7, width3d: 10.5, depth3d: 5.2 },
+  { code: 'REG-SUS', name: 'Regulação & Ouvidoria', roomTheme: 'OPEN', floorLevel: 1, boundsX: 5.25, boundsZ: -3.7, width3d: 10.5, depth3d: 5.2 },
+  { code: 'VIG-SAUDE', name: 'Vigilância em Saúde', roomTheme: 'OPEN', floorLevel: 1, boundsX: -5.25, boundsZ: 3.7, width3d: 10.5, depth3d: 5.2 },
+  { code: 'TI-CPD', name: 'Central de TI & Infraestrutura', roomTheme: 'TI', floorLevel: 1, boundsX: 5.25, boundsZ: 3.7, width3d: 10.5, depth3d: 5.2 },
+  // 2º Andar (Gestão, Finanças e Diretoria Executiva)
+  { code: 'GAB-SEC', name: 'Gabinete da Secretaria', roomTheme: 'EXEC', floorLevel: 2, boundsX: -5.25, boundsZ: -3.7, width3d: 10.5, depth3d: 5.2 },
+  { code: 'SALA-REUN', name: 'Sala de Reuniões & Gestão', roomTheme: 'MEET', floorLevel: 2, boundsX: 5.25, boundsZ: -3.7, width3d: 10.5, depth3d: 5.2 },
+  { code: 'FIN-LICIT', name: 'Financeiro & Licitações', roomTheme: 'OPEN', floorLevel: 2, boundsX: -5.25, boundsZ: 3.7, width3d: 10.5, depth3d: 5.2 },
+  { code: 'RH-PLAN', name: 'RH & Planejamento Estratégico', roomTheme: 'OPEN', floorLevel: 2, boundsX: 5.25, boundsZ: 3.7, width3d: 10.5, depth3d: 5.2 },
+];
+
+function normalizeFloorLevel(raw) {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(5, n);
+}
 
 function toSmallInt(value, max) {
   const n = Math.round(Number(value));
@@ -51,7 +80,7 @@ function normalizeCode(rawCode, fallbackName = '', defaultPrefix = 'ITEM') {
   return source || defaultPrefix;
 }
 
-function normalizeRoomTheme(roomTheme, code = '', name = '') {
+function normalizeRoomTheme(roomTheme, code = '', name = '', unitType = '') {
   const upperTheme = String(roomTheme || '').trim().toUpperCase();
   if (ALLOWED_ROOM_THEMES.has(upperTheme)) {
     return upperTheme;
@@ -60,8 +89,35 @@ function normalizeRoomTheme(roomTheme, code = '', name = '') {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase();
+  const isSede = String(unitType || '').trim().toUpperCase() === 'SEDE';
+
+  if (combined.includes('GABINET') || combined.includes('DIRET') || combined.includes('SECRET')) {
+    return 'EXEC';
+  }
+  if (combined.includes('REUNI') || combined.includes('CONFER') || combined.includes('AUDIT')) {
+    return 'MEET';
+  }
+  if (combined.includes('LOBBY') || combined.includes('HALL') || combined.includes('PROTOCOL')) {
+    return 'LOBBY';
+  }
+  if (combined.includes('TI') || combined.includes('CPD') || combined.includes('SERV') || combined.includes('INFOR')) {
+    return 'TI';
+  }
+  if (
+    combined.includes('FINANC') ||
+    combined.includes('LICIT') ||
+    combined.includes('COMPRA') ||
+    combined.includes('JURID') ||
+    combined.includes('PLANEJ') ||
+    combined.includes('OUVID') ||
+    combined.includes('VIGIL') ||
+    combined.includes('ESCRIT') ||
+    /\bRH\b/.test(combined)
+  ) {
+    return 'OPEN';
+  }
   if (combined.includes('REC') || combined.includes('TRIAG') || combined.includes('ACOLH')) {
-    return 'REC';
+    return isSede ? 'LOBBY' : 'REC';
   }
   if (combined.includes('CONS') || combined.includes('MED') || combined.includes('PSI') || combined.includes('ODONT')) {
     return 'CONS';
@@ -69,10 +125,7 @@ function normalizeRoomTheme(roomTheme, code = '', name = '') {
   if (combined.includes('FAR') || combined.includes('VAC') || combined.includes('LAB') || combined.includes('MEDIC')) {
     return 'FARM';
   }
-  if (combined.includes('TI') || combined.includes('CPD') || combined.includes('SERV') || combined.includes('INFOR')) {
-    return 'TI';
-  }
-  return 'ADM';
+  return isSede ? 'OPEN' : 'ADM';
 }
 
 const KNOWN_IPOJUCA_NEIGHBORHOODS = [
@@ -154,15 +207,15 @@ class RmmRepository {
     ];
 
     this.sectors = [
-      { id: 1, unit_id: 1, code: 'REC', name: 'Recepção e Triagem', room_theme: 'REC', bounds_x: -4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
-      { id: 2, unit_id: 1, code: 'CONS-01', name: 'Consultório Médico 01', room_theme: 'CONS', bounds_x: 4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
-      { id: 3, unit_id: 1, code: 'FARM', name: 'Farmácia e Vacinação', room_theme: 'FARM', bounds_x: -4.5, bounds_z: 1.5, width_3d: 9.0, depth_3d: 5.0 },
-      { id: 4, unit_id: 1, code: 'ADM', name: 'Coordenação / Enfermagem', room_theme: 'ADM', bounds_x: 4.5, bounds_z: 1.5, width_3d: 9.0, depth_3d: 5.0 },
-      { id: 5, unit_id: 2, code: 'REC-POLI', name: 'Recepção Central Policlínica', room_theme: 'REC', bounds_x: -4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
-      { id: 6, unit_id: 2, code: 'LAB-POLI', name: 'Laboratório e Exames', room_theme: 'ADM', bounds_x: 4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
-      { id: 7, unit_id: 2, code: 'REG-POLI', name: 'Regulação Médica', room_theme: 'ADM', bounds_x: 0.0, bounds_z: 1.5, width_3d: 18.0, depth_3d: 5.0 },
-      { id: 8, unit_id: 3, code: 'ACOLH', name: 'Acolhimento e Prontuário CAPS', room_theme: 'TI', bounds_x: -4.5, bounds_z: 0.0, width_3d: 9.0, depth_3d: 10.0 },
-      { id: 9, unit_id: 3, code: 'PSI-01', name: 'Consultório Multiprofissional', room_theme: 'CONS', bounds_x: 4.5, bounds_z: 0.0, width_3d: 9.0, depth_3d: 10.0 },
+      { id: 1, unit_id: 1, code: 'REC', name: 'Recepção e Triagem', room_theme: 'REC', floor_level: 1, bounds_x: -4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
+      { id: 2, unit_id: 1, code: 'CONS-01', name: 'Consultório Médico 01', room_theme: 'CONS', floor_level: 1, bounds_x: 4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
+      { id: 3, unit_id: 1, code: 'FARM', name: 'Farmácia e Vacinação', room_theme: 'FARM', floor_level: 1, bounds_x: -4.5, bounds_z: 1.5, width_3d: 9.0, depth_3d: 5.0 },
+      { id: 4, unit_id: 1, code: 'ADM', name: 'Coordenação / Enfermagem', room_theme: 'ADM', floor_level: 1, bounds_x: 4.5, bounds_z: 1.5, width_3d: 9.0, depth_3d: 5.0 },
+      { id: 5, unit_id: 2, code: 'REC-POLI', name: 'Recepção Central Policlínica', room_theme: 'REC', floor_level: 1, bounds_x: -4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
+      { id: 6, unit_id: 2, code: 'LAB-POLI', name: 'Laboratório e Exames', room_theme: 'ADM', floor_level: 1, bounds_x: 4.5, bounds_z: -5.5, width_3d: 9.0, depth_3d: 5.0 },
+      { id: 7, unit_id: 2, code: 'REG-POLI', name: 'Regulação Médica', room_theme: 'ADM', floor_level: 1, bounds_x: 0.0, bounds_z: 1.5, width_3d: 18.0, depth_3d: 5.0 },
+      { id: 8, unit_id: 3, code: 'ACOLH', name: 'Acolhimento e Prontuário CAPS', room_theme: 'TI', floor_level: 1, bounds_x: -4.5, bounds_z: 0.0, width_3d: 9.0, depth_3d: 10.0 },
+      { id: 9, unit_id: 3, code: 'PSI-01', name: 'Consultório Multiprofissional', room_theme: 'CONS', floor_level: 1, bounds_x: 4.5, bounds_z: 0.0, width_3d: 9.0, depth_3d: 10.0 },
     ];
 
     // Zero máquinas virtuais/simuladas: apenas computadores reais registrados pelo Agente Windows
@@ -270,6 +323,20 @@ class RmmRepository {
       );
     } catch {
       // Coluna já existe
+    }
+    try {
+      await this.pool.query(
+        'ALTER TABLE sectors ADD COLUMN floor_level TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER room_theme'
+      );
+    } catch {
+      // Coluna já existe
+    }
+    try {
+      await this.pool.query(
+        'ALTER TABLE sectors ADD INDEX idx_sectors_unit_floor (unit_id, floor_level)'
+      );
+    } catch {
+      // Índice já existe
     }
     try {
       await this.pool.query(
@@ -1346,6 +1413,11 @@ class RmmRepository {
       };
     };
 
+    const normalizeSectorList = (list) =>
+      list
+        .map((s) => ({ ...s, floor_level: normalizeFloorLevel(s.floor_level) }))
+        .sort((a, b) => a.floor_level - b.floor_level || Number(a.id) - Number(b.id));
+
     if (this.mode === 'mysql') {
       const [units] = await this.pool.query(
         'SELECT * FROM health_units WHERE is_active = 1 ORDER BY id ASC'
@@ -1360,7 +1432,7 @@ class RmmRepository {
         return {
           ...u,
           neighborhood: sanitizeNeighborhood(u.neighborhood),
-          sectors: sectors.filter((s) => s.unit_id === u.id),
+          sectors: normalizeSectorList(sectors.filter((s) => s.unit_id === u.id)),
           summary: buildSummary(unitMachines),
         };
       });
@@ -1371,7 +1443,7 @@ class RmmRepository {
       return {
         ...u,
         neighborhood: sanitizeNeighborhood(u.neighborhood),
-        sectors: this.sectors.filter((s) => s.unit_id === u.id),
+        sectors: normalizeSectorList(this.sectors.filter((s) => s.unit_id === u.id)),
         summary: buildSummary(unitMachines),
       };
     });
@@ -2725,7 +2797,7 @@ class RmmRepository {
     return this.findMachineById(id);
   }
 
-  computeNextFreeSectorSlot(existingSectors = [], width3d = 9.0, depth3d = 5.0) {
+  computeNextFreeSectorSlot(existingSectors = [], width3d = 9.0, depth3d = 5.0, referenceSectors = null) {
     const halfW = Number(width3d || 9.0) / 2;
     const halfD = Number(depth3d || 5.0) / 2;
     const collides = (cx, cz) =>
@@ -2741,12 +2813,18 @@ class RmmRepository {
       });
 
     const round2 = (v) => Number(Number(v).toFixed(2));
+    const gridSource =
+      existingSectors.length > 0
+        ? existingSectors
+        : Array.isArray(referenceSectors) && referenceSectors.length > 0
+          ? referenceSectors
+          : [];
 
-    // Colunas e linhas ja usadas pela unidade, em ordem crescente.
-    const columns = [...new Set(existingSectors.map((s) => round2(Number(s.bounds_x || 0))))].sort(
+    // Colunas e linhas ja usadas pela unidade (ou pelo pavimento base), em ordem crescente.
+    const columns = [...new Set(gridSource.map((s) => round2(Number(s.bounds_x || 0))))].sort(
       (a, b) => a - b
     );
-    const rows = [...new Set(existingSectors.map((s) => round2(Number(s.bounds_z || 0))))].sort(
+    const rows = [...new Set(gridSource.map((s) => round2(Number(s.bounds_z || 0))))].sort(
       (a, b) => a - b
     );
 
@@ -2862,6 +2940,7 @@ class RmmRepository {
     neighborhood = '',
     address = '',
     createDefaultSectors = true,
+    corporateTemplate = null,
   }) {
     const cleanName = String(name || '').trim().slice(0, 120);
     if (!cleanName) {
@@ -2922,32 +3001,108 @@ class RmmRepository {
       });
     }
 
-    const defaultTemplates =
-      createDefaultSectors !== false
+    const useCorporate2Floor =
+      corporateTemplate === true ||
+      (cleanType === 'SEDE' && createDefaultSectors !== false && corporateTemplate !== false);
+
+    const defaultTemplates = useCorporate2Floor
+      ? CORPORATE_2FLOOR_TEMPLATE
+      : createDefaultSectors !== false
         ? [
-            { code: 'REC', name: 'Recepção e Triagem', roomTheme: 'REC', boundsX: -4.5, boundsZ: -5.5 },
-            { code: 'CONS-01', name: 'Consultório Médico 01', roomTheme: 'CONS', boundsX: 4.5, boundsZ: -5.5 },
-            { code: 'FARM', name: 'Farmácia e Vacinação', roomTheme: 'FARM', boundsX: -4.5, boundsZ: 1.5 },
-            { code: 'ADM', name: 'Coordenação / Enfermagem', roomTheme: 'ADM', boundsX: 4.5, boundsZ: 1.5 },
+            { code: 'REC', name: 'Recepção e Triagem', roomTheme: 'REC', floorLevel: 1, boundsX: -4.5, boundsZ: -5.5, width3d: 9.0, depth3d: 5.0 },
+            { code: 'CONS-01', name: 'Consultório Médico 01', roomTheme: 'CONS', floorLevel: 1, boundsX: 4.5, boundsZ: -5.5, width3d: 9.0, depth3d: 5.0 },
+            { code: 'FARM', name: 'Farmácia e Vacinação', roomTheme: 'FARM', floorLevel: 1, boundsX: -4.5, boundsZ: 1.5, width3d: 9.0, depth3d: 5.0 },
+            { code: 'ADM', name: 'Coordenação / Enfermagem', roomTheme: 'ADM', floorLevel: 1, boundsX: 4.5, boundsZ: 1.5, width3d: 9.0, depth3d: 5.0 },
           ]
-        : [
-            { code: 'REC', name: 'Recepção e Triagem', roomTheme: 'REC', boundsX: -4.5, boundsZ: -5.5 },
-          ];
+        : cleanType === 'SEDE'
+          ? [
+              { code: 'HALL-REC', name: 'Recepção & Protocolo', roomTheme: 'LOBBY', floorLevel: 1, boundsX: -5.25, boundsZ: -3.7, width3d: 10.5, depth3d: 5.2 },
+            ]
+          : [
+              { code: 'REC', name: 'Recepção e Triagem', roomTheme: 'REC', floorLevel: 1, boundsX: -4.5, boundsZ: -5.5, width3d: 9.0, depth3d: 5.0 },
+            ];
 
     for (const tpl of defaultTemplates) {
       await this.createSector(createdUnitId, {
         name: tpl.name,
         code: tpl.code,
         roomTheme: tpl.roomTheme,
+        floorLevel: tpl.floorLevel || 1,
         boundsX: tpl.boundsX,
         boundsZ: tpl.boundsZ,
-        width3d: 9.0,
-        depth3d: 5.0,
+        width3d: tpl.width3d || 9.0,
+        depth3d: tpl.depth3d || 5.0,
       });
     }
 
     const units = await this.listUnitsWithSummary();
     return units.find((u) => u.id === createdUnitId) || null;
+  }
+
+  async applyCorporateTemplate(unitId) {
+    const uid = Number(unitId);
+    const unit = await this.findUnitById(uid);
+    if (!unit) {
+      throw createDomainError('Unidade de saúde não encontrada.', 404);
+    }
+
+    // Garante tipo empresarial SEDE
+    if (unit.unit_type !== 'SEDE') {
+      await this.updateUnit(uid, { unitType: 'SEDE' });
+    }
+
+    const existingSectors = await this.listSectorsByUnit(uid);
+    const unitMachines = await this.listMachines({ unitId: uid });
+    const occupiedSectorIds = new Set(unitMachines.map((m) => Number(m.sector_id)));
+
+    // Se nenhuma sala possui máquina vinculada, limpa os setores vazios para montar a planta limpa de 2 andares
+    let removedEmptyCount = 0;
+    if (occupiedSectorIds.size === 0 && existingSectors.length > 0) {
+      if (this.mode === 'mysql') {
+        await this.pool.execute('DELETE FROM sectors WHERE unit_id = ?', [uid]);
+      } else {
+        this.sectors = this.sectors.filter((s) => Number(s.unit_id) !== uid);
+      }
+      removedEmptyCount = existingSectors.length;
+    }
+
+    const currentAfterCleanup = await this.listSectorsByUnit(uid);
+    const existingCodes = new Set(currentAfterCleanup.map((s) => String(s.code || '').toUpperCase()));
+    const createdSectors = [];
+
+    for (const tpl of CORPORATE_2FLOOR_TEMPLATE) {
+      if (existingCodes.has(tpl.code.toUpperCase())) continue;
+      // Verifica se o slot exato já está ocupado no mesmo pavimento; se sim, usa alocador automático do andar
+      const sameFloor = (await this.listSectorsByUnit(uid)).filter(
+        (s) => normalizeFloorLevel(s.floor_level) === tpl.floorLevel
+      );
+      const slotOccupied = sameFloor.some(
+        (s) =>
+          Math.abs(Number(s.bounds_x || 0) - tpl.boundsX) < (tpl.width3d + Number(s.width_3d || 9)) / 2 - 0.2 &&
+          Math.abs(Number(s.bounds_z || 0) - tpl.boundsZ) < (tpl.depth3d + Number(s.depth_3d || 5)) / 2 - 0.2
+      );
+      const created = await this.createSector(uid, {
+        name: tpl.name,
+        code: tpl.code,
+        roomTheme: tpl.roomTheme,
+        floorLevel: tpl.floorLevel,
+        boundsX: slotOccupied ? undefined : tpl.boundsX,
+        boundsZ: slotOccupied ? undefined : tpl.boundsZ,
+        width3d: tpl.width3d,
+        depth3d: tpl.depth3d,
+      });
+      createdSectors.push(created);
+      existingCodes.add(created.code.toUpperCase());
+    }
+
+    const units = await this.listUnitsWithSummary();
+    return {
+      unit: units.find((u) => u.id === uid) || null,
+      createdCount: createdSectors.length,
+      removedEmptyCount,
+      preservedOccupiedSectors: occupiedSectorIds.size,
+      units,
+    };
   }
 
   async updateUnit(unitId, { name, code, unitType, neighborhood, address } = {}) {
@@ -3096,7 +3251,7 @@ class RmmRepository {
 
   async createSector(
     unitId,
-    { name, code = '', roomTheme, boundsX, boundsZ, width3d, depth3d, autoSize = false } = {}
+    { name, code = '', roomTheme, floorLevel = 1, boundsX, boundsZ, width3d, depth3d, autoSize = false } = {}
   ) {
     const uid = Number(unitId);
     const unit = await this.findUnitById(uid);
@@ -3109,8 +3264,12 @@ class RmmRepository {
       throw createDomainError('O nome do setor é obrigatório.', 400);
     }
 
-    const resolvedTheme = normalizeRoomTheme(roomTheme, code, cleanName);
+    const resolvedFloor = normalizeFloorLevel(floorLevel);
+    const resolvedTheme = normalizeRoomTheme(roomTheme, code, cleanName, unit.unit_type);
     const existingSectors = await this.listSectorsByUnit(uid);
+    const sameFloorSectors = existingSectors.filter(
+      (s) => normalizeFloorLevel(s.floor_level) === resolvedFloor
+    );
     const existingCodes = new Set(existingSectors.map((s) => String(s.code || '').toUpperCase()));
 
     let finalCode;
@@ -3133,7 +3292,9 @@ class RmmRepository {
       }
     }
 
-    const autoSizeValues = this.computeAutoSectorSize(existingSectors);
+    const autoSizeValues = this.computeAutoSectorSize(
+      sameFloorSectors.length > 0 ? sameFloorSectors : existingSectors
+    );
     const wantsAutoSize =
       autoSize === true ||
       width3d === undefined ||
@@ -3156,13 +3317,13 @@ class RmmRepository {
     const slot =
       hasManualX && hasManualZ
         ? { bounds_x: Number(boundsX), bounds_z: Number(boundsZ) }
-        : this.computeNextFreeSectorSlot(existingSectors, resolvedW, resolvedD);
+        : this.computeNextFreeSectorSlot(sameFloorSectors, resolvedW, resolvedD, existingSectors);
 
     if (this.mode === 'mysql') {
       const [result] = await this.pool.execute(
-        `INSERT INTO sectors (unit_id, code, name, room_theme, bounds_x, bounds_z, width_3d, depth_3d)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [uid, finalCode, cleanName, resolvedTheme, slot.bounds_x, slot.bounds_z, resolvedW, resolvedD]
+        `INSERT INTO sectors (unit_id, code, name, room_theme, floor_level, bounds_x, bounds_z, width_3d, depth_3d)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [uid, finalCode, cleanName, resolvedTheme, resolvedFloor, slot.bounds_x, slot.bounds_z, resolvedW, resolvedD]
       );
       return this.findSectorById(result.insertId);
     }
@@ -3175,6 +3336,7 @@ class RmmRepository {
       code: finalCode,
       name: cleanName,
       room_theme: resolvedTheme,
+      floor_level: resolvedFloor,
       bounds_x: slot.bounds_x,
       bounds_z: slot.bounds_z,
       width_3d: resolvedW,
@@ -3186,7 +3348,7 @@ class RmmRepository {
 
   async updateSector(
     sectorId,
-    { name, code, roomTheme, boundsX, boundsZ, width3d, depth3d } = {}
+    { name, code, roomTheme, floorLevel, boundsX, boundsZ, width3d, depth3d } = {}
   ) {
     const id = Number(sectorId);
     const existing = await this.findSectorById(id);
@@ -3194,6 +3356,7 @@ class RmmRepository {
       throw createDomainError('Setor não encontrado.', 404);
     }
 
+    const unit = await this.findUnitById(existing.unit_id);
     const cleanName =
       name !== undefined ? String(name || '').trim().slice(0, 100) : existing.name;
     if (!cleanName) {
@@ -3214,8 +3377,13 @@ class RmmRepository {
 
     const resolvedTheme =
       roomTheme !== undefined
-        ? normalizeRoomTheme(roomTheme, finalCode, cleanName)
-        : existing.room_theme || normalizeRoomTheme('', finalCode, cleanName);
+        ? normalizeRoomTheme(roomTheme, finalCode, cleanName, unit?.unit_type)
+        : existing.room_theme || normalizeRoomTheme('', finalCode, cleanName, unit?.unit_type);
+
+    const resolvedFloor =
+      floorLevel !== undefined && floorLevel !== '' && Number.isFinite(Number(floorLevel))
+        ? normalizeFloorLevel(floorLevel)
+        : normalizeFloorLevel(existing.floor_level);
 
     const resolvedW =
       width3d !== undefined && width3d !== '' && Number.isFinite(Number(width3d))
@@ -3235,19 +3403,22 @@ class RmmRepository {
         : Number(existing.bounds_z || 0);
 
     const positionChanged =
-      resolvedX !== Number(existing.bounds_x) || resolvedZ !== Number(existing.bounds_z);
+      resolvedX !== Number(existing.bounds_x) ||
+      resolvedZ !== Number(existing.bounds_z) ||
+      resolvedFloor !== normalizeFloorLevel(existing.floor_level);
 
     if (this.mode === 'mysql') {
       await this.pool.execute(
         `UPDATE sectors
-         SET code = ?, name = ?, room_theme = ?, bounds_x = ?, bounds_z = ?, width_3d = ?, depth_3d = ?
+         SET code = ?, name = ?, room_theme = ?, floor_level = ?, bounds_x = ?, bounds_z = ?, width_3d = ?, depth_3d = ?
          WHERE id = ?`,
-        [finalCode, cleanName, resolvedTheme, resolvedX, resolvedZ, resolvedW, resolvedD, id]
+        [finalCode, cleanName, resolvedTheme, resolvedFloor, resolvedX, resolvedZ, resolvedW, resolvedD, id]
       );
     } else {
       existing.code = finalCode;
       existing.name = cleanName;
       existing.room_theme = resolvedTheme;
+      existing.floor_level = resolvedFloor;
       existing.bounds_x = resolvedX;
       existing.bounds_z = resolvedZ;
       existing.width_3d = resolvedW;

@@ -46,6 +46,7 @@ import {
   computeUnitOperationalSummary,
   matchesOperationalFilter,
 } from './utils/machineState';
+import { getSectorFloorLevel, getUnitFloors } from './components/twin/floorPlan';
 
 const DigitalTwin3D = lazy(() =>
   import('./components/DigitalTwin3D').then((m) => ({ default: m.DigitalTwin3D }))
@@ -1412,6 +1413,7 @@ function DashboardApp() {
   const [alerts, setAlerts] = useState([]);
   const [socketConnected, setSocketConnected] = useState(false);
   const [cameraMode, setCameraMode] = useState('ISO');
+  const [activeFloor, setActiveFloor] = useState('ALL');
   const [fpEntryNonce, setFpEntryNonce] = useState(0);
   const cameraModeRef = useRef(cameraMode);
   cameraModeRef.current = cameraMode;
@@ -1827,6 +1829,29 @@ function DashboardApp() {
 
   const activeUnit =
     units.find((u) => u.id === Number(selectedUnitId)) || units[0];
+  const unitFloors = useMemo(
+    () => getUnitFloors(activeUnit?.sectors || []),
+    [activeUnit?.sectors]
+  );
+  const isMultiFloorUnit = unitFloors.length > 1;
+  const activeUnitRef = useRef(activeUnit);
+  activeUnitRef.current = activeUnit;
+
+  // Ao trocar de unidade, exibe "Prédio Completo (ALL)" em prédios 2+ andares ou "1" em unidades térreas
+  useEffect(() => {
+    setActiveFloor(unitFloors.length > 1 ? 'ALL' : unitFloors[0] || 1);
+  }, [activeUnit?.id, unitFloors.length]);
+
+  const syncFloorForMachine = useCallback((machine) => {
+    if (!machine?.sector_id) return;
+    const secs = activeUnitRef.current?.sectors || [];
+    if (getUnitFloors(secs).length <= 1) return;
+    const sec = secs.find((s) => Number(s.id) === Number(machine.sector_id));
+    if (sec) {
+      setActiveFloor(getSectorFloorLevel(sec));
+    }
+  }, []);
+
   const selectedMachine =
     machines.find((m) => m.id === Number(selectedMachineId)) || machines[0] || null;
   const selectedSector = useMemo(
@@ -1969,8 +1994,17 @@ function DashboardApp() {
 
   function handleOpenMachineInMap(machine) {
     if (!machine) return;
+    const targetUnit = units.find((u) => Number(u.id) === Number(machine.unit_id));
     if (machine.unit_id) {
       setSelectedUnitId(Number(machine.unit_id));
+    }
+    if (targetUnit && getUnitFloors(targetUnit.sectors || []).length > 1) {
+      const sec = (targetUnit.sectors || []).find(
+        (s) => Number(s.id) === Number(machine.sector_id)
+      );
+      if (sec) {
+        setTimeout(() => setActiveFloor(getSectorFloorLevel(sec)), 0);
+      }
     }
     setSelectedMachineId(Number(machine.id));
     setSelectedSectorId(null);
@@ -1999,27 +2033,38 @@ function DashboardApp() {
     setActiveModule('MESSAGES');
   }
 
-  const handleSelectMapMachine = useCallback((m) => {
-    if (!m) return;
-    setSelectedMachineId(m.id);
-    if (cameraModeRef.current !== 'FIRST_PERSON') {
-      setSelectedSectorId(null);
-      setCameraMode('FOCUS');
-    }
-  }, []);
+  const handleSelectMapMachine = useCallback(
+    (m) => {
+      if (!m) return;
+      setSelectedMachineId(m.id);
+      syncFloorForMachine(m);
+      if (cameraModeRef.current !== 'FIRST_PERSON') {
+        setSelectedSectorId(null);
+        setCameraMode('FOCUS');
+      }
+    },
+    [syncFloorForMachine]
+  );
 
-  const handleOpenMachineChat = useCallback((m) => {
-    if (!m) return;
-    setSelectedMachineId(m.id);
-    if (cameraModeRef.current !== 'FIRST_PERSON') {
-      setSelectedSectorId(null);
-      setCameraMode('FOCUS');
-    }
-    setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
-  }, []);
+  const handleOpenMachineChat = useCallback(
+    (m) => {
+      if (!m) return;
+      setSelectedMachineId(m.id);
+      syncFloorForMachine(m);
+      if (cameraModeRef.current !== 'FIRST_PERSON') {
+        setSelectedSectorId(null);
+        setCameraMode('FOCUS');
+      }
+      setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
+    },
+    [syncFloorForMachine]
+  );
 
   const handleSelectSector = useCallback((sec) => {
     if (!sec) return;
+    if (getUnitFloors(activeUnitRef.current?.sectors || []).length > 1) {
+      setActiveFloor(getSectorFloorLevel(sec));
+    }
     setSelectedSectorId(Number(sec.id));
     setCameraMode('SECTOR');
   }, []);
@@ -2027,6 +2072,9 @@ function DashboardApp() {
   const handleEnterSector = useCallback((sec) => {
     if (sec?.id) {
       setSelectedSectorId(Number(sec.id));
+      if (getUnitFloors(activeUnitRef.current?.sectors || []).length > 1) {
+        setActiveFloor(getSectorFloorLevel(sec));
+      }
     }
     setFpEntryNonce((n) => n + 1);
     setCameraMode('FIRST_PERSON');
@@ -2081,6 +2129,16 @@ function DashboardApp() {
     const res = await rmmApi.updateUnit(auth.token, unitId, payload);
     if (Array.isArray(res.units)) setUnits(res.units);
     await loadAllData(auth.token, selectedUnitId, selectedMachineId);
+    return res;
+  }
+
+  async function handleApplyCorporateTemplate(unitId) {
+    const res = await rmmApi.applyCorporateTemplate(auth.token, unitId);
+    if (Array.isArray(res.units)) setUnits(res.units);
+    setActiveFloor('ALL');
+    setSelectedSectorId(null);
+    setCameraMode('ISO');
+    await loadAllData(auth.token, Number(unitId), null);
     return res;
   }
 
@@ -2157,6 +2215,7 @@ function DashboardApp() {
             machines={machines}
             selectedMachine={selectedMachine}
             selectedSector={selectedSector}
+            activeFloor={activeFloor}
             activeFilter={statusFilter}
             nowTimestamp={minuteBucketMs}
             cameraMode={cameraMode}
@@ -2444,6 +2503,44 @@ function DashboardApp() {
                   >
                     360°
                   </SegmentedBtn>
+                  {isMultiFloorUnit && (
+                    <>
+                      <HairlineV aria-hidden="true" />
+                      <SegmentedBtn
+                        type="button"
+                        data-floor-btn="ALL"
+                        $active={activeFloor === 'ALL'}
+                        onClick={() => {
+                          setActiveFloor('ALL');
+                          setSelectedSectorId(null);
+                          if (cameraMode === 'FIRST_PERSON' || cameraMode === 'SECTOR') {
+                            setCameraMode('ISO');
+                          }
+                        }}
+                        title="Exibir prédio completo com todos os pavimentos"
+                      >
+                        Prédio ({unitFloors.length})
+                      </SegmentedBtn>
+                      {unitFloors.map((fl) => (
+                        <SegmentedBtn
+                          key={`fl-btn-${fl}`}
+                          type="button"
+                          data-floor-btn={String(fl)}
+                          $active={Number(activeFloor) === fl}
+                          onClick={() => {
+                            setActiveFloor(fl);
+                            setSelectedSectorId(null);
+                            if (cameraMode === 'FIRST_PERSON' || cameraMode === 'SECTOR') {
+                              setCameraMode('ISO');
+                            }
+                          }}
+                          title={`Exibir ${fl}º andar em corte aberto`}
+                        >
+                          {fl}º Andar
+                        </SegmentedBtn>
+                      ))}
+                    </>
+                  )}
                   <HairlineV aria-hidden="true" />
                   <SegmentedBtn
                     type="button"
@@ -2760,74 +2857,126 @@ function DashboardApp() {
                       </EmptyNote>
                     ) : (
                       <SectorRowList>
-                        {(activeUnit?.sectors || []).map((sec) => {
-                          const secNodes = machines.filter(
-                            (m) => Number(m.sector_id) === Number(sec.id)
-                          );
-                          const isSecSelected = selectedSectorId === sec.id;
+                        {(isMultiFloorUnit ? unitFloors : [null]).map((floorGroup) => {
+                          const list =
+                            floorGroup === null
+                              ? activeUnit?.sectors || []
+                              : (activeUnit?.sectors || []).filter(
+                                  (s) => getSectorFloorLevel(s) === floorGroup
+                                );
                           return (
-                            <SectorListRow
-                              key={sec.id}
-                              $selected={isSecSelected}
-                              onClick={() => {
-                                if (isSecSelected) {
-                                  setSelectedSectorId(null);
-                                  setCameraMode('ISO');
-                                } else {
-                                  setSelectedSectorId(sec.id);
-                                  setCameraMode('SECTOR');
-                                }
-                              }}
-                              title={`Filtrar e aproximar no setor ${fixTextEncoding(sec.name)}`}
-                            >
-                              <div className="s-info">
-                                <div className="s-name">{fixTextEncoding(sec.name)}</div>
-                                <div className="s-code">{sec.code}</div>
-                              </div>
-                              <div className="s-right">
-                                <span className="s-count">{secNodes.length}</span>
-                                <div className="s-controls">
-                                  <RailIconBtn
-                                    type="button"
-                                    title={`Entrar em ${fixTextEncoding(sec.name)} (1ª pessoa)`}
-                                    aria-label={`Entrar em ${fixTextEncoding(sec.name)} em primeira pessoa`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleEnterSector(sec);
+                            <React.Fragment key={`rail-fl-${floorGroup ?? 'all'}`}>
+                              {floorGroup !== null && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveFloor(floorGroup);
+                                    setSelectedSectorId(null);
+                                    setCameraMode('ISO');
+                                  }}
+                                  style={{
+                                    border: 'none',
+                                    background:
+                                      Number(activeFloor) === floorGroup
+                                        ? 'rgba(45, 106, 79, 0.08)'
+                                        : 'transparent',
+                                    color:
+                                      Number(activeFloor) === floorGroup
+                                        ? theme.colors.brandPrimary
+                                        : theme.colors.textMuted,
+                                    fontSize: '0.67rem',
+                                    fontWeight: 700,
+                                    textTransform: 'uppercase',
+                                    letterSpacing: '0.05em',
+                                    padding: '4px 6px',
+                                    marginTop: floorGroup > 1 ? 6 : 0,
+                                    borderRadius: 5,
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    width: '100%',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <span>
+                                    {floorGroup === 1 ? '1º Andar (Térreo)' : `${floorGroup}º Andar`}
+                                  </span>
+                                  <span>{list.length} salas</span>
+                                </button>
+                              )}
+                              {list.map((sec) => {
+                                const secNodes = machines.filter(
+                                  (m) => Number(m.sector_id) === Number(sec.id)
+                                );
+                                const isSecSelected = selectedSectorId === sec.id;
+                                return (
+                                  <SectorListRow
+                                    key={sec.id}
+                                    $selected={isSecSelected}
+                                    onClick={() => {
+                                      if (isSecSelected) {
+                                        setSelectedSectorId(null);
+                                        setCameraMode('ISO');
+                                      } else {
+                                        if (isMultiFloorUnit) {
+                                          setActiveFloor(getSectorFloorLevel(sec));
+                                        }
+                                        setSelectedSectorId(sec.id);
+                                        setCameraMode('SECTOR');
+                                      }
                                     }}
+                                    title={`Filtrar e aproximar no setor ${fixTextEncoding(sec.name)}`}
                                   >
-                                    <IconDoorOpen size={13} />
-                                  </RailIconBtn>
-                                  {canManageStructure && (
-                                    <>
-                                      <RailIconBtn
-                                        type="button"
-                                        title={`Editar setor ${fixTextEncoding(sec.name)}`}
-                                        aria-label={`Editar setor ${fixTextEncoding(sec.name)}`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openManagerModal('EDIT_SECTOR', sec);
-                                        }}
-                                      >
-                                        <IconEdit size={13} />
-                                      </RailIconBtn>
-                                      <RailIconBtn
-                                        type="button"
-                                        $danger
-                                        title={`Excluir setor ${fixTextEncoding(sec.name)}`}
-                                        aria-label={`Excluir setor ${fixTextEncoding(sec.name)}`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openManagerModal('DELETE_SECTOR', sec);
-                                        }}
-                                      >
-                                        <IconTrash size={13} />
-                                      </RailIconBtn>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            </SectorListRow>
+                                    <div className="s-info">
+                                      <div className="s-name">{fixTextEncoding(sec.name)}</div>
+                                      <div className="s-code">{sec.code}</div>
+                                    </div>
+                                    <div className="s-right">
+                                      <span className="s-count">{secNodes.length}</span>
+                                      <div className="s-controls">
+                                        <RailIconBtn
+                                          type="button"
+                                          title={`Entrar em ${fixTextEncoding(sec.name)} (1ª pessoa)`}
+                                          aria-label={`Entrar em ${fixTextEncoding(sec.name)} em primeira pessoa`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleEnterSector(sec);
+                                          }}
+                                        >
+                                          <IconDoorOpen size={13} />
+                                        </RailIconBtn>
+                                        {canManageStructure && (
+                                          <>
+                                            <RailIconBtn
+                                              type="button"
+                                              title={`Editar setor ${fixTextEncoding(sec.name)}`}
+                                              aria-label={`Editar setor ${fixTextEncoding(sec.name)}`}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                openManagerModal('EDIT_SECTOR', sec);
+                                              }}
+                                            >
+                                              <IconEdit size={13} />
+                                            </RailIconBtn>
+                                            <RailIconBtn
+                                              type="button"
+                                              $danger
+                                              title={`Excluir setor ${fixTextEncoding(sec.name)}`}
+                                              aria-label={`Excluir setor ${fixTextEncoding(sec.name)}`}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                openManagerModal('DELETE_SECTOR', sec);
+                                              }}
+                                            >
+                                              <IconTrash size={13} />
+                                            </RailIconBtn>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </SectorListRow>
+                                );
+                              })}
+                            </React.Fragment>
                           );
                         })}
                       </SectorRowList>
@@ -3019,10 +3168,11 @@ function DashboardApp() {
                     $selected={isSel}
                     $inact={inact.isInactive24h}
                     $prnOk={Boolean(m.spooler_running)}
-                    onClick={() => {
-                      setSelectedMachineId(m.id);
-                      setCameraMode('FOCUS');
-                    }}
+                      onClick={() => {
+                        setSelectedMachineId(m.id);
+                        syncFloorForMachine(m);
+                        setCameraMode('FOCUS');
+                      }}
                   >
                     <div className="n-top">
                       <span className="n-sector">
@@ -3177,6 +3327,10 @@ function DashboardApp() {
         onCreateSector={handleCreateSector}
         onUpdateSector={handleUpdateSector}
         onDeleteSector={handleDeleteSector}
+        onApplyCorporateTemplate={
+          auth.user?.role === 'ADMIN_N2' ? handleApplyCorporateTemplate : null
+        }
+        defaultFloorLevel={activeFloor !== 'ALL' ? Number(activeFloor) : 1}
       />
 
       {updateAllConfirm.open && (

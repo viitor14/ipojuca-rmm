@@ -26,19 +26,21 @@ CREATE TABLE IF NOT EXISTS health_units (
   INDEX idx_health_units_neighborhood (neighborhood)
 ) ENGINE=InnoDB;
 
--- 2. Setores de cada Unidade (com coordenadas de referencia 3D)
+-- 2. Setores de cada Unidade (com coordenadas de referencia 3D e pavimento)
 CREATE TABLE IF NOT EXISTS sectors (
   id INT AUTO_INCREMENT PRIMARY KEY,
   unit_id INT NOT NULL,
   code VARCHAR(32) NOT NULL,
   name VARCHAR(100) NOT NULL,
   room_theme VARCHAR(16) DEFAULT NULL,
+  floor_level TINYINT UNSIGNED NOT NULL DEFAULT 1,
   bounds_x FLOAT NOT NULL DEFAULT 0,
   bounds_z FLOAT NOT NULL DEFAULT 0,
   width_3d FLOAT NOT NULL DEFAULT 6,
   depth_3d FLOAT NOT NULL DEFAULT 5,
   CONSTRAINT fk_sectors_unit FOREIGN KEY (unit_id) REFERENCES health_units(id) ON DELETE CASCADE,
-  UNIQUE KEY uk_unit_sector_code (unit_id, code)
+  UNIQUE KEY uk_unit_sector_code (unit_id, code),
+  INDEX idx_sectors_unit_floor (unit_id, floor_level)
 ) ENGINE=InnoDB;
 
 -- 3. Computadores e Agentes Monitorados (Estado Quente + Posicao 3D)
@@ -260,4 +262,5 @@ INSERT IGNORE INTO schema_migrations (version) VALUES
   ('07_sector_layout_corridor.sql'),
   ('08_messages_and_migrations_control.sql'),
   ('09_unit_neighborhood.sql'),
-  ('10_inbox_messages_read_state.sql');
+  ('10_inbox_messages_read_state.sql'),
+  ('11_sector_floor_level_and_corporate.sql');

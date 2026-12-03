@@ -14,6 +14,7 @@ export const LightingEnvironment = React.memo(function LightingEnvironment({
   qualityMode = 'HIGH',
   isInteriorView = false,
   contactBakeKey = 'default',
+  contactFloorY = 0,
 }) {
   const cx = boardBounds?.centerX || 0;
   const cz = boardBounds?.centerZ || 0;
@@ -121,10 +122,10 @@ export const LightingEnvironment = React.memo(function LightingEnvironment({
         color="#E6EFF6"
       />
 
-      {/* 6. Sombras de Contato Assadas (+4mm acima do piso 0.032 para zero Z-fighting) */}
+      {/* 6. Sombras de Contato Assadas (+4mm acima do piso do pavimento ativo para zero Z-fighting) */}
       <ContactShadows
-        key={`contact-${contactBakeKey}-${qualityMode}`}
-        position={[cx, 0.036, cz]}
+        key={`contact-${contactBakeKey}-${qualityMode}-${contactFloorY}`}
+        position={[cx, contactFloorY + 0.036, cz]}
         opacity={isHigh ? 0.3 : 0.22}
         scale={contactScale}
         blur={2.2}

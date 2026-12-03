@@ -125,6 +125,12 @@ export const rmmApi = {
       body: payload,
     });
   },
+  applyCorporateTemplate(token, unitId) {
+    return request(`/api/units/${unitId}/apply-corporate-template`, {
+      method: 'POST',
+      token,
+    });
+  },
   deleteUnit(token, unitId, payload = {}) {
     const params = new URLSearchParams();
     if (payload.target_unit_id) params.set('target_unit_id', payload.target_unit_id);

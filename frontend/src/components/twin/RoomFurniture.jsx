@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useMemo } from 'react';
 import { useArchVizModel } from './assetLoader';
 import { computeRoomFurniturePlacements } from './layoutEngine';
+import { getFloorElevation, getSectorFloorLevel } from './floorPlan';
 
 class AssetErrorBoundary extends React.Component {
   constructor(props) {
@@ -59,13 +60,14 @@ export const RoomFurniture = React.memo(function RoomFurniture({
   qualityMode = 'HIGH',
 }) {
   const baseX = Number(sector.bounds_x || 0);
+  const baseY = getFloorElevation(getSectorFloorLevel(sector));
   const baseZ = Number(sector.bounds_z || 0);
   const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
 
   const placements = useMemo(() => computeRoomFurniturePlacements(sector), [sector]);
 
   return (
-    <group position={[baseX, 0, baseZ]}>
+    <group position={[baseX, baseY, baseZ]}>
       {placements.map((item) => (
         <AssetErrorBoundary key={item.key}>
           <Suspense fallback={null}>

@@ -1056,3 +1056,17 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`679` módulos em `7,11s`**, chunk lazy `MessagesInboxView` (`47,51 kB` / `11,83 kB` gzip), `SECRET_SCAN_HITS = 0`. | **APROVADO** |
 | **E2E Tempo Real & Entrega (Chrome Headless)** | `qa_ciclo66_inbox.mjs`: **`ALL_CICLO66_INBOX_QA_PASSED`** — badge global `TopBar` + `document.title` (`4 → 5 → 4 → 3`), drill-down `Rede → Chat (2) → Mensagens`, resposta rápida `queued → delivered` em tempo real após `/api/agent/pending`, `Marcar atendida` sem resposta em estação offline com banner contextual, ação rápida `RESTART_SPOOLER` inline e filtro por bairro. | **APROVADO** |
 | **RBAC `VIEWER` & Responsividade `1280×720`** | Perfil `gestao@ipojuca.pe.gov.br` (`VIEWER`) exibe banner somente leitura sem botões de envio/ack; zero overflow horizontal (`scrollWidth = 1280 / 1280`) e zero clipping na `TopBar` com 6 abas em `Mensagens` e `Mapa`; `jsErrors = []`, `failedLocal = []`, `externalReqs = []`. | **APROVADO** |
+
+
+---
+
+## Ciclo #67 — Edifício Empresarial Multi-Pavimentos (Secretaria de Saúde — 2 Andares) — 2026-12-03
+
+**Escopo Homologado:** Migration SQL `11_sector_floor_level_and_corporate.sql` (`sectors.floor_level` + índice composto), expansão de `room_theme` corporativos (`LOBBY`, `OPEN`, `EXEC`, `MEET`), alocador espacial por pavimento e endpoint `POST /api/units/:id/apply-corporate-template` (`ADMIN_N2`), 6 novos modelos 3D corporativos PBR+Draco no Blender 5.3 (`exec_desk_v2`, `meeting_table_v2`, `wall_display_tv_v2`, `corporate_sofa_v2`, `coffee_credenza_v2`, `multifunction_printer_v2`), arquitetura empresarial multi-pavimentos em `ArchitecturalShell.jsx` (fachadas panorâmicas corporativas, marquise executiva + totem, laje intermediária com friso grafite e torre de elevador inox + escada de 2 lances), seletor `[Prédio (2) | 1º Andar | 2º Andar]`, 1ª Pessoa em ambos os pisos com troca de pavimento pelo HUD e agrupamento por andar no painel lateral e modal CRUD.
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`25/25` PASS** (`fail 0`, `6,90s`), incluindo suíte #25 (criação `SEDE` com 8 salas/2 andares, CRUD `floor_level` + temas corporativos, `apply-corporate-template` bloqueado `403` para `TECH_N1`, sucesso + auditoria `UNIT_CORPORATE_TEMPLATE_APPLIED` para `ADMIN_N2`). | **APROVADO** |
+| **Auditoria de Assets PBR + Draco** | `audit_archviz_assets.mjs`: **`ARCHVIZ_ASSET_AUDIT_PASSED`** — **21/21 GLBs** (`8,67 MB` totais), todos com texturas PBR embutidas e `KHR_draco_mesh_compression`. | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`679` módulos em `11,71s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E 3D Multi-Pavimentos (Chrome Headless)** | `qa_ciclo67_empresarial.mjs`: **`ALL_CICLO67_EMPRESARIAL_QA_PASSED`** — não-regressão na USF 1 andar (`hasFloorSwitcher = false`), Prédio Completo (`ALL`), `1º Andar` (`9` PCs reais), `2º Andar` (`7` PCs reais), 1ª Pessoa no Gabinete e Sala de Reuniões (`2º Andar`) + salto direto para Recepção (`1º Andar`) pelo HUD, `Esc` volta para ISO, `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `failedLocal = []`, `externalReqs = []`. | **APROVADO** |

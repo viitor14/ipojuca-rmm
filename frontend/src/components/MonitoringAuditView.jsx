@@ -365,6 +365,7 @@ const ACTION_LABELS = {
   UNIT_CREATED: 'Unidade criada',
   UNIT_UPDATED: 'Unidade editada',
   UNIT_DELETED: 'Unidade excluída',
+  UNIT_CORPORATE_TEMPLATE_APPLIED: 'Planta empresarial (2 andares) aplicada',
   SECTOR_CREATED: 'Setor criado',
   SECTOR_UPDATED: 'Setor editado',
   SECTOR_DELETED: 'Setor excluído',

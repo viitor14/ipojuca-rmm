@@ -1,13 +1,29 @@
 import React, { useMemo } from 'react';
 import {
   DOOR_OPENING_WIDTH,
+  FLOOR_HEIGHT,
   WALL_THICKNESS,
   computeCorridorBands,
   computeCorridorDoors,
+  getFloorElevation,
+  getSectorFloorLevel,
+  getUnitFloors,
 } from './floorPlan';
 import { usePbrSurface } from './pbrMaterials';
 
-const VALID_ARCHETYPES = new Set(['REC', 'CONS', 'FARM', 'ADM', 'TI']);
+const VALID_ARCHETYPES = new Set([
+  'REC',
+  'CONS',
+  'FARM',
+  'ADM',
+  'TI',
+  'LOBBY',
+  'OPEN',
+  'EXEC',
+  'MEET',
+]);
+
+export const CORPORATE_ARCHETYPES = new Set(['LOBBY', 'OPEN', 'EXEC', 'MEET']);
 
 export function resolveSectorArchetype(sector) {
   const explicit = String(sector?.room_theme || '').trim().toUpperCase();
@@ -18,6 +34,27 @@ export function resolveSectorArchetype(sector) {
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase();
 
+  if (combined.includes('GABINET') || combined.includes('DIRET') || combined.includes('SECRET')) {
+    return 'EXEC';
+  }
+  if (combined.includes('REUNI') || combined.includes('CONFER') || combined.includes('AUDIT')) {
+    return 'MEET';
+  }
+  if (combined.includes('LOBBY') || combined.includes('HALL') || combined.includes('PROTOCOL')) {
+    return 'LOBBY';
+  }
+  if (
+    combined.includes('FINANC') ||
+    combined.includes('LICIT') ||
+    combined.includes('COMPRA') ||
+    combined.includes('JURID') ||
+    combined.includes('PLANEJ') ||
+    combined.includes('OUVID') ||
+    combined.includes('VIGIL') ||
+    /\bRH\b/.test(combined)
+  ) {
+    return 'OPEN';
+  }
   if (combined.includes('REC') || sector?.id === 1) return 'REC';
   if (
     combined.includes('MED') ||
@@ -40,6 +77,64 @@ export function resolveSectorArchetype(sector) {
 }
 
 const ARCH_ROOM_SPECS = {
+  // --- EMPRESARIAIS (Secretaria de Saúde / Sede Corporativa — Ciclo #67) ---
+  LOBBY: {
+    floorSlot: 'porcelain_warm',
+    floorTint: '#F2F0EC',
+    wallTint: '#F6F5F2',
+    baseboardColor: '#3A4146',
+    capColor: '#B8BFC4',
+    accentColor: '#2D6A4F',
+    hasWoodSlats: true,
+    hasBumperRail: false,
+    hasCeramicDado: false,
+    hasGlassBoard: false,
+    hasCableTray: false,
+    isCorporateRoom: true,
+  },
+  OPEN: {
+    floorSlot: 'wood_oak_vinyl',
+    floorTint: '#EEECE7',
+    wallTint: '#F5F6F5',
+    baseboardColor: '#3E464C',
+    capColor: '#BCC3C8',
+    accentColor: '#2D6A4F',
+    hasWoodSlats: false,
+    hasBumperRail: false,
+    hasCeramicDado: false,
+    hasGlassBoard: true,
+    hasCableTray: false,
+    isCorporateRoom: true,
+  },
+  EXEC: {
+    floorSlot: 'wood_oak_vinyl',
+    floorTint: '#E9DFD1',
+    wallTint: '#F6F4EF',
+    baseboardColor: '#343A3F',
+    capColor: '#B5BCC0',
+    accentColor: '#2D6A4F',
+    hasWoodSlats: true,
+    hasBumperRail: false,
+    hasCeramicDado: false,
+    hasGlassBoard: false,
+    hasCableTray: false,
+    isCorporateRoom: true,
+  },
+  MEET: {
+    floorSlot: 'porcelain_warm',
+    floorTint: '#ECECE8',
+    wallTint: '#F4F5F3',
+    baseboardColor: '#363C40',
+    capColor: '#B6BDC2',
+    accentColor: '#2D6A4F',
+    hasWoodSlats: false,
+    hasBumperRail: false,
+    hasCeramicDado: false,
+    hasGlassBoard: false,
+    hasCableTray: false,
+    isCorporateRoom: true,
+  },
+  // --- CLÍNICOS / EXISTENTES ---
   REC: {
     floorSlot: 'porcelain_warm',
     floorTint: '#FAF8F3',
@@ -528,6 +623,8 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
   corridorBands = [],
   door = null,
   isInteriorView = false,
+  isClosedStory = false,
+  isCorporateBuilding = false,
   isActiveInteriorRoom = false,
   qualityMode = 'HIGH',
   onFloorWalkTarget,
@@ -538,10 +635,12 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
   const depth = Number(sector.depth_3d || 5.0);
   const archetype = resolveSectorArchetype(sector);
   const spec = ARCH_ROOM_SPECS[archetype] || ARCH_ROOM_SPECS.ADM;
+  const isCorp = isCorporateBuilding || Boolean(spec.isCorporateRoom);
+  const isFullEnvelope = isInteriorView || isClosedStory;
 
   const t = WALL_THICKNESS;
-  const fullWallH = isInteriorView ? 2.85 : 2.48;
-  const cutawayWallH = isInteriorView ? 2.85 : 0.54;
+  const fullWallH = isFullEnvelope ? 2.85 : 2.48;
+  const cutawayWallH = isFullEnvelope ? 2.85 : 0.54;
 
   const floorProps = usePbrSurface(spec.floorSlot, width, depth, {
     tint: spec.floorTint,
@@ -585,10 +684,12 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
   const doorOnSouth = door ? door.side === 'north' : baseZ < 0;
   const doorOnNorth = door ? door.side === 'south' : baseZ >= 0 && corridorBands.length > 0;
 
-  // Vãos reais de janela na parede norte externa (quando não é parede de corredor)
-  const winW = Math.min(1.72, Math.max(1.15, width * 0.2));
-  const winH = 1.18;
-  const winSillY = 0.92;
+  // Vãos reais de janela na parede externa (em prédios empresariais, vãos panorâmicos mais amplos)
+  const winW = isCorp
+    ? Math.min(2.35, Math.max(1.4, width * 0.25))
+    : Math.min(1.72, Math.max(1.15, width * 0.2));
+  const winH = isCorp ? 1.48 : 1.18;
+  const winSillY = isCorp ? 0.78 : 0.92;
   const winCenterY = winSillY + winH / 2;
   const winXs = width >= 7.2 ? [-width * 0.31, width * 0.31] : [0];
   const northMidSegments = useMemo(() => {
@@ -606,9 +707,9 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
     return intervals;
   }, [width, winW, winXs]);
 
-  // Em ISO, câmera fica no SW (-X, +Z), logo a parede exterior Oeste sem vizinho fica baixa (cutaway)
-  // e a parede divisória interna Oeste (com vizinho) também usa altura limpa / vidro para não esconder PCs.
-  const westHeight = isInteriorView ? 2.85 : hasWestNeighbor ? 1.85 : cutawayWallH;
+  // Em ISO, câmera fica no SW (-X, +Z), logo a parede exterior Oeste sem vizinho fica baixa (cutaway),
+  // exceto quando o andar está fechado abaixo de um pavimento superior (isFullEnvelope).
+  const westHeight = isFullEnvelope ? 2.85 : hasWestNeighbor ? 1.85 : cutawayWallH;
   const eastHeight = fullWallH;
 
   return (
@@ -635,8 +736,8 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
           position={[0, 0, -depth / 2 + t / 2]}
           width={width}
           doorWidth={DOOR_OPENING_WIDTH}
-          wallHeight={isInteriorView ? 2.85 : 2.25}
-          isInteriorView={isInteriorView}
+          wallHeight={isFullEnvelope ? 2.85 : 2.25}
+          isInteriorView={isFullEnvelope}
           swingIntoZ={1}
           wallMatProps={wallNorthProps}
           baseboardColor={spec.baseboardColor}
@@ -678,7 +779,7 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
           </mesh>
 
           {/* Arremate superior limpo no corte isométrico */}
-          {!isInteriorView && (
+          {!isFullEnvelope && (
             <mesh position={[0, fullWallH + 0.018, 0]}>
               <boxGeometry args={[width + 0.02, 0.036, t + 0.02]} />
               <meshStandardMaterial color={spec.capColor} roughness={0.55} />
@@ -777,8 +878,8 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
           position={[0, 0, depth / 2 - t / 2]}
           width={width}
           doorWidth={DOOR_OPENING_WIDTH}
-          wallHeight={isInteriorView ? 2.85 : 2.25}
-          isInteriorView={isInteriorView}
+          wallHeight={isFullEnvelope ? 2.85 : 2.25}
+          isInteriorView={isFullEnvelope}
           swingIntoZ={-1}
           wallMatProps={wallNorthProps}
           baseboardColor={spec.baseboardColor}
@@ -787,9 +888,9 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
           qualityMode={qualityMode}
         />
       ) : (
-        /* Parede Externa Sul: Cutaway limpo em ISO (0.54m), altura completa + janelas em 1ª Pessoa (2.85m) */
+        /* Parede Externa Sul: Cutaway limpo em ISO (0.54m), altura completa + janelas panorâmicas em 1ª Pessoa ou andar fechado */
         <group position={[0, 0, depth / 2 - t / 2]}>
-          {isInteriorView ? (
+          {isFullEnvelope ? (
             <>
               <mesh position={[0, winSillY / 2, 0]} castShadow receiveShadow>
                 <boxGeometry args={[width, winSillY, t]} />
@@ -840,10 +941,10 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
 
       {/* 4. PAREDE LATERAL OESTE (X-) */}
       <group position={[-width / 2 + t / 2, 0, 0]}>
-        {isInteriorView && !hasWestNeighbor ? (
-          /* Vão real de janela na fachada oeste em 1ª Pessoa (sem sobreposição/Z-fighting) */
+        {isFullEnvelope && !hasWestNeighbor ? (
+          /* Vão real de janela na fachada oeste em 1ª Pessoa ou andar fechado (sem sobreposição/Z-fighting) */
           (() => {
-            const wWin = Math.min(1.6, depth * 0.36);
+            const wWin = isCorp ? Math.min(2.4, depth * 0.48) : Math.min(1.6, depth * 0.36);
             const sideLen = Math.max(0.1, (depth - wWin) / 2);
             return (
               <>
@@ -878,11 +979,11 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
           })()
         ) : (
           <>
-            <mesh position={[0, westHeight / 2, 0]} castShadow={isInteriorView} receiveShadow>
+            <mesh position={[0, westHeight / 2, 0]} castShadow={isFullEnvelope} receiveShadow>
               <boxGeometry args={[t, westHeight, depth]} />
               <meshStandardMaterial {...wallSideProps} />
             </mesh>
-            {!isInteriorView && (
+            {!isFullEnvelope && (
               <mesh position={[0, westHeight + 0.016, 0]}>
                 <boxGeometry args={[t + 0.02, 0.032, depth + 0.02]} />
                 <meshStandardMaterial color={spec.capColor} roughness={0.55} />
@@ -907,7 +1008,7 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
             <boxGeometry args={[0.018, 0.12, depth - 0.04]} />
             <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
           </mesh>
-          {!isInteriorView && (
+          {!isFullEnvelope && (
             <mesh position={[0, eastHeight + 0.018, 0]}>
               <boxGeometry args={[t + 0.02, 0.036, depth + 0.02]} />
               <meshStandardMaterial color={spec.capColor} roughness={0.55} />
@@ -983,18 +1084,175 @@ const ArchitecturalPlanter = React.memo(function ArchitecturalPlanter({
 });
 
 /* =========================================================================
- * CONJUNTO ARQUITETÔNICO COMPLETO DA UNIDADE
+ * NÚCLEO DE CIRCULAÇÃO VERTICAL EMPRESARIAL (Elevador Inox + Escada 2 Lances)
  * ========================================================================= */
-export const ArchitecturalShell = React.memo(function ArchitecturalShell({
+const CorporateVerticalCore = React.memo(function CorporateVerticalCore({
+  position = [0, 0, 0],
+  floors = [1, 2],
+  visibleMaxFloor = 2,
+}) {
+  const maxFloor = Math.max(2, visibleMaxFloor);
+  const totalHeight = (maxFloor - 1) * FLOOR_HEIGHT + 2.68;
+
+  // Degraus da escada arquitetônica de 2 lances ligando cada pavimento consecutivo
+  const flightTreads = [0, 1, 2, 3, 4, 5, 6];
+
+  return (
+    <group position={position}>
+      {/* Torre envidraçada estrutural do núcleo vertical */}
+      <mesh position={[0, -0.02, 0]} receiveShadow>
+        <boxGeometry args={[2.5, 0.06, 2.5]} />
+        <meshStandardMaterial color="#C8CED2" roughness={0.62} />
+      </mesh>
+      {/* Pilares metálicos grafite dos 4 cantos */}
+      {[-1.18, 1.18].map((px) =>
+        [-1.18, 1.18].map((pz) => (
+          <mesh
+            key={`core-col-${px}-${pz}`}
+            position={[px, totalHeight / 2, pz]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[0.11, totalHeight, 0.11]} />
+            <meshStandardMaterial color="#343B40" roughness={0.34} metalness={0.72} />
+          </mesh>
+        ))
+      )}
+
+      {/* Caixa do elevador corporativo (lado Norte da torre) */}
+      <mesh position={[0.15, totalHeight / 2, -0.58]} castShadow receiveShadow>
+        <boxGeometry args={[2.05, totalHeight, 1.12]} />
+        <meshStandardMaterial color="#DCE0DF" roughness={0.65} metalness={0.08} />
+      </mesh>
+      {/* Arremate superior do poço do elevador */}
+      <mesh position={[0.15, totalHeight + 0.08, -0.58]} castShadow>
+        <boxGeometry args={[2.16, 0.16, 1.24]} />
+        <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.65} />
+      </mesh>
+
+      {/* Portas de elevador em aço escovado + indicador digital por pavimento */}
+      {floors
+        .filter((fl) => fl <= maxFloor)
+        .map((fl) => {
+          const fy = getFloorElevation(fl);
+          return (
+            <group key={`elev-door-${fl}`} position={[-0.88, fy, -0.58]}>
+              {/* Batente grafite */}
+              <mesh position={[0, 1.12, 0]}>
+                <boxGeometry args={[0.08, 2.24, 1.06]} />
+                <meshStandardMaterial color="#2E353A" roughness={0.32} metalness={0.78} />
+              </mesh>
+              {/* Duas folhas em aço inox escovado */}
+              <mesh position={[-0.035, 1.06, -0.23]}>
+                <boxGeometry args={[0.03, 2.1, 0.44]} />
+                <meshStandardMaterial color="#C8CFD4" roughness={0.24} metalness={0.88} />
+              </mesh>
+              <mesh position={[-0.035, 1.06, 0.23]}>
+                <boxGeometry args={[0.03, 2.1, 0.44]} />
+                <meshStandardMaterial color="#C8CFD4" roughness={0.24} metalness={0.88} />
+              </mesh>
+              {/* Visor luminoso de pavimento */}
+              <mesh position={[-0.045, 2.34, 0]}>
+                <boxGeometry args={[0.024, 0.13, 0.34]} />
+                <meshStandardMaterial color="#1B2126" roughness={0.28} />
+              </mesh>
+              <mesh position={[-0.06, 2.34, 0]}>
+                <boxGeometry args={[0.008, 0.055, 0.12]} />
+                <meshStandardMaterial
+                  color="#2D6A4F"
+                  emissive="#34D399"
+                  emissiveIntensity={1.5}
+                />
+              </mesh>
+            </group>
+          );
+        })}
+
+      {/* Escada arquitetônica de madeira + vidro (lado Sul da torre) ligando os pavimentos */}
+      {floors
+        .filter((fl) => fl < maxFloor)
+        .map((fl) => {
+          const fy = getFloorElevation(fl);
+          return (
+            <group key={`stair-${fl}`} position={[0, fy, 0.62]}>
+              {/* Laje intermediária (patamar a meia altura) */}
+              <mesh position={[0.92, FLOOR_HEIGHT * 0.5, 0]} castShadow receiveShadow>
+                <boxGeometry args={[0.62, 0.1, 1.08]} />
+                <meshStandardMaterial color="#C9B89D" roughness={0.5} />
+              </mesh>
+              {/* Lance 1: sobe de Oeste para Leste */}
+              {flightTreads.map((idx) => (
+                <mesh
+                  key={`t1-${fl}-${idx}`}
+                  position={[-0.82 + idx * 0.22, 0.2 + idx * 0.21, 0.28]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry args={[0.24, 0.055, 0.5]} />
+                  <meshStandardMaterial color="#C6AC88" roughness={0.48} />
+                </mesh>
+              ))}
+              {/* Lance 2: retorna de Leste para Oeste até o pavimento superior */}
+              {flightTreads.map((idx) => (
+                <mesh
+                  key={`t2-${fl}-${idx}`}
+                  position={[0.52 - idx * 0.22, FLOOR_HEIGHT * 0.5 + 0.2 + idx * 0.21, -0.26]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry args={[0.24, 0.055, 0.5]} />
+                  <meshStandardMaterial color="#C6AC88" roughness={0.48} />
+                </mesh>
+              ))}
+              {/* Guarda-corpo em vidro temperado na face sul da escada */}
+              <mesh position={[0, FLOOR_HEIGHT * 0.55, 0.58]}>
+                <boxGeometry args={[2.25, FLOOR_HEIGHT * 0.85, 0.025]} />
+                <meshPhysicalMaterial
+                  color="#D8E8F2"
+                  transparent
+                  opacity={0.32}
+                  roughness={0.08}
+                  metalness={0.08}
+                />
+              </mesh>
+            </group>
+          );
+        })}
+
+      {/* Fachada cortina de vidro no fundo Leste da torre */}
+      <mesh position={[1.2, totalHeight / 2, 0.58]}>
+        <boxGeometry args={[0.03, totalHeight - 0.2, 1.18]} />
+        <meshPhysicalMaterial
+          color="#D8E8F2"
+          transparent
+          opacity={0.32}
+          roughness={0.08}
+          metalness={0.1}
+        />
+      </mesh>
+    </group>
+  );
+});
+
+/* =========================================================================
+ * PAVIMENTO INDIVIDUAL (Corredor + Laje Estrutural + Salas do Andar)
+ * ========================================================================= */
+const FloorLevelShell = React.memo(function FloorLevelShell({
+  floorLevel = 1,
   sectors = [],
   boardBounds,
   isInteriorView = false,
+  isClosedStory = false,
+  isCorporateBuilding = false,
+  hasVerticalCore = false,
   activeRoomSectorId = null,
   qualityMode = 'HIGH',
   onFloorWalkTarget,
+  corridorFloorProps,
+  thresholdProps,
 }) {
-  const { minX, maxX, minZ, maxZ, spanX, spanZ, centerX, centerZ } = boardBounds;
-
+  const { spanX, spanZ, centerX, centerZ } = boardBounds;
+  const floorY = getFloorElevation(floorLevel);
   const corridorBands = useMemo(() => computeCorridorBands(sectors), [sectors]);
   const corridorDoors = useMemo(
     () => computeCorridorDoors(sectors, corridorBands),
@@ -1004,92 +1262,45 @@ export const ArchitecturalShell = React.memo(function ArchitecturalShell({
     () => new Map(corridorDoors.map((d) => [Number(d.id), d])),
     [corridorDoors]
   );
-
-  const entranceZ =
-    corridorBands.length > 0
-      ? (corridorBands[0].z0 + corridorBands[0].z1) / 2
-      : centerZ;
-
-  const walkwayProps = usePbrSurface('concrete_walkway', spanX + 3.2, spanZ + 3.2, {
-    tint: '#E7E9E5',
-    qualityMode,
-  });
-  const corridorFloorProps = usePbrSurface('porcelain_warm', spanX, 2.2, {
-    tint: '#EEECE6',
-    qualityMode,
-  });
-  const thresholdProps = usePbrSurface('tech_floor_slate', 1.3, 0.25, {
-    tint: '#AEB5BA',
-    qualityMode,
-    roughnessOverride: 0.44,
-  });
+  const isFullEnvelope = isInteriorView || isClosedStory;
 
   return (
-    <group>
-      {/* 1. EMBASAMENTO ARQUITETÔNICO LIMPO (calçada em concreto PBR + fundação neutra) */}
-      <group>
-        {/* Base estrutural inferior em concreto mineral */}
-        <mesh receiveShadow position={[centerX, -0.22, centerZ]}>
-          <boxGeometry args={[spanX + 3.4, 0.28, spanZ + 3.4]} />
-          <meshStandardMaterial color="#C8CEC9" roughness={0.85} metalness={0.02} />
-        </mesh>
-        {/* Calçada perimetral externa em placas de concreto PBR */}
-        <mesh receiveShadow position={[centerX, -0.055, centerZ]}>
-          <boxGeometry args={[spanX + 3.1, 0.06, spanZ + 3.1]} />
-          <meshStandardMaterial {...walkwayProps} />
-        </mesh>
-        {/* Laje elevada da edificação (+2.5 cm sobre a calçada) */}
-        <mesh receiveShadow position={[centerX, -0.012, centerZ]}>
-          <boxGeometry args={[spanX + 0.36, 0.04, spanZ + 0.36]} />
-          <meshStandardMaterial color="#DADDD8" roughness={0.72} />
-        </mesh>
+    <group position={[0, floorY, 0]}>
+      {/* Laje estrutural entre pavimentos + faixa perimetral corporativa grafite (Andares >= 2) */}
+      {floorLevel >= 2 && (
+        <group>
+          <mesh receiveShadow castShadow position={[centerX, -0.18, centerZ]}>
+            <boxGeometry args={[spanX + 0.36, 0.34, spanZ + 0.36]} />
+            <meshStandardMaterial color="#E2E5E2" roughness={0.68} />
+          </mesh>
+          {/* Friso arquitetônico em alumínio grafite no perímetro da laje */}
+          <mesh position={[centerX, -0.18, centerZ + (spanZ + 0.4) / 2]}>
+            <boxGeometry args={[spanX + 0.42, 0.24, 0.05]} />
+            <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.68} />
+          </mesh>
+          <mesh position={[centerX, -0.18, centerZ - (spanZ + 0.4) / 2]}>
+            <boxGeometry args={[spanX + 0.42, 0.24, 0.05]} />
+            <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.68} />
+          </mesh>
+          <mesh position={[centerX - (spanX + 0.4) / 2, -0.18, centerZ]}>
+            <boxGeometry args={[0.05, 0.24, spanZ + 0.42]} />
+            <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.68} />
+          </mesh>
+          <mesh position={[centerX + (spanX + 0.4) / 2, -0.18, centerZ]}>
+            <boxGeometry args={[0.05, 0.24, spanZ + 0.42]} />
+            <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.68} />
+          </mesh>
+        </group>
+      )}
 
-        {/* Acesso principal com rampa acessível + tapete técnico embutido */}
-        <mesh receiveShadow position={[minX - 1.15, -0.02, entranceZ]} rotation={[0, 0, 0.035]}>
-          <boxGeometry args={[1.65, 0.04, 2.3]} />
-          <meshStandardMaterial color="#CFD4CF" roughness={0.75} />
-        </mesh>
-        {/* Piso tátil direcional discreto no acesso */}
-        <mesh receiveShadow position={[minX - 1.15, 0.002, entranceZ]}>
-          <boxGeometry args={[1.5, 0.005, 0.28]} />
-          <meshStandardMaterial color="#B5BCB7" roughness={0.82} />
-        </mesh>
-
-        {/* Marquise arquitetônica contemporânea na entrada (vidro + perfil grafite) */}
-        {corridorBands.length > 0 && (
-          <group position={[minX - 0.55, 2.36, entranceZ]}>
-            <mesh castShadow>
-              <boxGeometry args={[1.2, 0.06, 2.5]} />
-              <meshStandardMaterial color="#3E474C" roughness={0.36} metalness={0.68} />
-            </mesh>
-            <mesh position={[0, 0.032, 0]}>
-              <boxGeometry args={[1.08, 0.015, 2.36]} />
-              <meshPhysicalMaterial
-                color="#DCEAF2"
-                transparent
-                opacity={0.38}
-                roughness={0.08}
-                metalness={0.1}
-              />
-            </mesh>
-          </group>
-        )}
-
-        {/* Canteiros paisagísticos orgânicos nos cantos da fachada */}
-        <ArchitecturalPlanter position={[minX - 0.85, -0.025, minZ + 0.9]} width={0.72} depth={1.7} />
-        <ArchitecturalPlanter position={[minX - 0.85, -0.025, maxZ - 0.9]} width={0.72} depth={1.7} />
-        <ArchitecturalPlanter position={[maxX + 0.72, -0.025, minZ + 0.9]} width={0.68} depth={1.6} />
-        <ArchitecturalPlanter position={[maxX + 0.72, -0.025, maxZ - 0.9]} width={0.68} depth={1.6} />
-      </group>
-
-      {/* 2. CORREDORES DE CIRCULAÇÃO PBR + SOLEIRAS DE GRANITO */}
+      {/* Corredores PBR do pavimento */}
       {corridorBands.map((band, index) => {
         const w = band.x1 - band.x0;
         const d = band.z1 - band.z0;
         const cx = (band.x0 + band.x1) / 2;
         const cz = (band.z0 + band.z1) / 2;
         return (
-          <group key={`arch-corridor-${index}`} position={[cx, 0, cz]}>
+          <group key={`arch-corridor-${floorLevel}-${index}`} position={[cx, 0, cz]}>
             <mesh
               receiveShadow
               position={[0, 0.015, 0]}
@@ -1107,27 +1318,32 @@ export const ArchitecturalShell = React.memo(function ArchitecturalShell({
             {/* Filete arquitetônico central discreto de orientação */}
             <mesh receiveShadow position={[0, 0.031, 0]}>
               <boxGeometry args={[Math.max(1, w - 1.2), 0.003, 0.09]} />
-              <meshStandardMaterial color="#BFC6C1" roughness={0.6} />
+              <meshStandardMaterial
+                color={isCorporateBuilding ? '#8D99A0' : '#BFC6C1'}
+                roughness={0.5}
+              />
             </mesh>
-            {/* Fechamento Leste do corredor (parede de fundo) */}
-            <mesh
-              position={[w / 2 - WALL_THICKNESS / 2, (isInteriorView ? 2.85 : 2.48) / 2, 0]}
-              castShadow
-              receiveShadow
-            >
-              <boxGeometry args={[WALL_THICKNESS, isInteriorView ? 2.85 : 2.48, d]} />
-              <meshStandardMaterial color="#F2F0EA" roughness={0.86} />
-            </mesh>
-            {/* Porta principal de vidro na entrada Oeste do corredor em 1ª Pessoa */}
-            {isInteriorView && (
+            {/* Fechamento Leste do corredor (aberto quando conectado à torre de elevador/escada) */}
+            {!hasVerticalCore && (
+              <mesh
+                position={[w / 2 - WALL_THICKNESS / 2, (isFullEnvelope ? 2.85 : 2.48) / 2, 0]}
+                castShadow
+                receiveShadow
+              >
+                <boxGeometry args={[WALL_THICKNESS, isFullEnvelope ? 2.85 : 2.48, d]} />
+                <meshStandardMaterial color="#F2F0EA" roughness={0.86} />
+              </mesh>
+            )}
+            {/* Fechamento envidraçado na extremidade Oeste do corredor (1ª pessoa ou pavimento fechado) */}
+            {isFullEnvelope && (
               <>
-                <RoomCeilingSystem width={w} depth={d} ceilingY={2.85} />
+                {isInteriorView && <RoomCeilingSystem width={w} depth={d} ceilingY={2.85} />}
                 <mesh position={[-w / 2 + 0.05, 1.425, 0]}>
                   <boxGeometry args={[0.04, 2.85, d]} />
                   <meshPhysicalMaterial
                     color="#DCEAF2"
                     transparent
-                    opacity={0.28}
+                    opacity={0.32}
                     roughness={0.08}
                     metalness={0.1}
                   />
@@ -1140,13 +1356,17 @@ export const ArchitecturalShell = React.memo(function ArchitecturalShell({
 
       {/* Soleiras de granito nas passagens de porta */}
       {corridorDoors.map((th) => (
-        <mesh key={`arch-thresh-${th.id}`} position={[th.x, 0.032, th.z]} receiveShadow>
+        <mesh
+          key={`arch-thresh-${floorLevel}-${th.id}`}
+          position={[th.x, 0.032, th.z]}
+          receiveShadow
+        >
           <boxGeometry args={[DOOR_OPENING_WIDTH + 0.06, 0.008, 0.22]} />
           <meshStandardMaterial {...thresholdProps} />
         </mesh>
       ))}
 
-      {/* 3. SALAS E SETORES ARQUITETÔNICOS PBR */}
+      {/* Salas arquitetônicas PBR do pavimento */}
       {sectors.map((sector) => (
         <ArchitecturalSectorRoom
           key={`arch-sector-${sector.id}`}
@@ -1155,6 +1375,8 @@ export const ArchitecturalShell = React.memo(function ArchitecturalShell({
           corridorBands={corridorBands}
           door={doorBySectorId.get(Number(sector.id)) || null}
           isInteriorView={isInteriorView}
+          isClosedStory={isClosedStory}
+          isCorporateBuilding={isCorporateBuilding}
           isActiveInteriorRoom={
             isInteriorView &&
             (activeRoomSectorId === null || Number(activeRoomSectorId) === Number(sector.id))
@@ -1163,6 +1385,205 @@ export const ArchitecturalShell = React.memo(function ArchitecturalShell({
           onFloorWalkTarget={onFloorWalkTarget}
         />
       ))}
+    </group>
+  );
+});
+
+/* =========================================================================
+ * CONJUNTO ARQUITETÔNICO COMPLETO DA UNIDADE (1 ou N PAVIMENTOS)
+ * ========================================================================= */
+export const ArchitecturalShell = React.memo(function ArchitecturalShell({
+  sectors = [],
+  unitType = 'USF',
+  activeFloor = 'ALL',
+  boardBounds,
+  isInteriorView = false,
+  activeRoomSectorId = null,
+  qualityMode = 'HIGH',
+  onFloorWalkTarget,
+}) {
+  const { minX, maxX, minZ, maxZ, spanX, spanZ, centerX, centerZ } = boardBounds;
+
+  const floors = useMemo(() => getUnitFloors(sectors), [sectors]);
+  const isMultiFloor = floors.length > 1;
+  const isCorporate = useMemo(
+    () =>
+      String(unitType || '').toUpperCase() === 'SEDE' ||
+      sectors.some((s) => CORPORATE_ARCHETYPES.has(resolveSectorArchetype(s))),
+    [unitType, sectors]
+  );
+
+  const sectorsByFloor = useMemo(() => {
+    const map = new Map();
+    for (const fl of floors) {
+      map.set(
+        fl,
+        sectors.filter((s) => getSectorFloorLevel(s) === fl)
+      );
+    }
+    return map;
+  }, [floors, sectors]);
+
+  const groundSectors = sectorsByFloor.get(floors[0]) || sectors;
+  const groundCorridors = useMemo(() => computeCorridorBands(groundSectors), [groundSectors]);
+  const entranceZ =
+    groundCorridors.length > 0
+      ? (groundCorridors[0].z0 + groundCorridors[0].z1) / 2
+      : centerZ;
+
+  // Quais andares renderizar conforme activeFloor ('ALL' | 1 | 2 ...)
+  const visibleFloors = useMemo(() => {
+    if (!isMultiFloor || activeFloor === 'ALL') return floors;
+    const numeric = Number(activeFloor);
+    // Mostra o pavimento ativo + andares inferiores fechados como base estrutural realista
+    const filtered = floors.filter((fl) => fl <= numeric);
+    return filtered.length > 0 ? filtered : [floors[0]];
+  }, [floors, isMultiFloor, activeFloor]);
+
+  const topVisibleFloor = visibleFloors[visibleFloors.length - 1] || 1;
+
+  const walkwayProps = usePbrSurface('concrete_walkway', spanX + 3.8, spanZ + 3.4, {
+    tint: isCorporate ? '#E1E4E6' : '#E7E9E5',
+    qualityMode,
+  });
+  const corridorFloorProps = usePbrSurface('porcelain_warm', spanX, 2.2, {
+    tint: isCorporate ? '#ECEEEB' : '#EEECE6',
+    qualityMode,
+  });
+  const thresholdProps = usePbrSurface('tech_floor_slate', 1.3, 0.25, {
+    tint: '#AEB5BA',
+    qualityMode,
+    roughnessOverride: 0.44,
+  });
+
+  const corePosX =
+    groundCorridors.length > 0 ? groundCorridors[0].x1 + 1.25 : maxX + 0.65;
+
+  return (
+    <group>
+      {/* 1. EMBASAMENTO ARQUITETÔNICO LIMPO (calçada em concreto PBR + praça de acesso) */}
+      <group>
+        <mesh receiveShadow position={[centerX + (isMultiFloor ? 0.9 : 0), -0.22, centerZ]}>
+          <boxGeometry args={[spanX + (isMultiFloor ? 5.2 : 3.4), 0.28, spanZ + 3.4]} />
+          <meshStandardMaterial color="#C8CEC9" roughness={0.85} metalness={0.02} />
+        </mesh>
+        <mesh receiveShadow position={[centerX + (isMultiFloor ? 0.9 : 0), -0.055, centerZ]}>
+          <boxGeometry args={[spanX + (isMultiFloor ? 4.9 : 3.1), 0.06, spanZ + 3.1]} />
+          <meshStandardMaterial {...walkwayProps} />
+        </mesh>
+        <mesh receiveShadow position={[centerX, -0.012, centerZ]}>
+          <boxGeometry args={[spanX + 0.36, 0.04, spanZ + 0.36]} />
+          <meshStandardMaterial color="#DADDD8" roughness={0.72} />
+        </mesh>
+
+        {/* Acesso principal com rampa acessível */}
+        <mesh receiveShadow position={[minX - 1.15, -0.02, entranceZ]} rotation={[0, 0, 0.035]}>
+          <boxGeometry args={[1.65, 0.04, isCorporate ? 3.0 : 2.3]} />
+          <meshStandardMaterial color="#CFD4CF" roughness={0.75} />
+        </mesh>
+        <mesh receiveShadow position={[minX - 1.15, 0.002, entranceZ]}>
+          <boxGeometry args={[1.5, 0.005, 0.28]} />
+          <meshStandardMaterial color="#B5BCB7" roughness={0.82} />
+        </mesh>
+
+        {/* Marquise arquitetônica na entrada (mais ampla e executiva em edifícios empresariais) */}
+        {groundCorridors.length > 0 && (
+          <group position={[minX - (isCorporate ? 0.85 : 0.55), 2.48, entranceZ]}>
+            <mesh castShadow>
+              <boxGeometry args={[isCorporate ? 1.85 : 1.2, 0.08, isCorporate ? 3.5 : 2.5]} />
+              <meshStandardMaterial color="#343B40" roughness={0.34} metalness={0.72} />
+            </mesh>
+            <mesh position={[0, 0.042, 0]}>
+              <boxGeometry args={[isCorporate ? 1.7 : 1.08, 0.015, isCorporate ? 3.3 : 2.36]} />
+              <meshPhysicalMaterial
+                color="#DCEAF2"
+                transparent
+                opacity={0.42}
+                roughness={0.08}
+                metalness={0.1}
+              />
+            </mesh>
+            {/* Pilares esbeltos da marquise empresarial + filete LED quente */}
+            {isCorporate && (
+              <>
+                <mesh position={[-0.78, -1.24, -1.55]} castShadow>
+                  <boxGeometry args={[0.09, 2.48, 0.09]} />
+                  <meshStandardMaterial color="#343B40" roughness={0.34} metalness={0.75} />
+                </mesh>
+                <mesh position={[-0.78, -1.24, 1.55]} castShadow>
+                  <boxGeometry args={[0.09, 2.48, 0.09]} />
+                  <meshStandardMaterial color="#343B40" roughness={0.34} metalness={0.75} />
+                </mesh>
+                <mesh position={[0, -0.046, 0]}>
+                  <boxGeometry args={[0.08, 0.012, 2.6]} />
+                  <meshStandardMaterial
+                    color="#FFF6E5"
+                    emissive="#FFEAD0"
+                    emissiveIntensity={1.15}
+                  />
+                </mesh>
+              </>
+            )}
+          </group>
+        )}
+
+        {/* Totem institucional discreto na entrada de edifícios SEDE */}
+        {isCorporate && (
+          <group position={[minX - 1.35, 0, entranceZ + 2.35]}>
+            <mesh position={[0, 1.05, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.16, 2.1, 0.68]} />
+              <meshStandardMaterial color="#2D3439" roughness={0.38} metalness={0.55} />
+            </mesh>
+            <mesh position={[-0.085, 1.55, 0]}>
+              <boxGeometry args={[0.012, 0.42, 0.56]} />
+              <meshStandardMaterial color="#2D6A4F" roughness={0.36} />
+            </mesh>
+          </group>
+        )}
+
+        {/* Canteiros paisagísticos orgânicos nos cantos da fachada */}
+        <ArchitecturalPlanter position={[minX - 0.85, -0.025, minZ + 0.9]} width={0.72} depth={1.7} />
+        <ArchitecturalPlanter position={[minX - 0.85, -0.025, maxZ - 0.9]} width={0.72} depth={1.7} />
+        {!isMultiFloor && (
+          <>
+            <ArchitecturalPlanter position={[maxX + 0.72, -0.025, minZ + 0.9]} width={0.68} depth={1.6} />
+            <ArchitecturalPlanter position={[maxX + 0.72, -0.025, maxZ - 0.9]} width={0.68} depth={1.6} />
+          </>
+        )}
+      </group>
+
+      {/* 2. NÚCLEO DE CIRCULAÇÃO VERTICAL (Elevador Inox + Escada 2 Lances em prédios 2+ andares) */}
+      {isMultiFloor && (
+        <CorporateVerticalCore
+          position={[corePosX, 0, entranceZ]}
+          floors={floors}
+          visibleMaxFloor={topVisibleFloor}
+        />
+      )}
+
+      {/* 3. PAVIMENTOS EMPILHADOS (1º Andar, 2º Andar, ...) */}
+      {visibleFloors.map((fl) => {
+        const flSectors = sectorsByFloor.get(fl) || [];
+        const isLowerStoryClosed = fl < topVisibleFloor;
+        const isStoryInterior = isInteriorView && fl === topVisibleFloor;
+        return (
+          <FloorLevelShell
+            key={`floor-shell-${fl}`}
+            floorLevel={fl}
+            sectors={flSectors}
+            boardBounds={boardBounds}
+            isInteriorView={isStoryInterior}
+            isClosedStory={isLowerStoryClosed}
+            isCorporateBuilding={isCorporate}
+            hasVerticalCore={isMultiFloor}
+            activeRoomSectorId={isStoryInterior ? activeRoomSectorId : null}
+            qualityMode={qualityMode}
+            onFloorWalkTarget={isStoryInterior ? onFloorWalkTarget : undefined}
+            corridorFloorProps={corridorFloorProps}
+            thresholdProps={thresholdProps}
+          />
+        );
+      })}
     </group>
   );
 });

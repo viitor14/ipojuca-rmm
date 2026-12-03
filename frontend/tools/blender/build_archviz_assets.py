@@ -153,6 +153,15 @@ def make_material_library():
         "oak_warm": make_pbr_tex_material(
             "Mat_OakWarm", slot="wood_slat_oak", tint=(0.82, 0.72, 0.60), roughness=0.50, normal_strength=0.38, uv_scale=1.2
         ),
+        "walnut_exec": make_pbr_tex_material(
+            "Mat_WalnutExec", slot="wood_slat_oak", tint=(0.48, 0.36, 0.26), roughness=0.42, normal_strength=0.36, uv_scale=1.15
+        ),
+        "stone_dark": make_pbr_tex_material(
+            "Mat_StoneDark", slot="tech_floor_slate", tint=(0.28, 0.31, 0.34), roughness=0.32, metallic=0.06, normal_strength=0.22, uv_scale=0.9
+        ),
+        "leather_charcoal": make_pbr_tex_material(
+            "Mat_LeatherCharcoal", slot="medical_leather", tint=(0.24, 0.26, 0.29), roughness=0.46, normal_strength=0.34, uv_scale=2.6
+        ),
         # Quartzo / pedra clara PBR CC0 (porcelain_warm)
         "quartz_white": make_pbr_tex_material(
             "Mat_QuartzWhite", slot="porcelain_warm", tint=(0.98, 0.98, 0.97), roughness=0.28, metallic=0.04, normal_strength=0.14, uv_scale=0.8
@@ -807,6 +816,181 @@ def build_server_rack_v2(M):
     return export_archviz_glb("server_rack_v2")
 
 
+# ===========================================================================
+# 16. EXEC DESK v2 (Mesa executiva em L nogueira/grafite para Gabinete / Diretoria)
+# ===========================================================================
+def build_exec_desk_v2(M):
+    # Tampo principal em nogueira (altura exata 0.76m para receber workstation_pc)
+    W, D, H = 2.02, 0.86, 0.76
+    box("ExecTop", (W, D, 0.048), (0, 0, H - 0.024), M["walnut_exec"], bevel=0.008, segments=3)
+    # Desk pad executivo em couro chumbo embutido
+    box("ExecBlotter", (0.82, 0.42, 0.006), (-0.08, -0.08, H + 0.003), M["leather_charcoal"], bevel=0.002)
+    # Caixa de tomadas em aluminio escovado
+    box("ExecGrommet", (0.26, 0.11, 0.008), (0.52, 0.22, H + 0.003), M["metal_aluminum"], bevel=0.002)
+    # Painel frontal arquitetonico ripado com filete de aco
+    box("ExecFrontPanel", (W - 0.16, 0.036, 0.58), (0, D / 2 - 0.08, 0.39), M["walnut_exec"], bevel=0.005)
+    for i in range(-7, 8):
+        box(f"ExecSlat_{i}", (0.045, 0.018, 0.54), (i * 0.11, D / 2 - 0.055, 0.39), M["oak_warm"], bevel=0.003)
+    box("ExecTrimMetal", (W - 0.14, 0.02, 0.024), (0, D / 2 - 0.048, 0.66), M["metal_stainless"], bevel=0.003)
+    # Pedestal esquerdo em grafite + pe direito arquitetonico em L
+    box("ExecPedestalL", (0.46, D - 0.10, H - 0.05), (-W / 2 + 0.25, -0.02, (H - 0.05) / 2), M["matte_graphite"], bevel=0.008)
+    for di, dz in enumerate([0.16, 0.38, 0.56]):
+        box(f"ExecDrawer_{di}", (0.42, 0.022, 0.16), (-W / 2 + 0.25, -D / 2 + 0.03, dz), M["walnut_exec"], bevel=0.004)
+        box(f"ExecHandle_{di}", (0.14, 0.018, 0.014), (-W / 2 + 0.25, -D / 2 + 0.014, dz + 0.04), M["metal_stainless"], bevel=0.003)
+    box("ExecLegR", (0.06, D - 0.10, H - 0.05), (W / 2 - 0.08, -0.02, (H - 0.05) / 2), M["metal_anthracite"], bevel=0.006)
+    # Retorno lateral executivo (L a direita) com armario baixo
+    box("ExecReturnTop", (0.54, 1.08, 0.040), (W / 2 - 0.27, -D / 2 - 0.50, H - 0.042), M["walnut_exec"], bevel=0.006)
+    box("ExecReturnCab", (0.50, 0.96, H - 0.08), (W / 2 - 0.27, -D / 2 - 0.48, (H - 0.08) / 2), M["matte_graphite"], bevel=0.008)
+    box("ExecReturnTrim", (0.52, 0.98, 0.04), (W / 2 - 0.27, -D / 2 - 0.48, 0.02), M["metal_anthracite"], bevel=0.004)
+    return export_archviz_glb("exec_desk_v2")
+
+
+# ===========================================================================
+# 17. MEETING TABLE v2 (Mesa de conferencia 6 lugares + cadeiras corporativas)
+# ===========================================================================
+def build_meeting_table_v2(M):
+    W, D, H = 3.00, 1.28, 0.75
+    # Tampo corporativo em nogueira com borda chanfrada + faixa central de conectividade
+    box("ConfTop", (W, D, 0.046), (0, 0, H - 0.023), M["walnut_exec"], bevel=0.014, segments=3)
+    box("ConfCenterInlay", (1.65, 0.22, 0.006), (0, 0, H + 0.002), M["stone_dark"], bevel=0.002)
+    for px in [-0.52, 0.0, 0.52]:
+        box(f"ConfPowerBox_{px}", (0.24, 0.12, 0.010), (px, 0, H + 0.005), M["metal_aluminum"], bevel=0.002)
+    # Bases arquitetonicas duplas em aco antracite + travessa estrutural
+    for side in [-1, 1]:
+        bx = side * 0.96
+        box(f"ConfBasePlate_{side}", (0.18, 0.84, 0.026), (bx, 0, 0.013), M["metal_anthracite"], bevel=0.004)
+        box(f"ConfPillar_{side}", (0.12, 0.62, H - 0.08), (bx, 0, (H - 0.08) / 2 + 0.02), M["metal_anthracite"], bevel=0.008)
+        box(f"ConfFlange_{side}", (0.28, 0.76, 0.028), (bx, 0, H - 0.058), M["metal_anthracite"], bevel=0.004)
+    box("ConfBeam", (1.92, 0.08, 0.07), (0, 0, H - 0.11), M["metal_anthracite"], bevel=0.004)
+
+    # 6 cadeiras corporativas alinhadas ao redor da mesa (3 norte + 3 sul)
+    for row_idx, sy in enumerate([-1, 1]):
+        cy = sy * (D / 2 + 0.26)
+        for ci, cx in enumerate([-0.92, 0.0, 0.92]):
+            tag = f"C_{row_idx}_{ci}"
+            # Base cromada + coluna
+            cyl(f"{tag}_Stem", 0.026, 0.34, (cx, cy, 0.21), M["metal_aluminum"])
+            for ang_i in range(4):
+                ang = ang_i * math.pi / 2 + math.pi / 4
+                lx = cx + math.cos(ang) * 0.17
+                ly = cy + math.sin(ang) * 0.17
+                box(f"{tag}_Leg_{ang_i}", (0.24, 0.03, 0.025), (lx, ly, 0.04), M["metal_aluminum"], rot=(0, 0, ang), bevel=0.004)
+            # Assento e encosto executivo em couro chumbo
+            box(f"{tag}_Seat", (0.46, 0.44, 0.065), (cx, cy, 0.44), M["leather_charcoal"], bevel=0.018, segments=3)
+            box(f"{tag}_Back", (0.44, 0.065, 0.46), (cx, cy + sy * 0.21, 0.68), M["leather_charcoal"], bevel=0.018, segments=3)
+            # Bracos em aluminio
+            for arm_s in [-1, 1]:
+                box(f"{tag}_Arm_{arm_s}", (0.032, 0.28, 0.024), (cx + arm_s * 0.24, cy, 0.62), M["metal_anthracite"], bevel=0.005)
+                box(f"{tag}_ArmP_{arm_s}", (0.028, 0.032, 0.18), (cx + arm_s * 0.24, cy + sy * 0.06, 0.53), M["metal_aluminum"], bevel=0.004)
+    return export_archviz_glb("meeting_table_v2")
+
+
+# ===========================================================================
+# 18. WALL DISPLAY TV v2 (Tela corporativa 75" + barra de videoconferencia)
+# ===========================================================================
+def build_wall_display_tv_v2(M):
+    W, H = 1.72, 0.98
+    # Suporte parede + chassi ultrafino grafite
+    box("TvMount", (0.84, 0.045, 0.44), (0, -0.022, 0.54), M["metal_anthracite"], bevel=0.004)
+    box("TvChassis", (W, 0.042, H), (0, 0.015, 0.54), M["chassis_dark"], bevel=0.008, segments=3)
+    # Moldura frontal minimalista + painel de exibicao
+    box("TvPanel", (W - 0.045, 0.010, H - 0.045), (0, 0.036, 0.54), M["screen"], bevel=0.002)
+    # Graficos institucionais sutis na tela (barras e cabeçalho editorial)
+    box("TvHeaderBar", (W - 0.14, 0.004, 0.065), (0, 0.042, 0.93), M["led_green"], bevel=0.001)
+    for bi, (bx, bh) in enumerate([(-0.48, 0.28), (-0.28, 0.42), (-0.08, 0.34), (0.12, 0.48), (0.32, 0.38)]):
+        box(f"TvChartBar_{bi}", (0.11, 0.004, bh), (bx, 0.042, 0.24 + bh / 2), M["box_teal"], bevel=0.001)
+    # Barra de videoconferencia (soundbar + camera) abaixo da TV
+    box("VcBar", (0.76, 0.075, 0.082), (0, 0.036, -0.02), M["matte_graphite"], bevel=0.016, segments=3)
+    cyl("VcLens", 0.022, 0.024, (0, 0.075, -0.02), M["metal_aluminum"], rot=(math.pi / 2, 0, 0))
+    box("VcLed", (0.032, 0.006, 0.008), (0.12, 0.075, -0.02), M["led_green"], bevel=0.001)
+    return export_archviz_glb("wall_display_tv_v2")
+
+
+# ===========================================================================
+# 19. CORPORATE SOFA v2 (Sofa lounge executivo 3 lugares + mesa de centro)
+# ===========================================================================
+def build_corporate_sofa_v2(M):
+    # Sofa lounge 3 lugares em linho grafite + base nogueira + pes inox
+    SW, SD = 2.08, 0.84
+    box("SofaWoodBase", (SW, SD - 0.04, 0.075), (0, -0.36, 0.17), M["walnut_exec"], bevel=0.008)
+    for lx in [-SW / 2 + 0.12, SW / 2 - 0.12]:
+        for ly in [-0.70, -0.04]:
+            cyl(f"SofaLeg_{lx:.1f}_{ly:.1f}", 0.022, 0.14, (lx, ly, 0.07), M["metal_stainless"])
+    # 3 almofadas de assento + 3 encostos + 2 bracos estruturados
+    for i, cx in enumerate([-0.62, 0.0, 0.62]):
+        box(f"SofaSeat_{i}", (0.60, 0.64, 0.16), (cx, -0.32, 0.29), M["fabric_charcoal"], bevel=0.032, segments=3)
+        box(f"SofaBack_{i}", (0.59, 0.16, 0.42), (cx, -0.66, 0.56), M["fabric_charcoal"], bevel=0.032, segments=3)
+    for side in [-1, 1]:
+        box(f"SofaArm_{side}", (0.14, SD - 0.06, 0.44), (side * (SW / 2 - 0.07), -0.36, 0.41), M["fabric_charcoal"], bevel=0.024, segments=3)
+    # Almofada decorativa sage
+    box("SofaAccentPillow", (0.34, 0.11, 0.30), (-0.72, -0.52, 0.50), M["fabric_sage"], rot=(0.15, 0, 0.25), bevel=0.035, segments=3)
+
+    # Mesa de centro corporativa a frente do sofa (pedra escura + pes metal grafite)
+    TW, TD, TH = 1.12, 0.56, 0.38
+    box("CoffeeTop", (TW, TD, 0.032), (0, 0.48, TH - 0.016), M["stone_dark"], bevel=0.008, segments=3)
+    box("CoffeeShelf", (TW - 0.12, TD - 0.12, 0.022), (0, 0.48, 0.13), M["walnut_exec"], bevel=0.004)
+    for lx in [-TW / 2 + 0.08, TW / 2 - 0.08]:
+        for ly in [0.48 - TD / 2 + 0.07, 0.48 + TD / 2 - 0.07]:
+            box(f"CoffeeLeg_{lx:.1f}_{ly:.1f}", (0.028, 0.028, TH - 0.03), (lx, ly, (TH - 0.03) / 2), M["metal_anthracite"], bevel=0.004)
+    # Revistas / pastas institucionais sobre a mesa de centro
+    box("MagazineA", (0.26, 0.20, 0.016), (-0.18, 0.48, TH + 0.008), M["laminate_ivory"], rot=(0, 0, 0.12), bevel=0.002)
+    box("MagazineB", (0.24, 0.18, 0.014), (-0.16, 0.49, TH + 0.023), M["box_teal"], rot=(0, 0, -0.08), bevel=0.002)
+    return export_archviz_glb("corporate_sofa_v2")
+
+
+# ===========================================================================
+# 20. COFFEE CREDENZA v2 (Aparador executivo em nogueira/quartzo + cafeteira)
+# ===========================================================================
+def build_coffee_credenza_v2(M):
+    W, D, H = 1.62, 0.48, 0.82
+    box("CredBody", (W, D - 0.02, H - 0.16), (0, 0, 0.14 + (H - 0.16) / 2), M["walnut_exec"], bevel=0.008, segments=3)
+    box("CredTop", (W + 0.02, D + 0.02, 0.032), (0, 0, H - 0.016), M["quartz_white"], bevel=0.006, segments=3)
+    # 4 portas com frisos e puxadores metalicos
+    for i in range(4):
+        dx = -W / 2 + 0.21 + i * 0.40
+        box(f"CredDoor_{i}", (0.37, 0.020, H - 0.22), (dx, D / 2 - 0.004, 0.14 + (H - 0.18) / 2), M["oak_warm"], bevel=0.005)
+        box(f"CredKnob_{i}", (0.016, 0.022, 0.14), (dx + (0.14 if i % 2 == 0 else -0.14), D / 2 + 0.014, 0.58), M["metal_anthracite"], bevel=0.003)
+    # Pes metalicos elevados
+    for lx in [-W / 2 + 0.12, W / 2 - 0.12]:
+        for ly in [-D / 2 + 0.08, D / 2 - 0.08]:
+            box(f"CredLeg_{lx:.1f}_{ly:.1f}", (0.028, 0.028, 0.14), (lx, ly, 0.07), M["metal_anthracite"], bevel=0.004)
+    # Cafeteira espresso corporativa + bandeja de xicaras
+    box("CoffeeMachBody", (0.30, 0.34, 0.36), (-0.42, -0.02, H + 0.18), M["chassis_dark"], bevel=0.010)
+    box("CoffeeMachFront", (0.26, 0.024, 0.22), (-0.42, 0.155, H + 0.24), M["metal_stainless"], bevel=0.005)
+    box("CoffeeMachLed", (0.04, 0.006, 0.012), (-0.42, 0.170, H + 0.31), M["led_green"], bevel=0.001)
+    box("CupTray", (0.38, 0.24, 0.016), (0.08, 0.02, H + 0.008), M["stone_dark"], bevel=0.003)
+    for ci, cx in enumerate([-0.04, 0.08, 0.20]):
+        cyl(f"Cup_{ci}", 0.032, 0.068, (cx, 0.02, H + 0.05), M["clinical_white"])
+    # Pasta / livros verticais no canto direito
+    for bi, bx in enumerate([0.52, 0.56, 0.61]):
+        box(f"Binder_{bi}", (0.036, 0.24, 0.28), (bx, -0.04, H + 0.14), M["box_slate" if bi % 2 == 0 else "box_teal"], bevel=0.003)
+    return export_archviz_glb("coffee_credenza_v2")
+
+
+# ===========================================================================
+# 21. MULTIFUNCTION PRINTER v2 (Multifuncional corporativa A3/A4 de piso)
+# ===========================================================================
+def build_multifunction_printer_v2(M):
+    W, D, H = 0.64, 0.62, 1.12
+    # Gabinete inferior com 3 gavetas de papel A4/A3
+    box("MfpBase", (W, D, 0.68), (0, 0, 0.34), M["laminate_ivory"], bevel=0.010, segments=3)
+    box("MfpPlinth", (W - 0.04, D - 0.04, 0.05), (0, 0, 0.025), M["chassis_dark"], bevel=0.004)
+    for ti, tz in enumerate([0.16, 0.34, 0.52]):
+        box(f"MfpTray_{ti}", (W - 0.08, 0.022, 0.14), (0, D / 2 + 0.004, tz), M["clinical_white"], bevel=0.005)
+        box(f"MfpTrayGrip_{ti}", (0.18, 0.016, 0.024), (0, D / 2 + 0.016, tz + 0.03), M["matte_graphite"], bevel=0.003)
+    # Baia central de saida de folhas (recuo escuro)
+    box("MfpOutputBay", (W - 0.10, D - 0.08, 0.18), (-0.02, 0.02, 0.77), M["matte_graphite"], bevel=0.006)
+    box("MfpPaperOut", (0.28, 0.22, 0.012), (-0.06, 0.12, 0.70), M["clinical_white"], bevel=0.001)
+    # Modulo scanner + alimentador automatico ADF superior
+    box("MfpScanner", (W, D - 0.02, 0.16), (0, 0, 0.94), M["clinical_white"], bevel=0.010, segments=3)
+    box("MfpAdf", (W - 0.08, D - 0.14, 0.09), (-0.02, -0.04, 1.06), M["matte_graphite"], bevel=0.012, segments=3)
+    # Painel touchscreen inclinado + LED dinamico
+    box("MfpConsole", (0.24, 0.14, 0.032), (0.16, D / 2 + 0.04, 0.93), M["chassis_dark"], rot=(0.45, 0, 0), bevel=0.006)
+    box("MfpScreen", (0.18, 0.09, 0.006), (0.16, D / 2 + 0.048, 0.946), M["screen"], rot=(0.45, 0, 0), bevel=0.001)
+    box("StatusLed_Mfp", (0.045, 0.012, 0.010), (0.26, D / 2 + 0.012, 0.96), M["led_green"], bevel=0.002)
+    return export_archviz_glb("multifunction_printer_v2", keep_separate={"StatusLed_Mfp"})
+
+
 BUILDERS = [
     ("workstation_pc", "workstation_pc_v2", build_workstation_pc_v2),
     ("office_desk", "office_desk_v2", build_office_desk_v2),
@@ -823,6 +1007,12 @@ BUILDERS = [
     ("pharmacy_shelf", "pharmacy_shelf_v2", build_pharmacy_shelf_v2),
     ("vaccine_fridge", "vaccine_fridge_v2", build_vaccine_fridge_v2),
     ("server_rack", "server_rack_v2", build_server_rack_v2),
+    ("exec_desk", "exec_desk_v2", build_exec_desk_v2),
+    ("meeting_table", "meeting_table_v2", build_meeting_table_v2),
+    ("wall_display_tv", "wall_display_tv_v2", build_wall_display_tv_v2),
+    ("corporate_sofa", "corporate_sofa_v2", build_corporate_sofa_v2),
+    ("coffee_credenza", "coffee_credenza_v2", build_coffee_credenza_v2),
+    ("multifunction_printer", "multifunction_printer_v2", build_multifunction_printer_v2),
 ]
 
 

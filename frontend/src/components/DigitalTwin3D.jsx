@@ -9,7 +9,12 @@ import { LightingEnvironment } from './twin/LightingEnvironment';
 import { CameraController } from './twin/CameraController';
 import { FirstPersonHud } from './twin/FirstPersonHud';
 import { RoomFurniture } from './twin/RoomFurniture';
-import { computeNavigationGraph } from './twin/floorPlan';
+import {
+  computeNavigationGraph,
+  getFloorElevation,
+  getSectorFloorLevel,
+  getUnitFloors,
+} from './twin/floorPlan';
 import { computeMachineLayout } from './twin/layoutEngine';
 import { preloadCoreArchVizAssets, useArchVizModel } from './twin/assetLoader';
 import { preloadArchVizTextures } from './twin/pbrMaterials';
@@ -55,6 +60,7 @@ function SceneProjectionBridge({
       sectors.map((s) => {
         const bx = Number(s.bounds_x || 0);
         const bz = Number(s.bounds_z || 0);
+        const fy = getFloorElevation(getSectorFloorLevel(s));
         const width = Number(s.width_3d || 9.0);
         const depth = Number(s.depth_3d || 5.0);
         const edgeX = Math.max(0.8, width * 0.28);
@@ -63,11 +69,11 @@ function SceneProjectionBridge({
         return {
           id: Number(s.id),
           candidates: [
-            { x: bx - edgeX, y: 2.58, z: northZ },
-            { x: bx, y: 2.58, z: northZ },
-            { x: bx + edgeX, y: 2.58, z: northZ },
-            { x: bx - edgeX * 0.9, y: 0.32, z: southZ },
-            { x: bx + edgeX * 0.9, y: 0.32, z: southZ },
+            { x: bx - edgeX, y: fy + 2.58, z: northZ },
+            { x: bx, y: fy + 2.58, z: northZ },
+            { x: bx + edgeX, y: fy + 2.58, z: northZ },
+            { x: bx - edgeX * 0.9, y: fy + 0.32, z: southZ },
+            { x: bx + edgeX * 0.9, y: fy + 0.32, z: southZ },
           ],
         };
       }),
@@ -279,21 +285,25 @@ const WorkstationStationGroup = React.memo(function WorkstationStationGroup({
 }) {
   const posX = layoutPos ? layoutPos.x : Number(machine.pos_x || 0);
   const posZ = layoutPos ? layoutPos.z : Number(machine.pos_z || 0);
+  const floorY = layoutPos?.floorY ?? 0;
   const rotY = layoutPos?.rotY || 0;
   const hideDesk = Boolean(layoutPos?.hideDesk);
-  const surfaceY = layoutPos?.surfaceY ?? 0.816;
+  const hideChair = Boolean(layoutPos?.hideChair);
+  const localSurfaceY = (layoutPos?.surfaceY ?? floorY + 0.816) - floorY;
   const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
 
   return (
-    <group position={[posX, 0, posZ]} rotation={[0, rotY, 0]}>
+    <group position={[posX, floorY, posZ]} rotation={[0, rotY, 0]}>
       {!hideDesk && (
         <Suspense fallback={null}>
           <ArchVizDesk anisotropy={anisotropy} />
         </Suspense>
       )}
-      <Suspense fallback={null}>
-        <ArchVizChair anisotropy={anisotropy} />
-      </Suspense>
+      {!hideChair && (
+        <Suspense fallback={null}>
+          <ArchVizChair anisotropy={anisotropy} />
+        </Suspense>
+      )}
       <Suspense
         fallback={
           <FallbackWorkstationModel
@@ -303,7 +313,7 @@ const WorkstationStationGroup = React.memo(function WorkstationStationGroup({
             onSelect={onSelect}
             onHoverChange={onHoverChange}
             nowTimestamp={nowTimestamp}
-            position={[0, surfaceY, 0]}
+            position={[0, localSurfaceY, 0]}
           />
         }
       >
@@ -315,7 +325,7 @@ const WorkstationStationGroup = React.memo(function WorkstationStationGroup({
           onSelect={onSelect}
           onHoverChange={onHoverChange}
           nowTimestamp={nowTimestamp}
-          position={[0, surfaceY, 0]}
+          position={[0, localSurfaceY, 0]}
         />
       </Suspense>
     </group>
@@ -330,6 +340,7 @@ export function DigitalTwin3D({
   machines = [],
   selectedMachine,
   selectedSector,
+  activeFloor = 'ALL',
   onSelectMachine,
   onOpenMachineChat,
   onSelectSector,
@@ -356,8 +367,43 @@ export function DigitalTwin3D({
   const [walkTarget, setWalkTarget] = useState(null);
 
   const effectiveNow = nowTimestamp || Date.now();
+  const floors = useMemo(() => getUnitFloors(sectors), [sectors]);
+  const isMultiFloor = floors.length > 1;
+  const resolvedActiveFloor = useMemo(() => {
+    if (!isMultiFloor) return floors[0] || 1;
+    if (activeFloor === 'ALL') return 'ALL';
+    const n = Number(activeFloor);
+    return floors.includes(n) ? n : 'ALL';
+  }, [isMultiFloor, floors, activeFloor]);
+
+  // Andar aberto superior em corte (em ALL = último andar; em 1/2 = aquele andar)
+  const openFloorLevel =
+    resolvedActiveFloor === 'ALL'
+      ? floors[floors.length - 1] || 1
+      : Number(resolvedActiveFloor);
+
+  const fpFloorLevel = useMemo(() => {
+    if (selectedSector) return getSectorFloorLevel(selectedSector);
+    if (selectedMachine) {
+      const mSec = sectors.find((s) => Number(s.id) === Number(selectedMachine.sector_id));
+      if (mSec) return getSectorFloorLevel(mSec);
+    }
+    return openFloorLevel;
+  }, [selectedSector, selectedMachine, sectors, openFloorLevel]);
+
+  // Em 1ª Pessoa, o andar exibido deve corresponder ao andar em que o operador está caminhando
+  const effectiveRenderFloor =
+    cameraMode === 'FIRST_PERSON' ? fpFloorLevel : resolvedActiveFloor;
+  const effectiveOpenFloor =
+    effectiveRenderFloor === 'ALL'
+      ? floors[floors.length - 1] || 1
+      : Number(effectiveRenderFloor);
+
   const boardBounds = useMemo(() => computeBoardBounds(sectors), [sectors]);
-  const navigationGraph = useMemo(() => computeNavigationGraph(sectors), [sectors]);
+  const navigationGraph = useMemo(
+    () => computeNavigationGraph(sectors, null, null, fpFloorLevel),
+    [sectors, fpFloorLevel]
+  );
   const isInteriorView = cameraMode === 'FIRST_PERSON';
 
   const handleClearWalkTarget = useCallback(() => {
@@ -386,6 +432,40 @@ export function DigitalTwin3D({
     [unitMachines, sectors]
   );
 
+  // Setores e máquinas visíveis na cena 3D (todos os pisos <= andar aberto)
+  const visible3DSectors = useMemo(
+    () => sectors.filter((s) => getSectorFloorLevel(s) <= effectiveOpenFloor),
+    [sectors, effectiveOpenFloor]
+  );
+  const visible3DSectorIds = useMemo(
+    () => new Set(visible3DSectors.map((s) => Number(s.id))),
+    [visible3DSectors]
+  );
+  const visible3DMachines = useMemo(
+    () => unitMachines.filter((m) => visible3DSectorIds.has(Number(m.sector_id))),
+    [unitMachines, visible3DSectorIds]
+  );
+
+  // Rótulos 2D projetados apenas para o pavimento aberto atual (evita etiquetas vazando pela laje!)
+  const overlaySectors = useMemo(
+    () =>
+      isMultiFloor
+        ? sectors.filter((s) => getSectorFloorLevel(s) === effectiveOpenFloor)
+        : sectors,
+    [isMultiFloor, sectors, effectiveOpenFloor]
+  );
+  const overlaySectorIds = useMemo(
+    () => new Set(overlaySectors.map((s) => Number(s.id))),
+    [overlaySectors]
+  );
+  const overlayMachines = useMemo(
+    () =>
+      isMultiFloor
+        ? unitMachines.filter((m) => overlaySectorIds.has(Number(m.sector_id)))
+        : unitMachines,
+    [isMultiFloor, unitMachines, overlaySectorIds]
+  );
+
   const sectorCounts = useMemo(() => {
     const counts = new Map();
     for (const m of unitMachines) {
@@ -411,6 +491,8 @@ export function DigitalTwin3D({
   }, [
     unitMachines,
     sectors,
+    effectiveRenderFloor,
+    effectiveOpenFloor,
     activeFilter,
     selectedMachine?.id,
     selectedSector?.id,
@@ -433,6 +515,7 @@ export function DigitalTwin3D({
         ...selectedMachine,
         pos_x: machineLayout.get(selectedMachine.id)?.x ?? selectedMachine.pos_x,
         pos_z: machineLayout.get(selectedMachine.id)?.z ?? selectedMachine.pos_z,
+        floor_y: machineLayout.get(selectedMachine.id)?.floorY ?? 0,
       }
     : null;
 
@@ -449,13 +532,15 @@ export function DigitalTwin3D({
     return Number.isFinite(n) && n >= 0.35 && n <= 3 ? n : 1;
   }, []);
 
-  const contactBakeKey = `${activeUnit?.id || 0}-${sectors.length}-${unitMachines.length}-${sceneLayers.furniture ? 1 : 0}`;
+  const contactFloorY = getFloorElevation(effectiveOpenFloor);
+  const contactBakeKey = `${activeUnit?.id || 0}-${effectiveOpenFloor}-${sectors.length}-${unitMachines.length}-${sceneLayers.furniture ? 1 : 0}`;
 
   return (
     <StageContainer
       data-zoom-tier={zoomTier}
       data-camera-mode={cameraMode}
       data-quality-mode={qualityMode}
+      data-active-floor={String(effectiveRenderFloor)}
     >
       <Canvas
         shadows
@@ -477,14 +562,17 @@ export function DigitalTwin3D({
           qualityMode={qualityMode}
           isInteriorView={isInteriorView}
           contactBakeKey={contactBakeKey}
+          contactFloorY={contactFloorY}
         />
 
-        {/* Controlador Unificado de Câmera (Isométrica, Planta, Sala, 1ª Pessoa com Colisão, Foco) */}
+        {/* Controlador Unificado de Câmera (Isométrica, Planta, Sala, 1ª Pessoa Multi-Andar, Foco) */}
         <CameraController
           cameraMode={cameraMode}
           selectedMachine={focusMachine}
           selectedSector={selectedSector}
           sectors={sectors}
+          activeFloor={effectiveRenderFloor}
+          isMultiFloor={isMultiFloor}
           navigationGraph={navigationGraph}
           controlsRef={controlsRef}
           boardBounds={boardBounds}
@@ -498,8 +586,8 @@ export function DigitalTwin3D({
 
         {/* Ponte única de projeção 3D -> 2D para a camada operacional */}
         <SceneProjectionBridge
-          sectors={sectors}
-          machines={unitMachines}
+          sectors={overlaySectors}
+          machines={overlayMachines}
           machineLayout={machineLayout}
           controlsRef={controlsRef}
           boardBounds={boardBounds}
@@ -509,9 +597,11 @@ export function DigitalTwin3D({
           syncVersion={syncVersion}
         />
 
-        {/* Arquitetura Realista PBR (Calçada, Corredores, Paredes Cutaway ↔ 2.85m, Portas, Janelas, Forro) */}
+        {/* Arquitetura Realista PBR Multi-Pavimentos (Clínica ou Empresarial SEDE + Elevador/Escada) */}
         <ArchitecturalShell
           sectors={sectors}
+          unitType={activeUnit?.unit_type || 'USF'}
+          activeFloor={effectiveRenderFloor}
           boardBounds={boardBounds}
           isInteriorView={isInteriorView}
           activeRoomSectorId={currentRoom?.sectorId ?? selectedSector?.id ?? null}
@@ -519,9 +609,9 @@ export function DigitalTwin3D({
           onFloorWalkTarget={handleFloorWalkTarget}
         />
 
-        {/* Mobiliário Profissional PBR/Draco por Setor (zero blocos <boxGeometry>) */}
+        {/* Mobiliário Profissional PBR/Draco por Setor e Pavimento */}
         {sceneLayers.furniture !== false &&
-          sectors.map((sector) => (
+          visible3DSectors.map((sector) => (
             <RoomFurniture
               key={`furn-${sector.id}`}
               sector={sector}
@@ -530,7 +620,7 @@ export function DigitalTwin3D({
           ))}
 
         {/* Computadores Reais do RMM (zero equipamentos fictícios) */}
-        {unitMachines.map((machine) => {
+        {visible3DMachines.map((machine) => {
           const isMatch =
             !matchingMachineIds || matchingMachineIds.has(Number(machine.id));
           return (
@@ -551,8 +641,8 @@ export function DigitalTwin3D({
 
       {/* Camada operacional inteligente: placas de setores interativas, etiquetas adaptativas e modo 1ª Pessoa */}
       <TwinOperationalOverlay
-        sectors={sectors}
-        machines={unitMachines}
+        sectors={overlaySectors}
+        machines={overlayMachines}
         sectorCounts={sectorCounts}
         selectedMachineId={selectedMachine?.id || null}
         selectedSectorId={selectedSector?.id || null}

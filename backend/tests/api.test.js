@@ -12,6 +12,7 @@ const repository = require('../src/database/repository');
 const socketHub = require('../src/realtime/socketHub');
 const { signTaskPayload, verifyTaskSignature } = require('../src/config/taskCatalog');
 const {
+  createJwtToken,
   hashPassword,
   verifyPassword,
   isLegacyPasswordHash,
@@ -1903,4 +1904,91 @@ test('24. Ciclo #66: Central Unificada de Mensagens (Inbox multi-unidade, filtro
   });
   const deliveredMsg = hist2.data.messages.find((m) => m.id === tiReply.data.message.id);
   assert.equal(Number(deliveredMsg.delivered_to_agent), 1);
+});
+
+test('25. Ciclo #67: Edifício Empresarial Multi-Pavimentos (floor_level, temas corporativos, template 2 andares e RBAC)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+
+  // 1. Criar unidade SEDE com planta empresarial de 2 andares (8 salas corporativas)
+  const createSede = await requestJson('POST', '/api/units', {
+    headers: adminHdr,
+    body: {
+      name: 'Secretaria Municipal de Saúde',
+      code: 'SESAU-SEDE',
+      unit_type: 'SEDE',
+      neighborhood: 'Ipojuca Centro',
+      address: 'Empresarial Saúde Ipojuca, Centro',
+      corporate_template: true,
+    },
+  });
+  assert.equal(createSede.status, 201);
+  const sede = createSede.data.unit;
+  assert.equal(sede.unit_type, 'SEDE');
+  assert.equal(sede.sectors.length, 8);
+  const floor1 = sede.sectors.filter((s) => Number(s.floor_level) === 1);
+  const floor2 = sede.sectors.filter((s) => Number(s.floor_level) === 2);
+  assert.equal(floor1.length, 4);
+  assert.equal(floor2.length, 4);
+  assert.ok(floor1.some((s) => s.room_theme === 'LOBBY'));
+  assert.ok(floor1.some((s) => s.room_theme === 'TI'));
+  assert.ok(floor2.some((s) => s.room_theme === 'EXEC'));
+  assert.ok(floor2.some((s) => s.room_theme === 'MEET'));
+
+  // 2. Criar sala adicional no 2º andar via CRUD e mover entre andares
+  const addSec = await requestJson('POST', `/api/units/${sede.id}/sectors`, {
+    headers: techHdr,
+    body: {
+      name: 'Assessoria Jurídica',
+      code: 'JURID',
+      room_theme: 'OPEN',
+      floor_level: 2,
+      auto_size: true,
+    },
+  });
+  assert.equal(addSec.status, 201);
+  assert.equal(Number(addSec.data.sector.floor_level), 2);
+  assert.equal(addSec.data.sector.room_theme, 'OPEN');
+
+  const editSec = await requestJson('PUT', `/api/sectors/${addSec.data.sector.id}`, {
+    headers: techHdr,
+    body: {
+      floor_level: 1,
+      room_theme: 'EXEC',
+    },
+  });
+  assert.equal(editSec.status, 200);
+  assert.equal(Number(editSec.data.sector.floor_level), 1);
+  assert.equal(editSec.data.sector.room_theme, 'EXEC');
+
+  // 3. Endpoint apply-corporate-template exige ADMIN_N2 (403 para TECH_N1)
+  const techApply = await requestJson('POST', `/api/units/1/apply-corporate-template`, {
+    headers: techHdr,
+  });
+  assert.equal(techApply.status, 403);
+
+  // 4. Aplicar template empresarial em unidade existente vazia converte para SEDE 2 andares e audita
+  const createEmpty = await requestJson('POST', '/api/units', {
+    headers: adminHdr,
+    body: {
+      name: 'Anexo Administrativo Saúde',
+      code: 'ANEXO-ADM',
+      unit_type: 'USF',
+      create_default_sectors: false,
+    },
+  });
+  const applied = await requestJson(
+    'POST',
+    `/api/units/${createEmpty.data.unit.id}/apply-corporate-template`,
+    { headers: adminHdr }
+  );
+  assert.equal(applied.status, 200);
+  assert.equal(applied.data.unit.unit_type, 'SEDE');
+  assert.equal(applied.data.unit.sectors.length, 8);
+  assert.ok(
+    repository.auditLogs.some((l) => l.action_type === 'UNIT_CORPORATE_TEMPLATE_APPLIED')
+  );
 });

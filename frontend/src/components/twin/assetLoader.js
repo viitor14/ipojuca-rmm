@@ -9,7 +9,7 @@ import { useGLTF } from '@react-three/drei';
  */
 
 export const DRACO_DECODER_PATH = '/draco/';
-export const ARCHVIZ_ASSET_VERSION = '21c';
+export const ARCHVIZ_ASSET_VERSION = '67a';
 
 export const ARCHVIZ_ASSETS = {
   workstation_pc: `/models/archviz/workstation_pc_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
@@ -27,6 +27,12 @@ export const ARCHVIZ_ASSETS = {
   pharmacy_shelf: `/models/archviz/pharmacy_shelf_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
   vaccine_fridge: `/models/archviz/vaccine_fridge_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
   server_rack: `/models/archviz/server_rack_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  exec_desk: `/models/archviz/exec_desk_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  meeting_table: `/models/archviz/meeting_table_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  wall_display_tv: `/models/archviz/wall_display_tv_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  corporate_sofa: `/models/archviz/corporate_sofa_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  coffee_credenza: `/models/archviz/coffee_credenza_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  multifunction_printer: `/models/archviz/multifunction_printer_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
 };
 
 export function resolveArchVizUrl(slotKey) {
@@ -84,6 +90,12 @@ export function preloadCoreArchVizAssets() {
     'pharmacy_shelf',
     'vaccine_fridge',
     'server_rack',
+    'exec_desk',
+    'meeting_table',
+    'wall_display_tv',
+    'corporate_sofa',
+    'coffee_credenza',
+    'multifunction_printer',
   ];
   for (const key of coreKeys) {
     useGLTF.preload(resolveArchVizUrl(key), DRACO_DECODER_PATH);

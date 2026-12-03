@@ -291,3 +291,19 @@ Para assegurar credibilidade visual de maquete arquitetônica premium (estética
 - **Biblioteca PBR + Draco (`frontend/public/models/archviz/`, 15 modelos, `5,07 MB` totais):**
   - Gerada em Blender 5.3 ([build_archviz_assets.py](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/tools/blender/build_archviz_assets.py)) com curadoria plug-and-play para modelos externos de IA ([curate_ai_asset.py](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/tools/blender/curate_ai_asset.py) + [manifest.json](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/public/models/archviz/manifest.json)).
   - `workstation_pc_v2.glb`: monitor 24" slim com tela realista em 3 estados (*Online*, *Ocioso*, *Offline*), gabinete SFF corporativo, deskmat, teclado e mouse em apenas `4` meshes (`-93%` *draw calls*), com filete de status discreto na base substituindo a antiga moldura CAD.
+
+
+---
+
+## 15. Edifício Empresarial Multi-Pavimentos (Secretaria de Saúde — 2 Andares) — Ciclo #67
+
+**Data:** 2026-12-03 · **Responsáveis:** `@designer`, `@frontend`, `@dba`, `@engineer`, `@qa`
+
+- **Suporte Nativo a Pavimentos (`FLOOR_HEIGHT = 3,25 m`):** setores agora possuem `floor_level` (`1 = Térreo`, `2 = 2º Andar`, expansível até `5`), com alocação espacial independente por pavimento e zero impacto em unidades assistenciais de 1 andar (o seletor de andares só é exibido em prédios multi-pavimentos).
+- **Estética Arquitetônica Empresarial (`unit_type === 'SEDE'`):**
+  - Fachada executiva com marquise ampla em aço grafite + vidro laminado + iluminação quente, totem institucional verde-floresta/grafite e janelas corporativas panorâmicas (`1,48 m` de altura).
+  - Laje estrutural intermediária (`0,34 m`) com friso perimetral em alumínio grafite separando 1º e 2º andares.
+  - **Núcleo de Circulação Vertical (`CorporateVerticalCore`):** poço de elevador em aço inox escovado com visor luminoso por pavimento + escada arquitetônica de 2 lances em carvalho e guarda-corpo de vidro.
+- **5 Arquétipos Corporativos + 6 Novos Modelos PBR/Draco (21 GLBs totais, `8,67 MB`):**
+  - `LOBBY` (Recepção Empresarial), `OPEN` (Escritório Departamental com multifuncional de piso `multifunction_printer_v2.glb`), `EXEC` (Gabinete da Diretoria com mesa executiva em L `exec_desk_v2.glb`, lounge `corporate_sofa_v2.glb` e `coffee_credenza_v2.glb`), `MEET` (Sala de Reuniões com `meeting_table_v2.glb` + 6 cadeiras e `wall_display_tv_v2.glb` 75" videoconferência) e `TI` (CPD com rack 42U).
+- **Navegação Integrada:** seletor `[Prédio (2) | 1º Andar | 2º Andar]` na barra do Mapa, lista lateral agrupada por pavimento, troca automática de andar ao clicar em estações (Mapa, Dock, Inventário, Alertas ou Mensagens) e 1ª Pessoa completa em ambos os pisos com salto entre andares direto no `FirstPersonHud`.

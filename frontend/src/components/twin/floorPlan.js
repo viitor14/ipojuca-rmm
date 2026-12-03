@@ -1,9 +1,10 @@
 /**
- * Planta arquitetônica e grafo de navegação do Digital Twin.
+ * Planta arquitetônica e grafo de navegação multi-pavimentos do Digital Twin.
  *
  * A planta é derivada exclusivamente dos setores reais do banco (bounds_x,
- * bounds_z, width_3d, depth_3d). Este módulo identifica:
- *  - faixas de corredor entre linhas de salas;
+ * bounds_z, width_3d, depth_3d, floor_level). Este módulo identifica:
+ *  - elevação vertical real por pavimento (FLOOR_HEIGHT = 3.25m);
+ *  - faixas de corredor entre linhas de salas por andar;
  *  - posições reais de portas voltadas ao corredor;
  *  - segmentos de colisão AABB (paredes com aberturas de porta reais);
  *  - pontos seguros de entrada interna de cada sala para o modo 1ª Pessoa.
@@ -12,6 +13,27 @@
 const EPS = 0.01;
 export const DOOR_OPENING_WIDTH = 1.24;
 export const WALL_THICKNESS = 0.18;
+export const FLOOR_HEIGHT = 3.25;
+
+export function getSectorFloorLevel(sector) {
+  const n = Math.round(Number(sector?.floor_level || 1));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(5, n);
+}
+
+export function getFloorElevation(floorLevel = 1) {
+  const level = Math.max(1, Math.round(Number(floorLevel || 1)) || 1);
+  return (level - 1) * FLOOR_HEIGHT;
+}
+
+export function getUnitFloors(sectors = []) {
+  const set = new Set();
+  for (const s of sectors) {
+    set.add(getSectorFloorLevel(s));
+  }
+  if (set.size === 0) return [1];
+  return Array.from(set).sort((a, b) => a - b);
+}
 
 export function sectorBox(sector) {
   const bx = Number(sector.bounds_x || 0);
@@ -20,9 +42,13 @@ export function sectorBox(sector) {
   const d = Number(sector.depth_3d || 5.0);
   const hw = w / 2;
   const hd = d / 2;
+  const floorLevel = getSectorFloorLevel(sector);
   return {
     id: Number(sector.id),
     name: sector.name || sector.code || `Setor ${sector.id}`,
+    roomTheme: String(sector.room_theme || '').trim().toUpperCase(),
+    floorLevel,
+    floorY: getFloorElevation(floorLevel),
     bx,
     bz,
     w,
@@ -37,7 +63,7 @@ export function sectorBox(sector) {
 }
 
 /**
- * Faixas de circulação entre linhas de salas.
+ * Faixas de circulação entre linhas de salas (para um pavimento específico).
  * @returns {Array<{x0:number,x1:number,z0:number,z1:number,width:number}>}
  */
 export function computeCorridorBands(sectors = []) {
@@ -104,16 +130,26 @@ export function computeCorridorDoors(sectors = [], bands = []) {
 }
 
 /**
- * Gera o grafo espacial de navegação (limites de área caminhável, paredes com
- * vãos abertos de porta e pontos seguros de entrada para 1ª Pessoa).
+ * Gera o grafo espacial de navegação para um pavimento específico (limites caminháveis,
+ * paredes com vãos abertos de porta e pontos seguros de entrada em 1ª Pessoa).
  */
-export function computeNavigationGraph(sectors = [], corridorBands = null, doors = null) {
-  const bands = corridorBands || computeCorridorBands(sectors);
-  const resolvedDoors = doors || computeCorridorDoors(sectors, bands);
+export function computeNavigationGraph(
+  sectors = [],
+  corridorBands = null,
+  doors = null,
+  floorLevel = 1
+) {
+  const targetFloor = Math.max(1, Math.round(Number(floorLevel || 1)) || 1);
+  const floorSectors = sectors.filter((s) => getSectorFloorLevel(s) === targetFloor);
+  const activeList = floorSectors.length > 0 ? floorSectors : sectors;
+  const baseY = getFloorElevation(targetFloor);
+
+  const bands = corridorBands || computeCorridorBands(activeList);
+  const resolvedDoors = doors || computeCorridorDoors(activeList, bands);
   const doorBySector = new Map(resolvedDoors.map((d) => [Number(d.id), d]));
   const wallColliders = [];
   const roomEntries = new Map();
-  const roomBoxes = sectors.map(sectorBox);
+  const roomBoxes = activeList.map(sectorBox);
 
   const halfT = WALL_THICKNESS / 2;
   const halfDoor = DOOR_OPENING_WIDTH / 2;
@@ -151,8 +187,7 @@ export function computeNavigationGraph(sectors = [], corridorBands = null, doors
     pushWall(box.x0 - halfT, box.x0 + halfT, box.z0, box.z1);
     pushWall(box.x1 - halfT, box.x1 + halfT, box.z0, box.z1);
 
-    // Ponto seguro de entrada em 1ª pessoa: logo apos o arco da folha da porta (~0.98m),
-    // garantindo campo de visao 100% livre da folha aberta e enquadramento amplo da sala
+    // Ponto seguro de entrada em 1ª pessoa: logo após o arco da folha da porta (~1.02m)
     const entryX = door ? door.x + 0.22 : box.bx;
     const entryZ = doorOnSouth
       ? box.z1 - Math.min(1.02, box.d * 0.22)
@@ -160,12 +195,15 @@ export function computeNavigationGraph(sectors = [], corridorBands = null, doors
         ? box.z0 + Math.min(1.02, box.d * 0.22)
         : box.z1 - Math.min(1.02, box.d * 0.22);
 
-    const lookZ = doorOnSouth ? box.bz - box.d * 0.25 : box.bz + box.d * 0.25;
+    const lookZ = doorOnSouth ? box.bz - box.d * 0.28 : box.bz + box.d * 0.28;
+    const isMeetRoom = box.roomTheme === 'MEET';
     roomEntries.set(box.id, {
       sectorId: box.id,
       name: box.name,
-      entry: [entryX, 1.62, entryZ],
-      lookAt: [box.bx - box.w * 0.08, 1.38, lookZ],
+      floorLevel: box.floorLevel,
+      floorY: box.floorY,
+      entry: [isMeetRoom ? box.bx : entryX, box.floorY + 1.62, entryZ],
+      lookAt: [isMeetRoom ? box.bx : box.bx - box.w * 0.08, box.floorY + 1.32, lookZ],
       box,
     });
   }
@@ -194,6 +232,8 @@ export function computeNavigationGraph(sectors = [], corridorBands = null, doors
   }
 
   return {
+    floorLevel: targetFloor,
+    baseY,
     corridorBands: bands,
     doors: resolvedDoors,
     wallColliders,
@@ -209,19 +249,28 @@ export function computeNavigationGraph(sectors = [], corridorBands = null, doors
 }
 
 /**
- * Identifica em qual sala ou corredor o operador está posicionado em 1ª Pessoa.
+ * Identifica em qual sala ou corredor do pavimento ativo o operador está posicionado.
  */
-export function resolveRoomAtPosition(x, z, sectors = [], corridorBands = []) {
-  for (const sec of sectors) {
+export function resolveRoomAtPosition(x, z, sectors = [], corridorBands = [], floorLevel = null) {
+  const list =
+    floorLevel !== null && floorLevel !== undefined
+      ? sectors.filter((s) => getSectorFloorLevel(s) === Number(floorLevel))
+      : sectors;
+  for (const sec of list) {
     const b = sectorBox(sec);
     if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) {
-      return { type: 'SECTOR', sectorId: b.id, name: b.name };
+      return { type: 'SECTOR', sectorId: b.id, name: b.name, floorLevel: b.floorLevel };
     }
   }
   for (const band of corridorBands) {
     if (x >= band.x0 && x <= band.x1 && z >= band.z0 && z <= band.z1) {
-      return { type: 'CORRIDOR', sectorId: null, name: 'Corredor Central' };
+      return {
+        type: 'CORRIDOR',
+        sectorId: null,
+        name: floorLevel && Number(floorLevel) > 1 ? `Corredor ${floorLevel}º Andar` : 'Corredor Central',
+        floorLevel: Number(floorLevel || 1),
+      };
     }
   }
-  return { type: 'EXTERIOR', sectorId: null, name: 'Área Externa' };
+  return { type: 'EXTERIOR', sectorId: null, name: 'Área Externa', floorLevel: Number(floorLevel || 1) };
 }

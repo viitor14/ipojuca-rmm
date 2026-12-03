@@ -227,6 +227,96 @@
         2.02,
         0.944
       ]
+    },
+    "exec_desk": {
+      "path": "/models/archviz/exec_desk_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 3428,
+      "sizeKb": 512.5,
+      "dimsMeters": [
+        2.02,
+        0.767,
+        1.9
+      ]
+    },
+    "meeting_table": {
+      "path": "/models/archviz/meeting_table_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 10520,
+      "sizeKb": 888.0,
+      "dimsMeters": [
+        3.0,
+        0.91,
+        2.285
+      ]
+    },
+    "wall_display_tv": {
+      "path": "/models/archviz/wall_display_tv_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 1632,
+      "sizeKb": 191.1,
+      "dimsMeters": [
+        1.72,
+        1.091,
+        0.132
+      ]
+    },
+    "corporate_sofa": {
+      "path": "/models/archviz/corporate_sofa_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 3880,
+      "sizeKb": 926.9,
+      "dimsMeters": [
+        2.08,
+        0.77,
+        1.52
+      ]
+    },
+    "coffee_credenza": {
+      "path": "/models/archviz/coffee_credenza_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 1,
+      "triangles": 3280,
+      "sizeKb": 969.1,
+      "dimsMeters": [
+        1.64,
+        1.18,
+        0.515
+      ]
+    },
+    "multifunction_printer": {
+      "path": "/models/archviz/multifunction_printer_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 2,
+      "triangles": 1860,
+      "sizeKb": 194.6,
+      "dimsMeters": [
+        0.64,
+        1.105,
+        0.728
+      ]
     }
   }
 }

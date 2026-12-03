@@ -17,31 +17,68 @@ const UNIT_TYPE_OPTIONS = [
 ];
 
 const ROOM_ARCHETYPES = [
+  // Estilos Empresariais / Corporativos (Sede / Secretaria de Saúde — Ciclo #67)
   {
-    value: 'REC',
-    label: 'Recepção',
-    desc: 'Balcão em L, longarina e madeira',
+    value: 'LOBBY',
+    group: 'CORP',
+    label: 'Recepção Empresarial',
+    desc: 'Balcão corporativo, sofá lounge e TV',
   },
   {
-    value: 'CONS',
-    label: 'Consultório',
-    desc: 'Maca clínica, soro e biombo',
+    value: 'OPEN',
+    group: 'CORP',
+    label: 'Escritório Corporativo',
+    desc: 'Ilhas de trabalho, vidro e multifuncional',
   },
   {
-    value: 'FARM',
-    label: 'Farmácia / Vacina',
-    desc: 'Estantes médicas e piso xadrez',
+    value: 'EXEC',
+    group: 'CORP',
+    label: 'Gabinete / Diretoria',
+    desc: 'Mesa executiva em L, lounge e credenza',
   },
   {
-    value: 'ADM',
-    label: 'Admin / Enfermagem',
-    desc: 'Mural de avisos e área clínica',
+    value: 'MEET',
+    group: 'CORP',
+    label: 'Sala de Reuniões',
+    desc: 'Mesa de conferência, TV 75" e café',
   },
   {
     value: 'TI',
+    group: 'CORP',
     label: 'Sala Técnica / TI',
-    desc: 'Rack de servidor e infraestrutura',
+    desc: 'Rack de servidores 42U e piso técnico',
   },
+  // Estilos Clínicos / Assistenciais (USF / Policlínica / CAPS / UPA)
+  {
+    value: 'REC',
+    group: 'CLINIC',
+    label: 'Recepção Clínica',
+    desc: 'Balcão em L, longarina e triagem',
+  },
+  {
+    value: 'CONS',
+    group: 'CLINIC',
+    label: 'Consultório',
+    desc: 'Maca clínica, pia e biombo',
+  },
+  {
+    value: 'FARM',
+    group: 'CLINIC',
+    label: 'Farmácia / Vacina',
+    desc: 'Estantes médicas e câmara fria',
+  },
+  {
+    value: 'ADM',
+    group: 'CLINIC',
+    label: 'Admin / Enfermagem',
+    desc: 'Coordenação e apoio assistencial',
+  },
+];
+
+const FLOOR_LEVEL_OPTIONS = [
+  { value: 1, label: '1º Andar (Térreo)' },
+  { value: 2, label: '2º Andar' },
+  { value: 3, label: '3º Andar' },
 ];
 
 function suggestCodeFromName(name, fallback = 'SETOR') {
@@ -57,17 +94,23 @@ function suggestCodeFromName(name, fallback = 'SETOR') {
   return clean || fallback;
 }
 
-function inferRoomThemeFromSector(sector) {
+function inferRoomThemeFromSector(sector, unitType = '') {
   const explicit = String(sector?.room_theme || '').trim().toUpperCase();
-  if (['REC', 'CONS', 'FARM', 'ADM', 'TI'].includes(explicit)) return explicit;
+  if (['REC', 'CONS', 'FARM', 'ADM', 'TI', 'LOBBY', 'OPEN', 'EXEC', 'MEET'].includes(explicit)) {
+    return explicit;
+  }
   const combined = `${sector?.code || ''} ${sector?.name || ''}`
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase();
+  if (combined.includes('GABINET') || combined.includes('DIRET') || combined.includes('SECRET')) return 'EXEC';
+  if (combined.includes('REUNI') || combined.includes('CONFER') || combined.includes('AUDIT')) return 'MEET';
+  if (combined.includes('LOBBY') || combined.includes('HALL') || combined.includes('PROTOCOL')) return 'LOBBY';
+  if (combined.includes('TI') || combined.includes('CPD') || sector?.id === 8) return 'TI';
+  if (String(unitType || '').toUpperCase() === 'SEDE') return 'OPEN';
   if (combined.includes('REC') || combined.includes('ACOLH') || sector?.id === 1) return 'REC';
   if (combined.includes('CONS') || combined.includes('MED') || combined.includes('PSI') || sector?.id === 2) return 'CONS';
   if (combined.includes('FAR') || combined.includes('VAC') || combined.includes('LAB') || sector?.id === 3) return 'FARM';
-  if (combined.includes('TI') || combined.includes('CPD') || sector?.id === 8) return 'TI';
   return 'ADM';
 }
 
@@ -391,6 +434,8 @@ export function UnitSectorManagerModal({
   onCreateSector,
   onUpdateSector,
   onDeleteSector,
+  onApplyCorporateTemplate = null,
+  defaultFloorLevel = 1,
 }) {
   const [mode, setMode] = useState(initialMode);
   const [submitting, setSubmitting] = useState(false);
@@ -420,6 +465,7 @@ export function UnitSectorManagerModal({
   const [sectorCode, setSectorCode] = useState('');
   const [sectorCodeTouched, setSectorCodeTouched] = useState(false);
   const [roomTheme, setRoomTheme] = useState('CONS');
+  const [floorLevel, setFloorLevel] = useState(1);
   const [autoPosition3d, setAutoPosition3d] = useState(true);
   const [autoSize3d, setAutoSize3d] = useState(true);
   const [showAdvancedLayout, setShowAdvancedLayout] = useState(false);
@@ -479,19 +525,21 @@ export function UnitSectorManagerModal({
       setSectorName('');
       setSectorCode('');
       setSectorCodeTouched(false);
-      setRoomTheme('CONS');
+      setRoomTheme(activeUnit?.unit_type === 'SEDE' ? 'OPEN' : 'CONS');
+      setFloorLevel(Math.max(1, Number(defaultFloorLevel || 1)));
       setAutoPosition3d(true);
       setAutoSize3d(true);
       setShowAdvancedLayout(false);
       setBoundsX('');
       setBoundsZ('');
-      setWidth3d('9');
-      setDepth3d('5');
+      setWidth3d(activeUnit?.unit_type === 'SEDE' ? '10.5' : '9');
+      setDepth3d(activeUnit?.unit_type === 'SEDE' ? '5.2' : '5');
     } else if (initialMode === 'EDIT_SECTOR' && targetSector) {
       setSectorName(fixTextEncoding(targetSector.name || ''));
       setSectorCode(targetSector.code || '');
       setSectorCodeTouched(true);
-      setRoomTheme(inferRoomThemeFromSector(targetSector));
+      setRoomTheme(inferRoomThemeFromSector(targetSector, activeUnit?.unit_type));
+      setFloorLevel(Math.max(1, Number(targetSector.floor_level || 1)));
       setAutoPosition3d(false);
       setShowAdvancedLayout(false);
       setBoundsX(String(targetSector.bounds_x ?? 0));
@@ -531,19 +579,21 @@ export function UnitSectorManagerModal({
       setSectorName('');
       setSectorCode('');
       setSectorCodeTouched(false);
-      setRoomTheme('CONS');
+      setRoomTheme(activeUnit?.unit_type === 'SEDE' ? 'OPEN' : 'CONS');
+      setFloorLevel(Math.max(1, Number(defaultFloorLevel || 1)));
       setAutoPosition3d(true);
       setAutoSize3d(true);
       setShowAdvancedLayout(false);
       setBoundsX('');
       setBoundsZ('');
-      setWidth3d('9');
-      setDepth3d('5');
+      setWidth3d(activeUnit?.unit_type === 'SEDE' ? '10.5' : '9');
+      setDepth3d(activeUnit?.unit_type === 'SEDE' ? '5.2' : '5');
     } else if (nextMode === 'EDIT_SECTOR' && targetSector) {
       setSectorName(fixTextEncoding(targetSector.name || ''));
       setSectorCode(targetSector.code || '');
       setSectorCodeTouched(true);
-      setRoomTheme(inferRoomThemeFromSector(targetSector));
+      setRoomTheme(inferRoomThemeFromSector(targetSector, activeUnit?.unit_type));
+      setFloorLevel(Math.max(1, Number(targetSector.floor_level || 1)));
       setAutoPosition3d(false);
       setShowAdvancedLayout(false);
       setBoundsX(String(targetSector.bounds_x ?? 0));
@@ -568,6 +618,7 @@ export function UnitSectorManagerModal({
           neighborhood: unitNeighborhood,
           address: unitAddress,
           create_default_sectors: createDefaultSectors,
+          corporate_template: unitType === 'SEDE' ? createDefaultSectors : false,
         });
       } else if (mode === 'EDIT_UNIT' && activeUnit) {
         await onUpdateUnit(activeUnit.id, {
@@ -586,6 +637,7 @@ export function UnitSectorManagerModal({
           name: sectorName,
           code: sectorCode,
           room_theme: roomTheme,
+          floor_level: Number(floorLevel || 1),
           auto_size: autoSize3d,
           ...(autoSize3d
             ? {}
@@ -605,6 +657,7 @@ export function UnitSectorManagerModal({
           name: sectorName,
           code: sectorCode,
           room_theme: roomTheme,
+          floor_level: Number(floorLevel || 1),
           width_3d: Number(width3d || 9),
           depth_3d: Number(depth3d || 5),
           bounds_x: boundsX === '' ? undefined : Number(boundsX),
@@ -794,9 +847,63 @@ export function UnitSectorManagerModal({
                     onChange={(e) => setCreateDefaultSectors(e.target.checked)}
                   />
                   <span>
-                    Criar planta inicial com 4 setores padrão (Recepção, Consultório, Farmácia e Adm)
+                    {unitType === 'SEDE'
+                      ? 'Gerar planta empresarial pronta (2 andares · 8 salas corporativas: Recepção, Regulação, Vigilância, TI, Gabinete, Reuniões, Financeiro e RH)'
+                      : 'Criar planta inicial com 4 setores padrão (Recepção, Consultório, Farmácia e Adm)'}
                   </span>
                 </ToggleBox>
+              )}
+
+              {mode === 'EDIT_UNIT' && activeUnit && onApplyCorporateTemplate && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(45, 106, 79, 0.25)',
+                    background: 'rgba(45, 106, 79, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ fontSize: '0.74rem', color: '#242925', lineHeight: 1.4 }}>
+                    <strong>Edifício Empresarial (2 andares):</strong> configura esta unidade como{' '}
+                    <code>SEDE</code> e adiciona salas corporativas no 1º e 2º andar preservando
+                    setores que já possuem PCs.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setSubmitting(true);
+                      setErrorMsg('');
+                      try {
+                        await onApplyCorporateTemplate(activeUnit.id);
+                        onClose();
+                      } catch (err) {
+                        setErrorMsg(err?.message || 'Falha ao aplicar planta empresarial.');
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    style={{
+                      height: 30,
+                      padding: '0 10px',
+                      borderRadius: 6,
+                      border: '1px solid #2D6A4F',
+                      background: '#2D6A4F',
+                      color: '#FFFFFF',
+                      fontSize: '0.73rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Aplicar planta 2 andares
+                  </button>
+                </div>
               )}
             </>
           )}
@@ -872,13 +979,38 @@ export function UnitSectorManagerModal({
                 </FieldGroup>
               </FieldRow>
 
+              <FieldRow $cols="1fr">
+                <FieldGroup>
+                  <label>
+                    Pavimento (Andar)
+                    <span className="hint">Permite prédios empresariais de 2+ andares</span>
+                  </label>
+                  <select
+                    value={floorLevel}
+                    onChange={(e) => setFloorLevel(Number(e.target.value))}
+                  >
+                    {FLOOR_LEVEL_OPTIONS.map((fl) => (
+                      <option key={fl.value} value={fl.value}>
+                        {fl.label}
+                      </option>
+                    ))}
+                  </select>
+                </FieldGroup>
+              </FieldRow>
+
               <FieldGroup>
                 <label>
                   Estilo do Ambiente &amp; Mobiliário 3D
-                  <span className="hint">Define móveis e piso na maquete</span>
+                  <span className="hint">Salas empresariais ou clínicas</span>
                 </label>
                 <ThemeGrid>
-                  {ROOM_ARCHETYPES.map((arch) => (
+                  {(activeUnit?.unit_type === 'SEDE'
+                    ? ROOM_ARCHETYPES
+                    : [
+                        ...ROOM_ARCHETYPES.filter((a) => a.group === 'CLINIC'),
+                        ...ROOM_ARCHETYPES.filter((a) => a.group === 'CORP'),
+                      ]
+                  ).map((arch) => (
                     <ThemeOptionCard
                       key={arch.value}
                       type="button"
