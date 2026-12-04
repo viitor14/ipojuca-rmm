@@ -307,3 +307,17 @@ Para assegurar credibilidade visual de maquete arquitetônica premium (estética
 - **5 Arquétipos Corporativos + 6 Novos Modelos PBR/Draco (21 GLBs totais, `8,67 MB`):**
   - `LOBBY` (Recepção Empresarial), `OPEN` (Escritório Departamental com multifuncional de piso `multifunction_printer_v2.glb`), `EXEC` (Gabinete da Diretoria com mesa executiva em L `exec_desk_v2.glb`, lounge `corporate_sofa_v2.glb` e `coffee_credenza_v2.glb`), `MEET` (Sala de Reuniões com `meeting_table_v2.glb` + 6 cadeiras e `wall_display_tv_v2.glb` 75" videoconferência) e `TI` (CPD com rack 42U).
 - **Navegação Integrada:** seletor `[Prédio (2) | 1º Andar | 2º Andar]` na barra do Mapa, lista lateral agrupada por pavimento, troca automática de andar ao clicar em estações (Mapa, Dock, Inventário, Alertas ou Mensagens) e 1ª Pessoa completa em ambos os pisos com salto entre andares direto no `FirstPersonHud`.
+
+
+---
+
+## 16. Planta Multi-Corredores Balanceada & Galeria Transversal — Ciclo #68
+
+**Data:** 2026-12-03 · **Responsáveis:** `@lead`, `@engineer`, `@frontend`, `@designer`, `@qa`
+
+- **Crescimento Equilibrado por Blocos de Corredor (`repository.js`):** cada corredor cresce de forma simétrica entre ala Norte e ala Sul (diferença máxima de 1 sala) até `3 colunas × 2 alas = 6 salas`. A partir da 7ª sala no mesmo pavimento, um novo corredor (`2,2 m` em `SEDE`, `2,0 m` em unidades assistenciais) é aberto automaticamente — eliminando alas desbalanceadas e salas empilhadas sem circulação.
+- **Galeria Transversal Oeste (`floorPlan.js` + `ArchitecturalShell.jsx`):** sempre que um pavimento possui 2 ou mais corredores horizontais, o motor gera automaticamente uma galeria longitudinal envidraçada (`2,2 m` de largura) na face Oeste unindo Corredor 1 ↔ Corredor 2 ↔ Corredor N em uma rede única caminhável em **1ª Pessoa** (`WASD` e clique no piso).
+- **Integridade de Portas, Paredes Compartilhadas e Mobiliário (`ArchitecturalShell.jsx` + `layoutEngine.js`):**
+  - Detecção de vizinhos nas 4 direções (`north`, `south`, `west`, `east`) garante que paredes compartilhadas entre salas coladas de costas sejam alvenaria interna sólida única (sem janelas externas voltadas para outra sala, sem Z-fighting e jamais com portas apontando para a parede vizinha).
+  - Mesas, balcões, TVs (`MEET` na ala Sul posicionada na parede Leste de altura integral) e computadores são orientados pelo lado real da porta de cada corredor (`doorWallSide`).
+- **Reorganização em 1 Clique para Unidades Existentes (`POST /api/units/:id/reorganize-layout`):** disponível para `ADMIN_N2` em **`✎ Unidade`** e como pílula contextual **`Organizar corredores`** na barra do mapa sempre que o pavimento atual possuir salas legadas empilhadas ou desbalanceadas, preservando 100% dos computadores, siglas, nomes, andares e temas.

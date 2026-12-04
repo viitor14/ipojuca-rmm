@@ -46,7 +46,11 @@ import {
   computeUnitOperationalSummary,
   matchesOperationalFilter,
 } from './utils/machineState';
-import { getSectorFloorLevel, getUnitFloors } from './components/twin/floorPlan';
+import {
+  computeFloorTopology,
+  getSectorFloorLevel,
+  getUnitFloors,
+} from './components/twin/floorPlan';
 
 const DigitalTwin3D = lazy(() =>
   import('./components/DigitalTwin3D').then((m) => ({ default: m.DigitalTwin3D }))
@@ -2132,6 +2136,25 @@ function DashboardApp() {
     return res;
   }
 
+  const [reorganizingLayout, setReorganizingLayout] = useState(false);
+
+  const unitLayoutWarning = useMemo(() => {
+    const secs = activeUnit?.sectors || [];
+    if (secs.length < 2) return { hasWarning: false, reason: '' };
+    const fls = getUnitFloors(secs);
+    for (const fl of fls) {
+      const flSecs = secs.filter((s) => getSectorFloorLevel(s) === fl);
+      const topo = computeFloorTopology(flSecs, fl);
+      if (topo.hasLayoutWarning) {
+        return {
+          hasWarning: true,
+          reason: topo.layoutWarningReason || 'Planta com salas empilhadas ou desbalanceadas.',
+        };
+      }
+    }
+    return { hasWarning: false, reason: '' };
+  }, [activeUnit]);
+
   async function handleApplyCorporateTemplate(unitId) {
     const res = await rmmApi.applyCorporateTemplate(auth.token, unitId);
     if (Array.isArray(res.units)) setUnits(res.units);
@@ -2140,6 +2163,22 @@ function DashboardApp() {
     setCameraMode('ISO');
     await loadAllData(auth.token, Number(unitId), null);
     return res;
+  }
+
+  async function handleReorganizeUnitLayout(unitId, floorLevel = null) {
+    setReorganizingLayout(true);
+    try {
+      const res = await rmmApi.reorganizeUnitLayout(auth.token, unitId, { floorLevel });
+      if (Array.isArray(res.units)) setUnits(res.units);
+      setSelectedSectorId(null);
+      if (cameraMode === 'FIRST_PERSON') {
+        setCameraMode('ISO');
+      }
+      await loadAllData(auth.token, Number(unitId), selectedMachineId);
+      return res;
+    } finally {
+      setReorganizingLayout(false);
+    }
   }
 
   async function handleDeleteUnit(unitId, payload) {
@@ -2579,6 +2618,30 @@ function DashboardApp() {
                     <IconSparkles size={13} />
                     <span>{qualityMode === 'HIGH' ? 'Realista' : 'Equilibrado'}</span>
                   </SegmentedBtn>
+
+                  {auth.user?.role === 'ADMIN_N2' &&
+                    activeUnit &&
+                    unitLayoutWarning.hasWarning && (
+                      <>
+                        <HairlineV aria-hidden="true" />
+                        <SegmentedBtn
+                          type="button"
+                          data-reorganize-layout="true"
+                          disabled={reorganizingLayout}
+                          onClick={() => handleReorganizeUnitLayout(activeUnit.id)}
+                          title={`${unitLayoutWarning.reason} Clique para balancear corredores sem perder nenhum computador.`}
+                          style={{
+                            color: '#B45309',
+                            background: 'rgba(180, 83, 9, 0.10)',
+                          }}
+                        >
+                          <IconAlertTriangle size={13} />
+                          <span>
+                            {reorganizingLayout ? 'Organizando...' : 'Organizar corredores'}
+                          </span>
+                        </SegmentedBtn>
+                      </>
+                    )}
 
                   <HairlineV aria-hidden="true" />
 
@@ -3329,6 +3392,9 @@ function DashboardApp() {
         onDeleteSector={handleDeleteSector}
         onApplyCorporateTemplate={
           auth.user?.role === 'ADMIN_N2' ? handleApplyCorporateTemplate : null
+        }
+        onReorganizeUnitLayout={
+          auth.user?.role === 'ADMIN_N2' ? handleReorganizeUnitLayout : null
         }
         defaultFloorLevel={activeFloor !== 'ALL' ? Number(activeFloor) : 1}
       />

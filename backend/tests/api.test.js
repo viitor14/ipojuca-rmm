@@ -483,7 +483,7 @@ test('9. Ciclo #26 (CA-107 a CA-113): CRUD Completo de Unidades e Setores, Aloca
   assert.equal(editUnitRes.data.unit.name, 'UPA Camela 24h');
   assert.equal(editUnitRes.data.unit.code, 'UPA-CAM');
 
-  // 4. Criar 5º e 6º Setores na Unidade 1 com Alocação Automática Sem Colisão (CA-110)
+  // 4. Criar 5º e 6º Setores na Unidade 1 com Alocação Balanceada por Corredor Sem Colisão (CA-110 / Ciclo #68)
   const sec5Res = await requestJson('POST', '/api/units/1/sectors', {
     headers: { Authorization: `Bearer ${adminLogin.data.token}` },
     body: {
@@ -493,8 +493,8 @@ test('9. Ciclo #26 (CA-107 a CA-113): CRUD Completo de Unidades e Setores, Aloca
     },
   });
   assert.equal(sec5Res.status, 201);
-  assert.equal(sec5Res.data.sector.bounds_x, -4.5);
-  assert.equal(sec5Res.data.sector.bounds_z, 6.5);
+  assert.equal(sec5Res.data.sector.bounds_x, 13.5);
+  assert.equal(sec5Res.data.sector.bounds_z, -5.5);
 
   const sec6Res = await requestJson('POST', '/api/units/1/sectors', {
     headers: { Authorization: `Bearer ${adminLogin.data.token}` },
@@ -505,8 +505,8 @@ test('9. Ciclo #26 (CA-107 a CA-113): CRUD Completo de Unidades e Setores, Aloca
     },
   });
   assert.equal(sec6Res.status, 201);
-  assert.equal(sec6Res.data.sector.bounds_x, 4.5);
-  assert.equal(sec6Res.data.sector.bounds_z, 6.5);
+  assert.equal(sec6Res.data.sector.bounds_x, 13.5);
+  assert.equal(sec6Res.data.sector.bounds_z, 1.5);
 
   // Bloqueio de sigla duplicada na mesma unidade
   const dupSecRes = await requestJson('POST', '/api/units/1/sectors', {
@@ -1991,4 +1991,122 @@ test('25. Ciclo #67: Edifício Empresarial Multi-Pavimentos (floor_level, temas 
   assert.ok(
     repository.auditLogs.some((l) => l.action_type === 'UNIT_CORPORATE_TEMPLATE_APPLIED')
   );
+});
+
+test('26. Ciclo #68: Alocação Multi-Corredores Balanceada (10 salas) e Reorganização 1 Clique (RBAC + Preservação de PCs)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+
+  // 1. Cria unidade SEDE (4 salas no 1º andar) e adiciona +6 salas sucessivas no 1º andar (total 10)
+  const createSede = await requestJson('POST', '/api/units', {
+    headers: adminHdr,
+    body: {
+      name: 'Secretaria Saúde Multi-Corredor',
+      code: 'SESAU-MC',
+      unit_type: 'SEDE',
+      corporate_template: true,
+    },
+  });
+  assert.equal(createSede.status, 201);
+  const unitId = createSede.data.unit.id;
+
+  const extraNames = [
+    'Compras & Contratos',
+    'Assessoria Jurídica',
+    'Auditoria SUS',
+    'Transporte Sanitário',
+    'Almoxarifado Central',
+    'Atenção Básica',
+  ];
+  for (let i = 0; i < extraNames.length; i += 1) {
+    const res = await requestJson('POST', `/api/units/${unitId}/sectors`, {
+      headers: techHdr,
+      body: {
+        name: extraNames[i],
+        room_theme: 'OPEN',
+        floor_level: 1,
+        auto_size: true,
+      },
+    });
+    assert.equal(res.status, 201);
+  }
+
+  const unitsRes = await requestJson('GET', '/api/units', { headers: adminHdr });
+  const sede = unitsRes.data.units.find((u) => u.id === unitId);
+  const f1 = sede.sectors.filter((s) => Number(s.floor_level) === 1);
+  assert.equal(f1.length, 10);
+
+  // Zero sobreposição entre salas do 1º andar
+  for (let i = 0; i < f1.length; i += 1) {
+    for (let j = i + 1; j < f1.length; j += 1) {
+      const a = f1[i];
+      const b = f1[j];
+      const overlapX = Math.abs(a.bounds_x - b.bounds_x) < (a.width_3d + b.width_3d) / 2 - 0.1;
+      const overlapZ = Math.abs(a.bounds_z - b.bounds_z) < (a.depth_3d + b.depth_3d) / 2 - 0.1;
+      assert.equal(overlapX && overlapZ, false, `Salas ${a.code} e ${b.code} colidiram`);
+    }
+  }
+
+  // Deve ter exatamente 4 fileiras (2 corredores reais de >= 2.0m), 3+3 no Corredor 1 e 2+2 no Corredor 2
+  const rowsZ = [...new Set(f1.map((s) => Number(s.bounds_z).toFixed(2)))]
+    .map(Number)
+    .sort((a, b) => a - b);
+  assert.equal(rowsZ.length, 4, `Esperava 4 fileiras (2 corredores), veio: ${rowsZ.join(', ')}`);
+  const countsByRow = rowsZ.map(
+    (z) => f1.filter((s) => Math.abs(Number(s.bounds_z) - z) < 0.05).length
+  );
+  assert.deepEqual(countsByRow, [3, 3, 2, 2], `Lados devem estar balanceados: ${countsByRow}`);
+  // Corredor 1 entre fila 0 e fila 1 >= 2.0m; Corredor 2 entre fila 2 e fila 3 >= 2.0m
+  const gapCorridor1 = rowsZ[1] - rowsZ[0] - 5.2;
+  const gapCorridor2 = rowsZ[3] - rowsZ[2] - 5.2;
+  assert.ok(gapCorridor1 >= 2.0, `Corredor 1 estreito demais: ${gapCorridor1}`);
+  assert.ok(gapCorridor2 >= 2.0, `Corredor 2 estreito demais: ${gapCorridor2}`);
+
+  // 2. Simula planta legada empilhada (sem corredor) + máquina vinculada, e testa reorganize-layout
+  const targetSector = f1[f1.length - 1];
+  // Desorganiza manualmente duas salas empilhando sem corredor (simulando banco legado)
+  await repository.updateSector(f1[4].id, { boundsX: -5.25, boundsZ: 8.9 });
+  await repository.updateSector(f1[5].id, { boundsX: 5.25, boundsZ: 8.9 });
+  await repository.updateSector(f1[6].id, { boundsX: -5.25, boundsZ: 14.1 });
+  await repository.updateSector(f1[7].id, { boundsX: 5.25, boundsZ: 14.1 });
+
+  const enrolled = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-sesau-mc-01',
+    agentToken: 'tok-sesau-mc-01-secret',
+    unitId,
+    sectorId: targetSector.id,
+    inventory: {
+      hostname: 'SESAU-MC-01',
+      ip_address: '10.68.0.10',
+    },
+  });
+
+  // RBAC: TECH_N1 recebe 403
+  const techReorg = await requestJson('POST', `/api/units/${unitId}/reorganize-layout`, {
+    headers: techHdr,
+  });
+  assert.equal(techReorg.status, 403);
+
+  // ADMIN_N2 reorganiza com sucesso, preserva máquina e gera trilha de auditoria
+  const adminReorg = await requestJson('POST', `/api/units/${unitId}/reorganize-layout`, {
+    headers: adminHdr,
+  });
+  assert.equal(adminReorg.status, 200);
+  assert.equal(adminReorg.data.status, 'reorganized');
+  assert.equal(adminReorg.data.reorganized_count, 14); // 10 do 1º andar + 4 do 2º andar
+
+  const reorgF1 = adminReorg.data.unit.sectors.filter((s) => Number(s.floor_level) === 1);
+  const reorgRows = [...new Set(reorgF1.map((s) => Number(s.bounds_z).toFixed(2)))]
+    .map(Number)
+    .sort((a, b) => a - b);
+  assert.equal(reorgRows.length, 4);
+  assert.ok(reorgRows[1] - reorgRows[0] - 5.2 >= 2.0);
+  assert.ok(reorgRows[3] - reorgRows[2] - 5.2 >= 2.0);
+
+  const preservedMachine = await repository.findMachineById(enrolled.id);
+  assert.equal(Number(preservedMachine.sector_id), Number(targetSector.id));
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'UNIT_LAYOUT_REORGANIZED'));
 });

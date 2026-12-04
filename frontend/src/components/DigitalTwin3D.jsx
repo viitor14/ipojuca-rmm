@@ -10,6 +10,7 @@ import { CameraController } from './twin/CameraController';
 import { FirstPersonHud } from './twin/FirstPersonHud';
 import { RoomFurniture } from './twin/RoomFurniture';
 import {
+  computeFloorTopology,
   computeNavigationGraph,
   getFloorElevation,
   getSectorFloorLevel,
@@ -244,6 +245,18 @@ function computeBoardBounds(sectors = []) {
     maxZ = Math.max(maxZ, bz + hd);
   }
 
+  // Inclui corredores frontais e a Galeria Transversal Oeste no perímetro estrutural e na câmera
+  for (const fl of getUnitFloors(sectors)) {
+    const flSectors = sectors.filter((s) => getSectorFloorLevel(s) === fl);
+    const topo = computeFloorTopology(flSectors, fl);
+    for (const band of topo.corridorBands) {
+      minX = Math.min(minX, band.x0);
+      maxX = Math.max(maxX, band.x1);
+      minZ = Math.min(minZ, band.z0);
+      maxZ = Math.max(maxZ, band.z1);
+    }
+  }
+
   const pad = 0.6;
   minX -= pad;
   maxX += pad;
@@ -432,6 +445,18 @@ export function DigitalTwin3D({
     [unitMachines, sectors]
   );
 
+  const doorSideBySector = useMemo(() => {
+    const map = new Map();
+    for (const fl of floors) {
+      const flSectors = sectors.filter((s) => getSectorFloorLevel(s) === fl);
+      const topo = computeFloorTopology(flSectors, fl);
+      topo.doorBySector.forEach((door, sid) => {
+        map.set(sid, door.wallSide);
+      });
+    }
+    return map;
+  }, [floors, sectors]);
+
   // Setores e máquinas visíveis na cena 3D (todos os pisos <= andar aberto)
   const visible3DSectors = useMemo(
     () => sectors.filter((s) => getSectorFloorLevel(s) <= effectiveOpenFloor),
@@ -615,6 +640,7 @@ export function DigitalTwin3D({
             <RoomFurniture
               key={`furn-${sector.id}`}
               sector={sector}
+              doorWallSide={doorSideBySector.get(Number(sector.id)) || null}
               qualityMode={qualityMode}
             />
           ))}

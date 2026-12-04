@@ -131,6 +131,13 @@ export const rmmApi = {
       token,
     });
   },
+  reorganizeUnitLayout(token, unitId, { floorLevel = null } = {}) {
+    return request(`/api/units/${unitId}/reorganize-layout`, {
+      method: 'POST',
+      token,
+      body: floorLevel ? { floor_level: Number(floorLevel) } : {},
+    });
+  },
   deleteUnit(token, unitId, payload = {}) {
     const params = new URLSearchParams();
     if (payload.target_unit_id) params.set('target_unit_id', payload.target_unit_id);

@@ -1,5 +1,10 @@
 import { resolveSectorArchetype } from './ArchitecturalShell';
-import { getFloorElevation, getSectorFloorLevel } from './floorPlan';
+import {
+  computeFloorTopology,
+  getFloorElevation,
+  getSectorFloorLevel,
+  getUnitFloors,
+} from './floorPlan';
 
 /**
  * Motor Espacial Unificado (Layout Engine) do Digital Twin Realista Multi-Pavimentos.
@@ -9,7 +14,7 @@ import { getFloorElevation, getSectorFloorLevel } from './floorPlan';
  *     por arquétipo de setor clínico (REC, CONS, FARM, ADM, TI) e
  *     empresarial (LOBBY, OPEN, EXEC, MEET), com elevação por pavimento (floor_level).
  *  2. Posicionamento coerente do mobiliário profissional PBR de cada setor,
- *     adaptado dinamicamente a width_3d e depth_3d (CRUD de setores).
+ *     orientado pelo lado real da porta do corredor (compatível com múltiplos corredores).
  */
 
 export const RECEPTION_COUNTER_LOCAL = { x: -2.05, z: 0.52, topY: 1.02 };
@@ -20,10 +25,16 @@ function sortSectorMachines(list) {
   return [...list].sort((a, b) => Number(a.id) - Number(b.id));
 }
 
+function resolveRoomOnNorthSideOfCorridor(sector, doorWallSide = null) {
+  if (doorWallSide === 'south') return true;
+  if (doorWallSide === 'north') return false;
+  return Number(sector?.bounds_z || 0) < 0;
+}
+
 /**
  * Gera posições livres de colisão para as estações REAIS de um setor.
  */
-function buildSectorWorkstationSlots(sector, count) {
+function buildSectorWorkstationSlots(sector, count, doorWallSide = null) {
   const bx = Number(sector.bounds_x || 0);
   const bz = Number(sector.bounds_z || 0);
   const w = Number(sector.width_3d || 9.0);
@@ -32,7 +43,7 @@ function buildSectorWorkstationSlots(sector, count) {
   const halfD = d / 2;
   const floorLevel = getSectorFloorLevel(sector);
   const floorY = getFloorElevation(floorLevel);
-  const isNorth = bz < 0;
+  const isNorth = resolveRoomOnNorthSideOfCorridor(sector, doorWallSide);
   const archetype = resolveSectorArchetype(sector);
 
   const attachFloor = (slot) => ({
@@ -267,6 +278,16 @@ export function computeMachineLayout(machines = [], sectors = []) {
   const result = new Map();
   const bySector = new Map();
 
+  // Mapeia o lado real da porta de cada setor em todos os pavimentos (suporte multi-corredores)
+  const doorSideBySector = new Map();
+  for (const fl of getUnitFloors(sectors)) {
+    const flSectors = sectors.filter((s) => getSectorFloorLevel(s) === fl);
+    const topo = computeFloorTopology(flSectors, fl);
+    topo.doorBySector.forEach((door, sid) => {
+      doorSideBySector.set(sid, door.wallSide);
+    });
+  }
+
   for (const m of machines) {
     const sid = Number(m.sector_id);
     if (!bySector.has(sid)) bySector.set(sid, []);
@@ -277,7 +298,11 @@ export function computeMachineLayout(machines = [], sectors = []) {
     const sector = sectors.find((s) => Number(s.id) === sectorId);
     if (!sector) return;
     const ordered = sortSectorMachines(list);
-    const slots = buildSectorWorkstationSlots(sector, ordered.length);
+    const slots = buildSectorWorkstationSlots(
+      sector,
+      ordered.length,
+      doorSideBySector.get(sectorId) || null
+    );
     ordered.forEach((m, i) => {
       result.set(m.id, slots[i]);
     });
@@ -290,13 +315,13 @@ export function computeMachineLayout(machines = [], sectors = []) {
  * Retorna a lista declarativa de móveis ArchViz PBR para cada setor.
  * Todas as posições são locais ao centro do setor [bounds_x, floorY, bounds_z].
  */
-export function computeRoomFurniturePlacements(sector) {
+export function computeRoomFurniturePlacements(sector, doorWallSide = null) {
   const archetype = resolveSectorArchetype(sector);
   const w = Number(sector.width_3d || 9.0);
   const d = Number(sector.depth_3d || 5.0);
   const halfW = w / 2;
   const halfD = d / 2;
-  const isNorth = Number(sector.bounds_z || 0) < 0;
+  const isNorth = resolveRoomOnNorthSideOfCorridor(sector, doorWallSide);
   const backWallZ = isNorth ? -halfD + 0.48 : halfD - 0.48;
   const backFacingRot = isNorth ? Math.PI : 0;
 
@@ -384,17 +409,26 @@ export function computeRoomFurniturePlacements(sector) {
         position: [0, 0, isNorth ? 0.18 : -0.18],
         rotation: [0, 0, 0],
       },
-      {
-        key: 'meet-tv',
-        slot: 'wall_display_tv',
-        position: [0, 1.32, isNorth ? -halfD + 0.14 : halfD - 0.14],
-        rotation: [0, backFacingRot, 0],
-      },
+      // Em salas na ala Norte a parede traseira (Norte) tem altura completa em ISO;
+      // na ala Sul a parede Sul fica em corte cutaway, logo a TV 75" vai na parede Leste (altura completa)
+      isNorth
+        ? {
+            key: 'meet-tv',
+            slot: 'wall_display_tv',
+            position: [0, 1.32, -halfD + 0.14],
+            rotation: [0, Math.PI, 0],
+          }
+        : {
+            key: 'meet-tv',
+            slot: 'wall_display_tv',
+            position: [halfW - 0.14, 1.32, 0],
+            rotation: [0, -Math.PI / 2, 0],
+          },
       {
         key: 'meet-credenza',
         slot: 'coffee_credenza',
-        position: [halfW - 0.46, 0, isNorth ? 0.1 : -0.1],
-        rotation: [0, Math.PI / 2, 0],
+        position: isNorth ? [halfW - 0.46, 0, 0.1] : [-halfW + 0.46, 0, -0.1],
+        rotation: [0, isNorth ? Math.PI / 2 : -Math.PI / 2, 0],
       },
       {
         key: 'meet-plant-l',

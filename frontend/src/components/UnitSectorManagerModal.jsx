@@ -435,6 +435,7 @@ export function UnitSectorManagerModal({
   onUpdateSector,
   onDeleteSector,
   onApplyCorporateTemplate = null,
+  onReorganizeUnitLayout = null,
   defaultFloorLevel = 1,
 }) {
   const [mode, setMode] = useState(initialMode);
@@ -905,6 +906,62 @@ export function UnitSectorManagerModal({
                   </button>
                 </div>
               )}
+
+              {mode === 'EDIT_UNIT' &&
+                activeUnit &&
+                (activeUnit.sectors || []).length >= 2 &&
+                onReorganizeUnitLayout && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(51, 65, 85, 0.22)',
+                      background: 'rgba(51, 65, 85, 0.04)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.74rem', color: '#242925', lineHeight: 1.4 }}>
+                      <strong>Balancear corredores da planta:</strong> redistribui automaticamente as{' '}
+                      {(activeUnit.sectors || []).length} salas em corredores simétricos (com galeria
+                      de ligação em 1ª Pessoa), preservando todos os computadores e nomes.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      data-modal-reorganize="true"
+                      onClick={async () => {
+                        setSubmitting(true);
+                        setErrorMsg('');
+                        try {
+                          await onReorganizeUnitLayout(activeUnit.id);
+                          onClose();
+                        } catch (err) {
+                          setErrorMsg(err?.message || 'Falha ao reorganizar corredores da planta.');
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }}
+                      style={{
+                        height: 30,
+                        padding: '0 10px',
+                        borderRadius: 6,
+                        border: '1px solid #334155',
+                        background: '#FFFFFF',
+                        color: '#242925',
+                        fontSize: '0.73rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Reorganizar corredores
+                    </button>
+                  </div>
+                )}
             </>
           )}
 

@@ -808,6 +808,48 @@ router.post(
   },
 );
 
+// 4.36. Reorganizar Planta em Multi-Corredores Balanceados (Ciclo #68 — ADMIN_N2)
+router.post(
+  "/units/:unitId/reorganize-layout",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  async (req, res) => {
+    try {
+      const floorLevel = req.body?.floor_level ?? null;
+      const result = await repository.reorganizeUnitLayout(req.params.unitId, {
+        floorLevel,
+      });
+
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "UNIT_LAYOUT_REORGANIZED",
+        ipAddress: req.ip,
+        details: {
+          unit_id: Number(req.params.unitId),
+          floor_level: floorLevel ? Number(floorLevel) : "ALL",
+          reorganized_sectors: result.reorganizedCount,
+          floors: result.floorsReorganized,
+        },
+      });
+
+      const units = await broadcastUnitsAndRelocations(
+        (result.relocatedMachines || []).map((m) => sanitizeMachine(m))
+      );
+      return res.json({
+        status: "reorganized",
+        unit: result.unit,
+        reorganized_count: result.reorganizedCount,
+        floors_reorganized: result.floorsReorganized,
+        units,
+      });
+    } catch (err) {
+      return res
+        .status(err.statusCode || 500)
+        .json({ error: err.message || "Erro ao reorganizar corredores da planta." });
+    }
+  },
+);
+
 // 4.4. Criação de Novo Setor na Unidade com Alocador Espacial 3D (TECH_N1 / ADMIN_N2)
 router.post(
   "/units/:unitId/sectors",

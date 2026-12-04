@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #67 — 2026-12-03)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #68 — 2026-12-03)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #67 — Edifício Empresarial Multi-Pavimentos / Secretaria de Saúde 2 Andares aprovado no Gate Final e publicado em `origin/main`**, pronto para `git pull` + `deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #68 — Planta Multi-Corredores Balanceada, Galeria Transversal & Reorganização 1 Clique aprovado no Gate Final e publicado em `origin/main`**, pronto para `git pull` + `deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -47,18 +47,19 @@
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
    - Migrations `02` a `11` (`10_inbox_messages_read_state.sql` no Ciclo #66 e `11_sector_floor_level_and_corporate.sql` no Ciclo #67 com `sectors.floor_level` + índice por pavimento) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations`.
-5. **Frontend Multimódulo, Digital Twin 3D ArchViz PBR Multi-Pavimentos, Painel NOC e Central Unificada de Mensagens (`frontend/src/` — Ciclo #67):**
+5. **Frontend Multimódulo, Digital Twin 3D ArchViz PBR Multi-Pavimentos & Multi-Corredores, Painel NOC e Central Unificada de Mensagens (`frontend/src/` — Ciclo #68):**
    - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
-   - **Edifício Empresarial Multi-Pavimentos (`Ciclo #67` — publicado em `origin/main`):** suporte nativo a prédios de 2+ andares (`floor_level`, `FLOOR_HEIGHT = 3,25 m`) para unidades `SEDE` (Secretaria de Saúde) com arquitetura empresarial ArchViz PBR (fachada panorâmica, marquise executiva + totem, laje intermediária com friso grafite, núcleo de elevador inox + escada de 2 lances), **5 arquétipos corporativos** (`LOBBY`, `OPEN`, `EXEC`, `MEET`, `TI`), **21 modelos `.glb` PBR+Draco (`8,67 MB`, +6 corporativos)**, seletor `[Prédio (2) | 1º Andar | 2º Andar]`, 1ª Pessoa em ambos os pisos com salto entre andares no HUD, lista lateral agrupada por pavimento e atalho `POST /api/units/:id/apply-corporate-template` (`ADMIN_N2`) no modal CRUD.
+   - **Planta Multi-Corredores Balanceada & Galeria Transversal (`Ciclo #68` — publicado em `origin/main`):** alocador `computeNextFreeSectorSlot` balanceado (Norte ↔ Sul até `3×2 = 6` salas/corredor, abrindo novo corredor de `2,2m` a partir da 7ª sala), topologia unificada `computeFloorTopology` com vizinhos 4-lados, Galeria Transversal Oeste caminhável em 1ª Pessoa ligando todos os corredores, portas e mobiliário orientados pelo lado real do corredor (zero portas ou janelas contra paredes vizinhas) e reorganização em 1 clique (`POST /api/units/:id/reorganize-layout`, `ADMIN_N2`, auditada) via barra do Mapa ou `✎ Unidade`.
+   - **Edifício Empresarial Multi-Pavimentos (`Ciclo #67` — publicado em `6eb8233`):** suporte nativo a prédios de 2+ andares (`floor_level`, `FLOOR_HEIGHT = 3,25 m`) para unidades `SEDE` (Secretaria de Saúde) com arquitetura empresarial ArchViz PBR (fachada panorâmica, marquise executiva + totem, laje intermediária com friso grafite, núcleo de elevador inox + escada de 2 lances), **5 arquétipos corporativos** (`LOBBY`, `OPEN`, `EXEC`, `MEET`, `TI`), **21 modelos `.glb` PBR+Draco (`8,67 MB`, +6 corporativos)**, seletor `[Prédio (2) | 1º Andar | 2º Andar]`, 1ª Pessoa em ambos os pisos com salto entre andares no HUD, lista lateral agrupada por pavimento e atalho `POST /api/units/:id/apply-corporate-template` (`ADMIN_N2`) no modal CRUD.
    - **Central Unificada de Mensagens (`MessagesInboxView.jsx`, Ciclo #66 — publicado em `9d44a3f`):** módulo `Mensagens` na `TopBar` com badge global em tempo real e `document.title` dinâmico (`(N) Pulso RMM`), layout em 3 colunas independentes (fila filtrável por status/bairro/unidade/texto + ordenação por espera + modal `+ Nova conversa` + som opcional Web Audio; thread com separadores de data, 4 respostas rápidas homologadas, banner para estações offline, botão auditado `Marcar atendida` sem resposta artificial e recibo em tempo real *Na fila do agente* → *Entregue no PC* via `agent:messages_delivered`; coluna retrátil de telemetria e ações rápidas de suporte 1 clique), integrado ao drill-down `Rede → Chat (N) → Mensagens → Mapa 3D` e com RBAC somente leitura para `VIEWER`.
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #67):**
-   - `npm --prefix backend test`: **25/25 aprovados** (`fail 0`, `6,90s`).
+6. **Qualidade & Segurança Verificados (Ciclo #68):**
+   - `npm --prefix backend test`: **26/26 aprovados** (`fail 0`, `8,39s`).
    - `npm --prefix frontend run build`: **APROVADO** (`679` módulos, `SECRET_SCAN_HITS = 0`).
    - Auditoria de assets (`audit_archviz_assets.mjs`): **`ARCHVIZ_ASSET_AUDIT_PASSED`** (**21/21 GLBs PBR + Draco, `8,67 MB`**).
-   - Homologação E2E 3D Chrome Headless (`qa_ciclo67_empresarial.mjs`): **`ALL_CICLO67_EMPRESARIAL_QA_PASSED`** (Prédio Completo 2 andares, 1º Andar, 2º Andar, 1ª Pessoa nos 2 pisos + troca de pavimento pelo HUD, não-regressão na USF 1 andar, `1280×720` zero overflow, `0` erros JS, `0` falhas locais).
+   - Homologação E2E 3D Chrome Headless (`qa_ciclo68_multicorredores.mjs`): **`ALL_CICLO68_MULTICORREDOR_QA_PASSED`** (10 salas em 2 corredores + Galeria Transversal Oeste no 1º andar, 6 salas `3×2` no 2º andar, caminhada real em 1ª Pessoa saindo pela porta até o `Corredor 2`, reorganização em 1 clique do `Anexo Legado` preservando PCs, não-regressão na USF 1 andar, `1280×720` zero overflow, `0` erros JS, `0` falhas locais).
 
 ---
 

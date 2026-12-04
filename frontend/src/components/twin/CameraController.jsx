@@ -9,7 +9,7 @@ import {
 } from './floorPlan';
 
 const PLAYER_EYE_Y = 1.62;
-const PLAYER_RADIUS = 0.34;
+const PLAYER_RADIUS = 0.26;
 const WALK_SPEED = 2.7;
 const SPRINT_SPEED = 4.1;
 const MIN_PITCH = -0.88; // ~ -50°

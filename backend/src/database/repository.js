@@ -2798,8 +2798,13 @@ class RmmRepository {
   }
 
   computeNextFreeSectorSlot(existingSectors = [], width3d = 9.0, depth3d = 5.0, referenceSectors = null) {
-    const halfW = Number(width3d || 9.0) / 2;
-    const halfD = Number(depth3d || 5.0) / 2;
+    const w = Number(width3d || 9.0);
+    const d = Number(depth3d || 5.0);
+    const halfW = w / 2;
+    const halfD = d / 2;
+    const round2 = (v) => Number(Number(v).toFixed(2));
+    const MAX_COLS_PER_WING = 3;
+
     const collides = (cx, cz) =>
       existingSectors.some((s) => {
         const sx = Number(s.bounds_x || 0);
@@ -2812,55 +2817,317 @@ class RmmRepository {
         );
       });
 
-    const round2 = (v) => Number(Number(v).toFixed(2));
-    const gridSource =
-      existingSectors.length > 0
-        ? existingSectors
-        : Array.isArray(referenceSectors) && referenceSectors.length > 0
-          ? referenceSectors
-          : [];
+    // Agrupa setores de uma lista em fileiras horizontais (eixo Z) ordenadas de Norte para Sul
+    const groupRows = (list) => {
+      const sorted = [...list].sort((a, b) => Number(a.bounds_z || 0) - Number(b.bounds_z || 0));
+      const grouped = [];
+      for (const s of sorted) {
+        const sz = Number(s.bounds_z || 0);
+        const sd = Number(s.depth_3d || 5.0);
+        const sx = Number(s.bounds_x || 0);
+        const sw = Number(s.width_3d || 9.0);
+        let row = grouped.find((r) => Math.abs(r.z - sz) < 0.45);
+        if (!row) {
+          row = {
+            z: round2(sz),
+            z0: sz - sd / 2,
+            z1: sz + sd / 2,
+            depth: sd,
+            x0: sx - sw / 2,
+            x1: sx + sw / 2,
+            totalWidth: 0,
+            sectors: [],
+          };
+          grouped.push(row);
+        }
+        row.sectors.push(s);
+        row.z0 = Math.min(row.z0, sz - sd / 2);
+        row.z1 = Math.max(row.z1, sz + sd / 2);
+        row.depth = Math.max(row.depth, sd);
+        row.x0 = Math.min(row.x0, sx - sw / 2);
+        row.x1 = Math.max(row.x1, sx + sw / 2);
+        row.totalWidth += sw;
+      }
+      return grouped.sort((a, b) => a.z - b.z);
+    };
 
-    // Colunas e linhas ja usadas pela unidade (ou pelo pavimento base), em ordem crescente.
-    const columns = [...new Set(gridSource.map((s) => round2(Number(s.bounds_x || 0))))].sort(
-      (a, b) => a - b
+    const detectCorridorGap = (rows, fallbackRows = []) => {
+      for (const src of [rows, fallbackRows]) {
+        for (let i = 0; i < src.length - 1; i += 1) {
+          const gap = src[i + 1].z0 - src[i].z1;
+          if (gap >= 1.2 && gap <= 4.5) {
+            return round2(gap);
+          }
+        }
+      }
+      return w >= 10.0 ? 2.2 : 2.0;
+    };
+
+    const refList = Array.isArray(referenceSectors) && referenceSectors.length > 0 ? referenceSectors : [];
+    const floorRows = groupRows(existingSectors);
+    const refRows = groupRows(refList);
+    const corridorGap = detectCorridorGap(floorRows, refRows);
+
+    // 0. Pavimento ainda vazio: alinha com a origem (ala Norte, Col 0) do pavimento de referência ou origem padrão
+    if (existingSectors.length === 0) {
+      if (refRows.length > 0) {
+        const minRefX = refRows.reduce((m, r) => Math.min(m, r.x0), Infinity);
+        return {
+          bounds_x: round2(minRefX + halfW),
+          bounds_z: refRows[0].z,
+        };
+      }
+      return {
+        bounds_x: round2(-halfW),
+        bounds_z: round2(-(corridorGap / 2 + halfD)),
+      };
+    }
+
+    // Grade canônica de colunas (alinhada à borda Oeste do pavimento, passo = largura da nova sala)
+    const minFloorX = existingSectors.reduce(
+      (minVal, s) => Math.min(minVal, Number(s.bounds_x || 0) - Number(s.width_3d || 9.0) / 2),
+      Infinity
     );
-    const rows = [...new Set(gridSource.map((s) => round2(Number(s.bounds_z || 0))))].sort(
-      (a, b) => a - b
+    const maxFloorX = existingSectors.reduce(
+      (maxVal, s) => Math.max(maxVal, Number(s.bounds_x || 0) + Number(s.width_3d || 9.0) / 2),
+      -Infinity
     );
+    const currentSpanCols = Math.max(1, Math.round((maxFloorX - minFloorX) / Math.max(4, w)));
+    const targetCols = Math.max(MAX_COLS_PER_WING, currentSpanCols);
+    const canonicalCols = [];
+    for (let c = 0; c < targetCols; c += 1) {
+      canonicalCols.push(round2(minFloorX + halfW + c * w));
+    }
 
-    const cols = columns.length ? columns : [-halfW, halfW];
-    const rowList = rows.length ? rows : [-halfD];
+    // Pareia fileiras em blocos de corredor: (Ala Norte) + [Corredor] + (Ala Sul)
+    const blocks = [];
+    let idx = 0;
+    while (idx < floorRows.length) {
+      const cur = floorRows[idx];
+      const next = floorRows[idx + 1];
+      if (next) {
+        const gap = next.z0 - cur.z1;
+        if (gap >= 1.0 && gap <= 5.0) {
+          blocks.push({
+            northRow: cur,
+            southRow: next,
+            northZ: cur.z,
+            southZ: next.z,
+            northLoad: cur.totalWidth / Math.max(4, w),
+            southLoad: next.totalWidth / Math.max(4, w),
+            southEdgeZ: next.z1,
+            corridorGap: round2(gap),
+          });
+          idx += 2;
+          continue;
+        }
+      }
 
-    // 1. Primeiro encaixe livre na malha existente, linha a linha e coluna a coluna.
-    //    Preencher buracos antes de abrir espaco novo mantem a planta compacta.
-    for (const cz of rowList) {
-      for (const cx of cols) {
-        if (!collides(cx, cz)) {
-          return { bounds_x: cx, bounds_z: cz };
+      // Fileira ainda sem par do outro lado do corredor: reserva a ala Sul separada por corridorGap
+      const pairedSouthZ = round2(cur.z1 + corridorGap + halfD);
+      blocks.push({
+        northRow: cur,
+        southRow: null,
+        northZ: cur.z,
+        southZ: pairedSouthZ,
+        northLoad: cur.totalWidth / Math.max(4, w),
+        southLoad: 0,
+        southEdgeZ: round2(pairedSouthZ + halfD),
+        corridorGap,
+      });
+      idx += 1;
+    }
+
+    // 1. Preenche blocos de corredor existentes de forma balanceada (sempre o lado com menos salas primeiro),
+    //    expandindo até MAX_COLS_PER_WING colunas antes de abrir um novo corredor.
+    for (const block of blocks) {
+      const trySides =
+        block.southLoad < block.northLoad - 0.1
+          ? [block.southZ, block.northZ]
+          : [block.northZ, block.southZ];
+
+      for (const cz of trySides) {
+        for (const cx of canonicalCols) {
+          if (!collides(cx, cz)) {
+            return { bounds_x: cx, bounds_z: cz };
+          }
         }
       }
     }
 
-    // 2. Malha cheia: abre uma linha nova encostada na ultima, sem vao entre elas.
-    const lastRow = rowList[rowList.length - 1];
-    const lastRowDepth = existingSectors
-      .filter((s) => Math.abs(round2(Number(s.bounds_z || 0)) - lastRow) < 0.01)
-      .reduce((maxVal, s) => Math.max(maxVal, Number(s.depth_3d || 5.0)), 5.0);
-    const newZ = round2(lastRow + lastRowDepth / 2 + halfD);
-    for (const cx of cols) {
-      if (!collides(cx, newZ)) {
-        return { bounds_x: cx, bounds_z: newZ };
+    // 2. Todos os corredores atuais atingiram o limite de colunas: abre um NOVO bloco de corredor
+    //    (Ala Norte encostada de costas na Ala Sul anterior; o próximo setor abrirá a Ala Sul com vão de corredor)
+    const lastBlock = blocks[blocks.length - 1];
+    const maxBottomZ = floorRows.reduce((m, r) => Math.max(m, r.z1), lastBlock.southEdgeZ);
+    const newBlockNorthZ = round2(maxBottomZ + halfD);
+    for (const cx of canonicalCols) {
+      if (!collides(cx, newBlockNorthZ)) {
+        return { bounds_x: cx, bounds_z: newBlockNorthZ };
       }
     }
 
-    // 3. Ultimo recurso: nova coluna a direita da malha.
-    const maxRightEdge = existingSectors.reduce(
-      (maxVal, s) => Math.max(maxVal, Number(s.bounds_x || 0) + Number(s.width_3d || 9.0) / 2),
-      -halfW
-    );
+    // 3. Fallback garantido sem colisão: novo corredor completo abaixo de tudo
+    const fallbackZ = round2(maxBottomZ + corridorGap + halfD);
     return {
-      bounds_x: round2(maxRightEdge + halfW),
-      bounds_z: newZ,
+      bounds_x: canonicalCols[0],
+      bounds_z: fallbackZ,
+    };
+  }
+
+  /**
+   * Reorganiza todos os setores existentes de cada pavimento (ou de um pavimento específico)
+   * em uma planta multi-corredores balanceada (máx. 3 colunas por ala = 6 salas por corredor,
+   * com corredores de 2,0m/2,2m), preservando 100% dos setores, temas, andares e máquinas.
+   */
+  async reorganizeUnitLayout(unitId, { floorLevel = null } = {}) {
+    const uid = Number(unitId);
+    const unit = await this.findUnitById(uid);
+    if (!unit) {
+      throw createDomainError('Unidade de saúde não encontrada.', 404);
+    }
+
+    const allSectors = await this.listSectorsByUnit(uid);
+    if (allSectors.length === 0) {
+      const units = await this.listUnitsWithSummary();
+      return {
+        unit: units.find((u) => u.id === uid) || null,
+        reorganizedCount: 0,
+        floorsReorganized: [],
+        relocatedMachines: [],
+        units,
+      };
+    }
+
+    const targetFloor =
+      floorLevel !== null && floorLevel !== undefined && floorLevel !== ''
+        ? normalizeFloorLevel(floorLevel)
+        : null;
+
+    const round2 = (v) => Number(Number(v).toFixed(2));
+    const byFloor = new Map();
+    for (const s of allSectors) {
+      const fl = normalizeFloorLevel(s.floor_level);
+      if (targetFloor !== null && fl !== targetFloor) continue;
+      if (!byFloor.has(fl)) byFloor.set(fl, []);
+      byFloor.get(fl).push(s);
+    }
+
+    const corporateThemes = new Set(['LOBBY', 'OPEN', 'EXEC', 'MEET']);
+    const isCorporateUnit =
+      String(unit.unit_type || '').toUpperCase() === 'SEDE' ||
+      allSectors.some((s) => corporateThemes.has(String(s.room_theme || '').toUpperCase()));
+
+    const relocatedMachines = [];
+    const floorsReorganized = [];
+    let reorganizedCount = 0;
+
+    for (const [fl, list] of [...byFloor.entries()].sort((a, b) => a[0] - b[0])) {
+      if (!list.length) continue;
+
+      const autoSize = this.computeAutoSectorSize(list);
+      const roomW = round2(
+        isCorporateUnit
+          ? Math.min(11.5, Math.max(9.0, autoSize.width || 10.5))
+          : Math.min(10.5, Math.max(8.0, autoSize.width || 9.0))
+      );
+      const roomD = round2(
+        isCorporateUnit
+          ? Math.min(6.0, Math.max(4.8, autoSize.depth || 5.2))
+          : Math.min(5.8, Math.max(4.5, autoSize.depth || 5.0))
+      );
+      const corridorGap = isCorporateUnit ? 2.2 : 2.0;
+
+      // Prioriza Recepção/Lobby/Gabinete no início da ala frontal, mantendo ordem estável dos demais
+      const themePriority = (sec) => {
+        const t = String(sec.room_theme || '').toUpperCase();
+        if (t === 'LOBBY' || t === 'REC') return 0;
+        if (t === 'EXEC') return 1;
+        if (t === 'MEET') return 2;
+        if (t === 'TI') return 8;
+        return 4;
+      };
+      const ordered = [...list].sort(
+        (a, b) =>
+          themePriority(a) - themePriority(b) ||
+          Number(a.id) - Number(b.id)
+      );
+
+      const n = ordered.length;
+      const numCorridors = n <= 6 ? 1 : Math.ceil(n / 6);
+      const colsPerCorridor =
+        n <= 2 ? 1 : Math.max(2, Math.min(3, Math.ceil(n / (numCorridors * 2))));
+      const blockCapacity = colsPerCorridor * 2;
+      const blockStrideZ = 2 * roomD + corridorGap;
+
+      // Gera slots equilibrados bloco por bloco, alternando Norte e Sul em cada coluna
+      const slots = [];
+      for (let b = 0; b < numCorridors; b += 1) {
+        const corridorCenterZ = b * blockStrideZ;
+        const northZ = round2(corridorCenterZ - (corridorGap / 2 + roomD / 2));
+        const southZ = round2(corridorCenterZ + (corridorGap / 2 + roomD / 2));
+        for (let c = 0; c < colsPerCorridor; c += 1) {
+          const cx = round2((c - (colsPerCorridor - 1) / 2) * roomW);
+          slots.push({ bounds_x: cx, bounds_z: northZ });
+          slots.push({ bounds_x: cx, bounds_z: southZ });
+        }
+      }
+
+      // Garante slots extras caso blockCapacity < n (segurança)
+      while (slots.length < n) {
+        const b = Math.floor(slots.length / blockCapacity);
+        const localIdx = slots.length % blockCapacity;
+        const col = Math.floor(localIdx / 2);
+        const isSouth = localIdx % 2 === 1;
+        const corridorCenterZ = b * blockStrideZ;
+        slots.push({
+          bounds_x: round2((col - (colsPerCorridor - 1) / 2) * roomW),
+          bounds_z: round2(
+            corridorCenterZ + (isSouth ? 1 : -1) * (corridorGap / 2 + roomD / 2)
+          ),
+        });
+      }
+
+      for (let i = 0; i < ordered.length; i += 1) {
+        const sec = ordered[i];
+        const target = slots[i];
+        if (this.mode === 'mysql') {
+          await this.pool.execute(
+            `UPDATE sectors SET bounds_x = ?, bounds_z = ?, width_3d = ?, depth_3d = ? WHERE id = ?`,
+            [target.bounds_x, target.bounds_z, roomW, roomD, sec.id]
+          );
+        } else {
+          sec.bounds_x = target.bounds_x;
+          sec.bounds_z = target.bounds_z;
+          sec.width_3d = roomW;
+          sec.depth_3d = roomD;
+        }
+        reorganizedCount += 1;
+
+        const sectorMachines = await this.listMachines({ sectorId: sec.id });
+        for (const m of sectorMachines) {
+          const updatedMachine = await this.updateMachineLocation(m.id, {
+            unitId: uid,
+            sectorId: sec.id,
+          });
+          if (updatedMachine) relocatedMachines.push(updatedMachine);
+        }
+      }
+
+      floorsReorganized.push({
+        floor_level: fl,
+        sectors_count: ordered.length,
+        corridors_count: numCorridors,
+        columns_per_wing: colsPerCorridor,
+      });
+    }
+
+    const units = await this.listUnitsWithSummary();
+    return {
+      unit: units.find((u) => u.id === uid) || null,
+      reorganizedCount,
+      floorsReorganized,
+      relocatedMachines,
+      units,
     };
   }
 

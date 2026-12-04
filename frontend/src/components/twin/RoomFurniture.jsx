@@ -57,6 +57,7 @@ const ArchVizProp = React.memo(function ArchVizProp({
  */
 export const RoomFurniture = React.memo(function RoomFurniture({
   sector,
+  doorWallSide = null,
   qualityMode = 'HIGH',
 }) {
   const baseX = Number(sector.bounds_x || 0);
@@ -64,7 +65,10 @@ export const RoomFurniture = React.memo(function RoomFurniture({
   const baseZ = Number(sector.bounds_z || 0);
   const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
 
-  const placements = useMemo(() => computeRoomFurniturePlacements(sector), [sector]);
+  const placements = useMemo(
+    () => computeRoomFurniturePlacements(sector, doorWallSide),
+    [sector, doorWallSide]
+  );
 
   return (
     <group position={[baseX, baseY, baseZ]}>
