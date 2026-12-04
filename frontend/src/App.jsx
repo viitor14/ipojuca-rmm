@@ -1424,12 +1424,13 @@ function DashboardApp() {
   const [qualityMode, setQualityMode] = useState(() => {
     try {
       const saved = window.localStorage.getItem('rmm.twinQuality');
-      if (saved === 'BALANCED' || saved === 'HIGH') return saved;
-      // Auto-deteccao segura: maquinas modestas (<= 4 nucleos) iniciam em Equilibrado
+      if (saved === 'FAST' || saved === 'BALANCED' || saved === 'HIGH') return saved;
+      // Auto-detecção segura: máquinas modestas (<= 4 núcleos) iniciam em Equilibrado
       const cores = Number(window.navigator?.hardwareConcurrency || 8);
+      if (cores <= 2) return 'FAST';
       return cores <= 4 ? 'BALANCED' : 'HIGH';
     } catch {
-      return 'HIGH';
+      return 'BALANCED';
     }
   });
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -2089,6 +2090,12 @@ function DashboardApp() {
     setCameraMode('ISO');
   }, []);
 
+  const handleUserOrbit = useCallback(() => {
+    if (cameraModeRef.current !== 'FREE' && cameraModeRef.current !== 'FIRST_PERSON') {
+      setCameraMode('FREE');
+    }
+  }, []);
+
   // Tecla Esc sai da 1ª Pessoa e retorna suavemente à visão geral isométrica
   useEffect(() => {
     if (activeModule !== 'MAP' || cameraMode !== 'FIRST_PERSON') return undefined;
@@ -2261,11 +2268,7 @@ function DashboardApp() {
             fpEntryNonce={fpEntryNonce}
             qualityMode={qualityMode}
             sceneLayers={sceneLayers}
-            onUserOrbit={() => {
-              if (cameraMode !== 'FREE' && cameraMode !== 'FIRST_PERSON') {
-                setCameraMode('FREE');
-              }
-            }}
+            onUserOrbit={handleUserOrbit}
             onSelectMachine={handleSelectMapMachine}
             onOpenMachineChat={handleOpenMachineChat}
             onSelectSector={handleSelectSector}
@@ -2601,10 +2604,12 @@ function DashboardApp() {
                   </SegmentedBtn>
                   <SegmentedBtn
                     type="button"
+                    data-quality-toggle="true"
                     $active={qualityMode === 'HIGH'}
                     onClick={() => {
                       setQualityMode((prev) => {
-                        const next = prev === 'HIGH' ? 'BALANCED' : 'HIGH';
+                        const next =
+                          prev === 'HIGH' ? 'BALANCED' : prev === 'BALANCED' ? 'FAST' : 'HIGH';
                         try {
                           window.localStorage.setItem('rmm.twinQuality', next);
                         } catch {
@@ -2613,10 +2618,16 @@ function DashboardApp() {
                         return next;
                       });
                     }}
-                    title="Alternar qualidade gráfica entre Realista (sombras 2K) e Equilibrado (GPUs integradas)"
+                    title="Alternar perfil gráfico: Realista (sombras 2K assadas) → Equilibrado (1K) → Fluido (máximo FPS para GPUs integradas)"
                   >
                     <IconSparkles size={13} />
-                    <span>{qualityMode === 'HIGH' ? 'Realista' : 'Equilibrado'}</span>
+                    <span>
+                      {qualityMode === 'HIGH'
+                        ? 'Realista'
+                        : qualityMode === 'BALANCED'
+                          ? 'Equilibrado'
+                          : 'Fluido'}
+                    </span>
                   </SegmentedBtn>
 
                   {auth.user?.role === 'ADMIN_N2' &&

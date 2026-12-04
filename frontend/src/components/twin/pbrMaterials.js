@@ -4,14 +4,18 @@ import * as THREE from 'three';
 /**
  * Gerenciador centralizado de texturas PBR CC0 auto-hospedadas (/textures/pbr/*).
  *
- * - Carrega mapas reais (diff = albedo sRGB, nor_gl = normal OpenGL linear, arm = AO/Roughness/Metalness linear)
- * - Mantem cache global de texturas base para zero duplicacao de downloads/GPU upload
- * - Clona apenas os parametros de tiling (repeat em metros reais) por dimensao de superficie
- * - Respeita o perfil de qualidade (HIGH vs BALANCED) via anisotropy e normalScale
+ * Otimizações do Ciclo #69:
+ * - Cache global de texturas base (_baseTextureCache) + cache global de clones tiled
+ *   (_tiledTextureCache) quantizado a 0.25m, eliminando ~150+ duplicações de GPU texture.
+ * - Cache de THREE.Vector2 para normalScale (zero alocação desnecessária).
+ * - Suporte a enabled=false (não carrega/aloca mapas não usados, ex: ceramic_wall fora da Farmácia).
+ * - Perfil FAST ('Fluido'): dispensa normalMap/aoMap em superfícies secundárias mantendo albedo real.
  */
 
 const _loader = new THREE.TextureLoader();
 const _baseTextureCache = new Map();
+const _tiledTextureCache = new Map();
+const _normalScaleCache = new Map();
 
 export const PBR_SLOTS = {
   porcelain_warm: {
@@ -105,7 +109,7 @@ function loadBaseTexture(url, isColor) {
 }
 
 /**
- * Pre-carrega o conjunto base de texturas PBR no inicio da cena para evitar pop-in.
+ * Pré-carrega o conjunto base de texturas PBR no início da cena para evitar pop-in.
  */
 export function preloadArchVizTextures() {
   if (typeof window === 'undefined') return;
@@ -119,55 +123,97 @@ export function preloadArchVizTextures() {
   }
 }
 
-function makeTiledClone(baseTex, rx, ry, anisotropy) {
+function getTiledTexture(url, isColor, rx, ry, anisotropy) {
+  const baseTex = loadBaseTexture(url, isColor);
   if (!baseTex) return null;
+  // Quantiza repeat para 0.25 para maximizar reutilização entre salas/portas de dimensões iguais
+  const qx = Math.max(0.5, Math.round(rx * 4) / 4);
+  const qy = Math.max(0.5, Math.round(ry * 4) / 4);
+  const key = `${url}|${qx}|${qy}|${anisotropy}`;
+  if (_tiledTextureCache.has(key)) return _tiledTextureCache.get(key);
+
   const clone = baseTex.clone();
   clone.wrapS = THREE.RepeatWrapping;
   clone.wrapT = THREE.RepeatWrapping;
-  clone.repeat.set(Math.max(0.5, rx), Math.max(0.5, ry));
+  clone.repeat.set(qx, qy);
   clone.anisotropy = anisotropy;
   clone.needsUpdate = true;
+  _tiledTextureCache.set(key, clone);
   return clone;
+}
+
+function getNormalScaleVec(ns) {
+  const key = ns.toFixed(3);
+  if (!_normalScaleCache.has(key)) {
+    _normalScaleCache.set(key, new THREE.Vector2(ns, ns));
+  }
+  return _normalScaleCache.get(key);
 }
 
 /**
  * Hook que retorna props prontas para <meshStandardMaterial> com mapas PBR CC0
- * em escala metrica real (widthMeters x heightMeters).
+ * em escala métrica real (widthMeters x heightMeters), totalmente cacheados.
  */
 export function usePbrSurface(
   slotKey,
   widthMeters = 2,
   heightMeters = 2,
-  { tint = null, qualityMode = 'HIGH', roughnessOverride = null, normalMult = 1 } = {}
+  {
+    tint = null,
+    qualityMode = 'HIGH',
+    roughnessOverride = null,
+    normalMult = 1,
+    enabled = true,
+  } = {}
 ) {
   const cfg = PBR_SLOTS[slotKey] || PBR_SLOTS.plaster_wall;
-  const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
+  const anisotropy = qualityMode === 'HIGH' ? 8 : qualityMode === 'BALANCED' ? 4 : 1;
 
   return useMemo(() => {
+    if (!enabled) {
+      return {
+        color: tint || cfg.defaultTint,
+        roughness: roughnessOverride ?? cfg.roughness,
+        metalness: cfg.metalness,
+      };
+    }
+
+    const isFast = qualityMode === 'FAST';
     const rx = Math.max(0.5, Number(widthMeters || 1) / cfg.tileMeters);
     const ry = Math.max(0.5, Number(heightMeters || 1) / cfg.tileMeters);
 
-    const diffBase = cfg.hasDiff ? loadBaseTexture(`${cfg.basePath}/diff.jpg`, true) : null;
-    const norBase = loadBaseTexture(`${cfg.basePath}/nor_gl.jpg`, false);
-    const armBase = loadBaseTexture(`${cfg.basePath}/arm.jpg`, false);
+    const map = cfg.hasDiff
+      ? getTiledTexture(`${cfg.basePath}/diff.jpg`, true, rx, ry, anisotropy)
+      : null;
 
-    const map = diffBase ? makeTiledClone(diffBase, rx, ry, anisotropy) : null;
-    const normalMap = norBase ? makeTiledClone(norBase, rx, ry, anisotropy) : null;
-    const armMap = armBase ? makeTiledClone(armBase, rx, ry, anisotropy) : null;
+    if (isFast) {
+      // No modo Fluido mantém a textura difusa real (albedo) sem o custo de normalMap + aoMap por pixel
+      return {
+        color: tint || cfg.defaultTint,
+        map: map || undefined,
+        roughness: roughnessOverride ?? cfg.roughness,
+        metalness: cfg.metalness,
+      };
+    }
+
+    const normalMap = getTiledTexture(`${cfg.basePath}/nor_gl.jpg`, false, rx, ry, anisotropy);
+    const useAo = cfg.useAoMap !== false;
+    const armMap = useAo
+      ? getTiledTexture(`${cfg.basePath}/arm.jpg`, false, rx, ry, anisotropy)
+      : null;
 
     const ns = cfg.normalScale * normalMult * (qualityMode === 'HIGH' ? 1 : 0.85);
 
-    const useAo = cfg.useAoMap !== false;
     return {
       color: tint || cfg.defaultTint,
       map: map || undefined,
       normalMap: normalMap || undefined,
-      normalScale: new THREE.Vector2(ns, ns),
+      normalScale: getNormalScaleVec(ns),
       roughnessMap: useAo ? armMap || undefined : undefined,
       aoMap: useAo ? armMap || undefined : undefined,
       aoMapIntensity: useAo ? (qualityMode === 'HIGH' ? 0.35 : 0.22) : 0,
       roughness: roughnessOverride ?? cfg.roughness,
       metalness: cfg.metalness,
     };
-  }, [cfg, widthMeters, heightMeters, tint, qualityMode, roughnessOverride, normalMult, anisotropy]);
+  }, [cfg, widthMeters, heightMeters, tint, qualityMode, roughnessOverride, normalMult, anisotropy, enabled]);
 }

@@ -15,8 +15,7 @@ const HudDock = styled.div`
   gap: 8px;
   padding: 5px 7px 5px 11px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.97);
   border: 1px solid rgba(30, 36, 32, 0.14);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
   color: #1e2420;

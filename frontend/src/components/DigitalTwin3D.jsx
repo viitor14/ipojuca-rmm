@@ -272,13 +272,13 @@ function computeBoardBounds(sectors = []) {
   return { minX, maxX, minZ, maxZ, spanX, spanZ, centerX, centerZ, scale };
 }
 
-const ArchVizDesk = React.memo(function ArchVizDesk({ anisotropy = 8 }) {
-  const model = useArchVizModel('office_desk', { anisotropy });
+const ArchVizDesk = React.memo(function ArchVizDesk({ anisotropy = 8, castShadow = true }) {
+  const model = useArchVizModel('office_desk', { anisotropy, castShadow });
   return <primitive object={model} position={[0, 0, 0]} />;
 });
 
-const ArchVizChair = React.memo(function ArchVizChair({ anisotropy = 8 }) {
-  const model = useArchVizModel('ergonomic_chair', { anisotropy });
+const ArchVizChair = React.memo(function ArchVizChair({ anisotropy = 8, castShadow = true }) {
+  const model = useArchVizModel('ergonomic_chair', { anisotropy, castShadow });
   return <primitive object={model} position={[-0.14, 0, -0.54]} rotation={[0, Math.PI, 0]} />;
 });
 
@@ -303,18 +303,19 @@ const WorkstationStationGroup = React.memo(function WorkstationStationGroup({
   const hideDesk = Boolean(layoutPos?.hideDesk);
   const hideChair = Boolean(layoutPos?.hideChair);
   const localSurfaceY = (layoutPos?.surfaceY ?? floorY + 0.816) - floorY;
-  const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
+  const anisotropy = qualityMode === 'HIGH' ? 8 : qualityMode === 'BALANCED' ? 4 : 2;
+  const castPropShadow = qualityMode !== 'FAST';
 
   return (
     <group position={[posX, floorY, posZ]} rotation={[0, rotY, 0]}>
       {!hideDesk && (
         <Suspense fallback={null}>
-          <ArchVizDesk anisotropy={anisotropy} />
+          <ArchVizDesk anisotropy={anisotropy} castShadow={castPropShadow} />
         </Suspense>
       )}
       {!hideChair && (
         <Suspense fallback={null}>
-          <ArchVizChair anisotropy={anisotropy} />
+          <ArchVizChair anisotropy={anisotropy} castShadow={qualityMode === 'HIGH'} />
         </Suspense>
       )}
       <Suspense
@@ -348,7 +349,7 @@ const WorkstationStationGroup = React.memo(function WorkstationStationGroup({
 /* =========================================================================
  * COMPONENTE PRINCIPAL: DIGITAL TWIN ARQUITETÔNICO REALISTA (ARCHVIZ PBR)
  * ========================================================================= */
-export function DigitalTwin3D({
+export const DigitalTwin3D = React.memo(function DigitalTwin3D({
   activeUnit,
   machines = [],
   selectedMachine,
@@ -457,39 +458,31 @@ export function DigitalTwin3D({
     return map;
   }, [floors, sectors]);
 
-  // Setores e máquinas visíveis na cena 3D (todos os pisos <= andar aberto)
+  // Culling de pavimentos fechados (Ciclo #69):
+  // Mobiliário e estações 3D são montados apenas no pavimento aberto atual (effectiveOpenFloor),
+  // pois pavimentos inferiores ficam selados sob a laje estrutural (-50% triângulos em 2 andares!)
   const visible3DSectors = useMemo(
-    () => sectors.filter((s) => getSectorFloorLevel(s) <= effectiveOpenFloor),
-    [sectors, effectiveOpenFloor]
-  );
-  const visible3DSectorIds = useMemo(
-    () => new Set(visible3DSectors.map((s) => Number(s.id))),
-    [visible3DSectors]
-  );
-  const visible3DMachines = useMemo(
-    () => unitMachines.filter((m) => visible3DSectorIds.has(Number(m.sector_id))),
-    [unitMachines, visible3DSectorIds]
-  );
-
-  // Rótulos 2D projetados apenas para o pavimento aberto atual (evita etiquetas vazando pela laje!)
-  const overlaySectors = useMemo(
     () =>
       isMultiFloor
         ? sectors.filter((s) => getSectorFloorLevel(s) === effectiveOpenFloor)
         : sectors,
     [isMultiFloor, sectors, effectiveOpenFloor]
   );
-  const overlaySectorIds = useMemo(
-    () => new Set(overlaySectors.map((s) => Number(s.id))),
-    [overlaySectors]
+  const visible3DSectorIds = useMemo(
+    () => new Set(visible3DSectors.map((s) => Number(s.id))),
+    [visible3DSectors]
   );
-  const overlayMachines = useMemo(
+  const visible3DMachines = useMemo(
     () =>
       isMultiFloor
-        ? unitMachines.filter((m) => overlaySectorIds.has(Number(m.sector_id)))
+        ? unitMachines.filter((m) => visible3DSectorIds.has(Number(m.sector_id)))
         : unitMachines,
-    [isMultiFloor, unitMachines, overlaySectorIds]
+    [isMultiFloor, unitMachines, visible3DSectorIds]
   );
+
+  // Rótulos 2D projetados para o mesmo pavimento aberto atual
+  const overlaySectors = visible3DSectors;
+  const overlayMachines = visible3DMachines;
 
   const sectorCounts = useMemo(() => {
     const counts = new Map();
@@ -557,8 +550,24 @@ export function DigitalTwin3D({
     return Number.isFinite(n) && n >= 0.35 && n <= 3 ? n : 1;
   }, []);
 
+  const preserveBufferOverride = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('preserveBuffer') === '1';
+  }, []);
+
+  const sectorsLayoutSig = useMemo(
+    () =>
+      sectors
+        .map((s) => `${s.id}:${s.floor_level || 1}:${s.bounds_x}:${s.bounds_z}`)
+        .join('|'),
+    [sectors]
+  );
+
   const contactFloorY = getFloorElevation(effectiveOpenFloor);
-  const contactBakeKey = `${activeUnit?.id || 0}-${effectiveOpenFloor}-${sectors.length}-${unitMachines.length}-${sceneLayers.furniture ? 1 : 0}`;
+  const contactBakeKey = `${activeUnit?.id || 0}-${effectiveOpenFloor}-${sectorsLayoutSig}-${visible3DMachines.length}-${sceneLayers.furniture ? 1 : 0}`;
+  const canvasDpr =
+    dprOverride ||
+    (qualityMode === 'HIGH' ? [1, 1.5] : qualityMode === 'BALANCED' ? [1, 1.15] : 1);
 
   return (
     <StageContainer
@@ -569,10 +578,11 @@ export function DigitalTwin3D({
     >
       <Canvas
         shadows
-        dpr={dprOverride || (qualityMode === 'HIGH' ? [1, 2] : [1, 1.5])}
+        dpr={canvasDpr}
         gl={{
-          preserveDrawingBuffer: true,
+          preserveDrawingBuffer: preserveBufferOverride,
           antialias: true,
+          stencil: false,
           powerPreference: 'high-performance',
           alpha: false,
           toneMapping: THREE.ACESFilmicToneMapping,
@@ -699,4 +709,4 @@ export function DigitalTwin3D({
       />
     </StageContainer>
   );
-}
+});

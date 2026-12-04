@@ -170,6 +170,8 @@ function getCachedScreenTexture(mode) {
   return _screenTexCache[mode];
 }
 
+const WORKSTATION_DYNAMIC_MESHES = ['ScreenDisplay', 'StatusLed', 'ActivityLed'];
+
 /**
  * ESTACAO DE TRABALHO ARCHVIZ v2 (workstation_pc_v2.glb — Draco + PBR CC0, <= 4 meshes).
  * Preserva 100% do contrato RMM: ScreenDisplay, StatusLed, ActivityLed + clique/hover.
@@ -185,10 +187,11 @@ export const WorkstationModel = React.memo(function WorkstationModel({
   position = [0, 0.816, 0],
   rotation = [0, 0, 0],
 }) {
-  const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
+  const anisotropy = qualityMode === 'HIGH' ? 8 : qualityMode === 'BALANCED' ? 4 : 2;
   const modelInstance = useArchVizModel('workstation_pc', {
-    cloneMaterials: true,
+    cloneMaterialNames: WORKSTATION_DYNAMIC_MESHES,
     anisotropy,
+    castShadow: qualityMode !== 'FAST',
   });
 
   const opState = useMemo(

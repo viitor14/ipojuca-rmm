@@ -4,8 +4,10 @@ import { useGLTF } from '@react-three/drei';
 /**
  * Carregador unificado de modelos ArchViz GLB + Draco (100% auto-hospedado).
  * - Decodificador WASM servido localmente em /draco/ (zero CDN externo / CSP-safe).
- * - Catalogo espelhado de /models/archviz/manifest.json para troca plug-and-play
- *   por modelos gerados por IA (curate_ai_asset.py) sem alterar componentes React.
+ * - Otimização Ciclo #69:
+ *   - cloneMaterialNames permite clonar apenas os sub-materiais dinâmicos (ex.: ScreenDisplay,
+ *     StatusLed, ActivityLed), compartilhando o material PBR principal entre todas as instâncias.
+ *   - castShadow configurável por perfil de qualidade (HIGH / BALANCED / FAST).
  */
 
 export const DRACO_DECODER_PATH = '/draco/';
@@ -41,33 +43,50 @@ export function resolveArchVizUrl(slotKey) {
 
 /**
  * Carrega e instancia um GLB ArchViz com Draco local.
- * Use cloneMaterials=true apenas em modelos que alteram LEDs/telas dinamicamente.
+ * Use cloneMaterialNames para clonar apenas sub-malhas com LED/tela dinâmica,
+ * ou cloneMaterials=true apenas quando o modelo inteiro precisa de material isolado.
  */
-export function useArchVizModel(slotKey, { cloneMaterials = false, anisotropy = 8 } = {}) {
+export function useArchVizModel(
+  slotKey,
+  {
+    cloneMaterials = false,
+    cloneMaterialNames = null,
+    anisotropy = 8,
+    castShadow = true,
+    receiveShadow = true,
+  } = {}
+) {
   const url = resolveArchVizUrl(slotKey);
   const { scene } = useGLTF(url, DRACO_DECODER_PATH);
+  const namesKey = Array.isArray(cloneMaterialNames) ? cloneMaterialNames.join('|') : '';
 
   return useMemo(() => {
+    const cloneSet = namesKey ? new Set(namesKey.split('|')) : null;
     const clone = scene.clone(true);
     clone.traverse((child) => {
       if (!child.isMesh) return;
-      child.castShadow = true;
-      child.receiveShadow = true;
+      child.castShadow = castShadow;
+      child.receiveShadow = receiveShadow;
       if (child.material) {
-        if (cloneMaterials) {
+        const shouldCloneMat = cloneSet
+          ? cloneSet.has(child.name)
+          : Boolean(cloneMaterials);
+        if (shouldCloneMat) {
           child.material = Array.isArray(child.material)
             ? child.material.map((m) => m.clone())
             : child.material.clone();
         }
         const mats = Array.isArray(child.material) ? child.material : [child.material];
         for (const mat of mats) {
-          if (mat.map) mat.map.anisotropy = anisotropy;
-          if (mat.normalMap) mat.normalMap.anisotropy = anisotropy;
+          if (mat.map && mat.map.anisotropy !== anisotropy) mat.map.anisotropy = anisotropy;
+          if (mat.normalMap && mat.normalMap.anisotropy !== anisotropy) {
+            mat.normalMap.anisotropy = anisotropy;
+          }
         }
       }
     });
     return clone;
-  }, [scene, cloneMaterials, anisotropy]);
+  }, [scene, cloneMaterials, namesKey, anisotropy, castShadow, receiveShadow]);
 }
 
 let _preloaded = false;

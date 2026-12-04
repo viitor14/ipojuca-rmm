@@ -28,10 +28,12 @@ const ArchVizProp = React.memo(function ArchVizProp({
   dynamicLed = null,
   isActive = true,
   anisotropy = 8,
+  castShadow = true,
 }) {
   const model = useArchVizModel(slot, {
-    cloneMaterials: Boolean(dynamicLed),
+    cloneMaterialNames: dynamicLed ? [dynamicLed] : null,
     anisotropy,
+    castShadow,
   });
 
   useEffect(() => {
@@ -63,7 +65,8 @@ export const RoomFurniture = React.memo(function RoomFurniture({
   const baseX = Number(sector.bounds_x || 0);
   const baseY = getFloorElevation(getSectorFloorLevel(sector));
   const baseZ = Number(sector.bounds_z || 0);
-  const anisotropy = qualityMode === 'HIGH' ? 8 : 4;
+  const anisotropy = qualityMode === 'HIGH' ? 8 : qualityMode === 'BALANCED' ? 4 : 2;
+  const propCastShadow = qualityMode === 'HIGH';
 
   const placements = useMemo(
     () => computeRoomFurniturePlacements(sector, doorWallSide),
@@ -83,6 +86,7 @@ export const RoomFurniture = React.memo(function RoomFurniture({
               dynamicLed={item.dynamicLed || null}
               isActive={item.isActive !== false}
               anisotropy={anisotropy}
+              castShadow={propCastShadow}
             />
           </Suspense>
         </AssetErrorBoundary>

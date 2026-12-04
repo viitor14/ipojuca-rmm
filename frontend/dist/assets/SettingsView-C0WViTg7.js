@@ -1,4 +1,4 @@
-import{r as d,V as y,f as u,j as e,Y,Z as he,Q as Z,_ as C,$ as E,a0 as ue,P as ge,a1 as be,E as fe,K as je,L as ye,J as we,T as ve,U as Se,g as n}from"./index-DQGkdzyD.js";const X={ADMIN_N2:"Admin N2",TECH_N1:"Suporte N1",VIEWER:"Gestão"},Ce=n.div`
+import{r as d,V as y,f as u,j as e,Y,Z as he,Q as Z,_ as C,$ as E,a0 as ue,P as ge,a1 as be,E as fe,K as je,L as ye,J as we,T as ve,U as Se,g as n}from"./index-BXVDMQwf.js";const X={ADMIN_N2:"Admin N2",TECH_N1:"Suporte N1",VIEWER:"Gestão"},Ce=n.div`
   max-width: 1320px;
   margin: 0 auto;
   padding: 24px 28px 44px;

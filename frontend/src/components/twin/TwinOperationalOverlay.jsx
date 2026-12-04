@@ -46,8 +46,7 @@ const SectorPlate = styled.button`
   padding: ${({ $compact }) => ($compact ? '1px 6px' : '2px 7px 2px 6px')};
   border-radius: 4px;
   background: ${({ $selected }) =>
-    $selected ? 'rgba(232, 243, 237, 0.94)' : 'rgba(244, 245, 242, 0.88)'};
-  backdrop-filter: blur(4px);
+    $selected ? 'rgba(232, 243, 237, 0.96)' : 'rgba(248, 249, 247, 0.94)'};
   border: 1px solid
     ${({ $selected }) => ($selected ? 'rgba(45, 106, 79, 0.44)' : 'rgba(30, 36, 32, 0.12)')};
   color: ${({ $selected }) => ($selected ? '#1B4332' : '#34403A')};
@@ -134,7 +133,6 @@ const MachineBadgeBtn = styled.button`
           : '3px 8px'};
   border-radius: ${({ $compact }) => ($compact ? '999px' : '6px')};
   background: ${({ $bg }) => $bg};
-  backdrop-filter: blur(4px);
   border: ${({ $isSelected, $border }) =>
     $isSelected ? `1.6px solid ${SELECTION_ACCENT}` : `1px solid ${$border}`};
   border-left: ${({ $isSelected, $hasStripe, $accent, $border }) =>

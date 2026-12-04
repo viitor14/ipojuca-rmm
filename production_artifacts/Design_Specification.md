@@ -321,3 +321,18 @@ Para assegurar credibilidade visual de maquete arquitetônica premium (estética
   - Detecção de vizinhos nas 4 direções (`north`, `south`, `west`, `east`) garante que paredes compartilhadas entre salas coladas de costas sejam alvenaria interna sólida única (sem janelas externas voltadas para outra sala, sem Z-fighting e jamais com portas apontando para a parede vizinha).
   - Mesas, balcões, TVs (`MEET` na ala Sul posicionada na parede Leste de altura integral) e computadores são orientados pelo lado real da porta de cada corredor (`doorWallSide`).
 - **Reorganização em 1 Clique para Unidades Existentes (`POST /api/units/:id/reorganize-layout`):** disponível para `ADMIN_N2` em **`✎ Unidade`** e como pílula contextual **`Organizar corredores`** na barra do mapa sempre que o pavimento atual possuir salas legadas empilhadas ou desbalanceadas, preservando 100% dos computadores, siglas, nomes, andares e temas.
+
+
+---
+
+## 17. Otimização de FPS e Fluidez do Digital Twin 3D — Ciclo #69
+
+**Data:** 2026-12-04 · **Responsáveis:** `@frontend`, `@lead`, `@designer`, `@qa`
+
+- **Sombras Estáticas Assadas sob Demanda (`LightingEnvironment.jsx`):** `StaticShadowController` desativa `gl.shadowMap.autoUpdate` por frame e dispara o recálculo da sombra direcional exclusivamente em mudanças de planta/andar/modo (mais 2 passagens curtas de estabilização pós-`<Suspense>`), reduzindo o custo de sombra durante órbita e caminhada em 1ª Pessoa para **`0` passagens FBO/frame**.
+- **Blindagem de IBL e `ContactShadows` (`React.memo`):** `StaticArchVizEnvironment` (isolado por `qualityMode`) e `StaticContactShadows` (chaveado por `contactBakeKey` + posição memoizada) eliminam recálculos ocultos de `CubeCamera` (6 faces) e depth+blur em trocas de andar ou entrada em 1ª Pessoa.
+- **Batching Geométrico (`mergeGeometries`) & Culling de Pavimentos Fechados (`ArchitecturalShell.jsx` + `DigitalTwin3D.jsx`):**
+  - Substituição integral de `<meshPhysicalMaterial>` por `SHARED_MATS` (`THREE.MeshStandardMaterial` singleton em cache), consolidação do painel ripado da recepção (`19 → 1` mesh PBR) e mesclagem em cache (`_mergedGeomCache`) de esquadrias de janelas, batentes/ferragens de portas, divisórias de corredor, folhagens e torre vertical (pilares + degraus).
+  - Em edifícios multi-pavimentos, andares inferiores fechados sob laje renderizam apenas a envoltória de fachada (sem montar mobiliário, estações nem interiores invisíveis).
+- **Cache de Texturas PBR & Clonagem Seletiva (`pbrMaterials.js` + `assetLoader.js`):** cache compartilhado por `repeat` quantizado (`0,25 m`), clonagem seletiva somente dos materiais dinâmicos (`ScreenDisplay`, `StatusLed`, `ActivityLed`) nas estações de trabalho e remoção de `backdrop-filter: blur` nos rótulos flutuantes HTML sobre o WebGL.
+- **3 Perfis Adaptativos de Desempenho (`Realista` · `Equilibrado` · `Fluido`):** ciclo em 1 clique na barra do Mapa persistido em `localStorage` (`rmm.twinQuality`) com auto-detecção inicial por capacidade da máquina (`navigator.hardwareConcurrency`), calibragem de DPR (`[1, 1.5]` / `[1, 1.15]` / `1`), flags WebGL rápidas (`preserveDrawingBuffer: false`, `stencil: false`) e `React.memo(DigitalTwin3D)` blindado contra ticks de 1s do HUD.

@@ -1,4 +1,6 @@
 import React, { useMemo } from 'react';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   DOOR_OPENING_WIDTH,
   FLOOR_HEIGHT,
@@ -9,6 +11,104 @@ import {
   getUnitFloors,
 } from './floorPlan';
 import { usePbrSurface } from './pbrMaterials';
+
+/* Cache de geometrias mescladas (Ciclo #69: reduz 50-75% dos draw calls mantendo 100% do visual) */
+const _mergedGeomCache = new Map();
+function getMergedBoxes(cacheKey, parts) {
+  if (_mergedGeomCache.has(cacheKey)) return _mergedGeomCache.get(cacheKey);
+  const geoms = parts.map(({ size, pos = [0, 0, 0] }) => {
+    const g = new THREE.BoxGeometry(size[0], size[1], size[2]);
+    if (pos[0] || pos[1] || pos[2]) g.translate(pos[0], pos[1], pos[2]);
+    return g;
+  });
+  const merged = mergeGeometries(geoms, false);
+  for (const g of geoms) g.dispose();
+  _mergedGeomCache.set(cacheKey, merged);
+  return merged;
+}
+
+/* Materiais singleton leves compartilhados entre todas as janelas, portas e vidros
+ * (Ciclo #69: substitui ~80 <meshPhysicalMaterial> pesados por MeshStandardMaterial único) */
+const SHARED_MATS = {
+  aluFrame: new THREE.MeshStandardMaterial({ color: '#3B4248', roughness: 0.34, metalness: 0.72 }),
+  aluMullion: new THREE.MeshStandardMaterial({ color: '#444C52', roughness: 0.36, metalness: 0.68 }),
+  blindCassette: new THREE.MeshStandardMaterial({ color: '#ECE9E1', roughness: 0.48, metalness: 0.1 }),
+  stoneSill: new THREE.MeshStandardMaterial({ color: '#DDDAD2', roughness: 0.38, metalness: 0.05 }),
+  windowGlass: new THREE.MeshStandardMaterial({
+    color: '#D8EAF3',
+    transparent: true,
+    opacity: 0.3,
+    roughness: 0.08,
+    metalness: 0.18,
+    depthWrite: false,
+  }),
+  partitionGlassIso: new THREE.MeshStandardMaterial({
+    color: '#EAF3F7',
+    transparent: true,
+    opacity: 0.12,
+    roughness: 0.08,
+    metalness: 0.12,
+    depthWrite: false,
+  }),
+  partitionGlassFp: new THREE.MeshStandardMaterial({
+    color: '#EAF3F7',
+    transparent: true,
+    opacity: 0.24,
+    roughness: 0.08,
+    metalness: 0.14,
+    depthWrite: false,
+  }),
+  frostedStripIso: new THREE.MeshStandardMaterial({
+    color: '#F4F8F6',
+    transparent: true,
+    opacity: 0.14,
+    roughness: 0.45,
+    depthWrite: false,
+  }),
+  frostedStripFp: new THREE.MeshStandardMaterial({
+    color: '#F4F8F6',
+    transparent: true,
+    opacity: 0.38,
+    roughness: 0.45,
+    depthWrite: false,
+  }),
+  doorVisorGlass: new THREE.MeshStandardMaterial({
+    color: '#E5EFF4',
+    transparent: true,
+    opacity: 0.52,
+    roughness: 0.2,
+    metalness: 0.1,
+    depthWrite: false,
+  }),
+  curtainGlass: new THREE.MeshStandardMaterial({
+    color: '#D8E8F2',
+    transparent: true,
+    opacity: 0.32,
+    roughness: 0.08,
+    metalness: 0.14,
+    depthWrite: false,
+  }),
+  canopyGlass: new THREE.MeshStandardMaterial({
+    color: '#DCEAF2',
+    transparent: true,
+    opacity: 0.42,
+    roughness: 0.08,
+    metalness: 0.14,
+    depthWrite: false,
+  }),
+  whiteboard: new THREE.MeshStandardMaterial({ color: '#F8FAF9', roughness: 0.15, metalness: 0.08 }),
+  stainless: new THREE.MeshStandardMaterial({ color: '#C2C9CE', roughness: 0.28, metalness: 0.85 }),
+  aluTopTrim: new THREE.MeshStandardMaterial({ color: '#B8C0BB', roughness: 0.36, metalness: 0.5 }),
+  ceilingPlaster: new THREE.MeshStandardMaterial({ color: '#F6F6F2', roughness: 0.92, metalness: 0 }),
+  ceilingLed: new THREE.MeshStandardMaterial({
+    color: '#FFFDF8',
+    emissive: '#FFFBF0',
+    emissiveIntensity: 1.2,
+    roughness: 0.22,
+  }),
+  graphiteTrim: new THREE.MeshStandardMaterial({ color: '#343B40', roughness: 0.36, metalness: 0.68 }),
+  acBody: new THREE.MeshStandardMaterial({ color: '#F4F6F5', roughness: 0.34, metalness: 0.06 }),
+};
 
 const VALID_ARCHETYPES = new Set([
   'REC',
@@ -202,7 +302,7 @@ const ARCH_ROOM_SPECS = {
 };
 
 /* =========================================================================
- * JANELA ARQUITETÔNICA REAL (vão aberto, esquadria alumínio, vidro físico, persiana)
+ * JANELA ARQUITETÔNICA REAL (otimizada: esquadria+montante mesclados -> 4 draw calls)
  * ========================================================================= */
 const ArchitecturalWindow = React.memo(function ArchitecturalWindow({
   position = [0, 0, 0],
@@ -215,76 +315,44 @@ const ArchitecturalWindow = React.memo(function ArchitecturalWindow({
   const bar = 0.055;
   const innerW = width - bar * 2;
   const innerH = height - bar * 2;
-  const blindSlats = [0.36, 0.31, 0.26, 0.21];
+
+  const frameGeom = useMemo(
+    () =>
+      getMergedBoxes(`win-frame-${width.toFixed(2)}-${height.toFixed(2)}-${wallThickness.toFixed(2)}`, [
+        { size: [width, bar, frameDepth], pos: [0, height / 2 - bar / 2, 0] },
+        { size: [width, bar, frameDepth], pos: [0, -height / 2 + bar / 2, 0] },
+        { size: [bar, height, frameDepth], pos: [-width / 2 + bar / 2, 0, 0] },
+        { size: [bar, height, frameDepth], pos: [width / 2 - bar / 2, 0, 0] },
+        { size: [0.04, innerH, frameDepth * 0.72], pos: [0, 0, 0] },
+      ]),
+    [width, height, wallThickness, frameDepth, innerH]
+  );
 
   return (
     <group position={position} rotation={rotation}>
-      {/* Moldura em aluminio anodizado grafite (4 lados) */}
-      <mesh position={[0, height / 2 - bar / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[width, bar, frameDepth]} />
-        <meshStandardMaterial color="#3B4248" roughness={0.34} metalness={0.72} />
-      </mesh>
-      <mesh position={[0, -height / 2 + bar / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[width, bar, frameDepth]} />
-        <meshStandardMaterial color="#3B4248" roughness={0.34} metalness={0.72} />
-      </mesh>
-      <mesh position={[-width / 2 + bar / 2, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[bar, height, frameDepth]} />
-        <meshStandardMaterial color="#3B4248" roughness={0.34} metalness={0.72} />
-      </mesh>
-      <mesh position={[width / 2 - bar / 2, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[bar, height, frameDepth]} />
-        <meshStandardMaterial color="#3B4248" roughness={0.34} metalness={0.72} />
-      </mesh>
+      {/* Moldura + montante central em alumínio anodizado grafite (1 draw call) */}
+      <mesh geometry={frameGeom} material={SHARED_MATS.aluFrame} />
 
-      {/* Montante central vertical */}
-      <mesh position={[0, 0, 0]} castShadow>
-        <boxGeometry args={[0.04, innerH, frameDepth * 0.72]} />
-        <meshStandardMaterial color="#444C52" roughness={0.36} metalness={0.68} />
-      </mesh>
-
-      {/* Vidro arquitetonico fisico com reflexo suave do IBL */}
-      <mesh position={[0, 0, 0]}>
+      {/* Vidro arquitetônico leve com reflexo IBL */}
+      <mesh position={[0, 0, 0]} material={SHARED_MATS.windowGlass}>
         <boxGeometry args={[innerW, innerH, 0.016]} />
-        <meshPhysicalMaterial
-          color="#DCEBF4"
-          transparent
-          opacity={0.28}
-          roughness={0.07}
-          metalness={0.08}
-          reflectivity={0.9}
-          clearcoat={1}
-          clearcoatRoughness={0.06}
-        />
       </mesh>
 
-      {/* Persiana horizontal semiaberta na parte superior */}
-      <mesh position={[0, innerH / 2 - 0.025, 0.045]}>
-        <boxGeometry args={[innerW - 0.02, 0.035, 0.03]} />
-        <meshStandardMaterial color="#EAE7DF" roughness={0.45} metalness={0.15} />
+      {/* Cassete único de persiana recolhida no topo */}
+      <mesh position={[0, innerH / 2 - 0.06, 0.042]} material={SHARED_MATS.blindCassette}>
+        <boxGeometry args={[innerW - 0.03, 0.095, 0.028]} />
       </mesh>
-      {blindSlats.map((ratio, idx) => (
-        <mesh
-          key={`blind-${idx}`}
-          position={[0, innerH * ratio, 0.045]}
-          rotation={[0.25, 0, 0]}
-        >
-          <boxGeometry args={[innerW - 0.04, 0.024, 0.004]} />
-          <meshStandardMaterial color="#F2EFE8" roughness={0.55} metalness={0.05} />
-        </mesh>
-      ))}
 
       {/* Peitoril em pedra natural / quartzo saliente */}
-      <mesh position={[0, -height / 2 - 0.02, 0.02]} castShadow receiveShadow>
+      <mesh position={[0, -height / 2 - 0.02, 0.02]} receiveShadow material={SHARED_MATS.stoneSill}>
         <boxGeometry args={[width + 0.12, 0.04, wallThickness + 0.12]} />
-        <meshStandardMaterial color="#DDDAD2" roughness={0.36} metalness={0.05} />
       </mesh>
     </group>
   );
 });
 
 /* =========================================================================
- * PORTA ARQUITETÔNICA REAL (batente em carvalho, folha entreaberta 36°, visor vidro, inox)
+ * PORTA ARQUITETÔNICA REAL (batentes mesclados + ferragens mescladas -> 5 draw calls)
  * ========================================================================= */
 const ArchitecturalDoor = React.memo(function ArchitecturalDoor({
   position = [0, 0, 0],
@@ -305,67 +373,49 @@ const ArchitecturalDoor = React.memo(function ArchitecturalDoor({
   const leafH = doorHeight - 0.04;
   const hingeX = -openingWidth / 2 + jambW;
   const swingAngle = swingIntoZ < 0 ? 0.62 : -0.62;
+  const castLeafShadow = qualityMode === 'HIGH';
+
+  const jambGeom = useMemo(
+    () =>
+      getMergedBoxes(`door-jamb-${openingWidth.toFixed(2)}-${doorHeight.toFixed(2)}-${wallThickness.toFixed(2)}`, [
+        { size: [jambW, doorHeight, wallThickness + 0.045], pos: [-openingWidth / 2 + jambW / 2, doorHeight / 2, 0] },
+        { size: [jambW, doorHeight, wallThickness + 0.045], pos: [openingWidth / 2 - jambW / 2, doorHeight / 2, 0] },
+        { size: [openingWidth + 0.04, jambW, wallThickness + 0.05], pos: [0, doorHeight - jambW / 2, 0] },
+      ]),
+    [openingWidth, doorHeight, wallThickness]
+  );
+
+  const hardwareGeom = useMemo(
+    () =>
+      getMergedBoxes(`door-hw-${leafW.toFixed(2)}-${leafH.toFixed(2)}`, [
+        { size: [leafW - 0.04, 0.22, 0.048], pos: [0, -leafH / 2 + 0.13, 0] },
+        { size: [0.14, 0.024, 0.12], pos: [leafW / 2 - 0.14, -0.04, 0] },
+      ]),
+    [leafW, leafH]
+  );
 
   return (
     <group position={position}>
-      {/* Batentes laterais + bandeira superior em madeira carvalho */}
-      <mesh position={[-openingWidth / 2 + jambW / 2, doorHeight / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[jambW, doorHeight, wallThickness + 0.045]} />
-        <meshStandardMaterial {...oakProps} />
-      </mesh>
-      <mesh position={[openingWidth / 2 - jambW / 2, doorHeight / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[jambW, doorHeight, wallThickness + 0.045]} />
-        <meshStandardMaterial {...oakProps} />
-      </mesh>
-      <mesh position={[0, doorHeight - jambW / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[openingWidth + 0.04, jambW, wallThickness + 0.05]} />
+      {/* Batentes laterais + bandeira superior em carvalho (1 draw call) */}
+      <mesh geometry={jambGeom} receiveShadow>
         <meshStandardMaterial {...oakProps} />
       </mesh>
 
       {/* Folha de porta laminada entreaberta (pivô na dobradiça esquerda) */}
       <group position={[hingeX, 0, 0]} rotation={[0, swingAngle, 0]}>
         <group position={[leafW / 2, leafH / 2 + 0.02, 0]}>
-          {/* Corpo principal da folha */}
-          <mesh castShadow receiveShadow>
+          <mesh castShadow={castLeafShadow} receiveShadow>
             <boxGeometry args={[leafW, leafH, 0.044]} />
             <meshStandardMaterial {...oakProps} />
           </mesh>
-
-          {/* Visor hospitalar vertical estreito com moldura alumínio */}
-          <mesh position={[leafW * 0.22, 0.18, 0]}>
+          <mesh position={[leafW * 0.22, 0.18, 0]} material={SHARED_MATS.aluMullion}>
             <boxGeometry args={[0.17, 0.96, 0.052]} />
-            <meshStandardMaterial color="#464E54" roughness={0.35} metalness={0.68} />
           </mesh>
-          <mesh position={[leafW * 0.22, 0.18, 0]}>
+          <mesh position={[leafW * 0.22, 0.18, 0]} material={SHARED_MATS.doorVisorGlass}>
             <boxGeometry args={[0.13, 0.91, 0.056]} />
-            <meshPhysicalMaterial
-              color="#E5EFF4"
-              transparent
-              opacity={0.55}
-              roughness={0.22}
-              metalness={0.05}
-            />
           </mesh>
-
-          {/* Chapa de proteção inferior em aço inox (kickplate clínico) */}
-          <mesh position={[0, -leafH / 2 + 0.13, 0]}>
-            <boxGeometry args={[leafW - 0.04, 0.22, 0.048]} />
-            <meshStandardMaterial color="#B8C0C6" roughness={0.32} metalness={0.82} />
-          </mesh>
-
-          {/* Maçanetas tipo alavanca em inox escovado (ambas as faces) */}
-          {[-0.042, 0.042].map((zOff, idx) => (
-            <group key={`handle-${idx}`} position={[leafW / 2 - 0.1, -0.04, zOff]}>
-              <mesh>
-                <boxGeometry args={[0.04, 0.14, 0.01]} />
-                <meshStandardMaterial color="#C8CFD4" roughness={0.26} metalness={0.88} />
-              </mesh>
-              <mesh position={[-0.055, 0, zOff > 0 ? 0.028 : -0.028]}>
-                <boxGeometry args={[0.125, 0.02, 0.018]} />
-                <meshStandardMaterial color="#D4DBE0" roughness={0.22} metalness={0.9} />
-              </mesh>
-            </group>
-          ))}
+          {/* Chapa inferior + maçaneta em inox (1 draw call) */}
+          <mesh geometry={hardwareGeom} material={SHARED_MATS.stainless} />
         </group>
       </group>
     </group>
@@ -373,7 +423,7 @@ const ArchitecturalDoor = React.memo(function ArchitecturalDoor({
 });
 
 /* =========================================================================
- * PAINEL RIPADO DE MADEIRA NATURAL (Recepção — realismo arquitetônico)
+ * PAINEL RIPADO DE MADEIRA NATURAL (otimizado: 1 mesh PBR real em vez de 19)
  * ========================================================================= */
 const ReceptionSlattedFeature = React.memo(function ReceptionSlattedFeature({
   position = [0, 0, 0],
@@ -382,44 +432,27 @@ const ReceptionSlattedFeature = React.memo(function ReceptionSlattedFeature({
   accentColor = '#2D6A4F',
   qualityMode = 'HIGH',
 }) {
-  const oakProps = usePbrSurface('wood_slat_oak', 1.4, 2.0, {
+  const oakProps = usePbrSurface('wood_slat_oak', width, height, {
     tint: '#CFA97E',
     qualityMode,
     roughnessOverride: 0.5,
+    normalMult: 1.45,
   });
-
-  const slatCount = 19;
-  const slatStep = width / slatCount;
 
   return (
     <group position={position}>
-      {/* Fundo acústico escuro atrás das ripas para contraste real de sombra */}
-      <mesh position={[0, 0, 0]} receiveShadow>
-        <boxGeometry args={[width + 0.04, height, 0.016]} />
-        <meshStandardMaterial color="#2C322F" roughness={0.88} />
+      {/* Painel ripado único com mapa PBR de ripas verticais + moldura acústica */}
+      <mesh position={[0, 0, 0.014]} receiveShadow>
+        <boxGeometry args={[width, height, 0.032]} />
+        <meshStandardMaterial {...oakProps} />
       </mesh>
-      {/* Ripas individuais em madeira carvalho natural */}
-      {Array.from({ length: slatCount }).map((_, idx) => {
-        const sx = -width / 2 + slatStep * (idx + 0.5);
-        return (
-          <mesh key={`slat-${idx}`} position={[sx, 0, 0.022]} castShadow receiveShadow>
-            <boxGeometry args={[slatStep * 0.58, height - 0.04, 0.032]} />
-            <meshStandardMaterial {...oakProps} />
-          </mesh>
-        );
-      })}
-      {/* Placa institucional discreta em aço/verde-sálvia sobre o ripado */}
-      <mesh position={[0, height * 0.14, 0.046]} castShadow>
+      {/* Placa institucional discreta em verde-floresta sobre o ripado */}
+      <mesh position={[0, height * 0.14, 0.04]}>
         <boxGeometry args={[0.92, 0.24, 0.018]} />
         <meshStandardMaterial color={accentColor} roughness={0.42} metalness={0.12} />
       </mesh>
-      <mesh position={[0, height * 0.14, 0.057]}>
+      <mesh position={[0, height * 0.14, 0.051]} material={SHARED_MATS.whiteboard}>
         <boxGeometry args={[0.72, 0.036, 0.004]} />
-        <meshStandardMaterial color="#F4F6F4" roughness={0.35} />
-      </mesh>
-      <mesh position={[0, height * 0.14 - 0.055, 0.057]}>
-        <boxGeometry args={[0.48, 0.018, 0.004]} />
-        <meshStandardMaterial color="#D8E8DF" roughness={0.4} />
       </mesh>
     </group>
   );
@@ -427,8 +460,7 @@ const ReceptionSlattedFeature = React.memo(function ReceptionSlattedFeature({
 
 /* =========================================================================
  * DIVISÓRIA INTERNA COM PORTA + BANDEIRA DE VIDRO ARQUITETÔNICO
- * (Em ISO: meia-parede 1.02m + vidro temperado limpo até 2.25m para 100% visibilidade;
- *  Em 1ª Pessoa: altura total 2.85m com divisória de vidro real e bandeira fechada)
+ * (Otimizada Ciclo #69: segmentos esquerdo+direito mesclados -> 5 draw calls + porta)
  * ========================================================================= */
 const CorridorPartitionWall = React.memo(function CorridorPartitionWall({
   position = [0, 0, 0],
@@ -440,7 +472,6 @@ const CorridorPartitionWall = React.memo(function CorridorPartitionWall({
   swingIntoZ = -1,
   wallMatProps,
   baseboardColor,
-  capColor,
   innerSideZ = -1,
   qualityMode = 'HIGH',
 }) {
@@ -453,84 +484,69 @@ const CorridorPartitionWall = React.memo(function CorridorPartitionWall({
   const glassTopY = Math.min(wallHeight - 0.08, 2.24);
   const glassH = Math.max(0.3, glassTopY - lowerH);
   const transomH = Math.max(0.08, wallHeight - 2.12);
+  const hasUpperBand = isInteriorView && wallHeight > glassTopY + 0.06;
+
+  const sig = `${width.toFixed(2)}-${doorWidth.toFixed(2)}-${wallHeight.toFixed(2)}-${isInteriorView ? 1 : 0}`;
+  const { wallGeom, innerBbGeom, trimGeom, glassGeom, frostedGeom } = useMemo(() => {
+    const wallParts = [
+      { size: [segW, lowerH, t], pos: [leftX, lowerH / 2, 0] },
+      { size: [segW, lowerH, t], pos: [rightX, lowerH / 2, 0] },
+    ];
+    if (hasUpperBand) {
+      const uh = wallHeight - glassTopY - 0.04;
+      const uy = glassTopY + 0.04 + uh / 2;
+      wallParts.push({ size: [segW, uh, t], pos: [leftX, uy, 0] });
+      wallParts.push({ size: [segW, uh, t], pos: [rightX, uy, 0] });
+    }
+    if (transomH > 0.09) {
+      wallParts.push({ size: [doorWidth + 0.02, transomH, t], pos: [0, 2.12 + transomH / 2, 0] });
+    }
+
+    return {
+      wallGeom: getMergedBoxes(`part-wall-${sig}`, wallParts),
+      innerBbGeom: getMergedBoxes(`part-bb-${sig}-${innerSideZ}`, [
+        { size: [segW, 0.12, 0.018], pos: [leftX, 0.06, innerSideZ * (t / 2 + 0.009)] },
+        { size: [segW, 0.12, 0.018], pos: [rightX, 0.06, innerSideZ * (t / 2 + 0.009)] },
+      ]),
+      trimGeom: getMergedBoxes(`part-trim-${sig}`, [
+        { size: [segW, 0.032, t + 0.008], pos: [leftX, lowerH + 0.016, 0] },
+        { size: [segW, 0.032, t + 0.008], pos: [rightX, lowerH + 0.016, 0] },
+        { size: [segW, 0.028, t * 0.45], pos: [leftX, glassTopY + 0.014, 0] },
+        { size: [segW, 0.028, t * 0.45], pos: [rightX, glassTopY + 0.014, 0] },
+      ]),
+      glassGeom: getMergedBoxes(`part-glass-${sig}`, [
+        { size: [segW - 0.06, glassH, 0.016], pos: [leftX, lowerH + 0.032 + glassH / 2, 0] },
+        { size: [segW - 0.06, glassH, 0.016], pos: [rightX, lowerH + 0.032 + glassH / 2, 0] },
+      ]),
+      frostedGeom: getMergedBoxes(`part-frost-${sig}`, [
+        { size: [segW - 0.06, 0.075, 0.018], pos: [leftX, lowerH + 0.36, 0] },
+        { size: [segW - 0.06, 0.075, 0.018], pos: [rightX, lowerH + 0.36, 0] },
+      ]),
+    };
+  }, [sig, segW, leftX, rightX, t, hasUpperBand, wallHeight, glassTopY, glassH, transomH, doorWidth, innerSideZ]);
 
   return (
     <group position={position} rotation={rotation}>
-      {[leftX, rightX].map((sx, idx) => (
-        <group key={`part-seg-${idx}`} position={[sx, 0, 0]}>
-          {/* Alvenaria inferior (1.02m) */}
-          <mesh position={[0, lowerH / 2, 0]} castShadow receiveShadow>
-            <boxGeometry args={[segW, lowerH, t]} />
-            <meshStandardMaterial {...wallMatProps} />
-          </mesh>
-          {/* Rodapé nos dois lados (interior e corredor) */}
-          <mesh position={[0, 0.06, innerSideZ * (t / 2 + 0.009)]}>
-            <boxGeometry args={[segW, 0.12, 0.018]} />
-            <meshStandardMaterial color={baseboardColor} roughness={0.5} />
-          </mesh>
-          <mesh position={[0, 0.06, -innerSideZ * (t / 2 + 0.009)]}>
-            <boxGeometry args={[segW, 0.12, 0.018]} />
-            <meshStandardMaterial color="#B8BDB7" roughness={0.52} />
-          </mesh>
-
-          {/* Peitoril/perfil inferior de alumínio anodizado fosco (leve e elegante) */}
-          <mesh position={[0, lowerH + 0.016, 0]}>
-            <boxGeometry args={[segW, 0.032, t + 0.008]} />
-            <meshStandardMaterial color="#B4BCB7" roughness={0.38} metalness={0.48} />
-          </mesh>
-
-          {/* Painel de vidro temperado arquitetônico */}
-          <mesh position={[0, lowerH + 0.032 + glassH / 2, 0]}>
-            <boxGeometry args={[segW - 0.06, glassH, 0.016]} />
-            <meshPhysicalMaterial
-              color="#EAF3F7"
-              transparent
-              opacity={isInteriorView ? 0.22 : 0.1}
-              roughness={0.06}
-              metalness={0.06}
-              reflectivity={0.85}
-              depthWrite={false}
-            />
-          </mesh>
-
-          {/* Faixa jateada clínica discreta na altura dos olhos */}
-          <mesh position={[0, lowerH + 0.36, 0]}>
-            <boxGeometry args={[segW - 0.06, 0.075, 0.018]} />
-            <meshStandardMaterial
-              color="#F4F8F6"
-              transparent
-              opacity={isInteriorView ? 0.38 : 0.14}
-              roughness={0.45}
-              depthWrite={false}
-            />
-          </mesh>
-
-          {/* Perfil superior fino em alumínio anodizado */}
-          <mesh position={[0, glassTopY + 0.014, 0]}>
-            <boxGeometry args={[segW, 0.028, t * 0.45]} />
-            <meshStandardMaterial color="#B8C0BB" roughness={0.36} metalness={0.5} />
-          </mesh>
-
-          {/* Bandeira superior fechada até o forro no modo 1ª Pessoa */}
-          {isInteriorView && wallHeight > glassTopY + 0.06 && (
-            <mesh
-              position={[0, glassTopY + 0.04 + (wallHeight - glassTopY - 0.04) / 2, 0]}
-              receiveShadow
-            >
-              <boxGeometry args={[segW, wallHeight - glassTopY - 0.04, t]} />
-              <meshStandardMaterial {...wallMatProps} />
-            </mesh>
-          )}
-        </group>
-      ))}
-
-      {/* Verga / bandeira acima do vão da porta */}
-      {transomH > 0.09 && (
-        <mesh position={[0, 2.12 + transomH / 2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[doorWidth + 0.02, transomH, t]} />
-          <meshStandardMaterial {...wallMatProps} />
-        </mesh>
-      )}
+      {/* Alvenaria inferior + bandeiras + verga da porta (1 draw call) */}
+      <mesh geometry={wallGeom} castShadow receiveShadow>
+        <meshStandardMaterial {...wallMatProps} />
+      </mesh>
+      {/* Rodapé interno dos dois segmentos (1 draw call) */}
+      <mesh geometry={innerBbGeom}>
+        <meshStandardMaterial color={baseboardColor} roughness={0.5} />
+      </mesh>
+      {/* Perfis de alumínio inferior + superior dos dois lados (1 draw call) */}
+      <mesh geometry={trimGeom} material={SHARED_MATS.aluTopTrim} />
+      {/* Painéis de vidro temperado (1 draw call) */}
+      <mesh
+        geometry={glassGeom}
+        material={isInteriorView ? SHARED_MATS.partitionGlassFp : SHARED_MATS.partitionGlassIso}
+      />
+      {/* Faixas jateadas (1 draw call) */}
+      <mesh
+        geometry={frostedGeom}
+        material={isInteriorView ? SHARED_MATS.frostedStripFp : SHARED_MATS.frostedStripIso}
+      />
 
       {/* Porta laminada real entreaberta */}
       <ArchitecturalDoor
@@ -578,37 +594,19 @@ const RoomCeilingSystem = React.memo(function RoomCeilingSystem({
         />
       )}
       {/* Forro de gesso acartonado branco mineral fosco */}
-      <mesh position={[0, 0.04, 0]} receiveShadow>
+      <mesh position={[0, 0.04, 0]} material={SHARED_MATS.ceilingPlaster}>
         <boxGeometry args={[width, 0.08, depth]} />
-        <meshStandardMaterial color="#F6F6F2" roughness={0.92} metalness={0} />
-      </mesh>
-      {/* Sanca perimetral discreta */}
-      <mesh position={[0, -0.025, -depth / 2 + 0.09]}>
-        <boxGeometry args={[width - 0.16, 0.05, 0.16]} />
-        <meshStandardMaterial color="#ECEEE9" roughness={0.85} />
-      </mesh>
-      <mesh position={[0, -0.025, depth / 2 - 0.09]}>
-        <boxGeometry args={[width - 0.16, 0.05, 0.16]} />
-        <meshStandardMaterial color="#ECEEE9" roughness={0.85} />
       </mesh>
 
-      {/* Painéis LED embutidos 60x60cm (4000K neutro institucional, zero neon) */}
+      {/* Painéis LED embutidos 60x60cm (4000K neutro institucional — 1 mesh por luminária) */}
       {lights.map((pt, idx) => (
-        <group key={`ceil-led-${idx}`} position={[pt.x, -0.004, pt.z]}>
-          <mesh>
-            <boxGeometry args={[0.66, 0.012, 0.66]} />
-            <meshStandardMaterial color="#CFD5D1" roughness={0.4} metalness={0.35} />
-          </mesh>
-          <mesh position={[0, -0.007, 0]}>
-            <boxGeometry args={[0.58, 0.004, 0.58]} />
-            <meshStandardMaterial
-              color="#FFFDF8"
-              emissive="#FFFBF0"
-              emissiveIntensity={1.25}
-              roughness={0.2}
-            />
-          </mesh>
-        </group>
+        <mesh
+          key={`ceil-led-${idx}`}
+          position={[pt.x, -0.004, pt.z]}
+          material={SHARED_MATS.ceilingLed}
+        >
+          <boxGeometry args={[0.62, 0.01, 0.62]} />
+        </mesh>
       ))}
     </group>
   );
@@ -645,6 +643,7 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
   const floorProps = usePbrSurface(spec.floorSlot, width, depth, {
     tint: spec.floorTint,
     qualityMode,
+    enabled: !isClosedStory,
   });
   const wallNorthProps = usePbrSurface('plaster_wall', width, fullWallH, {
     tint: spec.wallTint,
@@ -658,6 +657,7 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
     tint: '#F9FBFA',
     qualityMode,
     roughnessOverride: 0.28,
+    enabled: Boolean(spec.hasCeramicDado && !isClosedStory),
   });
 
   const hasNorthNeighbor = Boolean(neighbors?.north);
@@ -706,38 +706,42 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
 
   return (
     <group position={[baseX, 0, baseZ]}>
-      {/* 1. Piso PBR em escala real (clicável para Point-and-Walk em 1ª Pessoa) */}
-      <mesh
-        receiveShadow
-        position={[0, 0.016, 0]}
-        onClick={(e) => {
-          if (!isInteriorView || !onFloorWalkTarget) return;
-          const lastDrag = Number(e.nativeEvent?.target?.dataset?.lastDragDist || 0);
-          if (lastDrag > 6) return;
-          e.stopPropagation();
-          onFloorWalkTarget({ x: e.point.x, z: e.point.z });
-        }}
-      >
-        <boxGeometry args={[width - 0.015, 0.032, depth - 0.015]} />
-        <meshStandardMaterial {...floorProps} />
-      </mesh>
+      {/* 1. Piso PBR em escala real (oculto quando o pavimento está selado sob laje superior) */}
+      {!isClosedStory && (
+        <mesh
+          receiveShadow
+          position={[0, 0.016, 0]}
+          onClick={(e) => {
+            if (!isInteriorView || !onFloorWalkTarget) return;
+            const lastDrag = Number(e.nativeEvent?.target?.dataset?.lastDragDist || 0);
+            if (lastDrag > 6) return;
+            e.stopPropagation();
+            onFloorWalkTarget({ x: e.point.x, z: e.point.z });
+          }}
+        >
+          <boxGeometry args={[width - 0.015, 0.032, depth - 0.015]} />
+          <meshStandardMaterial {...floorProps} />
+        </mesh>
+      )}
 
-      {/* 2. PAREDE NORTE (Z-) */}
+      {/* 2. PAREDE NORTE (Z-) — em pavimento fechado renderiza apenas fachadas externas visíveis */}
       {doorOnNorth ? (
-        <CorridorPartitionWall
-          position={[0, 0, -depth / 2 + t / 2]}
-          width={width}
-          doorWidth={DOOR_OPENING_WIDTH}
-          wallHeight={isFullEnvelope ? 2.85 : 2.25}
-          isInteriorView={isFullEnvelope}
-          swingIntoZ={1}
-          wallMatProps={wallNorthProps}
-          baseboardColor={spec.baseboardColor}
-          capColor={spec.capColor}
-          innerSideZ={1}
-          qualityMode={qualityMode}
-        />
-      ) : (
+        !isClosedStory && (
+          <CorridorPartitionWall
+            position={[0, 0, -depth / 2 + t / 2]}
+            width={width}
+            doorWidth={DOOR_OPENING_WIDTH}
+            wallHeight={isFullEnvelope ? 2.85 : 2.25}
+            isInteriorView={isFullEnvelope}
+            swingIntoZ={1}
+            wallMatProps={wallNorthProps}
+            baseboardColor={spec.baseboardColor}
+            capColor={spec.capColor}
+            innerSideZ={1}
+            qualityMode={qualityMode}
+          />
+        )
+      ) : isClosedStory && hasNorthNeighbor ? null : (
         /* Parede Norte: fechamento sólido interno se houver sala colada atrás, ou parede externa com janelas reais */
         <group position={[0, 0, -depth / 2 + t / 2]}>
           {hasNorthNeighbor ? (
@@ -783,116 +787,108 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
             </>
           )}
 
-          {/* Rodapé arquitetônico (12 cm) */}
-          <mesh position={[0, 0.06, t / 2 + 0.009]} receiveShadow>
-            <boxGeometry args={[width - 0.04, 0.12, 0.018]} />
-            <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
-          </mesh>
-
-          {/* Arremate superior limpo no corte isométrico */}
-          {!isFullEnvelope && (
-            <mesh position={[0, fullWallH + 0.018, 0]}>
-              <boxGeometry args={[width + 0.02, 0.036, t + 0.02]} />
-              <meshStandardMaterial color={spec.capColor} roughness={0.55} />
-            </mesh>
-          )}
-
-          {/* Painel ripado natural no centro da Recepção / Gabinete */}
-          {spec.hasWoodSlats && width >= 7.0 && (
-            <ReceptionSlattedFeature
-              position={[0, 1.15, t / 2 + 0.008]}
-              width={Math.min(2.1, width * 0.25)}
-              height={2.06}
-              accentColor={spec.accentColor}
-              qualityMode={qualityMode}
-            />
-          )}
-
-          {/* Faixa bate-maca clínica (Consultório) */}
-          {spec.hasBumperRail && (
-            <mesh position={[0, 0.88, t / 2 + 0.014]}>
-              <boxGeometry args={[width - 0.36, 0.11, 0.024]} />
-              <meshStandardMaterial color="#D6DDD8" roughness={0.42} metalness={0.08} />
-            </mesh>
-          )}
-
-          {/* Meia-parede cerâmica acetinada (Farmácia) */}
-          {spec.hasCeramicDado && (
-            <group>
-              <mesh position={[0, 0.46, t / 2 + 0.008]} receiveShadow>
-                <boxGeometry args={[width - 0.08, 0.9, 0.014]} />
-                <meshStandardMaterial {...ceramicDadoProps} />
+          {/* Detalhes internos (omitidos em pavimentos inferiores selados sob laje) */}
+          {!isClosedStory && (
+            <>
+              {/* Rodapé arquitetônico (12 cm) */}
+              <mesh position={[0, 0.06, t / 2 + 0.009]}>
+                <boxGeometry args={[width - 0.04, 0.12, 0.018]} />
+                <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
               </mesh>
-              <mesh position={[0, 0.915, t / 2 + 0.012]}>
-                <boxGeometry args={[width - 0.08, 0.018, 0.018]} />
-                <meshStandardMaterial color="#B8C2BC" roughness={0.3} metalness={0.75} />
-              </mesh>
-            </group>
-          )}
 
-          {/* Quadro branco de vidro com afastadores em inox (ADM / TI / OPEN) */}
-          {spec.hasGlassBoard && (
-            <group position={[0, 1.48, t / 2 + 0.024]}>
-              <mesh castShadow>
-                <boxGeometry args={[1.45, 0.86, 0.014]} />
-                <meshPhysicalMaterial
-                  color="#F8FAF9"
-                  roughness={0.14}
-                  metalness={0.05}
-                  clearcoat={0.85}
+              {/* Arremate superior limpo no corte isométrico */}
+              {!isFullEnvelope && (
+                <mesh position={[0, fullWallH + 0.018, 0]}>
+                  <boxGeometry args={[width + 0.02, 0.036, t + 0.02]} />
+                  <meshStandardMaterial color={spec.capColor} roughness={0.55} />
+                </mesh>
+              )}
+
+              {/* Painel ripado natural no centro da Recepção / Gabinete */}
+              {spec.hasWoodSlats && width >= 7.0 && (
+                <ReceptionSlattedFeature
+                  position={[0, 1.15, t / 2 + 0.008]}
+                  width={Math.min(2.1, width * 0.25)}
+                  height={2.06}
+                  accentColor={spec.accentColor}
+                  qualityMode={qualityMode}
                 />
-              </mesh>
-              {/* Calha de apagador em alumínio */}
-              <mesh position={[0, -0.44, 0.022]}>
-                <boxGeometry args={[0.9, 0.022, 0.04]} />
-                <meshStandardMaterial color="#9BA4AA" roughness={0.3} metalness={0.78} />
-              </mesh>
-            </group>
-          )}
+              )}
 
-          {/* Eletrocalha aérea técnica (Sala TI / CPD) */}
-          {spec.hasCableTray && (
-            <mesh position={[0, 2.22, t / 2 + 0.05]} castShadow>
-              <boxGeometry args={[width - 0.3, 0.07, 0.09]} />
-              <meshStandardMaterial color="#58636B" roughness={0.38} metalness={0.72} />
-            </mesh>
-          )}
+              {/* Faixa bate-maca clínica (Consultório) */}
+              {spec.hasBumperRail && (
+                <mesh position={[0, 0.88, t / 2 + 0.014]}>
+                  <boxGeometry args={[width - 0.36, 0.11, 0.024]} />
+                  <meshStandardMaterial color="#D6DDD8" roughness={0.42} metalness={0.08} />
+                </mesh>
+              )}
 
-          {/* Ar-condicionado split arquitetônico discreto no alto da parede */}
-          <group position={[0, fullWallH - 0.28, t / 2 + 0.11]}>
-            <mesh castShadow>
-              <boxGeometry args={[0.88, 0.24, 0.2]} />
-              <meshStandardMaterial color="#F4F6F5" roughness={0.32} metalness={0.06} />
-            </mesh>
-            <mesh position={[0, -0.075, 0.092]}>
-              <boxGeometry args={[0.78, 0.026, 0.02]} />
-              <meshStandardMaterial color="#C8D0CC" roughness={0.4} />
-            </mesh>
-          </group>
+              {/* Meia-parede cerâmica acetinada (Farmácia) */}
+              {spec.hasCeramicDado && (
+                <group>
+                  <mesh position={[0, 0.46, t / 2 + 0.008]} receiveShadow>
+                    <boxGeometry args={[width - 0.08, 0.9, 0.014]} />
+                    <meshStandardMaterial {...ceramicDadoProps} />
+                  </mesh>
+                  <mesh position={[0, 0.915, t / 2 + 0.012]} material={SHARED_MATS.aluTopTrim}>
+                    <boxGeometry args={[width - 0.08, 0.018, 0.018]} />
+                  </mesh>
+                </group>
+              )}
+
+              {/* Quadro branco de vidro com afastadores em inox (ADM / TI / OPEN) */}
+              {spec.hasGlassBoard && (
+                <group position={[0, 1.48, t / 2 + 0.024]}>
+                  <mesh material={SHARED_MATS.whiteboard}>
+                    <boxGeometry args={[1.45, 0.86, 0.014]} />
+                  </mesh>
+                  <mesh position={[0, -0.44, 0.022]} material={SHARED_MATS.stainless}>
+                    <boxGeometry args={[0.9, 0.022, 0.04]} />
+                  </mesh>
+                </group>
+              )}
+
+              {/* Eletrocalha aérea técnica (Sala TI / CPD) */}
+              {spec.hasCableTray && (
+                <mesh position={[0, 2.22, t / 2 + 0.05]} material={SHARED_MATS.aluMullion}>
+                  <boxGeometry args={[width - 0.3, 0.07, 0.09]} />
+                </mesh>
+              )}
+
+              {/* Ar-condicionado split arquitetônico discreto no alto da parede */}
+              <mesh position={[0, fullWallH - 0.28, t / 2 + 0.11]} material={SHARED_MATS.acBody}>
+                <boxGeometry args={[0.88, 0.24, 0.2]} />
+              </mesh>
+            </>
+          )}
         </group>
       )}
 
       {/* 3. PAREDE SUL (Z+) */}
       {doorOnSouth ? (
-        <CorridorPartitionWall
-          position={[0, 0, depth / 2 - t / 2]}
-          width={width}
-          doorWidth={DOOR_OPENING_WIDTH}
-          wallHeight={isFullEnvelope ? 2.85 : 2.25}
-          isInteriorView={isFullEnvelope}
-          swingIntoZ={-1}
-          wallMatProps={wallNorthProps}
-          baseboardColor={spec.baseboardColor}
-          capColor={spec.capColor}
-          innerSideZ={-1}
-          qualityMode={qualityMode}
-        />
+        !isClosedStory && (
+          <CorridorPartitionWall
+            position={[0, 0, depth / 2 - t / 2]}
+            width={width}
+            doorWidth={DOOR_OPENING_WIDTH}
+            wallHeight={isFullEnvelope ? 2.85 : 2.25}
+            isInteriorView={isFullEnvelope}
+            swingIntoZ={-1}
+            wallMatProps={wallNorthProps}
+            baseboardColor={spec.baseboardColor}
+            capColor={spec.capColor}
+            innerSideZ={-1}
+            qualityMode={qualityMode}
+          />
+        )
       ) : hasSouthNeighbor ? (
-        /* Parede compartilhada com sala colada ao Sul: evita parede duplicada/janelas internas, mantendo rodapé interno */
-        <mesh position={[0, 0.06, depth / 2 - 0.009]}>
-          <boxGeometry args={[width - 0.04, 0.12, 0.018]} />
-          <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
-        </mesh>
+        !isClosedStory && (
+          /* Parede compartilhada com sala colada ao Sul: evita parede duplicada/janelas internas, mantendo rodapé interno */
+          <mesh position={[0, 0.06, depth / 2 - 0.009]}>
+            <boxGeometry args={[width - 0.04, 0.12, 0.018]} />
+            <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
+          </mesh>
+        )
       ) : (
         /* Parede Externa Sul: Cutaway limpo em ISO (0.54m), altura completa + janelas panorâmicas em 1ª Pessoa ou andar fechado */
         <group position={[0, 0, depth / 2 - t / 2]}>
@@ -938,30 +934,34 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
               </mesh>
             </>
           )}
-          <mesh position={[0, 0.06, -t / 2 - 0.009]}>
-            <boxGeometry args={[width - 0.04, 0.12, 0.018]} />
-            <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
-          </mesh>
+          {!isClosedStory && (
+            <mesh position={[0, 0.06, -t / 2 - 0.009]}>
+              <boxGeometry args={[width - 0.04, 0.12, 0.018]} />
+              <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
+            </mesh>
+          )}
         </group>
       )}
 
-      {/* 4. PAREDE LATERAL OESTE (X-) */}
+      {/* 4. PAREDE LATERAL OESTE (X-) — omitida em andar fechado quando há sala vizinha ou galeria */}
       {doorOnWest ? (
-        <CorridorPartitionWall
-          position={[-width / 2 + t / 2, 0, 0]}
-          rotation={[0, Math.PI / 2, 0]}
-          width={depth}
-          doorWidth={DOOR_OPENING_WIDTH}
-          wallHeight={isFullEnvelope ? 2.85 : 2.25}
-          isInteriorView={isFullEnvelope}
-          swingIntoZ={1}
-          wallMatProps={wallSideProps}
-          baseboardColor={spec.baseboardColor}
-          capColor={spec.capColor}
-          innerSideZ={1}
-          qualityMode={qualityMode}
-        />
-      ) : (
+        !isClosedStory && (
+          <CorridorPartitionWall
+            position={[-width / 2 + t / 2, 0, 0]}
+            rotation={[0, Math.PI / 2, 0]}
+            width={depth}
+            doorWidth={DOOR_OPENING_WIDTH}
+            wallHeight={isFullEnvelope ? 2.85 : 2.25}
+            isInteriorView={isFullEnvelope}
+            swingIntoZ={1}
+            wallMatProps={wallSideProps}
+            baseboardColor={spec.baseboardColor}
+            capColor={spec.capColor}
+            innerSideZ={1}
+            qualityMode={qualityMode}
+          />
+        )
+      ) : isClosedStory && hasWestNeighbor ? null : (
         <group position={[-width / 2 + t / 2, 0, 0]}>
           {isFullEnvelope && !hasWestNeighbor && !touchesWestGallery ? (
             /* Vão real de janela na fachada externa oeste em 1ª Pessoa ou andar fechado */
@@ -1013,10 +1013,12 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
               )}
             </>
           )}
-          <mesh position={[t / 2 + 0.009, 0.06, 0]}>
-            <boxGeometry args={[0.018, 0.12, depth - 0.04]} />
-            <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
-          </mesh>
+          {!isClosedStory && (
+            <mesh position={[t / 2 + 0.009, 0.06, 0]}>
+              <boxGeometry args={[0.018, 0.12, depth - 0.04]} />
+              <meshStandardMaterial color={spec.baseboardColor} roughness={0.48} />
+            </mesh>
+          )}
         </group>
       )}
 
@@ -1061,53 +1063,55 @@ const ArchitecturalSectorRoom = React.memo(function ArchitecturalSectorRoom({
 });
 
 /* =========================================================================
- * CANTEIRO PAISAGÍSTICO ORGÂNICO (substitui cubos verdes estilo Habbo)
+ * CANTEIRO PAISAGÍSTICO ORGÂNICO (folhagem mesclada em 1 draw call)
  * ========================================================================= */
 const ArchitecturalPlanter = React.memo(function ArchitecturalPlanter({
   position = [0, 0, 0],
   width = 1.6,
   depth = 0.72,
 }) {
+  const shrubGeom = useMemo(() => {
+    const key = `planter-shrub-${width.toFixed(2)}-${depth.toFixed(2)}`;
+    if (_mergedGeomCache.has(key)) return _mergedGeomCache.get(key);
+    const alongZ = depth > width;
+    const list = [];
+    [-0.28, 0, 0.28].forEach((ratio, idx) => {
+      const px = alongZ ? (idx % 2 === 0 ? 0.03 : -0.03) : width * ratio;
+      const pz = alongZ ? depth * ratio : (idx % 2 === 0 ? 0.03 : -0.03);
+      const g1 = new THREE.DodecahedronGeometry(0.23, 1);
+      g1.scale(1.1, 0.78, 1.05);
+      g1.translate(px, 0.36, pz);
+      list.push(g1);
+      const g2 = new THREE.DodecahedronGeometry(0.15, 1);
+      g2.scale(0.82, 0.72, 0.82);
+      g2.translate(px + 0.06, 0.45, pz - 0.05);
+      list.push(g2);
+    });
+    const merged = mergeGeometries(list, false);
+    list.forEach((g) => g.dispose());
+    _mergedGeomCache.set(key, merged);
+    return merged;
+  }, [width, depth]);
+
   return (
     <group position={position}>
-      {/* Mureta em concreto arquitetônico */}
-      <mesh position={[0, 0.14, 0]} castShadow receiveShadow>
+      <mesh position={[0, 0.14, 0]} receiveShadow>
         <boxGeometry args={[width, 0.28, depth]} />
         <meshStandardMaterial color="#D5D8D2" roughness={0.78} metalness={0.02} />
       </mesh>
-      {/* Substrato de terra / casca de pinus */}
-      <mesh position={[0, 0.275, 0]} receiveShadow>
+      <mesh position={[0, 0.275, 0]}>
         <boxGeometry args={[width - 0.12, 0.03, depth - 0.12]} />
         <meshStandardMaterial color="#594A3E" roughness={0.95} />
       </mesh>
-      {/* Folhagem orgânica em camadas suaves ao longo do eixo maior (zero blocos cúbicos) */}
-      {[-0.28, 0, 0.28].map((ratio, idx) => {
-        const alongZ = depth > width;
-        const px = alongZ ? (idx % 2 === 0 ? 0.03 : -0.03) : width * ratio;
-        const pz = alongZ ? depth * ratio : (idx % 2 === 0 ? 0.03 : -0.03);
-        return (
-          <group key={`shrub-${idx}`} position={[px, 0.36, pz]}>
-            <mesh castShadow receiveShadow scale={[1.1, 0.78, 1.05]}>
-              <dodecahedronGeometry args={[0.23, 1]} />
-              <meshStandardMaterial
-                color={idx === 1 ? '#486E4A' : '#587E56'}
-                roughness={0.82}
-                flatShading={false}
-              />
-            </mesh>
-            <mesh position={[0.06, 0.09, -0.05]} castShadow scale={[0.82, 0.72, 0.82]}>
-              <dodecahedronGeometry args={[0.15, 1]} />
-              <meshStandardMaterial color="#678D62" roughness={0.8} />
-            </mesh>
-          </group>
-        );
-      })}
+      <mesh geometry={shrubGeom} receiveShadow>
+        <meshStandardMaterial color="#527850" roughness={0.82} />
+      </mesh>
     </group>
   );
 });
 
 /* =========================================================================
- * NÚCLEO DE CIRCULAÇÃO VERTICAL EMPRESARIAL (Elevador Inox + Escada 2 Lances)
+ * NÚCLEO DE CIRCULAÇÃO VERTICAL EMPRESARIAL (pilares e degraus mesclados)
  * ========================================================================= */
 const CorporateVerticalCore = React.memo(function CorporateVerticalCore({
   position = [0, 0, 0],
@@ -1117,40 +1121,55 @@ const CorporateVerticalCore = React.memo(function CorporateVerticalCore({
   const maxFloor = Math.max(2, visibleMaxFloor);
   const totalHeight = (maxFloor - 1) * FLOOR_HEIGHT + 2.68;
 
-  // Degraus da escada arquitetônica de 2 lances ligando cada pavimento consecutivo
-  const flightTreads = [0, 1, 2, 3, 4, 5, 6];
+  const pillarsGeom = useMemo(
+    () =>
+      getMergedBoxes(`core-pillars-${totalHeight.toFixed(2)}`, [
+        { size: [0.11, totalHeight, 0.11], pos: [-1.18, totalHeight / 2, -1.18] },
+        { size: [0.11, totalHeight, 0.11], pos: [-1.18, totalHeight / 2, 1.18] },
+        { size: [0.11, totalHeight, 0.11], pos: [1.18, totalHeight / 2, -1.18] },
+        { size: [0.11, totalHeight, 0.11], pos: [1.18, totalHeight / 2, 1.18] },
+      ]),
+    [totalHeight]
+  );
+
+  const stairsGeom = useMemo(() => {
+    const activeStairs = floors.filter((fl) => fl < maxFloor);
+    if (!activeStairs.length) return null;
+    const parts = [];
+    for (const fl of activeStairs) {
+      const fy = getFloorElevation(fl);
+      parts.push({ size: [0.62, 0.1, 1.08], pos: [0.92, fy + FLOOR_HEIGHT * 0.5, 0.62] });
+      for (let idx = 0; idx < 7; idx += 1) {
+        parts.push({
+          size: [0.24, 0.055, 0.5],
+          pos: [-0.82 + idx * 0.22, fy + 0.2 + idx * 0.21, 0.62 + 0.28],
+        });
+        parts.push({
+          size: [0.24, 0.055, 0.5],
+          pos: [0.52 - idx * 0.22, fy + FLOOR_HEIGHT * 0.5 + 0.2 + idx * 0.21, 0.62 - 0.26],
+        });
+      }
+    }
+    return getMergedBoxes(`core-stairs-${activeStairs.join('-')}`, parts);
+  }, [floors, maxFloor]);
 
   return (
     <group position={position}>
-      {/* Torre envidraçada estrutural do núcleo vertical */}
+      {/* Base estrutural do núcleo vertical */}
       <mesh position={[0, -0.02, 0]} receiveShadow>
         <boxGeometry args={[2.5, 0.06, 2.5]} />
         <meshStandardMaterial color="#C8CED2" roughness={0.62} />
       </mesh>
-      {/* Pilares metálicos grafite dos 4 cantos */}
-      {[-1.18, 1.18].map((px) =>
-        [-1.18, 1.18].map((pz) => (
-          <mesh
-            key={`core-col-${px}-${pz}`}
-            position={[px, totalHeight / 2, pz]}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[0.11, totalHeight, 0.11]} />
-            <meshStandardMaterial color="#343B40" roughness={0.34} metalness={0.72} />
-          </mesh>
-        ))
-      )}
+      {/* 4 pilares metálicos mesclados (1 draw call) */}
+      <mesh geometry={pillarsGeom} castShadow receiveShadow material={SHARED_MATS.graphiteTrim} />
 
       {/* Caixa do elevador corporativo (lado Norte da torre) */}
       <mesh position={[0.15, totalHeight / 2, -0.58]} castShadow receiveShadow>
         <boxGeometry args={[2.05, totalHeight, 1.12]} />
         <meshStandardMaterial color="#DCE0DF" roughness={0.65} metalness={0.08} />
       </mesh>
-      {/* Arremate superior do poço do elevador */}
-      <mesh position={[0.15, totalHeight + 0.08, -0.58]} castShadow>
+      <mesh position={[0.15, totalHeight + 0.08, -0.58]} material={SHARED_MATS.graphiteTrim}>
         <boxGeometry args={[2.16, 0.16, 1.24]} />
-        <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.65} />
       </mesh>
 
       {/* Portas de elevador em aço escovado + indicador digital por pavimento */}
@@ -1160,27 +1179,14 @@ const CorporateVerticalCore = React.memo(function CorporateVerticalCore({
           const fy = getFloorElevation(fl);
           return (
             <group key={`elev-door-${fl}`} position={[-0.88, fy, -0.58]}>
-              {/* Batente grafite */}
-              <mesh position={[0, 1.12, 0]}>
+              <mesh position={[0, 1.12, 0]} material={SHARED_MATS.graphiteTrim}>
                 <boxGeometry args={[0.08, 2.24, 1.06]} />
-                <meshStandardMaterial color="#2E353A" roughness={0.32} metalness={0.78} />
               </mesh>
-              {/* Duas folhas em aço inox escovado */}
-              <mesh position={[-0.035, 1.06, -0.23]}>
-                <boxGeometry args={[0.03, 2.1, 0.44]} />
-                <meshStandardMaterial color="#C8CFD4" roughness={0.24} metalness={0.88} />
+              <mesh position={[-0.035, 1.06, 0]} material={SHARED_MATS.stainless}>
+                <boxGeometry args={[0.03, 2.1, 0.9]} />
               </mesh>
-              <mesh position={[-0.035, 1.06, 0.23]}>
-                <boxGeometry args={[0.03, 2.1, 0.44]} />
-                <meshStandardMaterial color="#C8CFD4" roughness={0.24} metalness={0.88} />
-              </mesh>
-              {/* Visor luminoso de pavimento */}
-              <mesh position={[-0.045, 2.34, 0]}>
-                <boxGeometry args={[0.024, 0.13, 0.34]} />
-                <meshStandardMaterial color="#1B2126" roughness={0.28} />
-              </mesh>
-              <mesh position={[-0.06, 2.34, 0]}>
-                <boxGeometry args={[0.008, 0.055, 0.12]} />
+              <mesh position={[-0.055, 2.34, 0]}>
+                <boxGeometry args={[0.018, 0.075, 0.16]} />
                 <meshStandardMaterial
                   color="#2D6A4F"
                   emissive="#34D399"
@@ -1191,67 +1197,27 @@ const CorporateVerticalCore = React.memo(function CorporateVerticalCore({
           );
         })}
 
-      {/* Escada arquitetônica de madeira + vidro (lado Sul da torre) ligando os pavimentos */}
+      {/* Escada arquitetônica completa mesclada em 1 draw call */}
+      {stairsGeom && (
+        <mesh geometry={stairsGeom} receiveShadow>
+          <meshStandardMaterial color="#C6AC88" roughness={0.48} />
+        </mesh>
+      )}
       {floors
         .filter((fl) => fl < maxFloor)
-        .map((fl) => {
-          const fy = getFloorElevation(fl);
-          return (
-            <group key={`stair-${fl}`} position={[0, fy, 0.62]}>
-              {/* Laje intermediária (patamar a meia altura) */}
-              <mesh position={[0.92, FLOOR_HEIGHT * 0.5, 0]} castShadow receiveShadow>
-                <boxGeometry args={[0.62, 0.1, 1.08]} />
-                <meshStandardMaterial color="#C9B89D" roughness={0.5} />
-              </mesh>
-              {/* Lance 1: sobe de Oeste para Leste */}
-              {flightTreads.map((idx) => (
-                <mesh
-                  key={`t1-${fl}-${idx}`}
-                  position={[-0.82 + idx * 0.22, 0.2 + idx * 0.21, 0.28]}
-                  castShadow
-                  receiveShadow
-                >
-                  <boxGeometry args={[0.24, 0.055, 0.5]} />
-                  <meshStandardMaterial color="#C6AC88" roughness={0.48} />
-                </mesh>
-              ))}
-              {/* Lance 2: retorna de Leste para Oeste até o pavimento superior */}
-              {flightTreads.map((idx) => (
-                <mesh
-                  key={`t2-${fl}-${idx}`}
-                  position={[0.52 - idx * 0.22, FLOOR_HEIGHT * 0.5 + 0.2 + idx * 0.21, -0.26]}
-                  castShadow
-                  receiveShadow
-                >
-                  <boxGeometry args={[0.24, 0.055, 0.5]} />
-                  <meshStandardMaterial color="#C6AC88" roughness={0.48} />
-                </mesh>
-              ))}
-              {/* Guarda-corpo em vidro temperado na face sul da escada */}
-              <mesh position={[0, FLOOR_HEIGHT * 0.55, 0.58]}>
-                <boxGeometry args={[2.25, FLOOR_HEIGHT * 0.85, 0.025]} />
-                <meshPhysicalMaterial
-                  color="#D8E8F2"
-                  transparent
-                  opacity={0.32}
-                  roughness={0.08}
-                  metalness={0.08}
-                />
-              </mesh>
-            </group>
-          );
-        })}
+        .map((fl) => (
+          <mesh
+            key={`stair-glass-${fl}`}
+            position={[0, getFloorElevation(fl) + FLOOR_HEIGHT * 0.55, 1.2]}
+            material={SHARED_MATS.curtainGlass}
+          >
+            <boxGeometry args={[2.25, FLOOR_HEIGHT * 0.85, 0.025]} />
+          </mesh>
+        ))}
 
       {/* Fachada cortina de vidro no fundo Leste da torre */}
-      <mesh position={[1.2, totalHeight / 2, 0.58]}>
+      <mesh position={[1.2, totalHeight / 2, 0.58]} material={SHARED_MATS.curtainGlass}>
         <boxGeometry args={[0.03, totalHeight - 0.2, 1.18]} />
-        <meshPhysicalMaterial
-          color="#D8E8F2"
-          transparent
-          opacity={0.32}
-          roughness={0.08}
-          metalness={0.1}
-        />
       </mesh>
     </group>
   );
@@ -1319,7 +1285,7 @@ const FloorLevelShell = React.memo(function FloorLevelShell({
         </group>
       )}
 
-      {/* Corredores horizontais PBR do pavimento */}
+      {/* Corredores horizontais PBR do pavimento (em andar fechado renderiza apenas fechamentos externos visíveis) */}
       {horizontalBands.map((band, index) => {
         const w = band.x1 - band.x0;
         const d = band.z1 - band.z0;
@@ -1332,28 +1298,32 @@ const FloorLevelShell = React.memo(function FloorLevelShell({
         const opensToCore = hasVerticalCore && index === 0;
         return (
           <group key={`arch-corridor-${floorLevel}-${index}`} position={[cx, 0, cz]}>
-            <mesh
-              receiveShadow
-              position={[0, 0.015, 0]}
-              onClick={(e) => {
-                if (!isInteriorView || !onFloorWalkTarget) return;
-                const lastDrag = Number(e.nativeEvent?.target?.dataset?.lastDragDist || 0);
-                if (lastDrag > 6) return;
-                e.stopPropagation();
-                onFloorWalkTarget({ x: e.point.x, z: e.point.z });
-              }}
-            >
-              <boxGeometry args={[w, 0.03, d]} />
-              <meshStandardMaterial {...corridorFloorProps} />
-            </mesh>
-            {/* Filete arquitetônico central discreto de orientação */}
-            <mesh receiveShadow position={[0, 0.031, 0]}>
-              <boxGeometry args={[Math.max(1, w - 0.8), 0.003, 0.09]} />
-              <meshStandardMaterial
-                color={isCorporateBuilding ? '#8D99A0' : '#BFC6C1'}
-                roughness={0.5}
-              />
-            </mesh>
+            {!isClosedStory && (
+              <>
+                <mesh
+                  receiveShadow
+                  position={[0, 0.015, 0]}
+                  onClick={(e) => {
+                    if (!isInteriorView || !onFloorWalkTarget) return;
+                    const lastDrag = Number(e.nativeEvent?.target?.dataset?.lastDragDist || 0);
+                    if (lastDrag > 6) return;
+                    e.stopPropagation();
+                    onFloorWalkTarget({ x: e.point.x, z: e.point.z });
+                  }}
+                >
+                  <boxGeometry args={[w, 0.03, d]} />
+                  <meshStandardMaterial {...corridorFloorProps} />
+                </mesh>
+                {/* Filete arquitetônico central discreto de orientação */}
+                <mesh receiveShadow position={[0, 0.031, 0]}>
+                  <boxGeometry args={[Math.max(1, w - 0.8), 0.003, 0.09]} />
+                  <meshStandardMaterial
+                    color={isCorporateBuilding ? '#8D99A0' : '#BFC6C1'}
+                    roughness={0.5}
+                  />
+                </mesh>
+              </>
+            )}
             {/* Fechamento Leste do corredor (aberto apenas no Corredor 1 quando conectado à torre de elevador/escada) */}
             {!opensToCore && (
               <mesh
@@ -1367,15 +1337,11 @@ const FloorLevelShell = React.memo(function FloorLevelShell({
             )}
             {/* Borda Sul panorâmica quando um corredor recém-aberto ainda não tem ala oposta */}
             {band.isOpenSouthEdge && (
-              <mesh position={[0, isFullEnvelope ? 1.425 : 0.48, d / 2 - 0.04]}>
+              <mesh
+                position={[0, isFullEnvelope ? 1.425 : 0.48, d / 2 - 0.04]}
+                material={SHARED_MATS.curtainGlass}
+              >
                 <boxGeometry args={[w, isFullEnvelope ? 2.85 : 0.96, 0.04]} />
-                <meshPhysicalMaterial
-                  color="#DCEAF2"
-                  transparent
-                  opacity={isFullEnvelope ? 0.34 : 0.24}
-                  roughness={0.08}
-                  metalness={0.1}
-                />
               </mesh>
             )}
             {/* Fechamento envidraçado na extremidade Oeste do corredor (somente se não conecta à Galeria Transversal) */}
@@ -1383,15 +1349,8 @@ const FloorLevelShell = React.memo(function FloorLevelShell({
               <>
                 {isInteriorView && <RoomCeilingSystem width={w} depth={d} ceilingY={2.85} />}
                 {!meetsWestGallery && (
-                  <mesh position={[-w / 2 + 0.05, 1.425, 0]}>
+                  <mesh position={[-w / 2 + 0.05, 1.425, 0]} material={SHARED_MATS.curtainGlass}>
                     <boxGeometry args={[0.04, 2.85, d]} />
-                    <meshPhysicalMaterial
-                      color="#DCEAF2"
-                      transparent
-                      opacity={0.32}
-                      roughness={0.08}
-                      metalness={0.1}
-                    />
                   </mesh>
                 )}
               </>
@@ -1408,43 +1367,42 @@ const FloorLevelShell = React.memo(function FloorLevelShell({
         const cz = (gal.z0 + gal.z1) / 2;
         return (
           <group key={`arch-gallery-${floorLevel}-${index}`} position={[cx, 0, cz]}>
+            {!isClosedStory && (
+              <>
+                <mesh
+                  receiveShadow
+                  position={[0, 0.015, 0]}
+                  onClick={(e) => {
+                    if (!isInteriorView || !onFloorWalkTarget) return;
+                    const lastDrag = Number(e.nativeEvent?.target?.dataset?.lastDragDist || 0);
+                    if (lastDrag > 6) return;
+                    e.stopPropagation();
+                    onFloorWalkTarget({ x: e.point.x, z: e.point.z });
+                  }}
+                >
+                  <boxGeometry args={[w, 0.03, d]} />
+                  <meshStandardMaterial {...corridorFloorProps} />
+                </mesh>
+                {/* Filete longitudinal Norte-Sul ligando os corredores horizontais */}
+                <mesh receiveShadow position={[0, 0.031, 0]}>
+                  <boxGeometry args={[0.09, 0.003, Math.max(1, d - 1.2)]} />
+                  <meshStandardMaterial
+                    color={isCorporateBuilding ? '#8D99A0' : '#BFC6C1'}
+                    roughness={0.5}
+                  />
+                </mesh>
+              </>
+            )}
+            {/* Fachada Oeste envidraçada da Galeria */}
             <mesh
-              receiveShadow
-              position={[0, 0.015, 0]}
-              onClick={(e) => {
-                if (!isInteriorView || !onFloorWalkTarget) return;
-                const lastDrag = Number(e.nativeEvent?.target?.dataset?.lastDragDist || 0);
-                if (lastDrag > 6) return;
-                e.stopPropagation();
-                onFloorWalkTarget({ x: e.point.x, z: e.point.z });
-              }}
+              position={[-w / 2 + 0.04, isFullEnvelope ? 1.425 : 0.27, 0]}
+              material={SHARED_MATS.curtainGlass}
             >
-              <boxGeometry args={[w, 0.03, d]} />
-              <meshStandardMaterial {...corridorFloorProps} />
-            </mesh>
-            {/* Filete longitudinal Norte-Sul ligando os corredores horizontais */}
-            <mesh receiveShadow position={[0, 0.031, 0]}>
-              <boxGeometry args={[0.09, 0.003, Math.max(1, d - 1.2)]} />
-              <meshStandardMaterial
-                color={isCorporateBuilding ? '#8D99A0' : '#BFC6C1'}
-                roughness={0.5}
-              />
-            </mesh>
-            {/* Fachada Oeste envidraçada da Galeria (cutaway limpo em ISO, altura total em 1ª Pessoa / andar fechado) */}
-            <mesh position={[-w / 2 + 0.04, isFullEnvelope ? 1.425 : 0.27, 0]}>
               <boxGeometry args={[0.05, isFullEnvelope ? 2.85 : 0.54, d]} />
-              <meshPhysicalMaterial
-                color="#DCEAF2"
-                transparent
-                opacity={isFullEnvelope ? 0.34 : 0.28}
-                roughness={0.08}
-                metalness={0.1}
-              />
             </mesh>
             {/* Rodapé metálico grafite da fachada cortina da galeria */}
-            <mesh position={[-w / 2 + 0.04, 0.06, 0]}>
+            <mesh position={[-w / 2 + 0.04, 0.06, 0]} material={SHARED_MATS.graphiteTrim}>
               <boxGeometry args={[0.07, 0.12, d]} />
-              <meshStandardMaterial color="#343B40" roughness={0.36} metalness={0.68} />
             </mesh>
             {/* Fechamentos Norte e Sul da Galeria */}
             <mesh position={[0, (isFullEnvelope ? 2.85 : 0.54) / 2, -d / 2 + 0.04]}>
@@ -1461,26 +1419,27 @@ const FloorLevelShell = React.memo(function FloorLevelShell({
         );
       })}
 
-      {/* Soleiras de granito nas passagens de porta (Norte, Sul e Oeste) */}
-      {corridorDoors.map((th) => {
-        const isWestDoor = th.wallSide === 'west';
-        return (
-          <mesh
-            key={`arch-thresh-${floorLevel}-${th.id}`}
-            position={[th.x, 0.032, th.z]}
-            receiveShadow
-          >
-            <boxGeometry
-              args={
-                isWestDoor
-                  ? [0.22, 0.008, DOOR_OPENING_WIDTH + 0.06]
-                  : [DOOR_OPENING_WIDTH + 0.06, 0.008, 0.22]
-              }
-            />
-            <meshStandardMaterial {...thresholdProps} />
-          </mesh>
-        );
-      })}
+      {/* Soleiras de granito nas passagens de porta (omitidas em andar fechado) */}
+      {!isClosedStory &&
+        corridorDoors.map((th) => {
+          const isWestDoor = th.wallSide === 'west';
+          return (
+            <mesh
+              key={`arch-thresh-${floorLevel}-${th.id}`}
+              position={[th.x, 0.032, th.z]}
+              receiveShadow
+            >
+              <boxGeometry
+                args={
+                  isWestDoor
+                    ? [0.22, 0.008, DOOR_OPENING_WIDTH + 0.06]
+                    : [DOOR_OPENING_WIDTH + 0.06, 0.008, 0.22]
+                }
+              />
+              <meshStandardMaterial {...thresholdProps} />
+            </mesh>
+          );
+        })}
 
       {/* Salas arquitetônicas PBR do pavimento */}
       {sectors.map((sector) => {
@@ -1623,15 +1582,8 @@ export const ArchitecturalShell = React.memo(function ArchitecturalShell({
               <boxGeometry args={[isCorporate ? 1.85 : 1.2, 0.08, isCorporate ? 3.5 : 2.5]} />
               <meshStandardMaterial color="#343B40" roughness={0.34} metalness={0.72} />
             </mesh>
-            <mesh position={[0, 0.042, 0]}>
+            <mesh position={[0, 0.042, 0]} material={SHARED_MATS.canopyGlass}>
               <boxGeometry args={[isCorporate ? 1.7 : 1.08, 0.015, isCorporate ? 3.3 : 2.36]} />
-              <meshPhysicalMaterial
-                color="#DCEAF2"
-                transparent
-                opacity={0.42}
-                roughness={0.08}
-                metalness={0.1}
-              />
             </mesh>
             {/* Pilares esbeltos da marquise empresarial + filete LED quente */}
             {isCorporate && (

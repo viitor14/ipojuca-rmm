@@ -1083,3 +1083,33 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`26/26` PASS** (`fail 0`, `8,39s`), incluindo suíte #26 (criação incremental de 10 salas no mesmo andar -> `0` colisões, 2 corredores reais `>= 2,0m`, alas `[3, 3, 2, 2]` balanceadas; `reorganize-layout` `403` para `TECH_N1`, `200` + preservação de PC + auditoria `UNIT_LAYOUT_REORGANIZED` para `ADMIN_N2`). | **APROVADO** |
 | **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`679` módulos em `14,63s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
 | **E2E 3D Multi-Corredores & 1ª Pessoa (Chrome Headless)** | `qa_ciclo68_multicorredores.mjs`: **`ALL_CICLO68_MULTICORREDOR_QA_PASSED`** — não-regressão na USF 1 andar (`hasFloorSwitcher = false, hasReorgWarning = false`), Secretaria com 10 salas no 1º andar (2 corredores + Galeria Transversal Oeste) e 6 salas no 2º andar (`3×2`), 1ª Pessoa em `Auditoria SUS` (Corredor 2) caminhando livremente pelo vão da porta até o **`Corredor 2`** sem colisão nem porta contra parede, detecção automática + reorganização em 1 clique do `Anexo Legado` (8 salas empilhadas -> `2×2 + 2×2` simétrico preservando os 2 PCs), `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `failedLocal = []`. | **APROVADO** |
+
+
+---
+
+## Ciclo #69 — Otimização de FPS e Fluidez do Digital Twin 3D — 2026-12-04
+
+**Escopo Homologado:** Sombras estáticas assadas sob demanda (`StaticShadowController` com `gl.shadowMap.autoUpdate = false`), blindagem com `React.memo` de `StaticArchVizEnvironment` (eliminando rebuilds de `CubeCamera` 6-faces ao trocar andar/entrar em 1ª Pessoa) e `StaticContactShadows`, substituição integral de `<meshPhysicalMaterial>` por `SHARED_MATS`, consolidação do painel ripado da recepção (`19 → 1` mesh PBR), batching geométrico com `mergeGeometries` em cache (`_mergedGeomCache`) para janelas, portas, divisórias de corredor, folhagens e torre vertical, culling de interiores em pavimentos inferiores fechados sob laje, cache compartilhado de texturas PBR (`_tiledTextureCache`), clonagem seletiva de materiais dinâmicos nos GLBs (`ScreenDisplay`, `StatusLed`, `ActivityLed`), remoção de `backdrop-filter: blur` nos rótulos flutuantes HTML, blindagem `React.memo(DigitalTwin3D)` contra ticks de 1s do HUD e 3 perfis de desempenho (`Realista` · `Equilibrado` · `Fluido`) com DPR calibrado e flags WebGL rápidas (`preserveDrawingBuffer: false`, `stencil: false`).
+
+### Benchmark WebGL Real Medido (Antes vs Depois — Secretaria Municipal de Saúde: 2 andares · 16 salas · 17 PCs, Chrome Headless SwiftShader `1440×900`)
+
+| Cenário | Métrica | Antes (Ciclo #68 `HIGH`) | Depois `Realista` (`HIGH`) | Depois `Equilibrado` (`BALANCED`) | Depois `Fluido` (`FAST`) | Ganho Máximo |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Prédio Completo (2 andares)** | Draw calls / frame (regime) | `3.348` | **`566`** (`631` méd.) | **`569`** (`590` méd.) | **`566`** | **-83,1%** (`5,9×` menos) |
+| **Prédio Completo (2 andares)** | Triângulos / frame (regime) | `738.242` | **`121.878`** | **`122.766`** | **`121.878`** | **-83,5%** (`6,1×` menos) |
+| **Prédio Completo (2 andares)** | Passagens FBO / frame (órbita) | `9,29` | **`0`** (`0,20` c/ bake) | **`0`** (`0,17` c/ bake) | **`0`** | **-100%** |
+| **Prédio Completo (2 andares)** | Tempo de frame CPU SwiftShader | `3.773,8 ms` | **`1.753,3 ms`** (`2,15×`) | **`1.433,4 ms`** med. (`2,63×`) | **`1.405,1 ms`** (`2,69×`) | **`2,69×` mais rápido** |
+| **1º Andar (10 salas · 2 corredores)** | Draw calls / frame (regime) | `2.222` | **`717`** | **`720`** | **`717`** | **-67,7%** (`3,1×` menos) |
+| **1º Andar (10 salas · 2 corredores)** | Triângulos / frame (regime) | `519.478` | **`189.232`** | **`190.120`** | **`189.232`** | **-63,6%** |
+| **1º Andar (10 salas · 2 corredores)** | Passagens FBO / frame (órbita) | `13,5` | **`0`** | **`0`** | **`0`** | **-100%** |
+| **1ª Pessoa (Auditoria SUS)** | Draw calls / frame | `3.195` | **`847`** (`-73,5%`) | **`552`** (`-82,7%`) | **`356`** (`-88,9%`) | **-88,9%** (`9,0×` menos) |
+| **1ª Pessoa (Auditoria SUS)** | Triângulos / frame | `656.012` | **`266.248`** (`-59,4%`) | **`141.816`** (`-78,4%`) | **`82.066`** (`-87,5%`) | **-87,5%** (`8,0×` menos) |
+| **1ª Pessoa (Auditoria SUS)** | Passagens FBO / frame | `27` | **`1`** (bake único) | **`1`** (bake único) | **`0`** | **-100%** |
+| **Memória GPU (Texturas)** | Texturas WebGL criadas (Prédio) | `156` | `157` | **`135`** (`-13,5%`) | **`123`** (`-21,2%`) | **-21,2%** |
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`680` módulos em `26,34s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **Não-Regressão Backend (`api.test.js`)** | `npm --prefix backend test`: **`26/26` PASS** (`fail 0`, `6,83s`; zero alterações no backend). | **APROVADO** |
+| **E2E Funcional & Qualidade 3 Modos (`qa_ciclo69_e2e.mjs`)** | **`ALL_CICLO69_E2E_QA_PASSED`** — alternância `Realista (HIGH)` → `Equilibrado (BALANCED)` → `Fluido (FAST)` → `Realista` persistida em `localStorage`, caminhada 1ª Pessoa saindo de `Auditoria SUS` até `Corredor 2` no modo `Fluido`, `1280×720` zero overflow (`1280/1280` com rótulo `Equilibrado`), `jsErrors = []`, `failedLocal = []`. | **APROVADO** |
+| **Fidelidade Visual ArchViz PBR** | Inspeção de `ciclo69_p2_high_*.png`, `ciclo69_p2_balanced_*.png` e `ciclo69_p2_fast_*.png`: 100% da arquitetura, texturas PBR, vidros, portas, torre de elevador/escada, mobiliário e sombras de contato preservados sem artefatos. | **APROVADO** |
