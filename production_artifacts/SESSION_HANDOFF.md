@@ -64,7 +64,21 @@
 
 ---
 
-## 2. Pendências Conhecidas / Próximos Passos (Requerem Autorização Explícita)
+## 2. Próximo Ciclo Aprovado (Pronto para Implementar na Segunda-feira)
+
+### Ciclo #70 — Bloqueio Centralizado de Sites e Programas (**Gate 1 APROVADO em 2026-12-04**)
+- **Especificação completa versionada:** `production_artifacts/Plan_Ciclo70_Bloqueio_Sites_Programas.md`
+- **Status:** **Aprovado pelo usuário no Gate 1** — pronto para iniciar direto a implementação (migration `12_endpoint_blocking_policies.sql`, motor hierárquico `GLOBAL → UNIT → SECTOR → MACHINE` com exceções e proteções anti-tijolamento, APIs `/api/policies/*` + `/api/agent/policy` + `/api/agent/policy-ack`, módulo `EndpointPolicyEnforcer` no `IpojucaAgent.cs` `v2.8.0-native-exe` compilado com `csc.exe`, seção `Configurações → Bloqueios (Sites e Apps)` + resumo no `DiagnosticDrawer`, Suíte #27 backend e E2E Chrome Headless).
+- **Como retomar na segunda-feira:**
+  > `/startcycle Leia @production_artifacts/SESSION_HANDOFF.md e @production_artifacts/Plan_Ciclo70_Bloqueio_Sites_Programas.md e inicie a implementação do Ciclo #70 (Gate 1 já aprovado)`
+
+### Roadmap Acordado para a Sequência (após Ciclo #70)
+1. **Ciclo #71 — Acesso Remoto Desassistido em 1 Clique (RustDesk Self-Hosted na VPS):** arquitetura escolhida pelo usuário (`hbbs`/`hbbr` em Docker na VPS + provisionamento automático pelo `PulsoRMMService` + botão `Acesso Remoto` no `DiagnosticDrawer` com auditoria completa e aviso transparente ao usuário — 60 FPS, P2P na LAN, suporte a tela de login e UAC).
+2. **Ciclo #72 — Monitoramento e Controle de Switches, Impressoras e Equipamentos de Rede:** via Sonda Local (*Network Probe*) embutida no `PulsoRMMService` da própria LAN da unidade (descoberta + ping/TCP + SNMP para toner/páginas de impressoras, portas de switches e nobreaks/UPS, integrado ao NOC/WhatsApp e ao Mapa 3D).
+
+---
+
+## 3. Pendências de Infraestrutura / Produção (Requerem Autorização Explícita)
 
 1. **Redeploy na VPS (`31.97.86.253`):** Executar na pasta do projeto na VPS `git pull origin main && bash infrastructure/scripts/deploy_rmm_update.sh` (aplica automaticamente as migrations `10` e `11` em `schema_migrations` e recria backend e frontend com o novo `nginx.conf` + `dist/`).
 2. **Trocar senhas iniciais pelo próprio painel:** Abrir **`Configurações` → `Usuários e permissões`** e redefinir as senhas das contas `admin`, `suporte` e `gestao` (ou excluir as que não forem utilizadas).
