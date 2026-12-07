@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.9.2.0")]
+[assembly: AssemblyVersion("2.9.3.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.9.2-native-exe";
-        public const string DISPLAY_VERSION = "2.9.2";
+        public const string CURRENT_VERSION = "2.9.3-native-exe";
+        public const string DISPLAY_VERSION = "2.9.3";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -630,6 +630,49 @@ namespace IpojucaRMM
             RunMachineInstallerElevated(sourceExe, customUrl, customEnrollKey, legacyDir, silent);
         }
 
+        private static List<string> FindAllLegacyInstallDirs(string explicitLegacyDir)
+        {
+            List<string> dirs = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> addDir = (d) =>
+            {
+                if (!string.IsNullOrWhiteSpace(d) && seen.Add(d.TrimEnd('\\'))) dirs.Add(d.TrimEnd('\\'));
+            };
+
+            addDir(explicitLegacyDir);
+            addDir(MachinePaths.LegacyInstallDir);
+            try
+            {
+                string usersRoot = @"C:\Users";
+                if (Directory.Exists(usersRoot))
+                {
+                    foreach (string uDir in Directory.GetDirectories(usersRoot))
+                    {
+                        string cand = Path.Combine(uDir, @"AppData\Local\IpojucaRMM");
+                        if (Directory.Exists(cand)) addDir(cand);
+                    }
+                }
+            }
+            catch { }
+            return dirs;
+        }
+
+        private static string ResolveBestLegacyDirForMigration(List<string> legacyDirs)
+        {
+            foreach (string d in legacyDirs)
+            {
+                try
+                {
+                    if (File.Exists(Path.Combine(d, "agent-identity.json")) || File.Exists(Path.Combine(d, "config.json")))
+                    {
+                        return d;
+                    }
+                }
+                catch { }
+            }
+            return legacyDirs.Count > 0 ? legacyDirs[0] : MachinePaths.LegacyInstallDir;
+        }
+
         private static void RunMachineInstallerElevated(string sourceExe, string customUrl, string customEnrollKey, string legacyDir, bool silent)
         {
             string logPath = Path.Combine(MachinePaths.LogsDir, "agent.log");
@@ -649,8 +692,14 @@ namespace IpojucaRMM
                 // Para servico anterior se ja estiver instalado
                 MachineSecurity.StopServiceIfRunning(MachinePaths.SERVICE_NAME, 12000);
 
-                // Encerra instancias antigas (modo legado em %LocalAppData% e eventual --tray anterior)
-                string[] dirsToClean = new string[] { MachinePaths.ProgramFilesDir, MachinePaths.LegacyInstallDir, legacyDir };
+                // Varre TODOS os perfis C:\Users\*\AppData\Local\IpojucaRMM (suporte completo a migracao remota via GPO/SYSTEM/PsExec)
+                List<string> allLegacyDirs = FindAllLegacyInstallDirs(legacyDir);
+                string effectiveLegacyDir = ResolveBestLegacyDirForMigration(allLegacyDirs);
+
+                List<string> dirsToCleanList = new List<string>();
+                dirsToCleanList.Add(MachinePaths.ProgramFilesDir);
+                foreach (string ld in allLegacyDirs) dirsToCleanList.Add(ld);
+                string[] dirsToClean = dirsToCleanList.ToArray();
                 MachineSecurity.TerminateAgentProcessesInDirs(dirsToClean, sourceExe);
 
                 string targetExe = MachinePaths.InstalledServiceExePath;
@@ -666,7 +715,7 @@ namespace IpojucaRMM
                     customUrl,
                     customEnrollKey,
                     true,
-                    legacyDir
+                    effectiveLegacyDir
                 );
 
                 // Remove registros legados por usuario (HKCU\...\Run e Tarefa Agendada antiga)
@@ -7067,19 +7116,14 @@ namespace IpojucaRMM
 
             bool canModifySystem = _isServiceMode || WindowsAdminAuthenticator.IsCurrentProcessElevated();
             List<string> errors = new List<string>();
-            bool needsSystemWrite =
-                (payload.EnforceBrowserPolicies && safeDomains.Count > 0) ||
-                (payload.EnforceHostsFile && safeDomains.Count > 0);
+            bool domainJoined = IsMachineDomainJoined();
 
-            if (!canModifySystem && needsSystemWrite)
-            {
-                errors.Add("Agente em modo usuario legado (sem servico PulsoRMMService). Execute IpojucaRMM-Setup.exe como Administrador para ativar o bloqueio de sites.");
-            }
-            else if (canModifySystem)
+            if (canModifySystem)
             {
                 try
                 {
                     ApplyBrowserPolicies(
+                        RegistryHive.LocalMachine,
                         payload.EnforceBrowserPolicies ? safeDomains : new List<string>(),
                         payload.EnforceBrowserPolicies ? safeAllowed : new List<string>()
                     );
@@ -7108,11 +7152,42 @@ namespace IpojucaRMM
 
                 try
                 {
-                    ApplyExplorerDisallowRun(payload.EnforceProcessGuard ? safeApps : new List<string>());
+                    ApplyExplorerDisallowRun(RegistryHive.LocalMachine, payload.EnforceProcessGuard ? safeApps : new List<string>());
                 }
                 catch (Exception ex)
                 {
                     errors.Add("DisallowRun: " + ex.Message);
+                }
+            }
+            else
+            {
+                // Fallback seguro em HKCU para estacoes legadas (%LocalAppData%) ingressadas em Dominio AD:
+                // Chrome, Edge, Brave e Firefox respeitam HKCU\SOFTWARE\Policies sem precisar ir ao local!
+                try
+                {
+                    ApplyBrowserPolicies(
+                        RegistryHive.CurrentUser,
+                        payload.EnforceBrowserPolicies ? safeDomains : new List<string>(),
+                        payload.EnforceBrowserPolicies ? safeAllowed : new List<string>()
+                    );
+                }
+                catch (Exception ex)
+                {
+                    errors.Add("Navegadores (HKCU): " + ex.Message);
+                }
+
+                try
+                {
+                    ApplyExplorerDisallowRun(RegistryHive.CurrentUser, payload.EnforceProcessGuard ? safeApps : new List<string>());
+                }
+                catch (Exception ex)
+                {
+                    errors.Add("DisallowRun (HKCU): " + ex.Message);
+                }
+
+                if (safeDomains.Count > 0 && !domainJoined)
+                {
+                    errors.Add("Estacao fora de dominio AD em modo usuario legado. Instale como Servico (PulsoRMMService) para bloqueio completo de sites.");
                 }
             }
 
@@ -7134,34 +7209,62 @@ namespace IpojucaRMM
 
             _log("[POLICY APLICADA] hash=" + (payload.PolicyHash ?? "").Substring(0, Math.Min(12, (payload.PolicyHash ?? "").Length)) +
                  " sites=" + safeDomains.Count + " excecoes=" + safeAllowed.Count + " apps=" + safeApps.Count +
-                 " systemWrite=" + canModifySystem);
+                 " systemWrite=" + canModifySystem + " domainAD=" + domainJoined);
             return true;
+        }
+
+        private static bool IsMachineDomainJoined()
+        {
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher("SELECT PartOfDomain FROM Win32_ComputerSystem"))
+                {
+                    foreach (ManagementObject obj in searcher.Get())
+                    {
+                        if (obj["PartOfDomain"] != null)
+                        {
+                            return Convert.ToBoolean(obj["PartOfDomain"]);
+                        }
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                string ud = (Environment.UserDomainName ?? "").Trim();
+                string mn = (Environment.MachineName ?? "").Trim();
+                return !string.IsNullOrEmpty(ud) && !string.Equals(ud, mn, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         [DllImport("userenv.dll", SetLastError = true)]
         private static extern bool RefreshPolicyEx(bool bMachine, uint dwOptions);
 
-        private static void TriggerImmediateBrowserPolicyRefresh()
+        private static void TriggerImmediateBrowserPolicyRefresh(bool isMachine)
         {
             // Sinaliza o evento de GPO do Windows (RegisterGPNotification) para que Chrome/Edge/Brave
             // ja abertos recarreguem URLBlocklist imediatamente sem esperar 15 min ou reiniciar o navegador
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                try { RefreshPolicyEx(true, 0); } catch { }
+                try { RefreshPolicyEx(isMachine, 0); } catch { }
             });
         }
 
-        private static void ApplyBrowserPolicies(List<string> blockedDomains, List<string> allowedDomains)
+        private static void ApplyBrowserPolicies(RegistryHive hive, List<string> blockedDomains, List<string> allowedDomains)
         {
-            using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey root64 = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
             {
-                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Google\Chrome", blockedDomains, allowedDomains);
-                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Microsoft\Edge", blockedDomains, allowedDomains);
-                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\BraveSoftware\Brave", blockedDomains, allowedDomains);
-                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Vivaldi", blockedDomains, allowedDomains);
-                ApplyFirefoxPolicy(hklm64, blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(root64, @"SOFTWARE\Policies\Google\Chrome", blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(root64, @"SOFTWARE\Policies\Microsoft\Edge", blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(root64, @"SOFTWARE\Policies\BraveSoftware\Brave", blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(root64, @"SOFTWARE\Policies\Vivaldi", blockedDomains, allowedDomains);
+                ApplyFirefoxPolicy(root64, blockedDomains, allowedDomains);
             }
-            TriggerImmediateBrowserPolicyRefresh();
+            TriggerImmediateBrowserPolicyRefresh(hive == RegistryHive.LocalMachine);
         }
 
         private static void ApplyChromiumPolicy(RegistryKey hklm64, string basePath, List<string> blocked, List<string> allowed)
@@ -7282,19 +7385,19 @@ namespace IpojucaRMM
             }
         }
 
-        private static void ApplyExplorerDisallowRun(List<string> blockedApps)
+        private static void ApplyExplorerDisallowRun(RegistryHive hive, List<string> blockedApps)
         {
             string explorerBase = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer";
             string disallowSub = explorerBase + @"\DisallowRun";
 
-            using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey root64 = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
             {
-                try { hklm64.DeleteSubKeyTree(disallowSub, false); } catch { }
+                try { root64.DeleteSubKeyTree(disallowSub, false); } catch { }
                 if (blockedApps.Count == 0)
                 {
                     try
                     {
-                        using (RegistryKey expKey = hklm64.OpenSubKey(explorerBase, true))
+                        using (RegistryKey expKey = root64.OpenSubKey(explorerBase, true))
                         {
                             if (expKey != null && expKey.GetValue("DisallowRun") != null)
                             {
@@ -7306,14 +7409,14 @@ namespace IpojucaRMM
                     return;
                 }
 
-                using (RegistryKey expKey = hklm64.CreateSubKey(explorerBase))
+                using (RegistryKey expKey = root64.CreateSubKey(explorerBase))
                 {
                     if (expKey != null)
                     {
                         expKey.SetValue("DisallowRun", 1, RegistryValueKind.DWord);
                     }
                 }
-                using (RegistryKey subKey = hklm64.CreateSubKey(disallowSub))
+                using (RegistryKey subKey = root64.CreateSubKey(disallowSub))
                 {
                     if (subKey != null)
                     {
@@ -7417,8 +7520,10 @@ namespace IpojucaRMM
 
         public static void ClearAllSystemPolicies()
         {
-            try { ApplyBrowserPolicies(new List<string>(), new List<string>()); } catch { }
-            try { ApplyExplorerDisallowRun(new List<string>()); } catch { }
+            try { ApplyBrowserPolicies(RegistryHive.LocalMachine, new List<string>(), new List<string>()); } catch { }
+            try { ApplyExplorerDisallowRun(RegistryHive.LocalMachine, new List<string>()); } catch { }
+            try { ApplyBrowserPolicies(RegistryHive.CurrentUser, new List<string>(), new List<string>()); } catch { }
+            try { ApplyExplorerDisallowRun(RegistryHive.CurrentUser, new List<string>()); } catch { }
             try
             {
                 string hostsPath = Path.Combine(
