@@ -25,6 +25,7 @@ const {
   decryptRemotePassword,
   buildSessionLaunchPayloads,
   buildTechnicianSetupScript,
+  verifyRemoteSessionCallback,
 } = require("../services/remoteAccess");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
@@ -43,7 +44,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.9.1-native-exe";
+const LATEST_AGENT_VERSION = "2.9.2-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -2377,11 +2378,25 @@ router.post(
       },
     });
 
+    const reqOrigin = String(req.headers?.origin || "").trim();
+    const fwdProto = String(req.headers?.["x-forwarded-proto"] || "http").split(",")[0].trim();
+    const fwdHost = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "").split(",")[0].trim();
+    const baseCallbackOrigin = /^https?:\/\/[^\s"'<>`]+$/i.test(reqOrigin)
+      ? reqOrigin.replace(/\/+$/, "")
+      : fwdHost
+        ? `${fwdProto}://${fwdHost}`.replace(/\/+$/, "")
+        : "";
+    const autoEndUrl = baseCallbackOrigin
+      ? `${baseCallbackOrigin}/api/remote/sessions/${encodeURIComponent(session.session_uuid)}/auto-end`
+      : "";
+
     const launch = buildSessionLaunchPayloads({
       rustdeskId: rawRemote.rustdesk_id,
       password: plainPassword,
       serverHost: cfg.server_host,
       publicKey: cfg.public_key,
+      sessionUuid: session.session_uuid,
+      autoEndUrl,
     });
 
     socketHub.broadcastToDashboard("remote:session_updated", {
@@ -2420,8 +2435,58 @@ router.post(
         session_uuid: ended.session_uuid,
         duration_seconds: ended.duration_seconds,
         password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+        ended_by: "DASHBOARD_OPERATOR",
       },
     });
+
+    socketHub.broadcastToDashboard("remote:session_updated", {
+      machine_id: ended.machine_id,
+      session: ended,
+    });
+
+    return res.json({
+      status: "ok",
+      session: ended,
+      password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+    });
+  }),
+);
+
+// 16.7.1 Auto-encerramento assinado (HMAC-SHA256) acionado pelo launcher quando a janela do RustDesk é fechada
+router.post(
+  "/remote/sessions/:sessionUuid/auto-end",
+  agentPendingLimiter,
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const sig = String(req.body?.sig || req.query?.sig || "").trim();
+    if (!verifyRemoteSessionCallback(sessionUuid, sig)) {
+      return res.status(403).json({ error: "Assinatura HMAC de encerramento automático inválida." });
+    }
+
+    const before = await repository.findRemoteSessionByUuid(sessionUuid);
+    if (!before) {
+      return res.status(404).json({ error: "Sessão remota não encontrada." });
+    }
+
+    const cfg = await repository.getRemoteAccessConfig();
+    const ended = await repository.endRemoteSession(sessionUuid, {
+      rotatePassword: Boolean(cfg.rotate_password_after_session),
+    });
+
+    if (before.status === "ACTIVE") {
+      await repository.recordAuditLog({
+        userId: before.user_id || null,
+        machineId: ended.machine_id,
+        actionType: "REMOTE_SESSION_ENDED",
+        ipAddress: req.ip,
+        details: {
+          session_uuid: ended.session_uuid,
+          duration_seconds: ended.duration_seconds,
+          password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+          ended_by: "RUSTDESK_CLOSED",
+        },
+      });
+    }
 
     socketHub.broadcastToDashboard("remote:session_updated", {
       machine_id: ended.machine_id,

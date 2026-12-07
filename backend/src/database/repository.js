@@ -4639,6 +4639,15 @@ class RmmRepository {
     const nowIso = new Date().toISOString();
 
     if (this.mode === 'mysql') {
+      // Encerra qualquer sessão ACTIVE anterior desta mesma estação para evitar acúmulo de sessões zumbis
+      await this.pool.execute(
+        `UPDATE remote_sessions
+            SET status = 'ENDED',
+                ended_at = NOW(),
+                duration_seconds = GREATEST(0, TIMESTAMPDIFF(SECOND, started_at, NOW()))
+          WHERE machine_id = ? AND status = 'ACTIVE'`,
+        [id]
+      );
       await this.pool.execute(
         `INSERT INTO remote_sessions (session_uuid, machine_id, user_id, user_name, reason, status, ip_address)
          VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)`,
@@ -4649,6 +4658,17 @@ class RmmRepository {
         [sessionUuid]
       );
       return rows[0] || null;
+    }
+
+    for (const prev of this.remoteSessions) {
+      if (Number(prev.machine_id) === id && prev.status === 'ACTIVE') {
+        const prevStart = new Date(prev.started_at).getTime();
+        prev.status = 'ENDED';
+        prev.ended_at = nowIso;
+        prev.duration_seconds = Number.isFinite(prevStart)
+          ? Math.max(0, Math.round((Date.now() - prevStart) / 1000))
+          : 0;
+      }
     }
 
     const session = {
@@ -4685,30 +4705,53 @@ class RmmRepository {
     const existing = await this.findRemoteSessionByUuid(sessionUuid);
     if (!existing) return null;
 
-    if (existing.status !== 'ACTIVE') {
-      return existing;
-    }
-
+    const machineId = Number(existing.machine_id);
+    const nowIso = new Date().toISOString();
     const startedMs = new Date(existing.started_at).getTime();
     const durationSec = Number.isFinite(startedMs)
       ? Math.max(0, Math.round((Date.now() - startedMs) / 1000))
       : 0;
 
+    let endedAny = false;
     if (this.mode === 'mysql') {
-      await this.pool.execute(
+      if (existing.status === 'ACTIVE') {
+        await this.pool.execute(
+          `UPDATE remote_sessions
+              SET status = 'ENDED', ended_at = NOW(), duration_seconds = ?
+            WHERE session_uuid = ?`,
+          [durationSec, existing.session_uuid]
+        );
+        endedAny = true;
+      }
+      // Garante encerramento em 1 clique de quaisquer sessões ACTIVE remanescentes da mesma estação
+      const [extraRes] = await this.pool.execute(
         `UPDATE remote_sessions
-            SET status = 'ENDED', ended_at = NOW(), duration_seconds = ?
-          WHERE session_uuid = ?`,
-        [durationSec, existing.session_uuid]
+            SET status = 'ENDED',
+                ended_at = NOW(),
+                duration_seconds = GREATEST(0, TIMESTAMPDIFF(SECOND, started_at, NOW()))
+          WHERE machine_id = ? AND status = 'ACTIVE'`,
+        [machineId]
       );
+      if (Number(extraRes?.affectedRows || 0) > 0) endedAny = true;
     } else {
-      existing.status = 'ENDED';
-      existing.ended_at = new Date().toISOString();
-      existing.duration_seconds = durationSec;
+      for (const s of this.remoteSessions) {
+        if (
+          (s.session_uuid === existing.session_uuid || Number(s.machine_id) === machineId) &&
+          s.status === 'ACTIVE'
+        ) {
+          const sStart = new Date(s.started_at).getTime();
+          s.status = 'ENDED';
+          s.ended_at = nowIso;
+          s.duration_seconds = Number.isFinite(sStart)
+            ? Math.max(0, Math.round((Date.now() - sStart) / 1000))
+            : durationSec;
+          endedAny = true;
+        }
+      }
     }
 
-    if (rotatePassword) {
-      await this.markMachineRemoteRotateRequested(existing.machine_id);
+    if (rotatePassword && endedAny) {
+      await this.markMachineRemoteRotateRequested(machineId);
     }
 
     return this.findRemoteSessionByUuid(existing.session_uuid);

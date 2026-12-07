@@ -2208,7 +2208,33 @@ export function DiagnosticDrawer({
     rmmApi
       .getMachineRemoteStatus(token, currentMachineId)
       .then((res) => {
-        if (!cancelled) setRemoteStatus(res || null);
+        if (!cancelled) {
+          setRemoteStatus(res || null);
+          // Se a sessão ativa foi encerrada automaticamente ao fechar o RustDesk, fecha o modal na hora
+          if (res && !res.active_session) {
+            setRemoteModal((prev) => {
+              if (prev.open && prev.step === "ACTIVE" && !prev.busy) {
+                setFeedback({
+                  type: "ok",
+                  text: "Sessão remota encerrada e rotação automática de senha disparada no agente.",
+                });
+                return {
+                  open: false,
+                  step: "CONFIRM",
+                  reason: "",
+                  busy: false,
+                  error: "",
+                  session: null,
+                  connection: null,
+                  showPassword: false,
+                  copiedPass: false,
+                  ending: false,
+                };
+              }
+              return prev;
+            });
+          }
+        }
       })
       .catch(() => {
         if (!cancelled) setRemoteStatus(null);
@@ -2296,6 +2322,8 @@ export function DiagnosticDrawer({
     setRemoteModal((p) => ({ ...p, ending: true, error: "" }));
     try {
       await rmmApi.endRemoteSession(token, sessionUuid);
+      // Limpa otimisticamente na UI em 1 clique antes mesmo do refetch/WebSocket
+      setRemoteStatus((prev) => (prev ? { ...prev, active_session: null } : prev));
       setRemoteModal({
         open: false,
         step: "CONFIRM",
@@ -3246,7 +3274,7 @@ export function DiagnosticDrawer({
                               }
                             >
                               <IconPower size={12} />
-                              <span>Encerrar sessão</span>
+                              <span>{remoteModal.ending ? "Encerrando..." : "Encerrar sessão"}</span>
                             </button>
                           )}
                         </>

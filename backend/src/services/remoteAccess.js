@@ -249,7 +249,34 @@ function sanitizeMachineRemoteRecord(row) {
   };
 }
 
-function buildSessionLaunchPayloads({ rustdeskId, password, serverHost, publicKey }) {
+function signRemoteSessionCallback(sessionUuid) {
+  const uuid = String(sessionUuid || '').trim();
+  if (!uuid) return '';
+  return crypto
+    .createHmac('sha256', `${env.taskSigningSecret}|pulso-remote-auto-end-v1`)
+    .update(uuid)
+    .digest('hex');
+}
+
+function verifyRemoteSessionCallback(sessionUuid, signature) {
+  const expected = signRemoteSessionCallback(sessionUuid);
+  const provided = String(signature || '').trim().toLowerCase();
+  if (!expected || expected.length !== provided.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(provided, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function buildSessionLaunchPayloads({
+  rustdeskId,
+  password,
+  serverHost,
+  publicKey,
+  sessionUuid = '',
+  autoEndUrl = '',
+}) {
   const cleanId = String(rustdeskId || '').replace(/\s+/g, '');
   const encodedPass = Buffer.from(String(password || ''), 'utf8').toString('base64url');
   const params = new URLSearchParams();
@@ -257,6 +284,11 @@ function buildSessionLaunchPayloads({ rustdeskId, password, serverHost, publicKe
   params.set('p', encodedPass);
   if (serverHost) params.set('s', String(serverHost).trim());
   if (publicKey) params.set('k', String(publicKey).trim());
+  if (sessionUuid && autoEndUrl) {
+    params.set('sid', String(sessionUuid).trim());
+    params.set('cb', String(autoEndUrl).trim());
+    params.set('sig', signRemoteSessionCallback(sessionUuid));
+  }
   return {
     rustdesk_id: cleanId,
     server_host: serverHost,
@@ -362,10 +394,36 @@ function buildTechnicianSetupScript(cfg) {
     '  [System.Windows.Forms.MessageBox]::Show("Instale o aplicativo RustDesk neste PC para conectar em 1 clique.", "Pulso RMM - Acesso Remoto")',
     '  exit 3',
     '}',
+    '$started = Get-Date',
     'if ($pass) {',
     '  Start-Process -FilePath $exe -ArgumentList @("--connect", $id, "--password", $pass)',
     '} else {',
     '  Start-Process -FilePath $exe -ArgumentList @("--connect", $id)',
+    '}',
+    '$cb = [string]$qs["cb"]',
+    '$sig = [string]$qs["sig"]',
+    'if ($cb -and $sig -and ($cb -match "^https?://.+/api/remote/sessions/.+/auto-end$")) {',
+    '  $logDir = Join-Path $env:APPDATA "RustDesk\\log\\flutter_ffi"',
+    '  $deadline = (Get-Date).AddHours(8)',
+    '  Start-Sleep -Seconds 3',
+    '  while ((Get-Date) -lt $deadline) {',
+    '    $closed = $false',
+    '    if (Test-Path $logDir) {',
+    '      Get-ChildItem $logDir -Filter "rustdesk_r*.log" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $started.AddSeconds(-3) } | ForEach-Object {',
+    '        try {',
+    '          $fs = [System.IO.File]::Open($_.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)',
+    '          $sr = New-Object System.IO.StreamReader($fs)',
+    '          $txt = $sr.ReadToEnd(); $sr.Close(); $fs.Close()',
+    '          if ($txt -match ("Exit io_loop of id=" + [regex]::Escape($id))) { $closed = $true }',
+    '        } catch {}',
+    '      }',
+    '    }',
+    '    if ($closed) {',
+    '      try { Invoke-RestMethod -Method Post -Uri $cb -ContentType "application/json" -Body (@{ sig = $sig; reason = "RUSTDESK_CLOSED" } | ConvertTo-Json) -TimeoutSec 8 | Out-Null } catch {}',
+    '      break',
+    '    }',
+    '    Start-Sleep -Seconds 1',
+    '  }',
     '}',
     "'@",
     '[System.IO.File]::WriteAllText($launcherPath, $launcherCode, (New-Object System.Text.UTF8Encoding($false)))',
@@ -410,4 +468,6 @@ module.exports = {
   sanitizeMachineRemoteRecord,
   buildSessionLaunchPayloads,
   buildTechnicianSetupScript,
+  signRemoteSessionCallback,
+  verifyRemoteSessionCallback,
 };

@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.9.1.0")]
+[assembly: AssemblyVersion("2.9.2.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.9.1-native-exe";
-        public const string DISPLAY_VERSION = "2.9.1";
+        public const string CURRENT_VERSION = "2.9.2-native-exe";
+        public const string DISPLAY_VERSION = "2.9.2";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -7741,10 +7741,27 @@ namespace IpojucaRMM
                 string cliArgs = string.IsNullOrEmpty(pass)
                     ? ("--connect " + id)
                     : ("--connect " + id + " --password " + pass);
+                DateTime startedLocal = DateTime.Now;
+                DateTime startedUtc = DateTime.UtcNow;
+
                 ProcessStartInfo psi = new ProcessStartInfo(exePath, cliArgs);
                 psi.UseShellExecute = false;
                 psi.WorkingDirectory = Path.GetDirectoryName(exePath);
                 Process.Start(psi);
+
+                // Observador leve em segundo plano (sem janela): detecta fechamento da sessao no RustDesk e encerra no painel + rotaciona senha
+                string cbUrl = qs.ContainsKey("cb") ? qs["cb"].Trim() : "";
+                string cbSig = qs.ContainsKey("sig") ? qs["sig"].Trim() : "";
+                if (!string.IsNullOrEmpty(cbUrl) &&
+                    !string.IsNullOrEmpty(cbSig) &&
+                    Sha256Regex.IsMatch(cbSig) &&
+                    (cbUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                     cbUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+                    cbUrl.IndexOf("/api/remote/sessions/", StringComparison.OrdinalIgnoreCase) > 0 &&
+                    cbUrl.EndsWith("/auto-end", StringComparison.OrdinalIgnoreCase))
+                {
+                    WaitForRustDeskSessionCloseAndNotify(id, startedLocal, startedUtc, cbUrl, cbSig);
+                }
                 return 0;
             }
             catch (Exception ex)
@@ -7760,6 +7777,165 @@ namespace IpojucaRMM
                 }
                 catch { }
                 return 9;
+            }
+        }
+
+        private static readonly Regex LogTimestampRx = new Regex(
+            @"^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant
+        );
+
+        public static bool LogContainsSessionExitAfter(string logContent, string targetId, DateTime startedLocal)
+        {
+            if (string.IsNullOrEmpty(logContent) || string.IsNullOrWhiteSpace(targetId)) return false;
+            string needle = "Exit io_loop of id=" + targetId.Trim();
+            DateTime threshold = startedLocal.AddSeconds(-2.0);
+            string[] lines = logContent.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string line = lines[i];
+                if (line.IndexOf(needle, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                Match m = LogTimestampRx.Match(line);
+                if (m.Success)
+                {
+                    DateTime ts;
+                    if (DateTime.TryParseExact(
+                        m.Groups[1].Value,
+                        "yyyy-MM-dd HH:mm:ss",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeLocal,
+                        out ts))
+                    {
+                        if (ts >= threshold) return true;
+                        continue;
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private static bool HasAnyUserSessionRustDeskProcess()
+        {
+            try
+            {
+                foreach (Process proc in Process.GetProcessesByName("rustdesk"))
+                {
+                    try
+                    {
+                        if (proc.SessionId != 0) return true;
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { proc.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static void WaitForRustDeskSessionCloseAndNotify(
+            string targetId,
+            DateTime startedLocal,
+            DateTime startedUtc,
+            string callbackUrl,
+            string callbackSig)
+        {
+            string logDir = "";
+            try
+            {
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (!string.IsNullOrEmpty(appData))
+                {
+                    logDir = Path.Combine(appData, "RustDesk", "log", "flutter_ffi");
+                }
+            }
+            catch { }
+
+            bool sawUserRustDesk = false;
+            DateTime deadlineUtc = startedUtc.AddHours(8);
+            Thread.Sleep(2500);
+
+            while (DateTime.UtcNow < deadlineUtc)
+            {
+                try
+                {
+                    bool closed = false;
+                    if (!string.IsNullOrEmpty(logDir) && Directory.Exists(logDir))
+                    {
+                        foreach (string file in Directory.GetFiles(logDir, "rustdesk_r*.log"))
+                        {
+                            try
+                            {
+                                FileInfo fi = new FileInfo(file);
+                                if (fi.LastWriteTimeUtc < startedUtc.AddSeconds(-3)) continue;
+                                using (FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                                {
+                                    string content = sr.ReadToEnd();
+                                    if (LogContainsSessionExitAfter(content, targetId, startedLocal))
+                                    {
+                                        closed = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+
+                    bool userProcRunning = HasAnyUserSessionRustDeskProcess();
+                    if (userProcRunning) sawUserRustDesk = true;
+                    if (!closed && sawUserRustDesk && !userProcRunning && (DateTime.UtcNow - startedUtc).TotalSeconds >= 5.0)
+                    {
+                        closed = true;
+                    }
+
+                    if (closed)
+                    {
+                        NotifyAutoEndCallback(callbackUrl, callbackSig);
+                        return;
+                    }
+                }
+                catch { }
+
+                Thread.Sleep(1000);
+            }
+        }
+
+        private static void NotifyAutoEndCallback(string callbackUrl, string callbackSig)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    JavaScriptSerializer ser = new JavaScriptSerializer();
+                    string body = ser.Serialize(new Dictionary<string, object>
+                    {
+                        { "sig", callbackSig },
+                        { "reason", "RUSTDESK_CLOSED" }
+                    });
+                    byte[] bytes = Encoding.UTF8.GetBytes(body);
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(callbackUrl);
+                    req.Method = "POST";
+                    req.ContentType = "application/json; charset=utf-8";
+                    req.Timeout = 8000;
+                    req.ContentLength = bytes.Length;
+                    using (Stream reqStream = req.GetRequestStream())
+                    {
+                        reqStream.Write(bytes, 0, bytes.Length);
+                    }
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        return;
+                    }
+                }
+                catch
+                {
+                    if (attempt == 0) Thread.Sleep(1200);
+                }
             }
         }
 
@@ -8513,6 +8689,14 @@ namespace IpojucaRMM
                 if (ParseRustDeskId("warning: init\n192837465\n") != "192837465") return 40;
                 if (ParseRustDeskId("bad; rm -rf /") != null) return 41;
                 if (ParseRustDeskId("") != null) return 42;
+
+                // 4. Deteccao de encerramento de sessao no log real do RustDesk (Exit io_loop)
+                string sampleLog = "[2026-12-07 14:22:02.501641 -03:00] DEBUG [src\\client\\io_loop.rs:428] Exit io_loop of id=128776823\n";
+                DateTime tBefore = new DateTime(2026, 12, 7, 14, 21, 55, DateTimeKind.Local);
+                DateTime tAfter = new DateTime(2026, 12, 7, 14, 23, 0, DateTimeKind.Local);
+                if (!LogContainsSessionExitAfter(sampleLog, "128776823", tBefore)) return 43;
+                if (LogContainsSessionExitAfter(sampleLog, "128776823", tAfter)) return 44;
+                if (LogContainsSessionExitAfter(sampleLog, "999999999", tBefore)) return 45;
 
                 Console.WriteLine("REMOTE_SELFTEST_OK");
                 return 0;

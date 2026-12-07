@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.9.1-native-exe');
+  assert.equal(verRes.data.latest_version, '2.9.2-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.1-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.2-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2605,18 +2605,51 @@ test('29. Ciclo #71: Acesso Remoto Desassistido RustDesk Self-Hosted (Cofre AES-
   const pendingAfterRotate = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
   assert.equal(pendingAfterRotate.data.remote_rotate_requested, false);
 
-  // Nova sessão usa a nova senha rotacionada
+  // Nova sessão usa a nova senha rotacionada + gera callback HMAC auto-end
   const techStart2 = await requestJson('POST', `/api/machines/${machine.id}/remote-sessions`, {
-    headers: techHdr,
+    headers: { ...techHdr, origin: 'http://31.97.86.253:8095' },
     body: { reason: 'Validação pós-rotação' },
   });
   assert.equal(techStart2.status, 201);
   assert.equal(techStart2.data.connection.session_password, secretPass2);
+  const uri2 = new URL(techStart2.data.connection.launch_uri);
+  assert.equal(uri2.searchParams.get('sid'), techStart2.data.session.session_uuid);
+  assert.ok(uri2.searchParams.get('cb').endsWith(`/api/remote/sessions/${techStart2.data.session.session_uuid}/auto-end`));
+  const validSig = uri2.searchParams.get('sig');
+  assert.match(validSig, /^[a-f0-9]{64}$/);
 
-  // Histórico global lista ambas as sessões sem expor nenhuma senha
+  // Iniciar outra sessão na mesma máquina fecha automaticamente a anterior (zero acúmulo de sessões zumbis)
+  const techStart3 = await requestJson('POST', `/api/machines/${machine.id}/remote-sessions`, {
+    headers: { ...techHdr, origin: 'http://31.97.86.253:8095' },
+    body: { reason: 'Reconexão rápida' },
+  });
+  assert.equal(techStart3.status, 201);
+  const prev2 = await repository.findRemoteSessionByUuid(techStart2.data.session.session_uuid);
+  assert.equal(prev2.status, 'ENDED', 'Nova sessão deve encerrar automaticamente a sessão ACTIVE anterior');
+
+  // Auto-encerramento assinado (quando o técnico fecha o RustDesk): rejeita assinatura forjada (403) e aceita HMAC válido (200)
+  const uri3 = new URL(techStart3.data.connection.launch_uri);
+  const badAutoEnd = await requestJson('POST', `/api/remote/sessions/${techStart3.data.session.session_uuid}/auto-end`, {
+    body: { sig: '0'.repeat(64) },
+  });
+  assert.equal(badAutoEnd.status, 403);
+
+  const okAutoEnd = await requestJson('POST', `/api/remote/sessions/${techStart3.data.session.session_uuid}/auto-end`, {
+    body: { sig: uri3.searchParams.get('sig'), reason: 'RUSTDESK_CLOSED' },
+  });
+  assert.equal(okAutoEnd.status, 200);
+  assert.equal(okAutoEnd.data.session.status, 'ENDED');
+
+  const statusAfterAutoEnd = await requestJson('GET', `/api/machines/${machine.id}/remote-status`, { headers: viewerHdr });
+  assert.equal(statusAfterAutoEnd.data.active_session, null, 'Não deve restar nenhuma sessão ativa após auto-end');
+
+  const pendingAfterAutoEnd = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pendingAfterAutoEnd.data.remote_rotate_requested, true);
+
+  // Histórico global lista as 3 sessões sem expor nenhuma senha
   const sessionsList = await requestJson('GET', '/api/remote/sessions', { headers: viewerHdr });
   assert.equal(sessionsList.status, 200);
-  assert.equal(sessionsList.data.sessions.length, 2);
+  assert.equal(sessionsList.data.sessions.length, 3);
   assert.equal(JSON.stringify(sessionsList.data).includes(secretPass1), false);
   assert.equal(JSON.stringify(sessionsList.data).includes(secretPass2), false);
 });
