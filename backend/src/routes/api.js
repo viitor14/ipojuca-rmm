@@ -21,6 +21,11 @@ const { TASK_CATALOG, signTaskPayload } = require("../config/taskCatalog");
 const { evaluateMachineHealth } = require("../services/healthEvaluator");
 const { triggerN8nIncidentWebhook } = require("../services/n8nWebhookService");
 const { getPolicyCatalog } = require("../services/endpointPolicies");
+const {
+  decryptRemotePassword,
+  buildSessionLaunchPayloads,
+  buildTechnicianSetupScript,
+} = require("../services/remoteAccess");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
 const path = require("path");
@@ -34,10 +39,11 @@ const requireOperatorOrAgentAuth = createRequireOperatorOrAgentAuth(repository);
 const pendingRefreshByAgent = new Set();
 const pendingUpdateByAgent = new Set();
 const pendingTasksByAgent = new Map();
+const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.8.2-native-exe";
+const LATEST_AGENT_VERSION = "2.9.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1580,6 +1586,24 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     // Nunca interrompe polling se cálculo de política falhar
   }
 
+  let remoteConfigHash = null;
+  let remoteRotateRequested = false;
+  let remoteNotice = null;
+  try {
+    const [remoteCfg, machineRemote] = await Promise.all([
+      repository.getRemoteAccessConfig(),
+      repository.getMachineRemoteAccessRaw(machine.id),
+    ]);
+    remoteConfigHash = remoteCfg?.config_hash || null;
+    remoteRotateRequested = Boolean(Number(machineRemote?.rotate_requested || 0));
+    if (pendingRemoteNoticeByAgent.has(agentUuid)) {
+      remoteNotice = pendingRemoteNoticeByAgent.get(agentUuid);
+      pendingRemoteNoticeByAgent.delete(agentUuid);
+    }
+  } catch {
+    // Nunca interrompe polling se cálculo remoto falhar
+  }
+
   return res.json({
     refresh_requested: refreshRequested,
     update_requested: updateRequested || autoUpdateAvailable,
@@ -1587,6 +1611,9 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     download_path: installerInfo.download_path,
     sha256: installerInfo.sha256,
     policy_hash: policyHash,
+    remote_config_hash: remoteConfigHash,
+    remote_rotate_requested: remoteRotateRequested,
+    remote_notice: remoteNotice,
     tasks: queuedTasks,
     messages: queuedMsgs,
     server_time: new Date().toISOString(),
@@ -2191,6 +2218,284 @@ router.post(
     return res.json({
       status: "ok",
       sync: effective?.sync || statusRow,
+    });
+  }),
+);
+
+// =========================================================================
+// 16. Acesso Remoto Desassistido RustDesk Self-Hosted (Ciclo #71)
+// =========================================================================
+
+// 16.1 Visão geral da configuração e prontidão da frota
+router.get(
+  "/remote/config",
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    const overview = await repository.getRemoteAccessOverview();
+    return res.json(overview);
+  }),
+);
+
+// 16.2 Atualizar configuração do servidor RustDesk Self-Hosted (ADMIN_N2 apenas)
+router.put(
+  "/remote/config",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const updated = await repository.updateRemoteAccessConfig(req.body || {}, req.user.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "REMOTE_CONFIG_UPDATED",
+      ipAddress: req.ip,
+      details: {
+        is_enabled: updated.is_enabled,
+        server_host: updated.server_host,
+        relay_host: updated.relay_host,
+        auto_install_client: updated.auto_install_client,
+        default_access_mode: updated.default_access_mode,
+        rotate_password_after_session: updated.rotate_password_after_session,
+      },
+    });
+    const overview = await repository.getRemoteAccessOverview();
+    socketHub.broadcastToDashboard("remote:config_updated", overview);
+    return res.json(overview);
+  }),
+);
+
+// 16.3 Gerar script configurador 1-clique para o PC do Técnico (TECH_N1 / ADMIN_N2)
+router.get(
+  "/remote/technician-setup-script",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (_req, res) => {
+    const cfg = await repository.getRemoteAccessConfig();
+    const scriptContent = buildTechnicianSetupScript(cfg);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="pulso-remote-setup.ps1"');
+    return res.send(scriptContent);
+  }),
+);
+
+// 16.4 Histórico global de sessões remotas (auditoria)
+router.get(
+  "/remote/sessions",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const sessions = await repository.listRemoteSessions({
+      machineId: req.query.machine_id ? Number(req.query.machine_id) : null,
+      limit: req.query.limit ? Number(req.query.limit) : 40,
+    });
+    return res.json({ sessions });
+  }),
+);
+
+// 16.5 Status remoto sanitizado de uma estação específica (sem senha)
+router.get(
+  "/machines/:id/remote-status",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const status = await repository.getMachineRemoteStatusView(req.params.id);
+    if (!status) {
+      return res.status(404).json({ error: "Computador não encontrado." });
+    }
+    return res.json(status);
+  }),
+);
+
+// 16.6 Iniciar sessão remota desassistida auditada (TECH_N1 / ADMIN_N2)
+router.post(
+  "/machines/:id/remote-sessions",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const machine = await repository.findMachineById(req.params.id);
+    if (!machine) {
+      return res.status(404).json({ error: "Computador não encontrado." });
+    }
+    if (Number(machine.is_revoked)) {
+      return res.status(403).json({ error: "Agente revogado: reative a estação antes de acessar remotamente." });
+    }
+
+    const cfg = await repository.getRemoteAccessConfig();
+    if (!cfg.is_enabled || cfg.default_access_mode !== "UNATTENDED") {
+      return res.status(409).json({
+        error: "Acesso remoto desassistido está desativado. Ative em Configurações → Acesso Remoto.",
+      });
+    }
+
+    const rawRemote = await repository.getMachineRemoteAccessRaw(machine.id);
+    if (!rawRemote || !Number(rawRemote.unattended_ready) || !rawRemote.rustdesk_id || !rawRemote.password_ciphertext) {
+      return res.status(409).json({
+        error:
+          rawRemote?.last_error ||
+          "Esta estação ainda não finalizou o provisionamento do RustDesk (aguardando agente v2.9.0+).",
+      });
+    }
+
+    const plainPassword = decryptRemotePassword(rawRemote.password_ciphertext);
+    if (!plainPassword) {
+      return res.status(500).json({
+        error: "Falha ao descriptografar credencial do cofre. Solicite rotação de senha na estação.",
+      });
+    }
+
+    const reason = String(req.body?.reason || "").trim().slice(0, 255) || null;
+    const operatorName = req.user?.name || req.user?.email || "Operador TI";
+
+    const session = await repository.createRemoteSession({
+      machineId: machine.id,
+      userId: req.user.id,
+      userName: operatorName,
+      reason,
+      ipAddress: req.ip,
+    });
+
+    // Transparência LGPD (@security): aviso discreto exibido na bandeja do usuário sem pedir código nem aceite
+    if (machine.agent_uuid) {
+      const noticeText = reason
+        ? `Suporte de TI conectado (${operatorName}) — ${reason}`
+        : `Suporte de TI conectado (${operatorName}) — Sessão auditada.`;
+      pendingRemoteNoticeByAgent.set(machine.agent_uuid, {
+        session_uuid: session.session_uuid,
+        operator: operatorName,
+        message: noticeText,
+        issued_at: new Date().toISOString(),
+      });
+    }
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: machine.id,
+      actionType: "REMOTE_SESSION_STARTED",
+      ipAddress: req.ip,
+      details: {
+        session_uuid: session.session_uuid,
+        hostname: machine.hostname,
+        rustdesk_id: rawRemote.rustdesk_id,
+        reason,
+      },
+    });
+
+    const launch = buildSessionLaunchPayloads({
+      rustdeskId: rawRemote.rustdesk_id,
+      password: plainPassword,
+      serverHost: cfg.server_host,
+      publicKey: cfg.public_key,
+    });
+
+    socketHub.broadcastToDashboard("remote:session_updated", {
+      machine_id: machine.id,
+      hostname: machine.hostname,
+      session,
+    });
+
+    return res.status(201).json({
+      session,
+      connection: launch,
+    });
+  }),
+);
+
+// 16.7 Encerrar sessão remota e disparar rotação automática de senha no agente (TECH_N1 / ADMIN_N2)
+router.post(
+  "/remote/sessions/:sessionUuid/end",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const cfg = await repository.getRemoteAccessConfig();
+    const ended = await repository.endRemoteSession(req.params.sessionUuid, {
+      rotatePassword: Boolean(cfg.rotate_password_after_session),
+    });
+    if (!ended) {
+      return res.status(404).json({ error: "Sessão remota não encontrada." });
+    }
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: ended.machine_id,
+      actionType: "REMOTE_SESSION_ENDED",
+      ipAddress: req.ip,
+      details: {
+        session_uuid: ended.session_uuid,
+        duration_seconds: ended.duration_seconds,
+        password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+      },
+    });
+
+    socketHub.broadcastToDashboard("remote:session_updated", {
+      machine_id: ended.machine_id,
+      session: ended,
+    });
+
+    return res.json({
+      status: "ok",
+      session: ended,
+      password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+    });
+  }),
+);
+
+// 16.8 Agente busca configuração do servidor RustDesk Self-Hosted (requireAgentAuth)
+router.get(
+  "/agent/remote-config",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const [cfg, machineRemote] = await Promise.all([
+      repository.getRemoteAccessConfig(),
+      repository.getMachineRemoteAccessRaw(req.machine.id),
+    ]);
+    return res.json({
+      is_enabled: Boolean(cfg.is_enabled),
+      provider: cfg.provider,
+      server_host: cfg.server_host,
+      relay_host: cfg.relay_host,
+      public_key: cfg.public_key,
+      client_download_url: cfg.client_download_url,
+      client_sha256: cfg.client_sha256,
+      auto_install_client: Boolean(cfg.auto_install_client),
+      default_access_mode: cfg.default_access_mode,
+      config_hash: cfg.config_hash,
+      rotate_requested: Boolean(Number(machineRemote?.rotate_requested || 0)),
+      server_time: new Date().toISOString(),
+    });
+  }),
+);
+
+// 16.9 Agente reporta status do RustDesk + senha individual (cifrada imediatamente em AES-256-GCM)
+router.post(
+  "/agent/remote-status",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const hadPassword = Boolean(body.password && String(body.password).trim());
+    const sanitized = await repository.upsertMachineRemoteStatus(req.machine.id, body);
+
+    if (hadPassword) {
+      await repository.recordAuditLog({
+        userId: null,
+        machineId: req.machine.id,
+        actionType: "REMOTE_PASSWORD_ROTATED",
+        ipAddress: req.ip,
+        details: {
+          hostname: req.machine.hostname,
+          rustdesk_id: sanitized.rustdesk_id,
+          unattended_ready: sanitized.unattended_ready,
+        },
+      });
+    }
+
+    socketHub.broadcastToDashboard("remote:machine_updated", {
+      machine_id: req.machine.id,
+      hostname: req.machine.hostname,
+      remote: sanitized,
+    });
+
+    return res.json({
+      status: "ok",
+      remote: sanitized,
     });
   }),
 );

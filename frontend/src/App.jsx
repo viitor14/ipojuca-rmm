@@ -1436,6 +1436,7 @@ function DashboardApp() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [drawerTabRequest, setDrawerTabRequest] = useState(null);
   const [policySyncNonce, setPolicySyncNonce] = useState(0);
+  const [remoteSyncNonce, setRemoteSyncNonce] = useState(0);
   const [settingsInitialSection, setSettingsInitialSection] = useState(null);
   const [policyTargetMachine, setPolicyTargetMachine] = useState(null);
   const [topControlsCollapsed, setTopControlsCollapsed] = useState(() => {
@@ -1810,6 +1811,15 @@ function DashboardApp() {
       },
       onPolicyMachineSynced: () => {
         setPolicySyncNonce((n) => n + 1);
+      },
+      onRemoteConfigUpdated: () => {
+        setRemoteSyncNonce((n) => n + 1);
+      },
+      onRemoteSessionUpdated: () => {
+        setRemoteSyncNonce((n) => n + 1);
+      },
+      onRemoteMachineUpdated: () => {
+        setRemoteSyncNonce((n) => n + 1);
       },
     });
 
@@ -3122,9 +3132,14 @@ function DashboardApp() {
               currentUser={auth.user || { name: 'Operador', role: 'VIEWER' }}
               requestedTab={drawerTabRequest}
               policySyncNonce={policySyncNonce}
+              remoteSyncNonce={remoteSyncNonce}
               onManageMachinePolicies={(targetMachine) => {
                 setSettingsInitialSection('POLICIES');
                 setPolicyTargetMachine(targetMachine || null);
+                setActiveModule('SETTINGS');
+              }}
+              onOpenRemoteSettings={() => {
+                setSettingsInitialSection('REMOTE');
                 setActiveModule('SETTINGS');
               }}
               onDispatchTask={handleDispatchTask}
@@ -3399,6 +3414,7 @@ function DashboardApp() {
                   onRevokeMachine={handleRevokeMachine}
                   initialSection={settingsInitialSection}
                   policySyncNonce={policySyncNonce}
+                  remoteSyncNonce={remoteSyncNonce}
                   policyTargetMachine={policyTargetMachine}
                   onClearPolicyTarget={() => setPolicyTargetMachine(null)}
                 />

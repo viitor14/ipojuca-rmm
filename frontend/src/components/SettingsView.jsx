@@ -3,6 +3,7 @@ import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
 import { EndpointPoliciesSection } from './EndpointPoliciesSection';
+import { RemoteAccessSettingsSection } from './RemoteAccessSettingsSection';
 import {
   IconKey,
   IconUsers,
@@ -18,6 +19,7 @@ import {
   IconCheck,
   IconBan,
   IconSearch,
+  IconTv,
 } from './Icons';
 
 const ROLE_LABELS = {
@@ -492,6 +494,7 @@ export function SettingsView({
   onRevokeMachine,
   initialSection = null,
   policySyncNonce = 0,
+  remoteSyncNonce = 0,
   policyTargetMachine = null,
   onClearPolicyTarget = null,
 }) {
@@ -747,6 +750,15 @@ export function SettingsView({
           >
             <IconBan size={15} />
             <span>Bloqueios (Sites e Apps)</span>
+          </NavItem>
+          <NavItem
+            type="button"
+            data-settings-nav="REMOTE"
+            $active={section === 'REMOTE'}
+            onClick={() => setSection('REMOTE')}
+          >
+            <IconTv size={15} />
+            <span>Acesso Remoto</span>
           </NavItem>
         </SideNav>
 
@@ -1209,6 +1221,14 @@ export function SettingsView({
               policySyncNonce={policySyncNonce}
               presetMachine={policyTargetMachine}
               onClearPresetMachine={onClearPolicyTarget}
+            />
+          )}
+
+          {section === 'REMOTE' && (
+            <RemoteAccessSettingsSection
+              token={token}
+              currentUser={currentUser}
+              remoteSyncNonce={remoteSyncNonce}
             />
           )}
         </ContentPanel>

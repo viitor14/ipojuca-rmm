@@ -17,6 +17,15 @@ const {
   resolveEffectivePolicyForMachine,
   getPolicyCatalog,
 } = require('../services/endpointPolicies');
+const {
+  getDefaultRemoteConfig,
+  normalizeStoredRemoteConfig,
+  validateRemoteConfigPayload,
+  computeRemoteConfigHash,
+  validateAgentRemoteStatusPayload,
+  sanitizeMachineRemoteRecord,
+} = require('../services/remoteAccess');
+const crypto = require('crypto');
 
 const ALLOWED_UNIT_TYPES = new Set([
   'USF',
@@ -242,6 +251,10 @@ class RmmRepository {
     this.nextEndpointPolicyId = 1;
     this.policyCategories = getDefaultPolicyCategories();
     this.machinePolicyStatuses = new Map();
+    this.remoteAccessConfig = getDefaultRemoteConfig();
+    this.machineRemoteAccess = new Map();
+    this.remoteSessions = [];
+    this.nextRemoteSessionId = 1;
     this.lastBroadcastedIdleByMachine = new Map();
     this.lastPresenceWriteByMachine = new Map();
 
@@ -504,6 +517,53 @@ class RmmRepository {
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_policy_categories_system (is_system, label)
       ) ENGINE=InnoDB`,
+      `CREATE TABLE IF NOT EXISTS remote_access_config (
+        id TINYINT UNSIGNED PRIMARY KEY,
+        is_enabled TINYINT(1) NOT NULL DEFAULT 0,
+        provider VARCHAR(24) NOT NULL DEFAULT 'RUSTDESK',
+        server_host VARCHAR(120) NOT NULL DEFAULT '',
+        relay_host VARCHAR(120) NOT NULL DEFAULT '',
+        public_key VARCHAR(255) NOT NULL DEFAULT '',
+        client_download_url VARCHAR(500) NOT NULL DEFAULT '',
+        client_sha256 VARCHAR(64) NOT NULL DEFAULT '',
+        auto_install_client TINYINT(1) NOT NULL DEFAULT 0,
+        default_access_mode ENUM('UNATTENDED', 'DISABLED') NOT NULL DEFAULT 'UNATTENDED',
+        rotate_password_after_session TINYINT(1) NOT NULL DEFAULT 1,
+        updated_by_user_id INT DEFAULT NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE IF NOT EXISTS machine_remote_access (
+        machine_id INT PRIMARY KEY,
+        rustdesk_id VARCHAR(32) DEFAULT NULL,
+        rustdesk_installed TINYINT(1) NOT NULL DEFAULT 0,
+        rustdesk_version VARCHAR(32) DEFAULT NULL,
+        unattended_ready TINYINT(1) NOT NULL DEFAULT 0,
+        password_ciphertext TEXT DEFAULT NULL,
+        password_rotated_at DATETIME DEFAULT NULL,
+        rotate_requested TINYINT(1) NOT NULL DEFAULT 0,
+        last_error VARCHAR(255) DEFAULT NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_machine_remote_access_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
+        INDEX idx_machine_remote_ready (unattended_ready, rustdesk_installed)
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE IF NOT EXISTS remote_sessions (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        session_uuid CHAR(36) NOT NULL,
+        machine_id INT NOT NULL,
+        user_id INT DEFAULT NULL,
+        user_name VARCHAR(120) NOT NULL,
+        reason VARCHAR(255) DEFAULT NULL,
+        status ENUM('ACTIVE', 'ENDED', 'EXPIRED') NOT NULL DEFAULT 'ACTIVE',
+        started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        ended_at DATETIME DEFAULT NULL,
+        duration_seconds INT DEFAULT NULL,
+        ip_address VARCHAR(45) DEFAULT NULL,
+        UNIQUE KEY uk_remote_sessions_uuid (session_uuid),
+        CONSTRAINT fk_remote_sessions_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
+        INDEX idx_remote_sessions_machine_time (machine_id, started_at DESC),
+        INDEX idx_remote_sessions_status (status, started_at DESC)
+      ) ENGINE=InnoDB`,
+      `INSERT IGNORE INTO remote_access_config (id, is_enabled, provider) VALUES (1, 0, 'RUSTDESK')`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -4403,6 +4463,377 @@ class RmmRepository {
         total_blocked_events: totalBlockedEvents,
       },
       policies: enrichedPolicies,
+    };
+  }
+
+  // =========================================================================
+  // CICLO #71 — Acesso Remoto Desassistido RustDesk Self-Hosted (MySQL + Memory)
+  // =========================================================================
+  async getRemoteAccessConfig() {
+    let row = null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute('SELECT * FROM remote_access_config WHERE id = 1 LIMIT 1');
+      row = rows[0] || null;
+    } else {
+      row = this.remoteAccessConfig;
+    }
+    const norm = normalizeStoredRemoteConfig(row);
+    return {
+      ...norm,
+      config_hash: computeRemoteConfigHash(norm),
+    };
+  }
+
+  async updateRemoteAccessConfig(rawPayload, userId = null) {
+    const existing = await this.getRemoteAccessConfig();
+    const data = validateRemoteConfigPayload(rawPayload, existing);
+    const cleanUserId = userId ? Number(userId) : null;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO remote_access_config (
+           id, is_enabled, provider, server_host, relay_host, public_key,
+           client_download_url, client_sha256, auto_install_client,
+           default_access_mode, rotate_password_after_session, updated_by_user_id
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           is_enabled = VALUES(is_enabled),
+           provider = VALUES(provider),
+           server_host = VALUES(server_host),
+           relay_host = VALUES(relay_host),
+           public_key = VALUES(public_key),
+           client_download_url = VALUES(client_download_url),
+           client_sha256 = VALUES(client_sha256),
+           auto_install_client = VALUES(auto_install_client),
+           default_access_mode = VALUES(default_access_mode),
+           rotate_password_after_session = VALUES(rotate_password_after_session),
+           updated_by_user_id = VALUES(updated_by_user_id),
+           updated_at = NOW()`,
+        [
+          data.is_enabled,
+          data.provider,
+          data.server_host,
+          data.relay_host,
+          data.public_key,
+          data.client_download_url,
+          data.client_sha256,
+          data.auto_install_client,
+          data.default_access_mode,
+          data.rotate_password_after_session,
+          cleanUserId,
+        ]
+      );
+      return this.getRemoteAccessConfig();
+    }
+
+    this.remoteAccessConfig = {
+      id: 1,
+      ...data,
+      updated_by_user_id: cleanUserId,
+      updated_at: new Date().toISOString(),
+    };
+    return this.getRemoteAccessConfig();
+  }
+
+  async getMachineRemoteAccessRaw(machineId) {
+    const id = Number(machineId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM machine_remote_access WHERE machine_id = ? LIMIT 1',
+        [id]
+      );
+      return rows[0] || null;
+    }
+    return this.machineRemoteAccess.get(id) || null;
+  }
+
+  async listMachineRemoteAccessMap() {
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query('SELECT * FROM machine_remote_access');
+      const map = new Map();
+      for (const r of rows) map.set(Number(r.machine_id), r);
+      return map;
+    }
+    return new Map(this.machineRemoteAccess.entries());
+  }
+
+  async upsertMachineRemoteStatus(machineId, rawPayload) {
+    const id = Number(machineId);
+    const data = validateAgentRemoteStatusPayload(rawPayload);
+    const existing = await this.getMachineRemoteAccessRaw(id);
+    const hasNewPassword = data.password_ciphertext !== undefined;
+    const finalCipher = hasNewPassword ? data.password_ciphertext : existing?.password_ciphertext || null;
+    const nextRotateRequested = hasNewPassword ? 0 : Number(existing?.rotate_requested || 0);
+    const nowIso = new Date().toISOString();
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO machine_remote_access (
+           machine_id, rustdesk_id, rustdesk_installed, rustdesk_version,
+           unattended_ready, password_ciphertext, password_rotated_at,
+           rotate_requested, last_error
+         ) VALUES (?, ?, ?, ?, ?, ?, ${hasNewPassword ? 'NOW()' : 'NULL'}, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           rustdesk_id = COALESCE(VALUES(rustdesk_id), rustdesk_id),
+           rustdesk_installed = VALUES(rustdesk_installed),
+           rustdesk_version = COALESCE(VALUES(rustdesk_version), rustdesk_version),
+           unattended_ready = VALUES(unattended_ready),
+           password_ciphertext = COALESCE(VALUES(password_ciphertext), password_ciphertext),
+           password_rotated_at = ${hasNewPassword ? 'NOW()' : 'password_rotated_at'},
+           rotate_requested = VALUES(rotate_requested),
+           last_error = VALUES(last_error),
+           updated_at = NOW()`,
+        [
+          id,
+          data.rustdesk_id || existing?.rustdesk_id || null,
+          data.rustdesk_installed,
+          data.rustdesk_version || existing?.rustdesk_version || null,
+          data.unattended_ready,
+          finalCipher,
+          nextRotateRequested,
+          data.last_error,
+        ]
+      );
+      return sanitizeMachineRemoteRecord(await this.getMachineRemoteAccessRaw(id));
+    }
+
+    const record = {
+      machine_id: id,
+      rustdesk_id: data.rustdesk_id || existing?.rustdesk_id || null,
+      rustdesk_installed: data.rustdesk_installed,
+      rustdesk_version: data.rustdesk_version || existing?.rustdesk_version || null,
+      unattended_ready: data.unattended_ready,
+      password_ciphertext: finalCipher,
+      password_rotated_at: hasNewPassword ? nowIso : existing?.password_rotated_at || null,
+      rotate_requested: nextRotateRequested,
+      last_error: data.last_error,
+      updated_at: nowIso,
+    };
+    this.machineRemoteAccess.set(id, record);
+    return sanitizeMachineRemoteRecord(record);
+  }
+
+  async markMachineRemoteRotateRequested(machineId) {
+    const id = Number(machineId);
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE machine_remote_access SET rotate_requested = 1, updated_at = NOW() WHERE machine_id = ?`,
+        [id]
+      );
+      return;
+    }
+    const existing = this.machineRemoteAccess.get(id);
+    if (existing) {
+      existing.rotate_requested = 1;
+      existing.updated_at = new Date().toISOString();
+    }
+  }
+
+  async createRemoteSession({ machineId, userId, userName, reason = null, ipAddress = '127.0.0.1' }) {
+    const id = Number(machineId);
+    const sessionUuid = crypto.randomUUID();
+    const cleanReason = reason ? String(reason).trim().slice(0, 255) : null;
+    const cleanUser = String(userName || 'Operador TI').trim().slice(0, 120);
+    const cleanIp = String(ipAddress || '127.0.0.1').trim().slice(0, 45);
+    const nowIso = new Date().toISOString();
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO remote_sessions (session_uuid, machine_id, user_id, user_name, reason, status, ip_address)
+         VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+        [sessionUuid, id, userId ? Number(userId) : null, cleanUser, cleanReason, cleanIp]
+      );
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM remote_sessions WHERE session_uuid = ? LIMIT 1',
+        [sessionUuid]
+      );
+      return rows[0] || null;
+    }
+
+    const session = {
+      id: this.nextRemoteSessionId++,
+      session_uuid: sessionUuid,
+      machine_id: id,
+      user_id: userId ? Number(userId) : null,
+      user_name: cleanUser,
+      reason: cleanReason,
+      status: 'ACTIVE',
+      started_at: nowIso,
+      ended_at: null,
+      duration_seconds: null,
+      ip_address: cleanIp,
+    };
+    this.remoteSessions.unshift(session);
+    return session;
+  }
+
+  async findRemoteSessionByUuid(sessionUuid) {
+    const uuid = String(sessionUuid || '').trim();
+    if (!uuid) return null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM remote_sessions WHERE session_uuid = ? LIMIT 1',
+        [uuid]
+      );
+      return rows[0] || null;
+    }
+    return this.remoteSessions.find((s) => s.session_uuid === uuid) || null;
+  }
+
+  async endRemoteSession(sessionUuid, { rotatePassword = true } = {}) {
+    const existing = await this.findRemoteSessionByUuid(sessionUuid);
+    if (!existing) return null;
+
+    if (existing.status !== 'ACTIVE') {
+      return existing;
+    }
+
+    const startedMs = new Date(existing.started_at).getTime();
+    const durationSec = Number.isFinite(startedMs)
+      ? Math.max(0, Math.round((Date.now() - startedMs) / 1000))
+      : 0;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE remote_sessions
+            SET status = 'ENDED', ended_at = NOW(), duration_seconds = ?
+          WHERE session_uuid = ?`,
+        [durationSec, existing.session_uuid]
+      );
+    } else {
+      existing.status = 'ENDED';
+      existing.ended_at = new Date().toISOString();
+      existing.duration_seconds = durationSec;
+    }
+
+    if (rotatePassword) {
+      await this.markMachineRemoteRotateRequested(existing.machine_id);
+    }
+
+    return this.findRemoteSessionByUuid(existing.session_uuid);
+  }
+
+  async listRemoteSessions({ machineId = null, limit = 30 } = {}) {
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 30));
+    if (this.mode === 'mysql') {
+      if (machineId) {
+        const [rows] = await this.pool.query(
+          `SELECT rs.*, m.hostname, u.name AS unit_name, s.name AS sector_name
+             FROM remote_sessions rs
+             JOIN machines m ON m.id = rs.machine_id
+             JOIN health_units u ON u.id = m.unit_id
+             JOIN sectors s ON s.id = m.sector_id
+            WHERE rs.machine_id = ?
+            ORDER BY rs.started_at DESC, rs.id DESC
+            LIMIT ?`,
+          [Number(machineId), safeLimit]
+        );
+        return rows;
+      }
+      const [rows] = await this.pool.query(
+        `SELECT rs.*, m.hostname, u.name AS unit_name, s.name AS sector_name
+           FROM remote_sessions rs
+           JOIN machines m ON m.id = rs.machine_id
+           JOIN health_units u ON u.id = m.unit_id
+           JOIN sectors s ON s.id = m.sector_id
+          ORDER BY rs.started_at DESC, rs.id DESC
+          LIMIT ?`,
+        [safeLimit]
+      );
+      return rows;
+    }
+
+    const list = machineId
+      ? this.remoteSessions.filter((s) => Number(s.machine_id) === Number(machineId))
+      : this.remoteSessions;
+    return list.slice(0, safeLimit).map((rs) => {
+      const m = this.machines.find((x) => Number(x.id) === Number(rs.machine_id));
+      const u = this.units.find((x) => Number(x.id) === Number(m?.unit_id));
+      const s = this.sectors.find((x) => Number(x.id) === Number(m?.sector_id));
+      return {
+        ...rs,
+        hostname: m?.hostname || 'Estação',
+        unit_name: u?.name || 'Unidade',
+        sector_name: s?.name || 'Setor',
+      };
+    });
+  }
+
+  async getMachineRemoteStatusView(machineOrId) {
+    const machine =
+      typeof machineOrId === 'object' && machineOrId !== null
+        ? machineOrId
+        : await this.findMachineById(machineOrId);
+    if (!machine) return null;
+
+    const [cfg, rawRec, sessions] = await Promise.all([
+      this.getRemoteAccessConfig(),
+      this.getMachineRemoteAccessRaw(machine.id),
+      this.listRemoteSessions({ machineId: machine.id, limit: 6 }),
+    ]);
+
+    const status = sanitizeMachineRemoteRecord(rawRec);
+    const activeSession = sessions.find((s) => s.status === 'ACTIVE') || null;
+    const canConnect = Boolean(
+      cfg.is_enabled &&
+        cfg.default_access_mode === 'UNATTENDED' &&
+        status.unattended_ready &&
+        status.rustdesk_id &&
+        status.has_vault_password
+    );
+
+    return {
+      machine_id: Number(machine.id),
+      hostname: machine.hostname,
+      config_enabled: Boolean(cfg.is_enabled),
+      server_host: cfg.server_host,
+      can_connect: canConnect,
+      ...status,
+      active_session: activeSession,
+      recent_sessions: sessions,
+    };
+  }
+
+  async getRemoteAccessOverview() {
+    const [cfg, machines, remoteMap, recentSessions] = await Promise.all([
+      this.getRemoteAccessConfig(),
+      this.listMachines({}),
+      this.listMachineRemoteAccessMap(),
+      this.listRemoteSessions({ limit: 25 }),
+    ]);
+
+    let readyMachines = 0;
+    let installedMachines = 0;
+    let errorMachines = 0;
+    let pendingMachines = 0;
+
+    for (const m of machines) {
+      const rec = remoteMap.get(Number(m.id));
+      if (!rec) {
+        if (cfg.is_enabled) pendingMachines += 1;
+        continue;
+      }
+      if (Number(rec.rustdesk_installed)) installedMachines += 1;
+      if (rec.last_error) errorMachines += 1;
+      if (Number(rec.unattended_ready) && rec.rustdesk_id && rec.password_ciphertext) {
+        readyMachines += 1;
+      } else if (cfg.is_enabled && !rec.last_error) {
+        pendingMachines += 1;
+      }
+    }
+
+    return {
+      config: cfg,
+      summary: {
+        total_machines: machines.length,
+        ready_machines: readyMachines,
+        installed_machines: installedMachines,
+        pending_machines: pendingMachines,
+        error_machines: errorMachines,
+        active_sessions: recentSessions.filter((s) => s.status === 'ACTIVE').length,
+      },
+      recent_sessions: recentSessions,
     };
   }
 }

@@ -47,13 +47,18 @@ async function requestJson(method, path, { headers = {}, body } = {}) {
       end(payload) {
         this.writableEnded = true;
         this.headersSent = true;
+        const rawText = Buffer.isBuffer(payload)
+          ? payload.toString('utf8')
+          : typeof payload === 'string'
+            ? payload
+            : '';
         let parsed = {};
         try {
-          parsed = payload ? JSON.parse(payload) : {};
+          parsed = rawText ? JSON.parse(rawText) : {};
         } catch {
           parsed = {};
         }
-        resolve({ status: this.statusCode, data: parsed, headers: resHeaders });
+        resolve({ status: this.statusCode, data: parsed, text: rawText, headers: resHeaders });
       },
     };
 
@@ -367,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.8.2-native-exe');
+  assert.equal(verRes.data.latest_version, '2.9.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -396,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.8.2-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -409,7 +414,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const pollNewerVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.0-native-exe&idle_seconds=420',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.0-native-exe&idle_seconds=420',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2410,4 +2415,208 @@ test('28. Ciclo #70.2: Categorias Editáveis de Sites (CRUD, RBAC, Reset, Prote�
   const delCustomOk = await requestJson('DELETE', `/api/policies/categories/${customKey}`, { headers: adminHdr });
   assert.equal(delCustomOk.status, 200);
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_CATEGORY_DELETED'));
+});
+
+test('29. Ciclo #71: Acesso Remoto Desassistido RustDesk Self-Hosted (Cofre AES-256-GCM, RBAC, LGPD e Rotação)', async () => {
+  const machine = await enrollTestMachine();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const agentHdr = {
+    'X-Agent-Uuid': 'agt-usf-nso-rec01',
+    'X-Agent-Token': 'tok-usf-nso-rec01-secret',
+  };
+
+  // 1. Estado inicial desativado + RBAC em PUT /api/remote/config
+  const initCfg = await requestJson('GET', '/api/remote/config', { headers: viewerHdr });
+  assert.equal(initCfg.status, 200);
+  assert.equal(initCfg.data.config.is_enabled, 0);
+
+  const techPut = await requestJson('PUT', '/api/remote/config', {
+    headers: techHdr,
+    body: { is_enabled: true, server_host: '31.97.86.253', public_key: 'A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6=' },
+  });
+  assert.equal(techPut.status, 403);
+
+  const viewerPut = await requestJson('PUT', '/api/remote/config', {
+    headers: viewerHdr,
+    body: { is_enabled: true, server_host: '31.97.86.253', public_key: 'A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6=' },
+  });
+  assert.equal(viewerPut.status, 403);
+
+  // 2. Validação 400 ao tentar habilitar sem server_host ou sem public_key
+  const badNoHost = await requestJson('PUT', '/api/remote/config', {
+    headers: adminHdr,
+    body: { is_enabled: true, server_host: '', public_key: 'A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6=' },
+  });
+  assert.equal(badNoHost.status, 400);
+
+  const badNoKey = await requestJson('PUT', '/api/remote/config', {
+    headers: adminHdr,
+    body: { is_enabled: true, server_host: '31.97.86.253', public_key: '' },
+  });
+  assert.equal(badNoKey.status, 400);
+
+  // 3. ADMIN_N2 ativa RustDesk Self-Hosted + auditoria REMOTE_CONFIG_UPDATED
+  const pubKey = 'IpojucaKeyEd25519PubValueTest2026ABC123=';
+  const okCfg = await requestJson('PUT', '/api/remote/config', {
+    headers: adminHdr,
+    body: {
+      is_enabled: true,
+      server_host: '31.97.86.253',
+      relay_host: '31.97.86.253',
+      public_key: pubKey,
+      auto_install_client: true,
+      client_download_url: 'https://rmm.ipojuca.pe.gov.br/downloads/rustdesk-setup.exe',
+      rotate_password_after_session: true,
+    },
+  });
+  assert.equal(okCfg.status, 200);
+  assert.equal(okCfg.data.config.is_enabled, 1);
+  assert.equal(okCfg.data.config.server_host, '31.97.86.253');
+  assert.ok(okCfg.data.config.config_hash && okCfg.data.config.config_hash.length === 64);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_CONFIG_UPDATED'));
+
+  // 4. Script configurador 1-clique do PC do técnico (RBAC: VIEWER=403, TECH_N1=200)
+  const viewerScript = await requestJson('GET', '/api/remote/technician-setup-script', { headers: viewerHdr });
+  assert.equal(viewerScript.status, 403);
+
+  const techScript = await requestJson('GET', '/api/remote/technician-setup-script', { headers: techHdr });
+  assert.equal(techScript.status, 200);
+  assert.ok(techScript.text.includes('pulso-remote://'), 'Script deve registrar protocolo pulso-remote://');
+  assert.ok(techScript.text.includes('31.97.86.253'), 'Script deve conter IP/host do servidor');
+  assert.ok(techScript.text.includes(pubKey), 'Script deve conter a chave pública Ed25519');
+
+  // 5. Agente descobre remote_config_hash via /api/agent/pending e baixa /api/agent/remote-config
+  const pending1 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pending1.status, 200);
+  assert.equal(pending1.data.remote_config_hash, okCfg.data.config.config_hash);
+  assert.equal(pending1.data.remote_rotate_requested, false);
+  assert.equal(pending1.data.remote_notice, null);
+
+  const agentCfg = await requestJson('GET', '/api/agent/remote-config', { headers: agentHdr });
+  assert.equal(agentCfg.status, 200);
+  assert.equal(agentCfg.data.is_enabled, true);
+  assert.equal(agentCfg.data.server_host, '31.97.86.253');
+  assert.equal(agentCfg.data.public_key, pubKey);
+
+  // 6. Agente envia status + senha individual -> cofre cifra em AES-256-GCM e NUNCA vaza em listagens
+  const secretPass1 = 'PulsoVault#2026!Ab9x';
+  const statusPost = await requestJson('POST', '/api/agent/remote-status', {
+    headers: agentHdr,
+    body: {
+      rustdesk_id: '842 910 331',
+      rustdesk_installed: true,
+      rustdesk_version: '1.3.8',
+      unattended_ready: true,
+      password: secretPass1,
+    },
+  });
+  assert.equal(statusPost.status, 200);
+  assert.equal(statusPost.data.remote.rustdesk_id, '842910331');
+  assert.equal(statusPost.data.remote.unattended_ready, 1);
+  assert.equal(statusPost.data.remote.has_vault_password, true);
+
+  // Verifica no repositório que foi gravado apenas ciphertext AES-256-GCM
+  const rawRecord = await repository.getMachineRemoteAccessRaw(machine.id);
+  assert.ok(rawRecord.password_ciphertext.startsWith('aes256gcm:'));
+  assert.equal(rawRecord.password_ciphertext.includes(secretPass1), false);
+
+  // Verifica ausência total da senha ou ciphertext em endpoints de leitura
+  const machineRemoteView = await requestJson('GET', `/api/machines/${machine.id}/remote-status`, { headers: viewerHdr });
+  assert.equal(machineRemoteView.status, 200);
+  assert.equal(machineRemoteView.data.unattended_ready, 1);
+  assert.equal(machineRemoteView.data.can_connect, true);
+  assert.equal(JSON.stringify(machineRemoteView.data).includes(secretPass1), false);
+  assert.equal(JSON.stringify(machineRemoteView.data).includes('aes256gcm:'), false);
+
+  const machinesList = await requestJson('GET', '/api/machines', { headers: techHdr });
+  assert.equal(machinesList.status, 200);
+  assert.equal(JSON.stringify(machinesList.data).includes(secretPass1), false);
+  assert.equal(JSON.stringify(machinesList.data).includes('aes256gcm:'), false);
+
+  const cfgCheck = await requestJson('GET', '/api/remote/config', { headers: techHdr });
+  assert.equal(cfgCheck.status, 200);
+  assert.equal(cfgCheck.data.summary.ready_machines, 1);
+  assert.equal(JSON.stringify(cfgCheck.data).includes(secretPass1), false);
+
+  // 7. Início de sessão remota: VIEWER recebe 403; TECH_N1 recebe 201 com launch_uri e session_password
+  const viewerStart = await requestJson('POST', `/api/machines/${machine.id}/remote-sessions`, {
+    headers: viewerHdr,
+    body: { reason: 'Tentativa não autorizada' },
+  });
+  assert.equal(viewerStart.status, 403);
+
+  const techStart = await requestJson('POST', `/api/machines/${machine.id}/remote-sessions`, {
+    headers: techHdr,
+    body: { reason: 'Chamado #4412 — Impressora recepção' },
+  });
+  assert.equal(techStart.status, 201);
+  const sessionUuid = techStart.data.session.session_uuid;
+  assert.ok(sessionUuid);
+  assert.equal(techStart.data.session.status, 'ACTIVE');
+  assert.equal(techStart.data.connection.rustdesk_id, '842910331');
+  assert.equal(techStart.data.connection.session_password, secretPass1);
+  assert.ok(techStart.data.connection.launch_uri.startsWith('pulso-remote://connect?id=842910331&p='));
+  assert.equal(techStart.data.connection.fallback_uri, 'rustdesk://842910331');
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_SESSION_STARTED'));
+
+  // 8. Transparência LGPD: próximo /api/agent/pending entrega aviso único à bandeja e limpa depois
+  const pendingNotice = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pendingNotice.status, 200);
+  assert.ok(pendingNotice.data.remote_notice, 'Agente deve receber aviso transparente LGPD');
+  assert.ok(pendingNotice.data.remote_notice.message.includes('Chamado #4412'));
+
+  const pendingAfterNotice = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pendingAfterNotice.data.remote_notice, null, 'Aviso LGPD deve ser entregue uma única vez');
+
+  // 9. Encerramento da sessão (VIEWER=403, TECH_N1=200) -> solicita rotação automática de senha
+  const viewerEnd = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/end`, { headers: viewerHdr });
+  assert.equal(viewerEnd.status, 403);
+
+  const techEnd = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/end`, { headers: techHdr });
+  assert.equal(techEnd.status, 200);
+  assert.equal(techEnd.data.session.status, 'ENDED');
+  assert.equal(techEnd.data.password_rotation_requested, true);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_SESSION_ENDED'));
+
+  // Agente detecta remote_rotate_requested = true e reporta nova senha rotacionada
+  const pendingRotate = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pendingRotate.status, 200);
+  assert.equal(pendingRotate.data.remote_rotate_requested, true);
+
+  const secretPass2 = 'NovaSenhaRot#2026!Zy7k';
+  const rotatedPost = await requestJson('POST', '/api/agent/remote-status', {
+    headers: agentHdr,
+    body: {
+      rustdesk_id: '842910331',
+      rustdesk_installed: true,
+      rustdesk_version: '1.3.8',
+      unattended_ready: true,
+      password: secretPass2,
+    },
+  });
+  assert.equal(rotatedPost.status, 200);
+  assert.equal(rotatedPost.data.remote.rotate_requested, 0);
+
+  const pendingAfterRotate = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pendingAfterRotate.data.remote_rotate_requested, false);
+
+  // Nova sessão usa a nova senha rotacionada
+  const techStart2 = await requestJson('POST', `/api/machines/${machine.id}/remote-sessions`, {
+    headers: techHdr,
+    body: { reason: 'Validação pós-rotação' },
+  });
+  assert.equal(techStart2.status, 201);
+  assert.equal(techStart2.data.connection.session_password, secretPass2);
+
+  // Histórico global lista ambas as sessões sem expor nenhuma senha
+  const sessionsList = await requestJson('GET', '/api/remote/sessions', { headers: viewerHdr });
+  assert.equal(sessionsList.status, 200);
+  assert.equal(sessionsList.data.sessions.length, 2);
+  assert.equal(JSON.stringify(sessionsList.data).includes(secretPass1), false);
+  assert.equal(JSON.stringify(sessionsList.data).includes(secretPass2), false);
 });

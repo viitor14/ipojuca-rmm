@@ -27,6 +27,10 @@ import {
   IconClock,
   IconBan,
   IconShieldCheck,
+  IconTv,
+  IconEye,
+  IconEyeOff,
+  IconKey,
 } from "./Icons";
 
 const ACTION_GROUPS = [
@@ -755,6 +759,241 @@ const PolicySummaryCard = styled.div`
 
     &:hover {
       background: ${({ theme }) => theme.colors.brandPrimarySubtle};
+    }
+  }
+`;
+
+const RemoteAccessCard = styled.div`
+  border: 1px solid ${({ $active, theme }) =>
+    $active ? "rgba(37, 99, 235, 0.36)" : theme.colors.borderSubtle};
+  background: ${({ $active, theme }) =>
+    $active ? "rgba(37, 99, 235, 0.04)" : theme.colors.bgSurfaceSubtle};
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .ra-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ra-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .ra-pill {
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .ra-meta {
+    font-size: 0.73rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    line-height: 1.4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .ra-id {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    letter-spacing: 0.03em;
+  }
+
+  .ra-error {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: #b91c1c;
+    background: rgba(200, 30, 30, 0.08);
+    border: 1px solid rgba(200, 30, 30, 0.22);
+    border-radius: 6px;
+    padding: 6px 8px;
+    line-height: 1.38;
+  }
+
+  .ra-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .ra-connect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: none;
+    background: ${({ theme }) => theme.colors.brandPrimary};
+    color: #ffffff;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: ${({ theme }) => theme.colors.brandPrimaryHover};
+    }
+
+    &:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+  }
+
+  .ra-end-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(200, 30, 30, 0.35);
+    background: rgba(200, 30, 30, 0.07);
+    color: #b91c1c;
+    font-size: 0.71rem;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: rgba(200, 30, 30, 0.13);
+    }
+  }
+`;
+
+const RemoteFieldBox = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+
+  label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  input {
+    width: 100%;
+    height: 36px;
+    border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+    border-radius: 7px;
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-size: 0.8rem;
+    padding: 0 11px;
+
+    &:focus {
+      outline: none;
+      border-color: ${({ theme }) => theme.colors.brandPrimary};
+      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+    }
+  }
+`;
+
+const RemoteCredBox = styled.div`
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  border-radius: 8px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .rc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .rc-k {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .rc-v {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    letter-spacing: 0.03em;
+  }
+
+  .rc-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+`;
+
+const RemoteLaunchRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+
+  a.ra-launch-primary {
+    flex: 1;
+    min-width: 170px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 7px;
+    background: ${({ theme }) => theme.colors.brandPrimary};
+    color: #ffffff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-decoration: none;
+
+    &:hover {
+      background: ${({ theme }) => theme.colors.brandPrimaryHover};
+    }
+  }
+
+  a.ra-launch-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-decoration: none;
+
+    &:hover {
+      background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
     }
   }
 `;
@@ -1603,10 +1842,21 @@ const ModalNotice = styled.div`
     ${({ $tone, theme }) =>
       $tone === "danger"
         ? theme.colors.status.CRITICAL
-        : theme.colors.status.WARNING};
+        : $tone === "ok" || $tone === "brand"
+          ? theme.colors.brandPrimary
+          : theme.colors.status.WARNING};
   background: ${({ $tone }) =>
-    $tone === "danger" ? "rgba(200, 30, 30, 0.06)" : "rgba(180, 83, 9, 0.07)"};
-  color: ${({ $tone }) => ($tone === "danger" ? "#991B1B" : "#92400E")};
+    $tone === "danger"
+      ? "rgba(200, 30, 30, 0.06)"
+      : $tone === "ok" || $tone === "brand"
+        ? "rgba(45, 106, 79, 0.08)"
+        : "rgba(180, 83, 9, 0.07)"};
+  color: ${({ $tone }) =>
+    $tone === "danger"
+      ? "#991B1B"
+      : $tone === "ok" || $tone === "brand"
+        ? "#166534"
+        : "#92400E"};
   font-size: 0.79rem;
   line-height: 1.48;
 `;
@@ -1637,6 +1887,8 @@ const ModalBtn = styled.button`
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: ${({ disabled }) => (disabled ? "not-allowed" : "pointer")};
   border: 1px solid
     ${({ $variant, theme }) =>
@@ -1852,6 +2104,15 @@ function TelemetryOscilloscope({ telemetryHistory = [] }) {
   );
 }
 
+function formatRustDeskId(rawId) {
+  const clean = String(rawId || "").replace(/\s+/g, "");
+  if (!clean) return "—";
+  if (/^\d{9}$/.test(clean)) {
+    return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6)}`;
+  }
+  return clean;
+}
+
 export function DiagnosticDrawer({
   token = null,
   diagnostics,
@@ -1861,7 +2122,9 @@ export function DiagnosticDrawer({
   currentUser,
   requestedTab = null,
   policySyncNonce = 0,
+  remoteSyncNonce = 0,
   onManageMachinePolicies = null,
+  onOpenRemoteSettings = null,
   onDispatchTask,
   onLoadPrinters,
   onRefreshTelemetryNow,
@@ -1873,6 +2136,19 @@ export function DiagnosticDrawer({
 }) {
   const [busyTask, setBusyTask] = useState(null);
   const [effectivePolicy, setEffectivePolicy] = useState(null);
+  const [remoteStatus, setRemoteStatus] = useState(null);
+  const [remoteModal, setRemoteModal] = useState({
+    open: false,
+    step: "CONFIRM", // 'CONFIRM' | 'ACTIVE'
+    reason: "",
+    busy: false,
+    error: "",
+    session: null,
+    connection: null,
+    showPassword: false,
+    copiedPass: false,
+    ending: false,
+  });
   const [refreshingNow, setRefreshingNow] = useState(false);
   const [chatText, setChatText] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
@@ -1924,6 +2200,125 @@ export function DiagnosticDrawer({
   }, [token, currentMachineId, policySyncNonce]);
 
   useEffect(() => {
+    if (!token || !currentMachineId) {
+      setRemoteStatus(null);
+      return undefined;
+    }
+    let cancelled = false;
+    rmmApi
+      .getMachineRemoteStatus(token, currentMachineId)
+      .then((res) => {
+        if (!cancelled) setRemoteStatus(res || null);
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentMachineId, remoteSyncNonce]);
+
+  useEffect(() => {
+    setRemoteModal({
+      open: false,
+      step: "CONFIRM",
+      reason: "",
+      busy: false,
+      error: "",
+      session: null,
+      connection: null,
+      showPassword: false,
+      copiedPass: false,
+      ending: false,
+    });
+  }, [currentMachineId]);
+
+  async function refreshMachineRemoteStatus() {
+    if (!token || !currentMachineId) return;
+    try {
+      const res = await rmmApi.getMachineRemoteStatus(token, currentMachineId);
+      setRemoteStatus(res || null);
+    } catch {
+      /* ignora erro transitório */
+    }
+  }
+
+  async function handleStartRemoteSession(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!token || !currentMachineId) return;
+    setRemoteModal((p) => ({ ...p, busy: true, error: "" }));
+    try {
+      const res = await rmmApi.startRemoteSession(token, currentMachineId, {
+        reason: remoteModal.reason.trim(),
+      });
+      setRemoteModal((p) => ({
+        ...p,
+        open: true,
+        step: "ACTIVE",
+        busy: false,
+        error: "",
+        session: res.session || null,
+        connection: res.connection || null,
+        showPassword: false,
+        copiedPass: false,
+      }));
+      refreshMachineRemoteStatus();
+
+      // Dispara protocolo 1-clique silenciosamente em navegadores reais de técnicos (evita abortar em QA headless)
+      if (
+        res?.connection?.launch_uri &&
+        typeof window !== "undefined" &&
+        !window.navigator?.webdriver
+      ) {
+        try {
+          const iframe = document.createElement("iframe");
+          iframe.style.display = "none";
+          iframe.src = res.connection.launch_uri;
+          document.body.appendChild(iframe);
+          setTimeout(() => {
+            try {
+              iframe.remove();
+            } catch {
+              /* noop */
+            }
+          }, 2500);
+        } catch {
+          /* usuário pode clicar manualmente no botão Abrir 1 clique */
+        }
+      }
+    } catch (err) {
+      setRemoteModal((p) => ({ ...p, busy: false, error: err.message }));
+    }
+  }
+
+  async function handleEndRemoteSession(sessionUuid) {
+    if (!token || !sessionUuid) return;
+    setRemoteModal((p) => ({ ...p, ending: true, error: "" }));
+    try {
+      await rmmApi.endRemoteSession(token, sessionUuid);
+      setRemoteModal({
+        open: false,
+        step: "CONFIRM",
+        reason: "",
+        busy: false,
+        error: "",
+        session: null,
+        connection: null,
+        showPassword: false,
+        copiedPass: false,
+        ending: false,
+      });
+      setFeedback({
+        type: "ok",
+        text: "Sessão remota encerrada e rotação automática de senha disparada no agente.",
+      });
+      refreshMachineRemoteStatus();
+    } catch (err) {
+      setRemoteModal((p) => ({ ...p, ending: false, error: err.message }));
+    }
+  }
+
+  useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
@@ -1931,13 +2326,18 @@ export function DiagnosticDrawer({
 
   // Fecha qualquer card/modal aberto com a tecla Esc
   const anyModalOpen = Boolean(
-    activeReport || printerPicker?.open || rebootConfirm.open || deleteConfirmOpen
+    activeReport ||
+      printerPicker?.open ||
+      rebootConfirm.open ||
+      deleteConfirmOpen ||
+      remoteModal.open
   );
   useEffect(() => {
     if (!anyModalOpen) return;
     function onKeyDown(e) {
       if (e.key !== "Escape") return;
       if (activeReport) closeActiveReport();
+      else if (remoteModal.open) setRemoteModal((p) => ({ ...p, open: false }));
       else if (printerPicker?.open) setPrinterPicker(null);
       else if (rebootConfirm.open) setRebootConfirm({ open: false, task: null });
       else if (deleteConfirmOpen) setDeleteConfirmOpen(false);
@@ -2700,9 +3100,165 @@ export function DiagnosticDrawer({
             const appsBlockedCnt = effectivePolicy?.blocked_apps?.length || 0;
             const sitesAllowedCnt = effectivePolicy?.allowed_domains?.length || 0;
             const canManagePolicies = currentUser?.role === "ADMIN_N2" && Boolean(onManageMachinePolicies);
+            const canUseRemote =
+              currentUser?.role === "ADMIN_N2" || currentUser?.role === "TECH_N1";
+            const remoteActiveSession = remoteStatus?.active_session || null;
+            const remoteReady = Boolean(remoteStatus?.can_connect);
+            const remoteEnabled = Boolean(remoteStatus?.config_enabled);
+            const remotePill = remoteActiveSession
+              ? { label: "Sessão ativa", bg: "rgba(37,99,235,0.12)", color: "#1D4ED8" }
+              : !remoteEnabled
+                ? { label: "Desativado", bg: "rgba(107,114,128,0.12)", color: "#4B5563" }
+                : remoteStatus?.last_error
+                  ? { label: "Atenção", bg: "rgba(200,30,30,0.12)", color: "#B91C1C" }
+                  : remoteReady
+                    ? { label: "Pronto · 1 clique", bg: "rgba(45,106,79,0.12)", color: "#1F513B" }
+                    : { label: "Configurando", bg: "rgba(180,83,9,0.12)", color: "#B45309" };
 
             return (
               <>
+                {remoteStatus && (
+                  <RemoteAccessCard
+                    $active={Boolean(remoteActiveSession)}
+                    data-machine-remote-card="true"
+                  >
+                    <div className="ra-top">
+                      <span className="ra-title">
+                        <IconTv size={13} />
+                        <span>Acesso remoto (RustDesk)</span>
+                      </span>
+                      <span
+                        className="ra-pill"
+                        data-machine-remote-state={
+                          remoteActiveSession
+                            ? "ACTIVE"
+                            : !remoteEnabled
+                              ? "DISABLED"
+                              : remoteReady
+                                ? "READY"
+                                : remoteStatus.last_error
+                                  ? "ERROR"
+                                  : "PENDING"
+                        }
+                        style={{ background: remotePill.bg, color: remotePill.color }}
+                      >
+                        {remotePill.label}
+                      </span>
+                    </div>
+
+                    <div className="ra-meta">
+                      {remoteReady ? (
+                        <>
+                          <span>
+                            ID:{" "}
+                            <span className="ra-id">
+                              {formatRustDeskId(remoteStatus.rustdesk_id)}
+                            </span>
+                            {remoteStatus.rustdesk_version
+                              ? ` · v${remoteStatus.rustdesk_version}`
+                              : ""}
+                          </span>
+                          <span>Cofre AES-256-GCM</span>
+                        </>
+                      ) : !remoteEnabled ? (
+                        <span>
+                          Servidor RustDesk Self-Hosted ainda não está ativado nas Configurações.
+                        </span>
+                      ) : (
+                        <span>
+                          Aguardando agente v2.9.0+ concluir provisionamento desassistido na estação.
+                        </span>
+                      )}
+                    </div>
+
+                    {remoteStatus.last_error && (
+                      <div className="ra-error">
+                        {fixTextEncoding(remoteStatus.last_error)}
+                      </div>
+                    )}
+
+                    {remoteActiveSession && (
+                      <div style={{ fontSize: "0.7rem", color: "#1D4ED8", fontWeight: 600 }}>
+                        Em suporte por{" "}
+                        <strong>{fixTextEncoding(remoteActiveSession.user_name || "TI")}</strong>
+                        {remoteActiveSession.reason
+                          ? ` · ${fixTextEncoding(remoteActiveSession.reason)}`
+                          : ""}
+                      </div>
+                    )}
+
+                    <div className="ra-actions">
+                      {canUseRemote ? (
+                        <>
+                          {remoteReady ? (
+                            <button
+                              type="button"
+                              className="ra-connect-btn"
+                              data-drawer-remote-connect="true"
+                              onClick={() =>
+                                setRemoteModal({
+                                  open: true,
+                                  step: "CONFIRM",
+                                  reason: "",
+                                  busy: false,
+                                  error: "",
+                                  session: null,
+                                  connection: null,
+                                  showPassword: false,
+                                  copiedPass: false,
+                                  ending: false,
+                                })
+                              }
+                            >
+                              <IconTv size={13} />
+                              <span>Acesso Remoto</span>
+                            </button>
+                          ) : (
+                            onOpenRemoteSettings && (
+                              <button
+                                type="button"
+                                className="ps-link"
+                                style={{
+                                  border: "1px solid rgba(30,36,32,0.14)",
+                                  background: "#fff",
+                                  color: theme.colors.brandPrimary,
+                                  borderRadius: 6,
+                                  padding: "4px 9px",
+                                  fontSize: "0.7rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                                onClick={() => onOpenRemoteSettings()}
+                              >
+                                Configurar Acesso Remoto
+                              </button>
+                            )
+                          )}
+
+                          {remoteActiveSession && (
+                            <button
+                              type="button"
+                              className="ra-end-btn"
+                              data-drawer-remote-end="true"
+                              disabled={remoteModal.ending}
+                              onClick={() =>
+                                handleEndRemoteSession(remoteActiveSession.session_uuid)
+                              }
+                            >
+                              <IconPower size={12} />
+                              <span>Encerrar sessão</span>
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span style={{ fontSize: "0.69rem", color: theme.colors.textMuted }}>
+                          Somente Suporte N1 / Admin N2 pode iniciar sessões remotas.
+                        </span>
+                      )}
+                    </div>
+                  </RemoteAccessCard>
+                )}
+
                 {effectivePolicy && (
                   <PolicySummaryCard data-machine-policy-card="true">
                     <div className="ps-top">
@@ -3452,6 +4008,247 @@ export function DiagnosticDrawer({
                 </ModalBtn>
               </div>
             </ModalFooterRow>
+          </DiagnosticModalCard>
+        </DiagnosticModalBackdrop>
+      )}
+
+      {/* MODAL DE ACESSO REMOTO DESASSISTIDO 1-CLIQUE (CICLO #71) */}
+      {remoteModal.open && (
+        <DiagnosticModalBackdrop
+          onClick={() =>
+            !remoteModal.busy &&
+            !remoteModal.ending &&
+            setRemoteModal((p) => ({ ...p, open: false }))
+          }
+        >
+          <DiagnosticModalCard
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Acesso remoto desassistido"
+            data-remote-session-modal="true"
+          >
+            <ModalHead>
+              <div className="mh-left">
+                <ModalIconTile $tone="brand">
+                  <IconTv size={18} />
+                </ModalIconTile>
+                <div className="mh-copy">
+                  <h3>
+                    {remoteModal.step === "ACTIVE"
+                      ? "Sessão remota iniciada (Auditada)"
+                      : "Iniciar acesso remoto (1 clique)"}
+                  </h3>
+                  <div className="m-sub">
+                    <span>{fixTextEncoding(machine.hostname)}</span>
+                    <span>·</span>
+                    <span className="m-mono">
+                      ID {formatRustDeskId(remoteModal.connection?.rustdesk_id || remoteStatus?.rustdesk_id)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="mh-right">
+                <IconToolBtn
+                  type="button"
+                  onClick={() => setRemoteModal((p) => ({ ...p, open: false }))}
+                  aria-label="Fechar"
+                >
+                  <IconClose size={15} />
+                </IconToolBtn>
+              </div>
+            </ModalHead>
+
+            {remoteModal.error && <ModalNotice $tone="danger">{remoteModal.error}</ModalNotice>}
+
+            {remoteModal.step === "CONFIRM" ? (
+              <form
+                onSubmit={handleStartRemoteSession}
+                style={{ display: "flex", flexDirection: "column", gap: 12 }}
+              >
+                <TargetSummaryStrip>
+                  <div className="ts-cell">
+                    <span className="ts-k">Estação</span>
+                    <span className="ts-v">{fixTextEncoding(machine.hostname)}</span>
+                  </div>
+                  <div className="ts-cell">
+                    <span className="ts-k">RustDesk ID</span>
+                    <span className="ts-v">
+                      {formatRustDeskId(remoteStatus?.rustdesk_id)}
+                    </span>
+                  </div>
+                  <div className="ts-cell">
+                    <span className="ts-k">Servidor</span>
+                    <span className="ts-v">{remoteStatus?.server_host || "Self-Hosted"}</span>
+                  </div>
+                </TargetSummaryStrip>
+
+                <RemoteFieldBox>
+                  <label htmlFor="remote-session-reason">
+                    Motivo ou nº do chamado (opcional — registrado na auditoria)
+                  </label>
+                  <input
+                    id="remote-session-reason"
+                    type="text"
+                    maxLength={255}
+                    placeholder="Ex.: Chamado #4412 — Configuração de impressora na recepção"
+                    value={remoteModal.reason}
+                    onChange={(e) =>
+                      setRemoteModal((p) => ({ ...p, reason: e.target.value }))
+                    }
+                  />
+                </RemoteFieldBox>
+
+                <ModalNotice $tone="brand">
+                  Conexão direta sem pedir código ao usuário. Por transparência LGPD, um aviso
+                  discreto será exibido na bandeja da estação informando o suporte da TI.
+                </ModalNotice>
+
+                <ModalFooterRow>
+                  <div className="mf-left">
+                    <span style={{ fontSize: "0.71rem", color: theme.colors.textMuted }}>
+                      Cofre AES-256-GCM · Rotação automática pós-sessão
+                    </span>
+                  </div>
+                  <div className="mf-right">
+                    <ModalBtn
+                      type="button"
+                      disabled={remoteModal.busy}
+                      onClick={() => setRemoteModal((p) => ({ ...p, open: false }))}
+                    >
+                      Cancelar
+                    </ModalBtn>
+                    <ModalBtn
+                      type="submit"
+                      $variant="primary"
+                      disabled={remoteModal.busy}
+                      data-remote-confirm-connect="true"
+                    >
+                      {remoteModal.busy ? "Abrindo sessão..." : "Conectar agora"}
+                    </ModalBtn>
+                  </div>
+                </ModalFooterRow>
+              </form>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <ModalNotice $tone="ok">
+                  Sessão auditada registrada e aviso LGPD enviado à estação. Clique abaixo para
+                  abrir o RustDesk diretamente (ou copie a senha individual se abrir manualmente).
+                </ModalNotice>
+
+                <RemoteLaunchRow>
+                  <a
+                    className="ra-launch-primary"
+                    href={remoteModal.connection?.launch_uri || "#"}
+                    data-remote-launch-uri={remoteModal.connection?.launch_uri || ""}
+                  >
+                    <IconTv size={14} />
+                    <span>Abrir 1 clique (pulso-remote://)</span>
+                  </a>
+                  <a
+                    className="ra-launch-secondary"
+                    href={remoteModal.connection?.fallback_uri || "#"}
+                  >
+                    <span>Abrir rustdesk://</span>
+                  </a>
+                </RemoteLaunchRow>
+
+                <RemoteCredBox>
+                  <div className="rc-row">
+                    <div>
+                      <div className="rc-k">ID da estação</div>
+                      <div className="rc-v">
+                        {formatRustDeskId(remoteModal.connection?.rustdesk_id)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="rc-k">Servidor institucional</div>
+                      <div className="rc-v">{remoteModal.connection?.server_host || "—"}</div>
+                    </div>
+                  </div>
+                  <div
+                    className="rc-row"
+                    style={{
+                      paddingTop: 8,
+                      borderTop: "1px solid rgba(30,36,32,0.08)",
+                    }}
+                  >
+                    <div>
+                      <div className="rc-k">
+                        <IconKey size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+                        Senha individual da estação (uso único — rotaciona ao encerrar)
+                      </div>
+                      <div className="rc-v" data-remote-session-password="true">
+                        {remoteModal.showPassword
+                          ? remoteModal.connection?.session_password || "—"
+                          : "••••••••••••••••••••"}
+                      </div>
+                    </div>
+                    <div className="rc-btns">
+                      <ModalBtn
+                        type="button"
+                        onClick={() =>
+                          setRemoteModal((p) => ({ ...p, showPassword: !p.showPassword }))
+                        }
+                      >
+                        {remoteModal.showPassword ? <IconEyeOff size={13} /> : <IconEye size={13} />}
+                        <span>{remoteModal.showPassword ? "Ocultar" : "Mostrar"}</span>
+                      </ModalBtn>
+                      <ModalBtn
+                        type="button"
+                        $copied={remoteModal.copiedPass}
+                        onClick={() => {
+                          if (remoteModal.connection?.session_password) {
+                            navigator.clipboard
+                              ?.writeText(remoteModal.connection.session_password)
+                              .catch(() => {});
+                            setRemoteModal((p) => ({ ...p, copiedPass: true }));
+                            setTimeout(
+                              () => setRemoteModal((p) => ({ ...p, copiedPass: false })),
+                              1800
+                            );
+                          }
+                        }}
+                      >
+                        {remoteModal.copiedPass ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                        <span>{remoteModal.copiedPass ? "Copiada" : "Copiar senha"}</span>
+                      </ModalBtn>
+                    </div>
+                  </div>
+                </RemoteCredBox>
+
+                <ModalFooterRow>
+                  <div className="mf-left">
+                    <span style={{ fontSize: "0.71rem", color: theme.colors.textMuted }}>
+                      Encerre ao finalizar para rotacionar a senha.
+                    </span>
+                  </div>
+                  <div className="mf-right">
+                    <ModalBtn
+                      type="button"
+                      disabled={remoteModal.ending}
+                      onClick={() => setRemoteModal((p) => ({ ...p, open: false }))}
+                    >
+                      Manter aberta
+                    </ModalBtn>
+                    <ModalBtn
+                      type="button"
+                      $variant="danger"
+                      disabled={remoteModal.ending}
+                      data-remote-end-session="true"
+                      onClick={() =>
+                        handleEndRemoteSession(remoteModal.session?.session_uuid)
+                      }
+                    >
+                      <IconPower size={13} />
+                      <span>
+                        {remoteModal.ending ? "Encerrando..." : "Encerrar e rotacionar"}
+                      </span>
+                    </ModalBtn>
+                  </div>
+                </ModalFooterRow>
+              </div>
+            )}
           </DiagnosticModalCard>
         </DiagnosticModalBackdrop>
       )}

@@ -175,6 +175,7 @@ const PROTECTED_SYSTEM_APPS = new Set([
   'ipojucarmm-setup.exe',
   'pulsorrm.exe',
   'pulsorrmservice.exe',
+  'rustdesk.exe',
 ]);
 
 const PROTECTED_SYSTEM_DOMAINS = new Set([

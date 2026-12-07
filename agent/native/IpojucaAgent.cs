@@ -25,17 +25,17 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pulso RMM - Agente Windows")]
-[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Manutencao Remota, OTA Silencioso e Chat TI")]
+[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.8.2.0")]
+[assembly: AssemblyVersion("2.9.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.8.2-native-exe";
-        public const string DISPLAY_VERSION = "2.8.2";
+        public const string CURRENT_VERSION = "2.9.0-native-exe";
+        public const string DISPLAY_VERSION = "2.9.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -433,6 +433,7 @@ namespace IpojucaRMM
             bool isOtaUpdate = false;
             bool isVerifyAdminExit = false;
             bool isTestPolicy = false;
+            bool isTestRemote = false;
             string customUrl = null;
             string customEnrollKey = null;
             string explicitLegacyDir = null;
@@ -443,6 +444,8 @@ namespace IpojucaRMM
                     isVerifyAdminExit = true;
                 else if (arg.Equals("--test-policy", StringComparison.OrdinalIgnoreCase))
                     isTestPolicy = true;
+                else if (arg.Equals("--test-remote", StringComparison.OrdinalIgnoreCase))
+                    isTestRemote = true;
                 else if (arg.Equals("--service", StringComparison.OrdinalIgnoreCase))
                     isServiceMode = true;
                 else if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase))
@@ -480,6 +483,14 @@ namespace IpojucaRMM
             if (isTestPolicy)
             {
                 int testExit = EndpointPolicyEnforcer.RunIsolatedSelfTest();
+                Environment.Exit(testExit);
+                return;
+            }
+
+            // 1.2 Modo de auto-teste isolado do Acesso Remoto RustDesk (nao altera configuracao local do OS)
+            if (isTestRemote)
+            {
+                int testExit = RemoteAccessManager.RunIsolatedSelfTest();
                 Environment.Exit(testExit);
                 return;
             }
@@ -1236,6 +1247,7 @@ namespace IpojucaRMM
         private System.Threading.Timer _commandPollTimer;
         private System.Threading.Timer _processGuardTimer;
         private readonly EndpointPolicyEnforcer _policyEnforcer;
+        private readonly RemoteAccessManager _remoteManager;
         private readonly List<ChatEntry> _chatHistory = new List<ChatEntry>();
         private readonly HashSet<string> _executedTaskIds = new HashSet<string>();
         private readonly List<string> _pendingBlockedEvents = new List<string>();
@@ -1244,6 +1256,7 @@ namespace IpojucaRMM
         private readonly object _updateLock = new object();
         private readonly object _idleLock = new object();
         private readonly object _policyLock = new object();
+        private readonly object _remoteLock = new object();
         private readonly StationSnapshot _snapshot = new StationSnapshot();
 
         private long _chatSeq = 1;
@@ -1252,17 +1265,21 @@ namespace IpojucaRMM
         private string _lastAdminText = "";
         private long _policyNoticeSeq = 0;
         private string _policyNoticeText = "";
+        private long _remoteNoticeSeq = 0;
+        private string _remoteNoticeText = "";
         private long _reportedIdleSeconds = 0;
         private DateTime _reportedIdleAtUtc = DateTime.MinValue;
         private DateTime _lastSyncTime = DateTime.MinValue;
         private DateTime _lastUpdateFailureUtc = DateTime.MinValue;
         private DateTime _lastPollErrorLogUtc = DateTime.MinValue;
         private DateTime _lastPolicyEventFlushUtc = DateTime.MinValue;
+        private DateTime _lastRemoteSyncAttemptUtc = DateTime.MinValue;
         private string _lastDowngradeBlockedVersion = "";
         private volatile bool _isSending = false;
         private volatile bool _isPolling = false;
         private volatile bool _isUpdating = false;
         private volatile bool _isSyncingPolicy = false;
+        private volatile bool _isSyncingRemote = false;
         private volatile bool _pendingTrayRestart = false;
         private volatile bool _stopped = false;
 
@@ -1296,6 +1313,12 @@ namespace IpojucaRMM
             _config = TrayAgentContext.LoadOrCreateConfig(_configDir, customUrl, customEnrollKey, isServiceMode, null);
             _policyEnforcer = new EndpointPolicyEnforcer(
                 Path.Combine(_configDir, "policy_cache.json"),
+                _isServiceMode,
+                AppendLog
+            );
+            _remoteManager = new RemoteAccessManager(
+                Path.Combine(_configDir, "remote_state.json"),
+                _stagingDir,
                 _isServiceMode,
                 AppendLog
             );
@@ -1366,6 +1389,114 @@ namespace IpojucaRMM
             {
                 noticeSeq = _policyNoticeSeq;
                 noticeText = _policyNoticeText;
+            }
+        }
+
+        public void GetRemoteNoticeState(out long noticeSeq, out string noticeText)
+        {
+            lock (_remoteLock)
+            {
+                noticeSeq = _remoteNoticeSeq;
+                noticeText = _remoteNoticeText;
+            }
+        }
+
+        private void SyncRemoteAccessAsync(string expectedHash, bool forceRotate)
+        {
+            if (_isSyncingRemote || _stopped) return;
+            if (!forceRotate && (DateTime.UtcNow - _lastRemoteSyncAttemptUtc).TotalSeconds < 60.0)
+            {
+                return;
+            }
+            _isSyncingRemote = true;
+            _lastRemoteSyncAttemptUtc = DateTime.UtcNow;
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/remote-config";
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Method = "GET";
+                    req.Timeout = 10000;
+                    req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                    req.Headers["X-Agent-Token"] = _config.AgentToken;
+                    req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+
+                    string body = "";
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        body = reader.ReadToEnd();
+                    }
+
+                    RemoteAccessConfigPayload cfgPayload = RemoteAccessManager.ParseConfigJson(body);
+                    if (cfgPayload == null)
+                    {
+                        AppendLog("[REMOTE ERRO] Resposta invalida de /api/agent/remote-config.");
+                        return;
+                    }
+
+                    bool mustRotate = forceRotate || cfgPayload.RotateRequested;
+                    RemoteSyncOutcome outcome = _remoteManager.SyncConfig(cfgPayload, mustRotate);
+
+                    SendRemoteStatus(outcome);
+
+                    if (outcome.MarkHashApplied && !string.IsNullOrEmpty(cfgPayload.ConfigHash))
+                    {
+                        _remoteManager.SaveAppliedHash(cfgPayload.ConfigHash);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[REMOTE ERRO] Falha ao sincronizar acesso remoto RustDesk: " + ex.Message);
+                }
+                finally
+                {
+                    _isSyncingRemote = false;
+                }
+            });
+        }
+
+        private void SendRemoteStatus(RemoteSyncOutcome outcome)
+        {
+            if (outcome == null || string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return;
+            try
+            {
+                string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/remote-status";
+                Dictionary<string, object> payload = new Dictionary<string, object>
+                {
+                    { "rustdesk_id", outcome.RustDeskId },
+                    { "rustdesk_installed", outcome.RustDeskInstalled },
+                    { "rustdesk_version", outcome.RustDeskVersion },
+                    { "unattended_ready", outcome.UnattendedReady },
+                    { "last_error", outcome.LastError }
+                };
+                if (!string.IsNullOrEmpty(outcome.NewPassword))
+                {
+                    payload["password"] = outcome.NewPassword;
+                }
+
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                byte[] bytes = Encoding.UTF8.GetBytes(serializer.Serialize(payload));
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 10000;
+                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                req.Headers["X-Agent-Token"] = _config.AgentToken;
+                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                req.ContentLength = bytes.Length;
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[REMOTE AVISO] Falha ao reportar status do RustDesk: " + ex.Message);
             }
         }
 
@@ -1839,6 +1970,37 @@ namespace IpojucaRMM
                             {
                                 SyncEndpointPolicyAsync(remotePolicyHash);
                             }
+                        }
+
+                        // Acesso Remoto RustDesk Self-Hosted (Ciclo #71): aviso transparente LGPD + sync/rotacao
+                        if (result.ContainsKey("remote_notice") && result["remote_notice"] is Dictionary<string, object>)
+                        {
+                            Dictionary<string, object> rNotice = (Dictionary<string, object>)result["remote_notice"];
+                            string noticeMsg = (rNotice.ContainsKey("message") && rNotice["message"] != null)
+                                ? rNotice["message"].ToString().Trim()
+                                : "";
+                            if (!string.IsNullOrEmpty(noticeMsg))
+                            {
+                                lock (_remoteLock)
+                                {
+                                    _remoteNoticeSeq++;
+                                    _remoteNoticeText = noticeMsg;
+                                }
+                                AppendLog("[REMOTE LGPD] " + noticeMsg);
+                            }
+                        }
+
+                        bool remoteRotateRequested = result.ContainsKey("remote_rotate_requested") &&
+                            result["remote_rotate_requested"] != null &&
+                            Convert.ToBoolean(result["remote_rotate_requested"]);
+                        string remoteCfgHash = (result.ContainsKey("remote_config_hash") && result["remote_config_hash"] != null)
+                            ? result["remote_config_hash"].ToString().Trim()
+                            : "";
+                        if (remoteRotateRequested ||
+                            (!string.IsNullOrEmpty(remoteCfgHash) &&
+                             !string.Equals(remoteCfgHash, _remoteManager.AppliedConfigHash, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            SyncRemoteAccessAsync(remoteCfgHash, remoteRotateRequested);
                         }
 
                         if (result.ContainsKey("tasks") && result["tasks"] is System.Collections.ArrayList)
@@ -2434,6 +2596,9 @@ namespace IpojucaRMM
                     long policyNoticeSeq;
                     string policyNoticeText;
                     _engine.GetPolicyNoticeState(out policyNoticeSeq, out policyNoticeText);
+                    long remoteNoticeSeq;
+                    string remoteNoticeText;
+                    _engine.GetRemoteNoticeState(out remoteNoticeSeq, out remoteNoticeText);
                     return serializer.Serialize(new Dictionary<string, object>
                     {
                         { "ok", true },
@@ -2453,7 +2618,9 @@ namespace IpojucaRMM
                         { "last_admin_sender", lastAdminSender },
                         { "last_admin_text", lastAdminText },
                         { "policy_notice_seq", policyNoticeSeq },
-                        { "policy_notice_text", policyNoticeText }
+                        { "policy_notice_text", policyNoticeText },
+                        { "remote_notice_seq", remoteNoticeSeq },
+                        { "remote_notice_text", remoteNoticeText }
                     });
 
                 case "SYNC_NOW":
@@ -2564,6 +2731,8 @@ namespace IpojucaRMM
         private bool _initializedAdminSeq = false;
         private long _seenPolicyNoticeSeq = 0;
         private bool _initializedPolicyNoticeSeq = false;
+        private long _seenRemoteNoticeSeq = 0;
+        private bool _initializedRemoteNoticeSeq = false;
         private volatile bool _isPollingIpc = false;
         private volatile bool _restartingForOta = false;
         private bool _adminDialogOpen = false;
@@ -2794,6 +2963,8 @@ namespace IpojucaRMM
                     string lastAdminText = res.ContainsKey("last_admin_text") && res["last_admin_text"] != null ? res["last_admin_text"].ToString() : "";
                     long policyNoticeSeq = res.ContainsKey("policy_notice_seq") && res["policy_notice_seq"] != null ? Convert.ToInt64(res["policy_notice_seq"], CultureInfo.InvariantCulture) : 0;
                     string policyNoticeText = res.ContainsKey("policy_notice_text") && res["policy_notice_text"] != null ? res["policy_notice_text"].ToString() : "";
+                    long remoteNoticeSeq = res.ContainsKey("remote_notice_seq") && res["remote_notice_seq"] != null ? Convert.ToInt64(res["remote_notice_seq"], CultureInfo.InvariantCulture) : 0;
+                    string remoteNoticeText = res.ContainsKey("remote_notice_text") && res["remote_notice_text"] != null ? res["remote_notice_text"].ToString() : "";
 
                     if (!_initializedPolicyNoticeSeq)
                     {
@@ -2804,6 +2975,17 @@ namespace IpojucaRMM
                     {
                         _seenPolicyNoticeSeq = policyNoticeSeq;
                         _trayIcon.ShowBalloonTip(5000, "Política de TI — Pulso RMM", policyNoticeText, ToolTipIcon.Warning);
+                    }
+
+                    if (!_initializedRemoteNoticeSeq)
+                    {
+                        _seenRemoteNoticeSeq = remoteNoticeSeq;
+                        _initializedRemoteNoticeSeq = true;
+                    }
+                    else if (remoteNoticeSeq > _seenRemoteNoticeSeq && !string.IsNullOrEmpty(remoteNoticeText))
+                    {
+                        _seenRemoteNoticeSeq = remoteNoticeSeq;
+                        _trayIcon.ShowBalloonTip(7000, "Acesso Remoto Ativo — Pulso RMM", remoteNoticeText, ToolTipIcon.Info);
                     }
 
                     if (chatSeq != _lastSyncedChatSeq)
@@ -6645,7 +6827,7 @@ namespace IpojucaRMM
             "audiodg.exe", "searchindexer.exe", "securityhealthservice.exe", "msmpeng.exe",
             "nissrv.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "net.exe", "net1.exe",
             "sc.exe", "ipconfig.exe", "taskkill.exe", "wmic.exe",
-            "ipojucarmm-agent.exe", "ipojucarmm-setup.exe", "pulsorrm.exe", "pulsorrmservice.exe"
+            "ipojucarmm-agent.exe", "ipojucarmm-setup.exe", "pulsorrm.exe", "pulsorrmservice.exe", "rustdesk.exe"
         };
 
         private static readonly HashSet<string> ProtectedSystemDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -7349,6 +7531,688 @@ namespace IpojucaRMM
             finally
             {
                 try { if (File.Exists(tmpHosts)) File.Delete(tmpHosts); } catch { }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Acesso Remoto Desassistido RustDesk Self-Hosted (Ciclo #71 - @engineer / @security)
+    // =========================================================================
+    public class RemoteAccessConfigPayload
+    {
+        public bool IsEnabled;
+        public string Provider = "RUSTDESK";
+        public string ServerHost = "";
+        public string RelayHost = "";
+        public string PublicKey = "";
+        public string ClientDownloadUrl = "";
+        public string ClientSha256 = "";
+        public bool AutoInstallClient;
+        public string DefaultAccessMode = "UNATTENDED";
+        public string ConfigHash = "";
+        public bool RotateRequested;
+    }
+
+    public class RemoteSyncOutcome
+    {
+        public string RustDeskId;
+        public bool RustDeskInstalled;
+        public string RustDeskVersion;
+        public bool UnattendedReady;
+        public string NewPassword;
+        public string LastError;
+        public bool MarkHashApplied;
+    }
+
+    public class RemoteAccessManager
+    {
+        private static readonly Regex SafeHostRegex = new Regex(
+            @"^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,118}[a-zA-Z0-9])?$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant
+        );
+        private static readonly Regex SafePublicKeyRegex = new Regex(
+            @"^[A-Za-z0-9+/=_-]{16,180}$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant
+        );
+        private static readonly Regex SafeIdRegex = new Regex(
+            @"^[0-9A-Za-z_-]{5,24}$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant
+        );
+        private static readonly Regex Sha256Regex = new Regex(
+            @"^[a-f0-9]{64}$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase
+        );
+
+        private readonly string _stateFilePath;
+        private readonly string _stagingDir;
+        private readonly bool _isServiceMode;
+        private readonly Action<string> _log;
+        private readonly object _lock = new object();
+
+        private string _appliedConfigHash = "";
+        private string _lastAppliedServerSig = "";
+        private bool _hasProvisionedPassword = false;
+
+        public string AppliedConfigHash { get { lock (_lock) { return _appliedConfigHash; } } }
+
+        public RemoteAccessManager(string stateFilePath, string stagingDir, bool isServiceMode, Action<string> log)
+        {
+            _stateFilePath = stateFilePath;
+            _stagingDir = stagingDir;
+            _isServiceMode = isServiceMode;
+            _log = log ?? (_ => { });
+            LoadLocalState();
+        }
+
+        private void LoadLocalState()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_stateFilePath) || !File.Exists(_stateFilePath)) return;
+                string raw = File.ReadAllText(_stateFilePath, Encoding.UTF8);
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                Dictionary<string, object> dict = serializer.Deserialize<Dictionary<string, object>>(raw);
+                if (dict == null) return;
+                lock (_lock)
+                {
+                    if (dict.ContainsKey("applied_config_hash") && dict["applied_config_hash"] != null)
+                        _appliedConfigHash = dict["applied_config_hash"].ToString().Trim();
+                    if (dict.ContainsKey("server_sig") && dict["server_sig"] != null)
+                        _lastAppliedServerSig = dict["server_sig"].ToString().Trim();
+                    if (dict.ContainsKey("has_provisioned_password") && dict["has_provisioned_password"] != null)
+                        _hasProvisionedPassword = Convert.ToBoolean(dict["has_provisioned_password"]);
+                }
+            }
+            catch { }
+        }
+
+        public void SaveAppliedHash(string configHash)
+        {
+            lock (_lock)
+            {
+                _appliedConfigHash = configHash ?? "";
+            }
+            PersistLocalState();
+        }
+
+        private void PersistLocalState()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_stateFilePath)) return;
+                string dir = Path.GetDirectoryName(_stateFilePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                Dictionary<string, object> data;
+                lock (_lock)
+                {
+                    data = new Dictionary<string, object>
+                    {
+                        { "applied_config_hash", _appliedConfigHash },
+                        { "server_sig", _lastAppliedServerSig },
+                        { "has_provisioned_password", _hasProvisionedPassword },
+                        { "updated_at", DateTime.UtcNow.ToString("o") }
+                    };
+                }
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                File.WriteAllText(_stateFilePath, serializer.Serialize(data), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static RemoteAccessConfigPayload ParseConfigJson(string rawJson)
+        {
+            if (string.IsNullOrWhiteSpace(rawJson)) return null;
+            try
+            {
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                Dictionary<string, object> dict = serializer.Deserialize<Dictionary<string, object>>(rawJson);
+                if (dict == null) return null;
+
+                RemoteAccessConfigPayload cfg = new RemoteAccessConfigPayload();
+                if (dict.ContainsKey("is_enabled") && dict["is_enabled"] != null)
+                    cfg.IsEnabled = Convert.ToBoolean(dict["is_enabled"]);
+                if (dict.ContainsKey("provider") && dict["provider"] != null)
+                    cfg.Provider = dict["provider"].ToString().Trim();
+                if (dict.ContainsKey("server_host") && dict["server_host"] != null)
+                    cfg.ServerHost = dict["server_host"].ToString().Trim();
+                if (dict.ContainsKey("relay_host") && dict["relay_host"] != null)
+                    cfg.RelayHost = dict["relay_host"].ToString().Trim();
+                if (dict.ContainsKey("public_key") && dict["public_key"] != null)
+                    cfg.PublicKey = dict["public_key"].ToString().Trim();
+                if (dict.ContainsKey("client_download_url") && dict["client_download_url"] != null)
+                    cfg.ClientDownloadUrl = dict["client_download_url"].ToString().Trim();
+                if (dict.ContainsKey("client_sha256") && dict["client_sha256"] != null)
+                    cfg.ClientSha256 = dict["client_sha256"].ToString().Trim().ToLowerInvariant();
+                if (dict.ContainsKey("auto_install_client") && dict["auto_install_client"] != null)
+                    cfg.AutoInstallClient = Convert.ToBoolean(dict["auto_install_client"]);
+                if (dict.ContainsKey("default_access_mode") && dict["default_access_mode"] != null)
+                    cfg.DefaultAccessMode = dict["default_access_mode"].ToString().Trim().ToUpperInvariant();
+                if (dict.ContainsKey("config_hash") && dict["config_hash"] != null)
+                    cfg.ConfigHash = dict["config_hash"].ToString().Trim();
+                if (dict.ContainsKey("rotate_requested") && dict["rotate_requested"] != null)
+                    cfg.RotateRequested = Convert.ToBoolean(dict["rotate_requested"]);
+
+                if (string.IsNullOrEmpty(cfg.RelayHost)) cfg.RelayHost = cfg.ServerHost;
+                return cfg;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static string GenerateStrongPassword(int length)
+        {
+            if (length < 16) length = 16;
+            const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+            const string lower = "abcdefghijkmnopqrstuvwxyz";
+            const string digits = "23456789";
+            const string symbols = "@#%&*!-";
+            const string all = upper + lower + digits + symbols;
+
+            char[] chars = new char[length];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                chars[0] = PickUniformChar(rng, upper);
+                chars[1] = PickUniformChar(rng, lower);
+                chars[2] = PickUniformChar(rng, digits);
+                chars[3] = PickUniformChar(rng, symbols);
+                for (int i = 4; i < length; i++)
+                {
+                    chars[i] = PickUniformChar(rng, all);
+                }
+                // Embaralha com Fisher-Yates criptografico
+                for (int i = chars.Length - 1; i > 0; i--)
+                {
+                    int j = NextUniformInt(rng, i + 1);
+                    char tmp = chars[i];
+                    chars[i] = chars[j];
+                    chars[j] = tmp;
+                }
+            }
+            return new string(chars);
+        }
+
+        private static char PickUniformChar(RNGCryptoServiceProvider rng, string alphabet)
+        {
+            return alphabet[NextUniformInt(rng, alphabet.Length)];
+        }
+
+        private static int NextUniformInt(RNGCryptoServiceProvider rng, int maxExclusive)
+        {
+            if (maxExclusive <= 1) return 0;
+            byte[] buf = new byte[4];
+            uint limit = uint.MaxValue - (uint.MaxValue % (uint)maxExclusive);
+            while (true)
+            {
+                rng.GetBytes(buf);
+                uint val = BitConverter.ToUInt32(buf, 0);
+                if (val < limit) return (int)(val % (uint)maxExclusive);
+            }
+        }
+
+        public static string ParseRustDeskId(string rawOutput)
+        {
+            if (string.IsNullOrWhiteSpace(rawOutput)) return null;
+            string[] lines = rawOutput.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string candidate = Regex.Replace(lines[i] ?? "", @"\s+", "").Trim();
+                if (string.IsNullOrEmpty(candidate)) continue;
+                if (SafeIdRegex.IsMatch(candidate) && Regex.IsMatch(candidate, @"\d{5,}"))
+                {
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
+        public static string MergeRustDeskTomlContent(string existingContent, string serverHost, string relayHost, string publicKey)
+        {
+            string safeServer = (serverHost ?? "").Trim();
+            string safeRelay = string.IsNullOrEmpty(relayHost) ? safeServer : relayHost.Trim();
+            string safeKey = (publicKey ?? "").Trim();
+
+            string cleaned = existingContent ?? "";
+            cleaned = Regex.Replace(
+                cleaned,
+                @"(?m)^\s*(custom-rendezvous-server|relay-server|key|verification-method|direct-server)\s*=.*\r?\n?",
+                ""
+            );
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("custom-rendezvous-server = '" + safeServer + "'");
+            sb.AppendLine("relay-server = '" + safeRelay + "'");
+            sb.AppendLine("key = '" + safeKey + "'");
+            sb.AppendLine("verification-method = 'use-permanent-password'");
+            sb.AppendLine("direct-server = 'Y'");
+
+            string remainder = cleaned.TrimStart('\r', '\n');
+            if (!string.IsNullOrWhiteSpace(remainder))
+            {
+                sb.AppendLine();
+                sb.Append(remainder);
+                if (!remainder.EndsWith("\n")) sb.AppendLine();
+            }
+            return sb.ToString();
+        }
+
+        public static string FindRustDeskExe()
+        {
+            List<string> candidates = new List<string>();
+            try
+            {
+                candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RustDesk", "rustdesk.exe"));
+            }
+            catch { }
+            try
+            {
+                string pf86 = Environment.GetEnvironmentVariable("ProgramFiles(x86)");
+                if (!string.IsNullOrEmpty(pf86))
+                {
+                    candidates.Add(Path.Combine(pf86, "RustDesk", "rustdesk.exe"));
+                }
+            }
+            catch { }
+            candidates.Add(@"C:\Program Files\RustDesk\rustdesk.exe");
+            candidates.Add(@"C:\Program Files (x86)\RustDesk\rustdesk.exe");
+            try
+            {
+                candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "RustDesk", "rustdesk.exe"));
+            }
+            catch { }
+
+            foreach (string path in candidates)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path)) return path;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private static string GetExeFileVersion(string exePath)
+        {
+            try
+            {
+                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exePath);
+                string ver = !string.IsNullOrEmpty(fvi.ProductVersion) ? fvi.ProductVersion : fvi.FileVersion;
+                if (string.IsNullOrEmpty(ver)) return null;
+                ver = ver.Trim();
+                if (ver.Length > 32) ver = ver.Substring(0, 32);
+                return ver;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private bool TryRunProcess(string exePath, string arguments, int timeoutMs, out string stdout, out int exitCode)
+        {
+            stdout = "";
+            exitCode = -1;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exePath, arguments);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    stdout = p.StandardOutput.ReadToEnd();
+                    bool exited = p.WaitForExit(timeoutMs);
+                    if (!exited)
+                    {
+                        try { p.Kill(); } catch { }
+                        return false;
+                    }
+                    exitCode = p.ExitCode;
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool EnsureRustDeskServiceRunning(bool forceRestart)
+        {
+            try
+            {
+                using (ServiceController sc = new ServiceController("RustDesk"))
+                {
+                    ServiceControllerStatus st = sc.Status;
+                    if (forceRestart && (st == ServiceControllerStatus.Running || st == ServiceControllerStatus.StartPending))
+                    {
+                        try
+                        {
+                            sc.Stop();
+                            sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(15));
+                        }
+                        catch { }
+                    }
+                    sc.Refresh();
+                    if (sc.Status != ServiceControllerStatus.Running)
+                    {
+                        sc.Start();
+                        sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
+                    }
+                    return sc.Status == ServiceControllerStatus.Running;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool EnsureRustDeskInstalled(RemoteAccessConfigPayload cfg, out string exePath, out string errMsg)
+        {
+            errMsg = null;
+            exePath = FindRustDeskExe();
+            if (!string.IsNullOrEmpty(exePath)) return true;
+
+            if (!cfg.AutoInstallClient)
+            {
+                errMsg = "RustDesk não encontrado nesta estação. Instale o RustDesk ou ative a instalação automática em Configurações → Acesso Remoto.";
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(cfg.ClientDownloadUrl) ||
+                (!cfg.ClientDownloadUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                 !cfg.ClientDownloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            {
+                errMsg = "Instalação automática ativa, mas nenhuma URL de download do instalador RustDesk foi configurada.";
+                return false;
+            }
+
+            bool canInstall = _isServiceMode || WindowsAdminAuthenticator.IsCurrentProcessElevated();
+            if (!canInstall)
+            {
+                errMsg = "Agente sem privilégio de serviço Windows para instalar o RustDesk automaticamente. Reinstale o Pulso RMM como Serviço.";
+                return false;
+            }
+
+            string stagedInstaller = Path.Combine(_stagingDir, "rustdesk-setup-staged.exe");
+            try
+            {
+                if (!Directory.Exists(_stagingDir)) Directory.CreateDirectory(_stagingDir);
+                if (File.Exists(stagedInstaller))
+                {
+                    try { File.Delete(stagedInstaller); } catch { }
+                }
+
+                _log("[REMOTE] Baixando instalador oficial do RustDesk de " + cfg.ClientDownloadUrl);
+                HttpWebRequest dlReq = (HttpWebRequest)WebRequest.Create(cfg.ClientDownloadUrl);
+                dlReq.Method = "GET";
+                dlReq.Timeout = 60000;
+                using (HttpWebResponse dlResp = (HttpWebResponse)dlReq.GetResponse())
+                using (Stream netStream = dlResp.GetResponseStream())
+                using (FileStream fs = new FileStream(stagedInstaller, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    byte[] buf = new byte[16384];
+                    int read;
+                    while ((read = netStream.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        fs.Write(buf, 0, read);
+                    }
+                }
+
+                MachineSecurity.RemoveZoneIdentifier(stagedInstaller);
+
+                FileInfo fi = new FileInfo(stagedInstaller);
+                if (!fi.Exists || fi.Length < 100000)
+                {
+                    try { File.Delete(stagedInstaller); } catch { }
+                    errMsg = "Instalador RustDesk baixado está corrompido ou incompleto.";
+                    return false;
+                }
+
+                if (!string.IsNullOrEmpty(cfg.ClientSha256) && Sha256Regex.IsMatch(cfg.ClientSha256))
+                {
+                    string actualSha;
+                    using (SHA256 sha = SHA256.Create())
+                    using (FileStream fs = File.OpenRead(stagedInstaller))
+                    {
+                        byte[] hb = sha.ComputeHash(fs);
+                        StringBuilder sb = new StringBuilder(hb.Length * 2);
+                        foreach (byte b in hb) sb.Append(b.ToString("x2"));
+                        actualSha = sb.ToString().ToLowerInvariant();
+                    }
+                    if (!string.Equals(actualSha, cfg.ClientSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(stagedInstaller); } catch { }
+                        errMsg = "Falha de integridade SHA-256 no instalador RustDesk (download rejeitado por segurança).";
+                        return false;
+                    }
+                }
+
+                _log("[REMOTE] Executando instalacao silenciosa do RustDesk (--silent-install)...");
+                string outInstall;
+                int exitCode;
+                TryRunProcess(stagedInstaller, "--silent-install", 120000, out outInstall, out exitCode);
+                Thread.Sleep(3000);
+
+                exePath = FindRustDeskExe();
+                if (string.IsNullOrEmpty(exePath))
+                {
+                    errMsg = "Instalador RustDesk executou (exit=" + exitCode + "), mas rustdesk.exe não apareceu em Program Files.";
+                    return false;
+                }
+                _log("[REMOTE] RustDesk instalado com sucesso em " + exePath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errMsg = "Falha ao baixar/instalar RustDesk: " + ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(stagedInstaller)) File.Delete(stagedInstaller); } catch { }
+            }
+        }
+
+        private bool WriteRustDeskConfigToml(string serverHost, string relayHost, string publicKey, out bool changedAny)
+        {
+            changedAny = false;
+            List<string> tomlPaths = new List<string>();
+            if (_isServiceMode || WindowsAdminAuthenticator.IsCurrentProcessElevated())
+            {
+                tomlPaths.Add(@"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml");
+                tomlPaths.Add(@"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config\RustDesk2.toml");
+            }
+            try
+            {
+                string userAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (!string.IsNullOrEmpty(userAppData))
+                {
+                    string userToml = Path.Combine(userAppData, "RustDesk", "config", "RustDesk2.toml");
+                    if (!tomlPaths.Contains(userToml)) tomlPaths.Add(userToml);
+                }
+            }
+            catch { }
+
+            int written = 0;
+            foreach (string path in tomlPaths)
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(path);
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
+                    string updated = MergeRustDeskTomlContent(existing, serverHost, relayHost, publicKey);
+                    if (!string.Equals(existing, updated, StringComparison.Ordinal))
+                    {
+                        File.WriteAllText(path, updated, new UTF8Encoding(false));
+                        changedAny = true;
+                    }
+                    written++;
+                }
+                catch { }
+            }
+            return written > 0;
+        }
+
+        public RemoteSyncOutcome SyncConfig(RemoteAccessConfigPayload cfg, bool forceRotate)
+        {
+            RemoteSyncOutcome outcome = new RemoteSyncOutcome();
+            string existingExe = FindRustDeskExe();
+            outcome.RustDeskInstalled = !string.IsNullOrEmpty(existingExe);
+            outcome.RustDeskVersion = outcome.RustDeskInstalled ? GetExeFileVersion(existingExe) : null;
+
+            if (!cfg.IsEnabled || !string.Equals(cfg.DefaultAccessMode, "UNATTENDED", StringComparison.OrdinalIgnoreCase))
+            {
+                outcome.UnattendedReady = false;
+                outcome.LastError = null;
+                outcome.MarkHashApplied = true;
+                return outcome;
+            }
+
+            if (!SafeHostRegex.IsMatch(cfg.ServerHost ?? "") || !SafePublicKeyRegex.IsMatch(cfg.PublicKey ?? ""))
+            {
+                outcome.UnattendedReady = false;
+                outcome.LastError = "Configuração do servidor RustDesk incompleta ou inválida (verifique Host e Chave Pública).";
+                outcome.MarkHashApplied = false;
+                return outcome;
+            }
+
+            string exePath;
+            string installErr;
+            if (!EnsureRustDeskInstalled(cfg, out exePath, out installErr))
+            {
+                outcome.RustDeskInstalled = false;
+                outcome.UnattendedReady = false;
+                outcome.LastError = installErr;
+                outcome.MarkHashApplied = false;
+                return outcome;
+            }
+
+            outcome.RustDeskInstalled = true;
+            outcome.RustDeskVersion = GetExeFileVersion(exePath);
+
+            bool tomlChanged;
+            if (!WriteRustDeskConfigToml(cfg.ServerHost, cfg.RelayHost, cfg.PublicKey, out tomlChanged))
+            {
+                outcome.UnattendedReady = false;
+                outcome.LastError = "Não foi possível gravar o arquivo RustDesk2.toml com o servidor institucional.";
+                outcome.MarkHashApplied = false;
+                return outcome;
+            }
+
+            EnsureRustDeskServiceRunning(tomlChanged);
+            if (tomlChanged) Thread.Sleep(1500);
+
+            string idOut;
+            int idExit;
+            TryRunProcess(exePath, "--get-id", 10000, out idOut, out idExit);
+            string rdId = ParseRustDeskId(idOut);
+            if (string.IsNullOrEmpty(rdId))
+            {
+                // Segunda tentativa apos breve espera pelo servico RustDesk
+                Thread.Sleep(2000);
+                TryRunProcess(exePath, "--get-id", 10000, out idOut, out idExit);
+                rdId = ParseRustDeskId(idOut);
+            }
+
+            if (string.IsNullOrEmpty(rdId))
+            {
+                outcome.UnattendedReady = false;
+                outcome.LastError = "RustDesk instalado, mas ainda não retornou ID local (verifique se o serviço RustDesk está ativo).";
+                outcome.MarkHashApplied = false;
+                return outcome;
+            }
+
+            outcome.RustDeskId = rdId;
+
+            string serverSig = cfg.ServerHost + "|" + cfg.RelayHost + "|" + cfg.PublicKey;
+            bool needPasswordProvision;
+            lock (_lock)
+            {
+                needPasswordProvision = forceRotate || !_hasProvisionedPassword || !string.Equals(_lastAppliedServerSig, serverSig, StringComparison.Ordinal);
+            }
+
+            if (needPasswordProvision)
+            {
+                string freshPwd = GenerateStrongPassword(20);
+                string pwdOut;
+                int pwdExit;
+                bool pwdRan = TryRunProcess(exePath, "--password " + freshPwd, 12000, out pwdOut, out pwdExit);
+                if (!pwdRan || pwdExit != 0)
+                {
+                    outcome.UnattendedReady = false;
+                    outcome.LastError = "Falha ao aplicar senha desassistida individual no RustDesk (exit=" + pwdExit + ").";
+                    outcome.MarkHashApplied = false;
+                    return outcome;
+                }
+                outcome.NewPassword = freshPwd;
+                lock (_lock)
+                {
+                    _hasProvisionedPassword = true;
+                    _lastAppliedServerSig = serverSig;
+                }
+                PersistLocalState();
+                _log("[REMOTE OK] RustDesk configurado em modo desassistido (ID=" + rdId + ", senha rotacionada com sucesso).");
+            }
+            else
+            {
+                _log("[REMOTE OK] RustDesk sincronizado e pronto (ID=" + rdId + ").");
+            }
+
+            outcome.UnattendedReady = true;
+            outcome.LastError = null;
+            outcome.MarkHashApplied = true;
+            return outcome;
+        }
+
+        // Auto-teste isolado seguro (--test-remote): valida entropia, TOML e parser de ID sem alterar o OS
+        public static int RunIsolatedSelfTest()
+        {
+            string tmpToml = Path.Combine(Path.GetTempPath(), "pulso_rmm_rustdesk_selftest_" + Guid.NewGuid().ToString("N") + ".toml");
+            try
+            {
+                // 1. Senha individual criptografica de alta entropia (20 chars, diversificada, sem aspas/espacos)
+                string p1 = GenerateStrongPassword(20);
+                string p2 = GenerateStrongPassword(20);
+                if (p1.Length != 20 || p2.Length != 20 || p1 == p2) return 31;
+                if (!Regex.IsMatch(p1, "[A-Z]") || !Regex.IsMatch(p1, "[a-z]") || !Regex.IsMatch(p1, "[0-9]") || !Regex.IsMatch(p1, "[@#%&*!-]")) return 32;
+                if (p1.Contains(" ") || p1.Contains("\"") || p1.Contains("'") || p1.Contains("\\")) return 33;
+
+                // 2. Mesclagem segura de RustDesk2.toml preservando secoes customizadas do cliente
+                string original = "custom-rendezvous-server = 'old.example.com'\n[options]\nallow-remote-config-modification = 'N'\n";
+                string merged = MergeRustDeskTomlContent(original, "31.97.86.253", "31.97.86.253", "IpojucaKeyEd25519TestValue123456=");
+                File.WriteAllText(tmpToml, merged, new UTF8Encoding(false));
+                string readBack = File.ReadAllText(tmpToml, Encoding.UTF8);
+                if (!readBack.Contains("custom-rendezvous-server = '31.97.86.253'")) return 34;
+                if (!readBack.Contains("key = 'IpojucaKeyEd25519TestValue123456='")) return 35;
+                if (!readBack.Contains("verification-method = 'use-permanent-password'")) return 36;
+                if (!readBack.Contains("allow-remote-config-modification = 'N'")) return 37;
+                if (readBack.Contains("old.example.com")) return 38;
+
+                // 3. Parser seguro de RustDesk ID
+                if (ParseRustDeskId("842 910 331\r\n") != "842910331") return 39;
+                if (ParseRustDeskId("warning: init\n192837465\n") != "192837465") return 40;
+                if (ParseRustDeskId("bad; rm -rf /") != null) return 41;
+                if (ParseRustDeskId("") != null) return 42;
+
+                Console.WriteLine("REMOTE_SELFTEST_OK");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("REMOTE_SELFTEST_FAIL: " + ex.Message);
+                return 98;
+            }
+            finally
+            {
+                try { if (File.Exists(tmpToml)) File.Delete(tmpToml); } catch { }
             }
         }
     }

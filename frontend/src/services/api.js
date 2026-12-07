@@ -324,6 +324,63 @@ export const rmmApi = {
   getMachineEffectivePolicy(token, machineId) {
     return request(`/api/machines/${machineId}/effective-policy`, { token });
   },
+  getRemoteConfig(token) {
+    return request('/api/remote/config', { token });
+  },
+  updateRemoteConfig(token, payload) {
+    return request('/api/remote/config', {
+      method: 'PUT',
+      token,
+      body: payload,
+    });
+  },
+  async downloadTechnicianSetupScript(token) {
+    const res = await fetch(`${API_BASE}/api/remote/technician-setup-script`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data.error || `Falha ao baixar script (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    const text = await res.text();
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'pulso-remote-setup.ps1';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+    return { filename: 'pulso-remote-setup.ps1', size: text.length };
+  },
+  getRemoteSessions(token, { machineId, limit = 40 } = {}) {
+    const params = new URLSearchParams();
+    if (machineId) params.set('machine_id', String(machineId));
+    if (limit) params.set('limit', String(limit));
+    const qs = params.toString();
+    return request(`/api/remote/sessions${qs ? `?${qs}` : ''}`, { token });
+  },
+  getMachineRemoteStatus(token, machineId) {
+    return request(`/api/machines/${machineId}/remote-status`, { token });
+  },
+  startRemoteSession(token, machineId, { reason = '' } = {}) {
+    return request(`/api/machines/${machineId}/remote-sessions`, {
+      method: 'POST',
+      token,
+      body: { reason },
+    });
+  },
+  endRemoteSession(token, sessionUuid) {
+    return request(`/api/remote/sessions/${encodeURIComponent(sessionUuid)}/end`, {
+      method: 'POST',
+      token,
+    });
+  },
   simulateAgentHeartbeat({ agentUuid, agentToken, inventory, metrics }) {
     return request('/api/heartbeat', {
       method: 'POST',
@@ -379,6 +436,15 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onPolicyMachineSynced) {
     socket.on('policy:machine_synced', handlers.onPolicyMachineSynced);
+  }
+  if (handlers.onRemoteConfigUpdated) {
+    socket.on('remote:config_updated', handlers.onRemoteConfigUpdated);
+  }
+  if (handlers.onRemoteSessionUpdated) {
+    socket.on('remote:session_updated', handlers.onRemoteSessionUpdated);
+  }
+  if (handlers.onRemoteMachineUpdated) {
+    socket.on('remote:machine_updated', handlers.onRemoteMachineUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

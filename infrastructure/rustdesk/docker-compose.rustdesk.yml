@@ -1,0 +1,41 @@
+# =============================================================================
+# PULSO RMM IPOJUCA — SERVIDOR RUSTDESK SELF-HOSTED (Ciclo #71)
+# - hbbs (Rendezvous/ID) e hbbr (Relay criptografado) com "-k _" obrigatorio:
+#   rejeita qualquer cliente sem a chave publica Ed25519 da Prefeitura.
+# - Portas 21115-21117/tcp e 21116/udp (zero conflito com 8095/4005/3309/5678).
+# Uso na VPS:
+#   bash infrastructure/scripts/setup_rustdesk_vps.sh
+# =============================================================================
+
+services:
+  hbbs:
+    image: rustdesk/rustdesk-server:latest
+    container_name: ipojuca-rmm-rustdesk-hbbs
+    restart: unless-stopped
+    command: hbbs -r ${RUSTDESK_RELAY_HOST:-31.97.86.253}:21117 -k _
+    volumes:
+      - ./data:/root
+    ports:
+      - "21115:21115/tcp"
+      - "21116:21116/tcp"
+      - "21116:21116/udp"
+    depends_on:
+      - hbbr
+    networks:
+      - rustdesk_net
+
+  hbbr:
+    image: rustdesk/rustdesk-server:latest
+    container_name: ipojuca-rmm-rustdesk-hbbr
+    restart: unless-stopped
+    command: hbbr -k _
+    volumes:
+      - ./data:/root
+    ports:
+      - "21117:21117/tcp"
+    networks:
+      - rustdesk_net
+
+networks:
+  rustdesk_net:
+    driver: bridge

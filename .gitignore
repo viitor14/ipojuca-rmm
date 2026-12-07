@@ -12,6 +12,7 @@ frontend/.env
 frontend/.env.local
 agent/.env
 agent/.agent-identity.json
+infrastructure/rustdesk/data/
 
 # Python bytecode
 __pycache__/

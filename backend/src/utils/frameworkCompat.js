@@ -78,6 +78,13 @@ function loadExpressAndCors() {
           res.end(JSON.stringify(obj));
           return res;
         };
+        res.send = (payload) => {
+          if (payload !== null && typeof payload === 'object' && !Buffer.isBuffer(payload)) {
+            return res.json(payload);
+          }
+          res.end(payload === undefined || payload === null ? '' : payload);
+          return res;
+        };
 
         if (req.method === 'OPTIONS') {
           res.statusCode = 204;

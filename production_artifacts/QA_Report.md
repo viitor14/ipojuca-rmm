@@ -1140,3 +1140,19 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`28/28` PASS** (`fail 0`, `6,43s`), incluindo Suíte #28 (CRUD de categorias, RBAC `403`, validação anti-`localhost`, `reset` para padrão, `409` ao excluir categoria de fábrica ou em uso e recálculo automático do `policy_hash` do agente após edição). | **APROVADO** |
 | **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`681` módulos em `12,89s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
 | **E2E Visual Chrome Headless (`qa_ciclo70_2_categories.mjs`)** | **`ALL_CICLO70_2_CATEGORIES_QA_PASSED`** — sub-aba `Categorias de sites` exibindo 6 categorias padrão com todos os domínios visíveis, edição da categoria `STREAMING` (+`vimeo.com` exibindo botão `Restaurar`), criação de categoria personalizada `Compras Online`, botão `Selecionar todas` + `Ver sites selecionados (62)` no editor de política, `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `failedLocal = []`. | **APROVADO** |
+
+
+---
+
+## Ciclo #71 — Acesso Remoto Desassistido em 1 Clique (RustDesk Self-Hosted na VPS) — 2026-12-07
+
+**Escopo Homologado:** Infraestrutura Docker dedicada `infrastructure/rustdesk/docker-compose.rustdesk.yml` (`hbbs`/`hbbr` com trava Ed25519 `-k _`) + script provisionador `infrastructure/scripts/setup_rustdesk_vps.sh`, migration `14_remote_access_rustdesk.sql` (`remote_access_config`, `machine_remote_access`, `remote_sessions` registrada no `deploy_rmm_update.sh`), cofre criptográfico AES-256-GCM (`backend/src/services/remoteAccess.js`), endpoints REST + eventos Socket.io (`remote:*`) com RBAC estrito, aviso transparente LGPD e rotação automática pós-sessão, agente nativo Windows **`v2.9.0-native-exe`** (`RemoteAccessManager` + `--test-remote`), seção **`Configurações → Acesso Remoto`** (`RemoteAccessSettingsSection.jsx`) + configurador 1-clique do PC do técnico (`pulso-remote-setup.ps1`) e cartão/modal de conexão 1-clique no `DiagnosticDrawer.jsx`.
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`29/29` PASS** (`fail 0`, `6,42s`), incluindo **Suíte #29** (RBAC `403` para `TECH_N1`/`VIEWER` em config, `400` sem host/chave, download `pulso-remote-setup.ps1`, cifra AES-256-GCM verificada sem vazamento em `/api/machines`, `/remote-status`, `/remote/config` e `/remote/sessions`, sessão auditada `pulso-remote://`, entrega única do aviso LGPD e rotação automática de senha pós-encerramento). | **APROVADO** |
+| **Agente Nativo `v2.9.0-native-exe` & Self-Tests** | `csc.exe` compilação limpa para `backend/public/IpojucaRMM-Setup.exe` (`172.032 B`, FileVersion `2.9.0.0`, SHA-256 `80e1d1980240ee09a0c6f87e631ee3a11acad22b238fafd47482a4dddfc58466`); `--test-policy` → **`POLICY_SELFTEST_OK` (`exit 0`)** e `--test-remote` → **`REMOTE_SELFTEST_OK` (`exit 0`)** (entropia 20 chars, mesclagem `RustDesk2.toml` e parser seguro de ID em arquivo temporário). | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`682` módulos em `7,66s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo71_remote.mjs`)** | **`QA_CICLO71_ALL_PASS`** (`T1`–`T8`) — configuração e ativação do servidor, download `pulso-remote-setup.ps1`, sync em tempo real via Socket.io (`Estações prontas: 1 / 6`), cartão `Pronto · 1 clique` com ID `842 910 331` no `DiagnosticDrawer`, sessão auditada com URI `pulso-remote://` + senha mascarada + aviso LGPD entregue ao agente, encerramento ativando rotação (`remote_rotate_requested: true`) e histórico persistido (`Chamado #4412`), RBAC somente leitura em `VIEWER`, `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `httpErrors = []`. | **APROVADO** |
+
+**Parecer do Gate de Qualidade — Ciclo #71:** **APROVADO PELO `@qa` E `@security`**.
