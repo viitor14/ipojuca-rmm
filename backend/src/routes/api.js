@@ -20,6 +20,7 @@ const {
 const { TASK_CATALOG, signTaskPayload } = require("../config/taskCatalog");
 const { evaluateMachineHealth } = require("../services/healthEvaluator");
 const { triggerN8nIncidentWebhook } = require("../services/n8nWebhookService");
+const { getPolicyCatalog } = require("../services/endpointPolicies");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
 const path = require("path");
@@ -36,7 +37,7 @@ const pendingTasksByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.7.0-native-exe";
+const LATEST_AGENT_VERSION = "2.8.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1571,12 +1572,21 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     (t) => !t.expires_at || new Date(t.expires_at).getTime() >= nowMs
   );
 
+  let policyHash = null;
+  try {
+    const effPolicy = await repository.getEffectivePolicyForMachine(machine);
+    policyHash = effPolicy?.policy_hash || null;
+  } catch {
+    // Nunca interrompe polling se cálculo de política falhar
+  }
+
   return res.json({
     refresh_requested: refreshRequested,
     update_requested: updateRequested || autoUpdateAvailable,
     latest_version: installerInfo.latest_version,
     download_path: installerInfo.download_path,
     sha256: installerInfo.sha256,
+    policy_hash: policyHash,
     tasks: queuedTasks,
     messages: queuedMsgs,
     server_time: new Date().toISOString(),
@@ -1886,6 +1896,195 @@ router.post(
     };
     socketHub.broadcastToDashboard("agent:messages_ack", eventPayload);
     return res.json({ status: "ok", ...eventPayload });
+  }),
+);
+
+// =========================================================================
+// 15. Políticas Centralizadas de Bloqueio de Sites e Programas (Ciclo #70)
+// =========================================================================
+
+// 15.1 Catálogo de categorias prontas, apps sugeridos e proteções do sistema
+router.get(
+  "/policies/catalog",
+  requireAuth,
+  (_req, res) => {
+    return res.json(getPolicyCatalog());
+  },
+);
+
+// 15.2 Listar políticas e conformidade geral da frota
+router.get(
+  "/policies",
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    const overview = await repository.getFleetPoliciesOverview();
+    return res.json(overview);
+  }),
+);
+
+// 15.3 Criar política de bloqueio (ADMIN_N2 apenas)
+router.post(
+  "/policies",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const created = await repository.createEndpointPolicy(req.body || {}, req.user.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: created.scope_type === "MACHINE" ? created.scope_id : null,
+      actionType: "ENDPOINT_POLICY_CREATED",
+      ipAddress: req.ip,
+      details: {
+        policy_id: created.id,
+        name: created.name,
+        scope_type: created.scope_type,
+        scope_id: created.scope_id,
+        categories_count: created.block_categories.length,
+        blocked_domains_count: created.blocked_domains.length,
+        allowed_domains_count: created.allowed_domains.length,
+        blocked_apps_count: created.blocked_apps.length,
+        allowed_apps_count: created.allowed_apps.length,
+      },
+    });
+    const overview = await repository.getFleetPoliciesOverview();
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.status(201).json({ policy: created, overview });
+  }),
+);
+
+// 15.4 Atualizar política existente (ADMIN_N2 apenas)
+router.put(
+  "/policies/:id",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const updated = await repository.updateEndpointPolicy(req.params.id, req.body || {}, req.user.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: updated.scope_type === "MACHINE" ? updated.scope_id : null,
+      actionType: "ENDPOINT_POLICY_UPDATED",
+      ipAddress: req.ip,
+      details: {
+        policy_id: updated.id,
+        name: updated.name,
+        scope_type: updated.scope_type,
+        scope_id: updated.scope_id,
+        is_enabled: updated.is_enabled,
+        categories_count: updated.block_categories.length,
+        blocked_domains_count: updated.blocked_domains.length,
+        allowed_domains_count: updated.allowed_domains.length,
+        blocked_apps_count: updated.blocked_apps.length,
+      },
+    });
+    const overview = await repository.getFleetPoliciesOverview();
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.json({ policy: updated, overview });
+  }),
+);
+
+// 15.5 Excluir política de bloqueio (ADMIN_N2 apenas — agentes revertem automaticamente)
+router.delete(
+  "/policies/:id",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const deleted = await repository.deleteEndpointPolicy(req.params.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: deleted.scope_type === "MACHINE" ? deleted.scope_id : null,
+      actionType: "ENDPOINT_POLICY_DELETED",
+      ipAddress: req.ip,
+      details: {
+        policy_id: deleted.id,
+        name: deleted.name,
+        scope_type: deleted.scope_type,
+        scope_id: deleted.scope_id,
+      },
+    });
+    const overview = await repository.getFleetPoliciesOverview();
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.json({ status: "ok", deleted_id: deleted.id, overview });
+  }),
+);
+
+// 15.6 Política efetiva consolidada de uma estação específica (para DiagnosticDrawer)
+router.get(
+  "/machines/:id/effective-policy",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const effective = await repository.getEffectivePolicyForMachine(req.params.id);
+    if (!effective) {
+      return res.status(404).json({ error: "Computador não encontrado." });
+    }
+    return res.json(effective);
+  }),
+);
+
+// 15.7 Agente Windows busca sua política efetiva compilada (autenticado por X-Agent-Uuid + X-Agent-Token)
+router.get(
+  "/agent/policy",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const effective = await repository.getEffectivePolicyForMachine(req.machine);
+    if (!effective) {
+      return res.status(404).json({ error: "Estação não encontrada." });
+    }
+    return res.json({
+      machine_id: effective.machine_id,
+      policy_hash: effective.policy_hash,
+      has_active_restrictions: effective.has_active_restrictions,
+      blocked_domains: effective.blocked_domains,
+      allowed_domains: effective.allowed_domains,
+      blocked_apps: effective.blocked_apps,
+      enforce_browser_policies: effective.enforce_browser_policies,
+      enforce_hosts_file: effective.enforce_hosts_file,
+      enforce_process_guard: effective.enforce_process_guard,
+      server_time: new Date().toISOString(),
+    });
+  }),
+);
+
+// 15.8 Agente Windows confirma aplicação da política e reporta tentativas bloqueadas
+router.post(
+  "/agent/policy-ack",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const statusRow = await repository.upsertMachinePolicyAck(req.machine.id, body);
+    const effective = await repository.getEffectivePolicyForMachine(req.machine);
+
+    const blockedEvents = Array.isArray(body.blocked_events)
+      ? body.blocked_events.filter(Boolean).slice(0, 10)
+      : [];
+    if (blockedEvents.length > 0) {
+      await repository.recordAuditLog({
+        userId: null,
+        machineId: req.machine.id,
+        actionType: "ENDPOINT_POLICY_ENFORCED",
+        ipAddress: req.ip,
+        details: {
+          hostname: req.machine.hostname,
+          events: blockedEvents,
+          applied_policy_hash: statusRow?.applied_policy_hash || null,
+        },
+      });
+    }
+
+    socketHub.broadcastToDashboard("policy:machine_synced", {
+      machine_id: req.machine.id,
+      hostname: req.machine.hostname,
+      policy_hash: effective?.policy_hash || null,
+      sync: effective?.sync || null,
+      blocked_domains_count: effective?.blocked_domains?.length || 0,
+      blocked_apps_count: effective?.blocked_apps?.length || 0,
+    });
+
+    return res.json({
+      status: "ok",
+      sync: effective?.sync || statusRow,
+    });
   }),
 );
 

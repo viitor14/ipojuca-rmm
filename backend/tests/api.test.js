@@ -367,7 +367,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.7.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.8.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -396,7 +396,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.7.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.8.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2109,4 +2109,193 @@ test('26. Ciclo #68: Alocação Multi-Corredores Balanceada (10 salas) e Reorgan
   const preservedMachine = await repository.findMachineById(enrolled.id);
   assert.equal(Number(preservedMachine.sector_id), Number(targetSector.id));
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'UNIT_LAYOUT_REORGANIZED'));
+});
+
+test('27. Ciclo #70: Bloqueio Centralizado de Sites e Programas (Herança, Exceções, RBAC, Anti-Injeção e Sync do Agente)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  // Registra duas estações na Unidade 1 em setores diferentes (Setor 1 = Recepção, Setor 2 = Consultório 01)
+  const machineA = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-pol-sec1-01',
+    agentToken: 'tok-pol-sec1-secret',
+    unitId: 1,
+    sectorId: 1,
+    inventory: { hostname: 'USF-REC-POL01', ip_address: '10.70.1.11', agent_version: '2.8.0-native-exe' },
+  });
+  const machineB = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-pol-sec2-02',
+    agentToken: 'tok-pol-sec2-secret',
+    unitId: 1,
+    sectorId: 2,
+    inventory: { hostname: 'USF-CONS-POL02', ip_address: '10.70.1.12', agent_version: '2.8.0-native-exe' },
+  });
+  const agentAHdr = { 'X-Agent-Uuid': 'agt-pol-sec1-01', 'X-Agent-Token': 'tok-pol-sec1-secret' };
+  const agentBHdr = { 'X-Agent-Uuid': 'agt-pol-sec2-02', 'X-Agent-Token': 'tok-pol-sec2-secret' };
+
+  // 1. Catálogo de categorias e proteções do sistema
+  const catRes = await requestJson('GET', '/api/policies/catalog', { headers: techHdr });
+  assert.equal(catRes.status, 200);
+  assert.ok(catRes.data.categories.some((c) => c.key === 'STREAMING'));
+  assert.ok(catRes.data.protected_system_apps.includes('explorer.exe'));
+  assert.ok(catRes.data.protected_system_apps.includes('ipojucarmm-agent.exe'));
+
+  // 2. RBAC: TECH_N1 e VIEWER recebem 403 ao tentar criar política
+  const techCreate = await requestJson('POST', '/api/policies', {
+    headers: techHdr,
+    body: { name: 'Tentativa N1', scope_type: 'GLOBAL', blocked_domains: ['facebook.com'] },
+  });
+  assert.equal(techCreate.status, 403);
+  const viewerCreate = await requestJson('POST', '/api/policies', {
+    headers: viewerHdr,
+    body: { name: 'Tentativa Viewer', scope_type: 'GLOBAL', blocked_domains: ['facebook.com'] },
+  });
+  assert.equal(viewerCreate.status, 403);
+
+  // 3. Segurança (@security): rejeita injeção no hosts, localhost e processos críticos do Windows/RMM
+  const injectRes = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: {
+      name: 'Injeção Hosts',
+      scope_type: 'GLOBAL',
+      blocked_domains: ['evil.com\n127.0.0.1 banco.gov.br'],
+    },
+  });
+  assert.equal(injectRes.status, 400);
+
+  const localhostRes = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: { name: 'Bloqueio Localhost', scope_type: 'GLOBAL', blocked_domains: ['localhost'] },
+  });
+  assert.equal(localhostRes.status, 400);
+
+  const critAppRes = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: { name: 'Bloqueio Explorer', scope_type: 'GLOBAL', blocked_apps: ['explorer.exe'] },
+  });
+  assert.equal(critAppRes.status, 400);
+
+  const rmmAppRes = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: { name: 'Bloqueio Agente', scope_type: 'GLOBAL', blocked_apps: ['IpojucaRMM-Agent.exe'] },
+  });
+  assert.equal(rmmAppRes.status, 400);
+
+  // 4. Criar Política Global (categoria STREAMING + domínio normalizado + apps steam/discord)
+  const createGlobal = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: {
+      name: 'Padrão Institucional — Streaming e Jogos',
+      description: 'Bloqueia streaming, TikTok e clientes de jogos na rede.',
+      scope_type: 'GLOBAL',
+      block_categories: ['STREAMING'],
+      blocked_domains: ['https://www.TikTok.com/trending', 'bet365.com'],
+      blocked_apps: ['steam', 'Discord.EXE'],
+    },
+  });
+  assert.equal(createGlobal.status, 201);
+  const globalPol = createGlobal.data.policy;
+  assert.deepEqual(globalPol.blocked_domains, ['bet365.com', 'tiktok.com']);
+  assert.deepEqual(globalPol.blocked_apps, ['discord.exe', 'steam.exe']);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_POLICY_CREATED'));
+
+  // 5. Criar Exceção no Setor 2 liberando youtube.com e discord.exe
+  const createException = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: {
+      name: 'Exceção Consultório 01 — Telemedicina',
+      scope_type: 'SECTOR',
+      scope_id: 2,
+      allowed_domains: ['youtube.com'],
+      allowed_apps: ['discord.exe'],
+    },
+  });
+  assert.equal(createException.status, 201);
+
+  // 6. Verificar cascata efetiva: Machine A bloqueia tudo; Machine B libera youtube.com e discord.exe
+  const effA = await requestJson('GET', `/api/machines/${machineA.id}/effective-policy`, { headers: techHdr });
+  assert.equal(effA.status, 200);
+  assert.ok(effA.data.blocked_domains.includes('youtube.com'));
+  assert.ok(effA.data.blocked_domains.includes('netflix.com'));
+  assert.ok(effA.data.blocked_domains.includes('tiktok.com'));
+  assert.ok(effA.data.blocked_apps.includes('steam.exe'));
+  assert.ok(effA.data.blocked_apps.includes('discord.exe'));
+  assert.equal(effA.data.sync.status, 'PENDING');
+
+  const effB = await requestJson('GET', `/api/machines/${machineB.id}/effective-policy`, { headers: viewerHdr });
+  assert.equal(effB.status, 200);
+  assert.equal(effB.data.blocked_domains.includes('youtube.com'), false, 'Exceção do setor deve liberar youtube.com');
+  assert.ok(effB.data.allowed_domains.includes('youtube.com'));
+  assert.ok(effB.data.blocked_domains.includes('netflix.com'));
+  assert.equal(effB.data.blocked_apps.includes('discord.exe'), false, 'Exceção do setor deve liberar discord.exe');
+  assert.ok(effB.data.blocked_apps.includes('steam.exe'));
+  assert.notEqual(effA.data.policy_hash, effB.data.policy_hash);
+
+  // 7. Fluxo completo do Agente Windows: pending (policy_hash) -> GET /api/agent/policy -> POST /api/agent/policy-ack
+  const pendingA = await requestJson('GET', '/api/agent/pending?agent_version=2.8.0-native-exe', {
+    headers: agentAHdr,
+  });
+  assert.equal(pendingA.status, 200);
+  assert.equal(pendingA.data.policy_hash, effA.data.policy_hash);
+
+  const agentPolA = await requestJson('GET', '/api/agent/policy', { headers: agentAHdr });
+  assert.equal(agentPolA.status, 200);
+  assert.equal(agentPolA.data.policy_hash, effA.data.policy_hash);
+  assert.ok(agentPolA.data.blocked_domains.includes('youtube.com'));
+  assert.ok(agentPolA.data.blocked_apps.includes('steam.exe'));
+  assert.equal(agentPolA.data.enforce_browser_policies, true);
+  assert.equal(agentPolA.data.enforce_hosts_file, true);
+  assert.equal(agentPolA.data.enforce_process_guard, true);
+
+  const ackA = await requestJson('POST', '/api/agent/policy-ack', {
+    headers: agentAHdr,
+    body: {
+      applied_policy_hash: effA.data.policy_hash,
+      status: 'APPLIED',
+      blocked_sites_count: agentPolA.data.blocked_domains.length,
+      blocked_apps_count: agentPolA.data.blocked_apps.length,
+      blocked_events: ['steam.exe encerrado às 09:15 pela política institucional'],
+    },
+  });
+  assert.equal(ackA.status, 200);
+  assert.equal(ackA.data.sync.status, 'APPLIED');
+  assert.equal(ackA.data.sync.blocked_events_total, 1);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_POLICY_ENFORCED'));
+
+  // Overview da frota reflete 1 sincronizada e 1 pendente
+  const overviewRes = await requestJson('GET', '/api/policies', { headers: adminHdr });
+  assert.equal(overviewRes.status, 200);
+  assert.equal(overviewRes.data.summary.total_policies, 2);
+  assert.equal(overviewRes.data.summary.active_policies, 2);
+  assert.equal(overviewRes.data.summary.synced_machines, 1);
+  assert.equal(overviewRes.data.summary.pending_machines, 1);
+  assert.equal(overviewRes.data.summary.total_blocked_events, 1);
+
+  // 8. Pausar e excluir política altera policy_hash (forçando limpeza limpa no agente) e gera auditoria
+  const pauseGlobal = await requestJson('PUT', `/api/policies/${globalPol.id}`, {
+    headers: adminHdr,
+    body: { is_enabled: false },
+  });
+  assert.equal(pauseGlobal.status, 200);
+  assert.equal(pauseGlobal.data.policy.is_enabled, 0);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_POLICY_UPDATED'));
+
+  const agentPolAfterPause = await requestJson('GET', '/api/agent/policy', { headers: agentAHdr });
+  assert.equal(agentPolAfterPause.data.blocked_domains.length, 0);
+  assert.equal(agentPolAfterPause.data.blocked_apps.length, 0);
+  assert.notEqual(agentPolAfterPause.data.policy_hash, effA.data.policy_hash);
+
+  // Machine B (que tinha só exceção) continua sem bloqueios
+  const agentPolB = await requestJson('GET', '/api/agent/policy', { headers: agentBHdr });
+  assert.equal(agentPolB.data.blocked_domains.length, 0);
+  assert.equal(agentPolB.data.blocked_apps.length, 0);
+
+  const delGlobal = await requestJson('DELETE', `/api/policies/${globalPol.id}`, { headers: adminHdr });
+  assert.equal(delGlobal.status, 200);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_POLICY_DELETED'));
 });

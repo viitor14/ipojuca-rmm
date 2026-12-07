@@ -7,6 +7,11 @@ const {
   normalizeSmbiosUuid,
   diffInventory,
 } = require('../services/hardwareIdentity');
+const {
+  validatePolicyPayload,
+  normalizeStoredPolicyRow,
+  resolveEffectivePolicyForMachine,
+} = require('../services/endpointPolicies');
 
 const ALLOWED_UNIT_TYPES = new Set([
   'USF',
@@ -228,6 +233,9 @@ class RmmRepository {
     this.discoveredPrinters = [];
     this.approvedPrinters = [];
     this.machineMessages = [];
+    this.endpointPolicies = [];
+    this.nextEndpointPolicyId = 1;
+    this.machinePolicyStatuses = new Map();
     this.lastBroadcastedIdleByMachine = new Map();
     this.lastPresenceWriteByMachine = new Map();
 
@@ -442,6 +450,42 @@ class RmmRepository {
       `CREATE TABLE IF NOT EXISTS schema_migrations (
         version VARCHAR(64) PRIMARY KEY,
         applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE IF NOT EXISTS endpoint_policies (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        description VARCHAR(255) DEFAULT NULL,
+        scope_type ENUM('GLOBAL', 'UNIT', 'SECTOR', 'MACHINE') NOT NULL DEFAULT 'GLOBAL',
+        scope_id INT DEFAULT NULL,
+        is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+        block_categories JSON NOT NULL,
+        blocked_domains JSON NOT NULL,
+        allowed_domains JSON NOT NULL,
+        blocked_apps JSON NOT NULL,
+        allowed_apps JSON NOT NULL,
+        enforce_browser_policies TINYINT(1) NOT NULL DEFAULT 1,
+        enforce_hosts_file TINYINT(1) NOT NULL DEFAULT 1,
+        enforce_process_guard TINYINT(1) NOT NULL DEFAULT 1,
+        created_by_user_id INT DEFAULT NULL,
+        updated_by_user_id INT DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_endpoint_policies_scope (scope_type, scope_id, is_enabled),
+        INDEX idx_endpoint_policies_enabled (is_enabled, updated_at)
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE IF NOT EXISTS machine_policy_status (
+        machine_id INT PRIMARY KEY,
+        applied_policy_hash VARCHAR(64) DEFAULT NULL,
+        applied_at DATETIME DEFAULT NULL,
+        sync_status ENUM('PENDING', 'APPLIED', 'ERROR') NOT NULL DEFAULT 'PENDING',
+        last_error VARCHAR(255) DEFAULT NULL,
+        blocked_sites_count INT NOT NULL DEFAULT 0,
+        blocked_apps_count INT NOT NULL DEFAULT 0,
+        blocked_events_total INT NOT NULL DEFAULT 0,
+        last_blocked_event VARCHAR(255) DEFAULT NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_machine_policy_status_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
+        INDEX idx_machine_policy_sync (sync_status, updated_at)
       ) ENGINE=InnoDB`,
     ];
     for (const ddl of identityMigrations) {
@@ -3761,6 +3805,403 @@ class RmmRepository {
       relocatedMachinesCount: relocatedMachines.length,
       relocatedMachines,
       targetSectorId: destSector?.id || null,
+    };
+  }
+
+  // =========================================================================
+  // CICLO #70 — Políticas de Bloqueio de Sites e Programas (MySQL + Memory)
+  // =========================================================================
+  async assertPolicyScopeExists(scopeType, scopeId) {
+    if (scopeType === 'GLOBAL') return null;
+    if (scopeType === 'UNIT') {
+      const u = await this.findUnitById(scopeId);
+      if (!u) throw createDomainError('Unidade de saúde não encontrada para esta política.', 404);
+      return u;
+    }
+    if (scopeType === 'SECTOR') {
+      const s = await this.findSectorById(scopeId);
+      if (!s) throw createDomainError('Setor não encontrado para esta política.', 404);
+      return s;
+    }
+    if (scopeType === 'MACHINE') {
+      const m = await this.findMachineById(scopeId);
+      if (!m) throw createDomainError('Computador não encontrado para esta política.', 404);
+      return m;
+    }
+    throw createDomainError('Escopo de política inválido.', 400);
+  }
+
+  async listEndpointPolicies() {
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query(
+        `SELECT * FROM endpoint_policies
+         ORDER BY FIELD(scope_type, 'GLOBAL', 'UNIT', 'SECTOR', 'MACHINE'), id ASC`
+      );
+      return rows.map(normalizeStoredPolicyRow);
+    }
+    const order = { GLOBAL: 0, UNIT: 1, SECTOR: 2, MACHINE: 3 };
+    return [...this.endpointPolicies]
+      .sort((a, b) => (order[a.scope_type] ?? 9) - (order[b.scope_type] ?? 9) || a.id - b.id)
+      .map(normalizeStoredPolicyRow);
+  }
+
+  async findEndpointPolicyById(policyId) {
+    const id = Number(policyId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM endpoint_policies WHERE id = ? LIMIT 1',
+        [id]
+      );
+      return rows[0] ? normalizeStoredPolicyRow(rows[0]) : null;
+    }
+    const found = this.endpointPolicies.find((p) => Number(p.id) === id);
+    return found ? normalizeStoredPolicyRow(found) : null;
+  }
+
+  async createEndpointPolicy(rawPayload, userId = null) {
+    const data = validatePolicyPayload(rawPayload);
+    await this.assertPolicyScopeExists(data.scope_type, data.scope_id);
+    const cleanUserId = userId ? Number(userId) : null;
+
+    if (this.mode === 'mysql') {
+      const [result] = await this.pool.execute(
+        `INSERT INTO endpoint_policies (
+           name, description, scope_type, scope_id, is_enabled,
+           block_categories, blocked_domains, allowed_domains,
+           blocked_apps, allowed_apps,
+           enforce_browser_policies, enforce_hosts_file, enforce_process_guard,
+           created_by_user_id, updated_by_user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          data.name,
+          data.description,
+          data.scope_type,
+          data.scope_id,
+          data.is_enabled,
+          JSON.stringify(data.block_categories),
+          JSON.stringify(data.blocked_domains),
+          JSON.stringify(data.allowed_domains),
+          JSON.stringify(data.blocked_apps),
+          JSON.stringify(data.allowed_apps),
+          data.enforce_browser_policies,
+          data.enforce_hosts_file,
+          data.enforce_process_guard,
+          cleanUserId,
+          cleanUserId,
+        ]
+      );
+      return this.findEndpointPolicyById(result.insertId);
+    }
+
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: this.nextEndpointPolicyId++,
+      ...data,
+      created_by_user_id: cleanUserId,
+      updated_by_user_id: cleanUserId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.endpointPolicies.push(record);
+    return normalizeStoredPolicyRow(record);
+  }
+
+  async updateEndpointPolicy(policyId, rawPayload, userId = null) {
+    const id = Number(policyId);
+    const existing = await this.findEndpointPolicyById(id);
+    if (!existing) {
+      throw createDomainError('Política de bloqueio não encontrada.', 404);
+    }
+
+    const mergedRaw = {
+      ...existing,
+      ...rawPayload,
+    };
+    const data = validatePolicyPayload(mergedRaw);
+    await this.assertPolicyScopeExists(data.scope_type, data.scope_id);
+    const cleanUserId = userId ? Number(userId) : null;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE endpoint_policies
+            SET name = ?, description = ?, scope_type = ?, scope_id = ?, is_enabled = ?,
+                block_categories = ?, blocked_domains = ?, allowed_domains = ?,
+                blocked_apps = ?, allowed_apps = ?,
+                enforce_browser_policies = ?, enforce_hosts_file = ?, enforce_process_guard = ?,
+                updated_by_user_id = ?, updated_at = NOW()
+          WHERE id = ?`,
+        [
+          data.name,
+          data.description,
+          data.scope_type,
+          data.scope_id,
+          data.is_enabled,
+          JSON.stringify(data.block_categories),
+          JSON.stringify(data.blocked_domains),
+          JSON.stringify(data.allowed_domains),
+          JSON.stringify(data.blocked_apps),
+          JSON.stringify(data.allowed_apps),
+          data.enforce_browser_policies,
+          data.enforce_hosts_file,
+          data.enforce_process_guard,
+          cleanUserId,
+          id,
+        ]
+      );
+      return this.findEndpointPolicyById(id);
+    }
+
+    const idx = this.endpointPolicies.findIndex((p) => Number(p.id) === id);
+    if (idx === -1) throw createDomainError('Política de bloqueio não encontrada.', 404);
+    this.endpointPolicies[idx] = {
+      ...this.endpointPolicies[idx],
+      ...data,
+      updated_by_user_id: cleanUserId,
+      updated_at: new Date().toISOString(),
+    };
+    return normalizeStoredPolicyRow(this.endpointPolicies[idx]);
+  }
+
+  async deleteEndpointPolicy(policyId) {
+    const id = Number(policyId);
+    const existing = await this.findEndpointPolicyById(id);
+    if (!existing) {
+      throw createDomainError('Política de bloqueio não encontrada.', 404);
+    }
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute('DELETE FROM endpoint_policies WHERE id = ?', [id]);
+    } else {
+      this.endpointPolicies = this.endpointPolicies.filter((p) => Number(p.id) !== id);
+    }
+    return existing;
+  }
+
+  async getMachinePolicyStatus(machineId) {
+    const id = Number(machineId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM machine_policy_status WHERE machine_id = ? LIMIT 1',
+        [id]
+      );
+      return rows[0] || null;
+    }
+    return this.machinePolicyStatuses.get(id) || null;
+  }
+
+  async listMachinePolicyStatuses() {
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query('SELECT * FROM machine_policy_status');
+      const map = new Map();
+      for (const r of rows) {
+        map.set(Number(r.machine_id), r);
+      }
+      return map;
+    }
+    return new Map(this.machinePolicyStatuses.entries());
+  }
+
+  async upsertMachinePolicyAck(machineId, ackPayload = {}) {
+    const id = Number(machineId);
+    const appliedHash = String(ackPayload.applied_policy_hash || '').trim().slice(0, 64) || null;
+    const rawStatus = String(ackPayload.status || 'APPLIED').trim().toUpperCase();
+    const syncStatus = ['APPLIED', 'ERROR', 'PENDING'].includes(rawStatus) ? rawStatus : 'APPLIED';
+    const lastError = ackPayload.error_message
+      ? String(ackPayload.error_message).trim().slice(0, 255)
+      : null;
+    const blockedSitesCount = Math.max(0, Math.round(Number(ackPayload.blocked_sites_count || 0)));
+    const blockedAppsCount = Math.max(0, Math.round(Number(ackPayload.blocked_apps_count || 0)));
+
+    const eventsArr = Array.isArray(ackPayload.blocked_events)
+      ? ackPayload.blocked_events.filter(Boolean)
+      : [];
+    const deltaEvents = eventsArr.length > 0
+      ? eventsArr.length
+      : Math.max(0, Math.round(Number(ackPayload.blocked_events_delta || 0)));
+    const newestEventText = eventsArr.length > 0
+      ? String(eventsArr[eventsArr.length - 1]).trim().slice(0, 255)
+      : ackPayload.last_blocked_event
+        ? String(ackPayload.last_blocked_event).trim().slice(0, 255)
+        : null;
+
+    const existing = await this.getMachinePolicyStatus(id);
+    const nextTotalEvents = Number(existing?.blocked_events_total || 0) + deltaEvents;
+    const resolvedLastEvent = newestEventText || existing?.last_blocked_event || null;
+    const nowIso = new Date().toISOString();
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO machine_policy_status (
+           machine_id, applied_policy_hash, applied_at, sync_status, last_error,
+           blocked_sites_count, blocked_apps_count, blocked_events_total, last_blocked_event
+         ) VALUES (?, ?, NOW(), ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           applied_policy_hash = VALUES(applied_policy_hash),
+           applied_at = NOW(),
+           sync_status = VALUES(sync_status),
+           last_error = VALUES(last_error),
+           blocked_sites_count = VALUES(blocked_sites_count),
+           blocked_apps_count = VALUES(blocked_apps_count),
+           blocked_events_total = VALUES(blocked_events_total),
+           last_blocked_event = COALESCE(VALUES(last_blocked_event), last_blocked_event),
+           updated_at = NOW()`,
+        [
+          id,
+          appliedHash,
+          syncStatus,
+          lastError,
+          blockedSitesCount,
+          blockedAppsCount,
+          nextTotalEvents,
+          resolvedLastEvent,
+        ]
+      );
+      return this.getMachinePolicyStatus(id);
+    }
+
+    const record = {
+      machine_id: id,
+      applied_policy_hash: appliedHash,
+      applied_at: nowIso,
+      sync_status: syncStatus,
+      last_error: lastError,
+      blocked_sites_count: blockedSitesCount,
+      blocked_apps_count: blockedAppsCount,
+      blocked_events_total: nextTotalEvents,
+      last_blocked_event: resolvedLastEvent,
+      updated_at: nowIso,
+    };
+    this.machinePolicyStatuses.set(id, record);
+    return record;
+  }
+
+  async getEffectivePolicyForMachine(machineOrId) {
+    const machine =
+      typeof machineOrId === 'object' && machineOrId !== null
+        ? machineOrId
+        : await this.findMachineById(machineOrId);
+    if (!machine) return null;
+
+    const [allPolicies, statusRow] = await Promise.all([
+      this.listEndpointPolicies(),
+      this.getMachinePolicyStatus(machine.id),
+    ]);
+
+    const effective = resolveEffectivePolicyForMachine(machine, allPolicies);
+    const isHashMatch = Boolean(
+      statusRow?.applied_policy_hash && statusRow.applied_policy_hash === effective.policy_hash
+    );
+
+    let syncState = 'PENDING';
+    if (statusRow?.sync_status === 'ERROR' && isHashMatch) {
+      syncState = 'ERROR';
+    } else if (isHashMatch && statusRow?.sync_status === 'APPLIED') {
+      syncState = 'APPLIED';
+    } else if (!effective.has_active_restrictions && !statusRow) {
+      syncState = 'NONE';
+    }
+
+    return {
+      machine_id: Number(machine.id),
+      hostname: machine.hostname,
+      unit_id: Number(machine.unit_id),
+      sector_id: Number(machine.sector_id),
+      ...effective,
+      sync: {
+        status: syncState,
+        is_synced: syncState === 'APPLIED' || syncState === 'NONE',
+        applied_policy_hash: statusRow?.applied_policy_hash || null,
+        applied_at: statusRow?.applied_at || null,
+        last_error: statusRow?.last_error || null,
+        blocked_events_total: Number(statusRow?.blocked_events_total || 0),
+        last_blocked_event: statusRow?.last_blocked_event || null,
+      },
+    };
+  }
+
+  async getFleetPoliciesOverview() {
+    const [policies, units, allSectors, machines, statusMap] = await Promise.all([
+      this.listEndpointPolicies(),
+      this.listUnitsWithSummary(),
+      this.mode === 'mysql'
+        ? this.pool.query('SELECT * FROM sectors').then(([rows]) => rows)
+        : Promise.resolve(this.sectors),
+      this.listMachines({}),
+      this.listMachinePolicyStatuses(),
+    ]);
+
+    const unitById = new Map(units.map((u) => [Number(u.id), u]));
+    const sectorById = new Map(allSectors.map((s) => [Number(s.id), s]));
+    const machineById = new Map(machines.map((m) => [Number(m.id), m]));
+
+    let syncedMachines = 0;
+    let pendingMachines = 0;
+    let errorMachines = 0;
+    let protectedMachines = 0;
+    let totalBlockedEvents = 0;
+
+    const machineStats = machines.map((m) => {
+      const eff = resolveEffectivePolicyForMachine(m, policies);
+      const st = statusMap.get(Number(m.id)) || null;
+      const isMatch = Boolean(st?.applied_policy_hash && st.applied_policy_hash === eff.policy_hash);
+      totalBlockedEvents += Number(st?.blocked_events_total || 0);
+      if (eff.has_active_restrictions) {
+        protectedMachines += 1;
+        if (st?.sync_status === 'ERROR' && isMatch) errorMachines += 1;
+        else if (isMatch && st?.sync_status === 'APPLIED') syncedMachines += 1;
+        else pendingMachines += 1;
+      } else if (isMatch && st?.sync_status === 'APPLIED') {
+        syncedMachines += 1;
+      }
+      return { machine: m, eff, st, isMatch };
+    });
+
+    const enrichedPolicies = policies.map((p) => {
+      let scopeLabel = 'Toda a Rede (Global)';
+      let scopeSublabel = `${machines.length} estações`;
+      if (p.scope_type === 'UNIT') {
+        const u = unitById.get(Number(p.scope_id));
+        scopeLabel = u ? u.name : `Unidade #${p.scope_id}`;
+        scopeSublabel = u?.neighborhood || u?.code || 'Unidade';
+      } else if (p.scope_type === 'SECTOR') {
+        const s = sectorById.get(Number(p.scope_id));
+        const u = s ? unitById.get(Number(s.unit_id)) : null;
+        scopeLabel = s ? s.name : `Setor #${p.scope_id}`;
+        scopeSublabel = u ? u.name : 'Setor';
+      } else if (p.scope_type === 'MACHINE') {
+        const m = machineById.get(Number(p.scope_id));
+        scopeLabel = m ? m.hostname : `Estação #${p.scope_id}`;
+        scopeSublabel = m ? `${m.unit_name || ''} · ${m.sector_name || ''}`.replace(/^ · | · $/g, '') : 'Estação';
+      }
+
+      const affected = machineStats.filter((entry) =>
+        entry.eff.matched_policies.some((mp) => Number(mp.id) === Number(p.id))
+      );
+      const affectedSynced = affected.filter((e) => e.isMatch && e.st?.sync_status === 'APPLIED').length;
+
+      return {
+        ...p,
+        scope_label: scopeLabel,
+        scope_sublabel: scopeSublabel,
+        affected_machines_count: affected.length,
+        synced_machines_count: affectedSynced,
+      };
+    });
+
+    return {
+      summary: {
+        total_policies: enrichedPolicies.length,
+        active_policies: enrichedPolicies.filter((p) => Number(p.is_enabled) === 1).length,
+        total_machines: machines.length,
+        protected_machines: protectedMachines,
+        synced_machines: syncedMachines,
+        pending_machines: pendingMachines,
+        error_machines: errorMachines,
+        total_blocked_events: totalBlockedEvents,
+      },
+      policies: enrichedPolicies,
     };
   }
 }

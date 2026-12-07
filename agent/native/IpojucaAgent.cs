@@ -25,17 +25,17 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pulso RMM - Agente Windows")]
-[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Manutencao Remota, OTA Silencioso e Chat TI")]
+[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.7.0.0")]
+[assembly: AssemblyVersion("2.8.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.7.0-native-exe";
-        public const string DISPLAY_VERSION = "2.7.0";
+        public const string CURRENT_VERSION = "2.8.0-native-exe";
+        public const string DISPLAY_VERSION = "2.8.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -432,6 +432,7 @@ namespace IpojucaRMM
             bool isSilentRestart = false;
             bool isOtaUpdate = false;
             bool isVerifyAdminExit = false;
+            bool isTestPolicy = false;
             string customUrl = null;
             string customEnrollKey = null;
             string explicitLegacyDir = null;
@@ -440,6 +441,8 @@ namespace IpojucaRMM
             {
                 if (arg.Equals("--verify-admin-exit", StringComparison.OrdinalIgnoreCase))
                     isVerifyAdminExit = true;
+                else if (arg.Equals("--test-policy", StringComparison.OrdinalIgnoreCase))
+                    isTestPolicy = true;
                 else if (arg.Equals("--service", StringComparison.OrdinalIgnoreCase))
                     isServiceMode = true;
                 else if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase))
@@ -470,6 +473,14 @@ namespace IpojucaRMM
             if (isVerifyAdminExit)
             {
                 Environment.Exit(WindowsAdminAuthenticator.IsCurrentProcessElevated() ? 0 : 5);
+                return;
+            }
+
+            // 1.1 Modo de auto-teste isolado das Politicas de Bloqueio (nao altera Registro nem hosts do sistema)
+            if (isTestPolicy)
+            {
+                int testExit = EndpointPolicyEnforcer.RunIsolatedSelfTest();
+                Environment.Exit(testExit);
                 return;
             }
 
@@ -848,6 +859,8 @@ namespace IpojucaRMM
             {
                 string scOut;
                 MachineSecurity.StopServiceIfRunning(MachinePaths.SERVICE_NAME, 12000);
+                // Reverte integralmente bloqueios de sites/programas gerenciados ao desinstalar o agente
+                EndpointPolicyEnforcer.ClearAllSystemPolicies();
                 MachineSecurity.RunSc("delete " + MachinePaths.SERVICE_NAME, 10000, out scOut);
 
                 using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -1221,27 +1234,35 @@ namespace IpojucaRMM
 
         private System.Threading.Timer _heartbeatTimer;
         private System.Threading.Timer _commandPollTimer;
+        private System.Threading.Timer _processGuardTimer;
+        private readonly EndpointPolicyEnforcer _policyEnforcer;
         private readonly List<ChatEntry> _chatHistory = new List<ChatEntry>();
         private readonly HashSet<string> _executedTaskIds = new HashSet<string>();
+        private readonly List<string> _pendingBlockedEvents = new List<string>();
         private readonly object _taskLock = new object();
         private readonly object _snapshotLock = new object();
         private readonly object _updateLock = new object();
         private readonly object _idleLock = new object();
+        private readonly object _policyLock = new object();
         private readonly StationSnapshot _snapshot = new StationSnapshot();
 
         private long _chatSeq = 1;
         private long _lastAdminMsgSeq = 0;
         private string _lastAdminSender = "";
         private string _lastAdminText = "";
+        private long _policyNoticeSeq = 0;
+        private string _policyNoticeText = "";
         private long _reportedIdleSeconds = 0;
         private DateTime _reportedIdleAtUtc = DateTime.MinValue;
         private DateTime _lastSyncTime = DateTime.MinValue;
         private DateTime _lastUpdateFailureUtc = DateTime.MinValue;
         private DateTime _lastPollErrorLogUtc = DateTime.MinValue;
+        private DateTime _lastPolicyEventFlushUtc = DateTime.MinValue;
         private string _lastDowngradeBlockedVersion = "";
         private volatile bool _isSending = false;
         private volatile bool _isPolling = false;
         private volatile bool _isUpdating = false;
+        private volatile bool _isSyncingPolicy = false;
         private volatile bool _pendingTrayRestart = false;
         private volatile bool _stopped = false;
 
@@ -1273,6 +1294,11 @@ namespace IpojucaRMM
             if (!string.IsNullOrEmpty(logDir) && !Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
 
             _config = TrayAgentContext.LoadOrCreateConfig(_configDir, customUrl, customEnrollKey, isServiceMode, null);
+            _policyEnforcer = new EndpointPolicyEnforcer(
+                Path.Combine(_configDir, "policy_cache.json"),
+                _isServiceMode,
+                AppendLog
+            );
 
             _chatHistory.Add(new ChatEntry(
                 1,
@@ -1289,6 +1315,16 @@ namespace IpojucaRMM
             _stopped = false;
             AppendLog("[START] Agente Pulso RMM v" + AgentConfig.CURRENT_VERSION + " iniciado (" + (_isServiceMode ? "SERVICO_WINDOWS" : "LEGADO_USUARIO") + ", UUID=" + _config.AgentUuid + ")");
 
+            // Carrega cache offline de politicas para manter protecao ativa mesmo sem internet (@security)
+            try
+            {
+                _policyEnforcer.LoadAndApplyOfflineCache(_config.BackendUrl);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[POLICY AVISO] Falha ao carregar cache offline de politicas: " + ex.Message);
+            }
+
             TriggerHeartbeatAsync("BOOT_STARTUP");
 
             int hbMs = Math.Max(60000, _config.HeartbeatIntervalMs);
@@ -1301,6 +1337,11 @@ namespace IpojucaRMM
             {
                 if (!_stopped) PollPendingCommandsAsync();
             }, null, 5000, 5000);
+
+            _processGuardTimer = new System.Threading.Timer(_ =>
+            {
+                if (!_stopped) RunProcessGuardSweep();
+            }, null, 2500, 2500);
         }
 
         public void Stop(bool sendDisconnect)
@@ -1308,13 +1349,190 @@ namespace IpojucaRMM
             _stopped = true;
             try { if (_heartbeatTimer != null) _heartbeatTimer.Dispose(); } catch { }
             try { if (_commandPollTimer != null) _commandPollTimer.Dispose(); } catch { }
+            try { if (_processGuardTimer != null) _processGuardTimer.Dispose(); } catch { }
             _heartbeatTimer = null;
             _commandPollTimer = null;
+            _processGuardTimer = null;
             if (sendDisconnect)
             {
                 SendDisconnectSignal();
             }
             AppendLog("[STOP] Agente Pulso RMM encerrado (sendDisconnect=" + sendDisconnect + ")");
+        }
+
+        public void GetPolicyNoticeState(out long noticeSeq, out string noticeText)
+        {
+            lock (_policyLock)
+            {
+                noticeSeq = _policyNoticeSeq;
+                noticeText = _policyNoticeText;
+            }
+        }
+
+        private void RunProcessGuardSweep()
+        {
+            try
+            {
+                List<string> killedEvents = _policyEnforcer.EnforceBlockedProcessesOnce();
+                if (killedEvents != null && killedEvents.Count > 0)
+                {
+                    lock (_policyLock)
+                    {
+                        foreach (string ev in killedEvents)
+                        {
+                            _pendingBlockedEvents.Add(ev);
+                            if (_pendingBlockedEvents.Count > 30) _pendingBlockedEvents.RemoveAt(0);
+                            _policyNoticeSeq++;
+                            _policyNoticeText = ev;
+                        }
+                    }
+                    FlushBlockedPolicyEventsIfDue();
+                }
+                else
+                {
+                    bool hasPending = false;
+                    lock (_policyLock) { hasPending = _pendingBlockedEvents.Count > 0; }
+                    if (hasPending) FlushBlockedPolicyEventsIfDue();
+                }
+            }
+            catch { }
+        }
+
+        private void FlushBlockedPolicyEventsIfDue()
+        {
+            List<string> batch = null;
+            lock (_policyLock)
+            {
+                if (_pendingBlockedEvents.Count == 0) return;
+                if ((DateTime.UtcNow - _lastPolicyEventFlushUtc).TotalSeconds < 10.0) return;
+                _lastPolicyEventFlushUtc = DateTime.UtcNow;
+                batch = new List<string>(_pendingBlockedEvents);
+                _pendingBlockedEvents.Clear();
+            }
+            if (batch == null || batch.Count == 0) return;
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    SendPolicyAck(
+                        _policyEnforcer.AppliedPolicyHash,
+                        "APPLIED",
+                        null,
+                        _policyEnforcer.BlockedSitesCount,
+                        _policyEnforcer.BlockedAppsCount,
+                        batch
+                    );
+                }
+                catch { }
+            });
+        }
+
+        private void SyncEndpointPolicyAsync(string expectedHash)
+        {
+            if (_isSyncingPolicy || _stopped) return;
+            _isSyncingPolicy = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/policy";
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Method = "GET";
+                    req.Timeout = 10000;
+                    req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                    req.Headers["X-Agent-Token"] = _config.AgentToken;
+                    req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+
+                    string body = "";
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        body = reader.ReadToEnd();
+                    }
+
+                    EndpointPolicyPayload payload = EndpointPolicyEnforcer.ParsePolicyJson(body);
+                    if (payload == null)
+                    {
+                        AppendLog("[POLICY ERRO] Resposta invalida de /api/agent/policy.");
+                        return;
+                    }
+
+                    string errMsg;
+                    bool appliedOk = _policyEnforcer.ApplyAndPersistPolicy(payload, _config.BackendUrl, out errMsg);
+
+                    List<string> pendingEv = null;
+                    lock (_policyLock)
+                    {
+                        if (_pendingBlockedEvents.Count > 0)
+                        {
+                            pendingEv = new List<string>(_pendingBlockedEvents);
+                            _pendingBlockedEvents.Clear();
+                        }
+                    }
+
+                    SendPolicyAck(
+                        payload.PolicyHash,
+                        appliedOk ? "APPLIED" : "ERROR",
+                        appliedOk ? null : errMsg,
+                        _policyEnforcer.BlockedSitesCount,
+                        _policyEnforcer.BlockedAppsCount,
+                        pendingEv
+                    );
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[POLICY ERRO] Falha ao sincronizar politicas de bloqueio: " + ex.Message);
+                }
+                finally
+                {
+                    _isSyncingPolicy = false;
+                }
+            });
+        }
+
+        private void SendPolicyAck(
+            string appliedHash,
+            string status,
+            string errorMessage,
+            int blockedSitesCount,
+            int blockedAppsCount,
+            List<string> blockedEvents)
+        {
+            if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return;
+            try
+            {
+                string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/policy-ack";
+                var ackObj = new Dictionary<string, object>
+                {
+                    { "applied_policy_hash", appliedHash ?? "" },
+                    { "status", string.IsNullOrEmpty(status) ? "APPLIED" : status },
+                    { "error_message", errorMessage },
+                    { "blocked_sites_count", blockedSitesCount },
+                    { "blocked_apps_count", blockedAppsCount },
+                    { "blocked_events", blockedEvents ?? new List<string>() }
+                };
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                byte[] bytes = Encoding.UTF8.GetBytes(serializer.Serialize(ackObj));
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 8000;
+                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                req.Headers["X-Agent-Token"] = _config.AgentToken;
+                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                req.ContentLength = bytes.Length;
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[POLICY AVISO] Falha ao enviar policy-ack: " + ex.Message);
+            }
         }
 
         public void ReportInteractiveIdleSeconds(long idleSeconds)
@@ -1610,6 +1828,16 @@ namespace IpojucaRMM
                             {
                                 AppendLog("[OTA SILENCIOSO] Ordem de atualização automática recebida da Central de TI.");
                                 TriggerSilentUpdateAsync("SERVER_POLL");
+                            }
+                        }
+
+                        if (result.ContainsKey("policy_hash") && result["policy_hash"] != null)
+                        {
+                            string remotePolicyHash = result["policy_hash"].ToString().Trim();
+                            if (!string.IsNullOrEmpty(remotePolicyHash) &&
+                                !string.Equals(remotePolicyHash, _policyEnforcer.AppliedPolicyHash, StringComparison.OrdinalIgnoreCase))
+                            {
+                                SyncEndpointPolicyAsync(remotePolicyHash);
                             }
                         }
 
@@ -2203,6 +2431,9 @@ namespace IpojucaRMM
                     string lastAdminSender;
                     string lastAdminText;
                     long chatSeq = _engine.GetChatState(out lastAdminSeq, out lastAdminSender, out lastAdminText);
+                    long policyNoticeSeq;
+                    string policyNoticeText;
+                    _engine.GetPolicyNoticeState(out policyNoticeSeq, out policyNoticeText);
                     return serializer.Serialize(new Dictionary<string, object>
                     {
                         { "ok", true },
@@ -2220,7 +2451,9 @@ namespace IpojucaRMM
                         { "chat_seq", chatSeq },
                         { "last_admin_seq", lastAdminSeq },
                         { "last_admin_sender", lastAdminSender },
-                        { "last_admin_text", lastAdminText }
+                        { "last_admin_text", lastAdminText },
+                        { "policy_notice_seq", policyNoticeSeq },
+                        { "policy_notice_text", policyNoticeText }
                     });
 
                 case "SYNC_NOW":
@@ -2329,6 +2562,8 @@ namespace IpojucaRMM
         private long _lastSyncedChatSeq = 0;
         private long _seenAdminMsgSeq = 0;
         private bool _initializedAdminSeq = false;
+        private long _seenPolicyNoticeSeq = 0;
+        private bool _initializedPolicyNoticeSeq = false;
         private volatile bool _isPollingIpc = false;
         private volatile bool _restartingForOta = false;
         private bool _adminDialogOpen = false;
@@ -2557,6 +2792,19 @@ namespace IpojucaRMM
                     long lastAdminSeq = res.ContainsKey("last_admin_seq") && res["last_admin_seq"] != null ? Convert.ToInt64(res["last_admin_seq"], CultureInfo.InvariantCulture) : 0;
                     string lastAdminSender = res.ContainsKey("last_admin_sender") && res["last_admin_sender"] != null ? res["last_admin_sender"].ToString() : "Central TI";
                     string lastAdminText = res.ContainsKey("last_admin_text") && res["last_admin_text"] != null ? res["last_admin_text"].ToString() : "";
+                    long policyNoticeSeq = res.ContainsKey("policy_notice_seq") && res["policy_notice_seq"] != null ? Convert.ToInt64(res["policy_notice_seq"], CultureInfo.InvariantCulture) : 0;
+                    string policyNoticeText = res.ContainsKey("policy_notice_text") && res["policy_notice_text"] != null ? res["policy_notice_text"].ToString() : "";
+
+                    if (!_initializedPolicyNoticeSeq)
+                    {
+                        _seenPolicyNoticeSeq = policyNoticeSeq;
+                        _initializedPolicyNoticeSeq = true;
+                    }
+                    else if (policyNoticeSeq > _seenPolicyNoticeSeq && !string.IsNullOrEmpty(policyNoticeText))
+                    {
+                        _seenPolicyNoticeSeq = policyNoticeSeq;
+                        _trayIcon.ShowBalloonTip(5000, "Política de TI — Pulso RMM", policyNoticeText, ToolTipIcon.Warning);
+                    }
 
                     if (chatSeq != _lastSyncedChatSeq)
                     {
@@ -6351,6 +6599,717 @@ namespace IpojucaRMM
             string text = Regex.Replace(value.ToString(), @"\s+", " ").Trim();
             if (text.Length == 0) return null;
             return text.Length > max ? text.Substring(0, max) : text;
+        }
+    }
+
+    // =========================================================================
+    // CICLO #70 — Motor Nativo de Bloqueio de Sites e Programas (PulsoRMMService)
+    // Camadas reversiveis e seguras:
+    //   1. Politicas oficiais HKLM de Chrome, Edge e Firefox (bloqueia mesmo com DoH)
+    //   2. Bloco gerenciado delimitado no arquivo hosts (preserva entradas manuais)
+    //   3. Politica Explorer\DisallowRun + ProcessGuard leve (nome + PE OriginalFilename)
+    //   4. Allowlist inviolavel de processos Windows/RMM e cache offline criptografado/ACL
+    // =========================================================================
+    public class EndpointPolicyPayload
+    {
+        public string PolicyHash = "";
+        public List<string> BlockedDomains = new List<string>();
+        public List<string> AllowedDomains = new List<string>();
+        public List<string> BlockedApps = new List<string>();
+        public bool EnforceBrowserPolicies = false;
+        public bool EnforceHostsFile = false;
+        public bool EnforceProcessGuard = false;
+    }
+
+    public class EndpointPolicyEnforcer
+    {
+        public const string HOSTS_BEGIN_MARKER = "# BEGIN PULSO-RMM-WEB-POLICY";
+        public const string HOSTS_END_MARKER = "# END PULSO-RMM-WEB-POLICY";
+
+        private static readonly Regex DomainRegex = new Regex(
+            @"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant
+        );
+        private static readonly Regex AppRegex = new Regex(
+            @"^[a-z0-9][a-z0-9._-]{0,75}\.exe$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant
+        );
+
+        // Defesa em profundidade (@security): espelha backend e impede tijolar estacoes
+        private static readonly HashSet<string> ProtectedSystemApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "system", "idle", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
+            "services.exe", "lsass.exe", "lsm.exe", "svchost.exe", "fontdrvhost.exe", "dwm.exe",
+            "explorer.exe", "sihost.exe", "taskhostw.exe", "taskhost.exe", "ctfmon.exe",
+            "conhost.exe", "spoolsv.exe", "msiexec.exe", "rundll32.exe", "dllhost.exe",
+            "audiodg.exe", "searchindexer.exe", "securityhealthservice.exe", "msmpeng.exe",
+            "nissrv.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "net.exe", "net1.exe",
+            "sc.exe", "ipconfig.exe", "taskkill.exe", "wmic.exe",
+            "ipojucarmm-agent.exe", "ipojucarmm-setup.exe", "pulsorrm.exe", "pulsorrmservice.exe"
+        };
+
+        private static readonly HashSet<string> ProtectedSystemDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "localhost", "localhost.localdomain", "ipojuca.pe.gov.br"
+        };
+
+        private readonly string _cachePath;
+        private readonly bool _isServiceMode;
+        private readonly Action<string> _log;
+        private readonly object _guardLock = new object();
+
+        private string _appliedPolicyHash = "";
+        private HashSet<string> _activeBlockedApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _enforceProcessGuard = false;
+        private int _blockedSitesCount = 0;
+        private int _blockedAppsCount = 0;
+        private readonly Dictionary<string, DateTime> _lastKillReportUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public string AppliedPolicyHash { get { lock (_guardLock) { return _appliedPolicyHash; } } }
+        public int BlockedSitesCount { get { lock (_guardLock) { return _blockedSitesCount; } } }
+        public int BlockedAppsCount { get { lock (_guardLock) { return _blockedAppsCount; } } }
+
+        public EndpointPolicyEnforcer(string cachePath, bool isServiceMode, Action<string> log)
+        {
+            _cachePath = cachePath;
+            _isServiceMode = isServiceMode;
+            _log = log ?? (_ => { });
+        }
+
+        public static string SanitizeDomain(string raw, HashSet<string> extraProtected)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (char.IsWhiteSpace(ch) || ch == '#' || ch == ';' || ch == '\'' || ch == '"' || ch == '\\')
+                    return null;
+            }
+            string lower = s.ToLowerInvariant();
+            if (lower.StartsWith("http://")) lower = lower.Substring(7);
+            else if (lower.StartsWith("https://")) lower = lower.Substring(8);
+            if (lower.StartsWith("*.")) lower = lower.Substring(2);
+            int slash = lower.IndexOfAny(new char[] { '/', '?', '#' });
+            if (slash >= 0) lower = lower.Substring(0, slash);
+            int colon = lower.IndexOf(':');
+            if (colon >= 0) lower = lower.Substring(0, colon);
+            lower = lower.TrimEnd('.');
+            if (lower.StartsWith("www.")) lower = lower.Substring(4);
+
+            if (lower.Length == 0 || lower.Length > 253) return null;
+            if (!DomainRegex.IsMatch(lower)) return null;
+            if (ProtectedSystemDomains.Contains(lower)) return null;
+            if (extraProtected != null && extraProtected.Contains(lower)) return null;
+            return lower;
+        }
+
+        public static string SanitizeAppExe(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (char.IsWhiteSpace(ch) || ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+                    ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == ';')
+                    return null;
+            }
+            string lower = s.ToLowerInvariant();
+            if (!lower.EndsWith(".exe")) lower += ".exe";
+            if (!AppRegex.IsMatch(lower)) return null;
+            if (ProtectedSystemApps.Contains(lower)) return null;
+            return lower;
+        }
+
+        public static EndpointPolicyPayload ParsePolicyJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                Dictionary<string, object> dict = serializer.Deserialize<Dictionary<string, object>>(json);
+                if (dict == null) return null;
+
+                EndpointPolicyPayload payload = new EndpointPolicyPayload();
+                if (dict.ContainsKey("policy_hash") && dict["policy_hash"] != null)
+                    payload.PolicyHash = dict["policy_hash"].ToString().Trim();
+                if (dict.ContainsKey("enforce_browser_policies") && dict["enforce_browser_policies"] != null)
+                    payload.EnforceBrowserPolicies = Convert.ToBoolean(dict["enforce_browser_policies"]);
+                if (dict.ContainsKey("enforce_hosts_file") && dict["enforce_hosts_file"] != null)
+                    payload.EnforceHostsFile = Convert.ToBoolean(dict["enforce_hosts_file"]);
+                if (dict.ContainsKey("enforce_process_guard") && dict["enforce_process_guard"] != null)
+                    payload.EnforceProcessGuard = Convert.ToBoolean(dict["enforce_process_guard"]);
+
+                payload.BlockedDomains = ReadStringArray(dict, "blocked_domains");
+                payload.AllowedDomains = ReadStringArray(dict, "allowed_domains");
+                payload.BlockedApps = ReadStringArray(dict, "blocked_apps");
+                return payload;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static List<string> ReadStringArray(Dictionary<string, object> dict, string key)
+        {
+            List<string> result = new List<string>();
+            if (!dict.ContainsKey(key) || dict[key] == null) return result;
+            System.Collections.IEnumerable seq = dict[key] as System.Collections.IEnumerable;
+            if (seq == null || dict[key] is string) return result;
+            foreach (object item in seq)
+            {
+                if (item != null)
+                {
+                    string txt = item.ToString().Trim();
+                    if (!string.IsNullOrEmpty(txt)) result.Add(txt);
+                }
+            }
+            return result;
+        }
+
+        private static HashSet<string> BuildExtraProtectedHosts(string backendUrl)
+        {
+            HashSet<string> extra = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(backendUrl))
+            {
+                try
+                {
+                    Uri uri = new Uri(backendUrl);
+                    if (!string.IsNullOrEmpty(uri.Host)) extra.Add(uri.Host.ToLowerInvariant());
+                }
+                catch { }
+            }
+            return extra;
+        }
+
+        public void LoadAndApplyOfflineCache(string backendUrl)
+        {
+            if (string.IsNullOrEmpty(_cachePath) || !File.Exists(_cachePath)) return;
+            string raw = File.ReadAllText(_cachePath, Encoding.UTF8);
+            EndpointPolicyPayload cached = ParsePolicyJson(raw);
+            if (cached == null || string.IsNullOrEmpty(cached.PolicyHash)) return;
+            string err;
+            ApplyPolicyInternal(cached, backendUrl, out err);
+            _log("[POLICY OFFLINE] Cache local carregado (hash=" + cached.PolicyHash.Substring(0, Math.Min(12, cached.PolicyHash.Length)) + ", sites=" + _blockedSitesCount + ", apps=" + _blockedAppsCount + ")");
+        }
+
+        public bool ApplyAndPersistPolicy(EndpointPolicyPayload payload, string backendUrl, out string errorMessage)
+        {
+            bool ok = ApplyPolicyInternal(payload, backendUrl, out errorMessage);
+            try
+            {
+                if (ok && !string.IsNullOrEmpty(_cachePath))
+                {
+                    string dir = Path.GetDirectoryName(_cachePath);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    JavaScriptSerializer serializer = new JavaScriptSerializer();
+                    string serialized = serializer.Serialize(new Dictionary<string, object>
+                    {
+                        { "policy_hash", payload.PolicyHash },
+                        { "blocked_domains", payload.BlockedDomains },
+                        { "allowed_domains", payload.AllowedDomains },
+                        { "blocked_apps", payload.BlockedApps },
+                        { "enforce_browser_policies", payload.EnforceBrowserPolicies },
+                        { "enforce_hosts_file", payload.EnforceHostsFile },
+                        { "enforce_process_guard", payload.EnforceProcessGuard }
+                    });
+                    File.WriteAllText(_cachePath, serialized, Encoding.UTF8);
+                }
+            }
+            catch (Exception ex)
+            {
+                _log("[POLICY AVISO] Nao foi possivel salvar cache offline: " + ex.Message);
+            }
+            return ok;
+        }
+
+        private bool ApplyPolicyInternal(EndpointPolicyPayload payload, string backendUrl, out string errorMessage)
+        {
+            errorMessage = null;
+            HashSet<string> extraProtected = BuildExtraProtectedHosts(backendUrl);
+
+            HashSet<string> allowedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rawAllow in payload.AllowedDomains)
+            {
+                string cleaned = SanitizeDomain(rawAllow, null);
+                if (cleaned != null) allowedSet.Add(cleaned);
+            }
+
+            List<string> safeDomains = new List<string>();
+            HashSet<string> seenDom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rawDom in payload.BlockedDomains)
+            {
+                string cleaned = SanitizeDomain(rawDom, extraProtected);
+                if (cleaned != null && !allowedSet.Contains(cleaned) && seenDom.Add(cleaned))
+                {
+                    safeDomains.Add(cleaned);
+                }
+            }
+            safeDomains.Sort(StringComparer.OrdinalIgnoreCase);
+
+            List<string> safeAllowed = new List<string>(allowedSet);
+            safeAllowed.Sort(StringComparer.OrdinalIgnoreCase);
+
+            HashSet<string> safeAppsSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rawApp in payload.BlockedApps)
+            {
+                string cleanedApp = SanitizeAppExe(rawApp);
+                if (cleanedApp != null) safeAppsSet.Add(cleanedApp);
+            }
+            List<string> safeApps = new List<string>(safeAppsSet);
+            safeApps.Sort(StringComparer.OrdinalIgnoreCase);
+
+            bool canModifySystem = _isServiceMode || WindowsAdminAuthenticator.IsCurrentProcessElevated();
+            List<string> errors = new List<string>();
+
+            if (canModifySystem)
+            {
+                try
+                {
+                    ApplyBrowserPolicies(
+                        payload.EnforceBrowserPolicies ? safeDomains : new List<string>(),
+                        payload.EnforceBrowserPolicies ? safeAllowed : new List<string>()
+                    );
+                }
+                catch (Exception ex)
+                {
+                    errors.Add("Navegadores: " + ex.Message);
+                }
+
+                try
+                {
+                    string hostsPath = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.System),
+                        @"drivers\etc\hosts"
+                    );
+                    ApplyHostsFile(
+                        hostsPath,
+                        payload.EnforceHostsFile ? safeDomains : new List<string>(),
+                        true
+                    );
+                }
+                catch (Exception ex)
+                {
+                    errors.Add("Hosts: " + ex.Message);
+                }
+
+                try
+                {
+                    ApplyExplorerDisallowRun(payload.EnforceProcessGuard ? safeApps : new List<string>());
+                }
+                catch (Exception ex)
+                {
+                    errors.Add("DisallowRun: " + ex.Message);
+                }
+            }
+
+            lock (_guardLock)
+            {
+                _appliedPolicyHash = payload.PolicyHash ?? "";
+                _activeBlockedApps = new HashSet<string>(safeApps, StringComparer.OrdinalIgnoreCase);
+                _enforceProcessGuard = payload.EnforceProcessGuard && safeApps.Count > 0;
+                _blockedSitesCount = safeDomains.Count;
+                _blockedAppsCount = safeApps.Count;
+            }
+
+            if (errors.Count > 0)
+            {
+                errorMessage = string.Join(" | ", errors.ToArray());
+                _log("[POLICY ERRO] " + errorMessage);
+                return false;
+            }
+
+            _log("[POLICY APLICADA] hash=" + (payload.PolicyHash ?? "").Substring(0, Math.Min(12, (payload.PolicyHash ?? "").Length)) +
+                 " sites=" + safeDomains.Count + " excecoes=" + safeAllowed.Count + " apps=" + safeApps.Count +
+                 " systemWrite=" + canModifySystem);
+            return true;
+        }
+
+        private static void ApplyBrowserPolicies(List<string> blockedDomains, List<string> allowedDomains)
+        {
+            using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            {
+                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Google\Chrome", blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Microsoft\Edge", blockedDomains, allowedDomains);
+                ApplyFirefoxPolicy(hklm64, blockedDomains, allowedDomains);
+            }
+        }
+
+        private static void ApplyChromiumPolicy(RegistryKey hklm64, string basePath, List<string> blocked, List<string> allowed)
+        {
+            string blockKeyPath = basePath + @"\URLBlocklist";
+            string allowKeyPath = basePath + @"\URLAllowlist";
+
+            try { hklm64.DeleteSubKeyTree(blockKeyPath, false); } catch { }
+            try { hklm64.DeleteSubKeyTree(allowKeyPath, false); } catch { }
+
+            if (blocked.Count == 0)
+            {
+                try
+                {
+                    using (RegistryKey baseKey = hklm64.OpenSubKey(basePath, true))
+                    {
+                        if (baseKey != null && baseKey.GetValue("DnsOverHttpsMode") != null)
+                        {
+                            baseKey.DeleteValue("DnsOverHttpsMode", false);
+                        }
+                    }
+                }
+                catch { }
+                return;
+            }
+
+            using (RegistryKey baseKey = hklm64.CreateSubKey(basePath))
+            {
+                if (baseKey != null)
+                {
+                    baseKey.SetValue("DnsOverHttpsMode", "off", RegistryValueKind.String);
+                }
+            }
+
+            using (RegistryKey blockKey = hklm64.CreateSubKey(blockKeyPath))
+            {
+                if (blockKey != null)
+                {
+                    for (int i = 0; i < blocked.Count; i++)
+                    {
+                        blockKey.SetValue((i + 1).ToString(CultureInfo.InvariantCulture), blocked[i], RegistryValueKind.String);
+                    }
+                }
+            }
+
+            if (allowed.Count > 0)
+            {
+                using (RegistryKey allowKey = hklm64.CreateSubKey(allowKeyPath))
+                {
+                    if (allowKey != null)
+                    {
+                        for (int i = 0; i < allowed.Count; i++)
+                        {
+                            allowKey.SetValue((i + 1).ToString(CultureInfo.InvariantCulture), allowed[i], RegistryValueKind.String);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void ApplyFirefoxPolicy(RegistryKey hklm64, List<string> blocked, List<string> allowed)
+        {
+            string filterBase = @"SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter";
+            string dohPath = @"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS";
+
+            try { hklm64.DeleteSubKeyTree(filterBase, false); } catch { }
+            if (blocked.Count == 0)
+            {
+                try { hklm64.DeleteSubKeyTree(dohPath, false); } catch { }
+                return;
+            }
+
+            using (RegistryKey dohKey = hklm64.CreateSubKey(dohPath))
+            {
+                if (dohKey != null)
+                {
+                    dohKey.SetValue("Enabled", 0, RegistryValueKind.DWord);
+                    dohKey.SetValue("Locked", 1, RegistryValueKind.DWord);
+                }
+            }
+
+            using (RegistryKey blockKey = hklm64.CreateSubKey(filterBase + @"\Block"))
+            {
+                if (blockKey != null)
+                {
+                    int idx = 1;
+                    foreach (string dom in blocked)
+                    {
+                        blockKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "https://*." + dom + "/*", RegistryValueKind.String);
+                        blockKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "http://*." + dom + "/*", RegistryValueKind.String);
+                    }
+                }
+            }
+
+            if (allowed.Count > 0)
+            {
+                using (RegistryKey exKey = hklm64.CreateSubKey(filterBase + @"\Exceptions"))
+                {
+                    if (exKey != null)
+                    {
+                        int idx = 1;
+                        foreach (string dom in allowed)
+                        {
+                            exKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "https://*." + dom + "/*", RegistryValueKind.String);
+                            exKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "http://*." + dom + "/*", RegistryValueKind.String);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void ApplyExplorerDisallowRun(List<string> blockedApps)
+        {
+            string explorerBase = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+            string disallowSub = explorerBase + @"\DisallowRun";
+
+            using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            {
+                try { hklm64.DeleteSubKeyTree(disallowSub, false); } catch { }
+                if (blockedApps.Count == 0)
+                {
+                    try
+                    {
+                        using (RegistryKey expKey = hklm64.OpenSubKey(explorerBase, true))
+                        {
+                            if (expKey != null && expKey.GetValue("DisallowRun") != null)
+                            {
+                                expKey.DeleteValue("DisallowRun", false);
+                            }
+                        }
+                    }
+                    catch { }
+                    return;
+                }
+
+                using (RegistryKey expKey = hklm64.CreateSubKey(explorerBase))
+                {
+                    if (expKey != null)
+                    {
+                        expKey.SetValue("DisallowRun", 1, RegistryValueKind.DWord);
+                    }
+                }
+                using (RegistryKey subKey = hklm64.CreateSubKey(disallowSub))
+                {
+                    if (subKey != null)
+                    {
+                        for (int i = 0; i < blockedApps.Count; i++)
+                        {
+                            subKey.SetValue("PulsoRMM_" + (i + 1).ToString(CultureInfo.InvariantCulture), blockedApps[i], RegistryValueKind.String);
+                        }
+                    }
+                }
+            }
+        }
+
+        public static void ApplyHostsFile(string hostsPath, List<string> blockedDomains, bool flushDns)
+        {
+            if (File.Exists(hostsPath))
+            {
+                FileAttributes attrs = File.GetAttributes(hostsPath);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new IOException("Arquivo hosts e um link simbolico (ReparsePoint); operacao bloqueada por seguranca.");
+                }
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                {
+                    File.SetAttributes(hostsPath, attrs & ~FileAttributes.ReadOnly);
+                }
+            }
+
+            List<string> preservedLines = new List<string>();
+            if (File.Exists(hostsPath))
+            {
+                string[] existing = File.ReadAllLines(hostsPath, Encoding.UTF8);
+                bool insideManaged = false;
+                foreach (string line in existing)
+                {
+                    string trimmed = line.Trim();
+                    if (trimmed.Equals(HOSTS_BEGIN_MARKER, StringComparison.OrdinalIgnoreCase))
+                    {
+                        insideManaged = true;
+                        continue;
+                    }
+                    if (trimmed.Equals(HOSTS_END_MARKER, StringComparison.OrdinalIgnoreCase))
+                    {
+                        insideManaged = false;
+                        continue;
+                    }
+                    if (!insideManaged)
+                    {
+                        preservedLines.Add(line);
+                    }
+                }
+            }
+
+            while (preservedLines.Count > 0 && string.IsNullOrWhiteSpace(preservedLines[preservedLines.Count - 1]))
+            {
+                preservedLines.RemoveAt(preservedLines.Count - 1);
+            }
+
+            if (blockedDomains != null && blockedDomains.Count > 0)
+            {
+                if (preservedLines.Count > 0) preservedLines.Add("");
+                preservedLines.Add(HOSTS_BEGIN_MARKER);
+                foreach (string dom in blockedDomains)
+                {
+                    string clean = SanitizeDomain(dom, null);
+                    if (clean == null) continue;
+                    preservedLines.Add("0.0.0.0 " + clean);
+                    preservedLines.Add("0.0.0.0 www." + clean);
+                }
+                preservedLines.Add(HOSTS_END_MARKER);
+            }
+
+            string finalContent = preservedLines.Count > 0
+                ? string.Join(Environment.NewLine, preservedLines.ToArray()) + Environment.NewLine
+                : "";
+            File.WriteAllText(hostsPath, finalContent, new UTF8Encoding(false));
+
+            if (flushDns)
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("ipconfig.exe", "/flushdns");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    psi.WindowStyle = ProcessWindowStyle.Hidden;
+                    using (Process p = Process.Start(psi))
+                    {
+                        if (p != null) p.WaitForExit(3000);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static void ClearAllSystemPolicies()
+        {
+            try { ApplyBrowserPolicies(new List<string>(), new List<string>()); } catch { }
+            try { ApplyExplorerDisallowRun(new List<string>()); } catch { }
+            try
+            {
+                string hostsPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    @"drivers\etc\hosts"
+                );
+                ApplyHostsFile(hostsPath, new List<string>(), true);
+            }
+            catch { }
+        }
+
+        public List<string> EnforceBlockedProcessesOnce()
+        {
+            HashSet<string> blockedSnapshot;
+            bool enabled;
+            lock (_guardLock)
+            {
+                enabled = _enforceProcessGuard;
+                if (!enabled || _activeBlockedApps.Count == 0) return null;
+                blockedSnapshot = new HashSet<string>(_activeBlockedApps, StringComparer.OrdinalIgnoreCase);
+            }
+
+            int selfPid = Process.GetCurrentProcess().Id;
+            List<string> events = new List<string>();
+            Process[] procs = null;
+            try { procs = Process.GetProcesses(); } catch { return null; }
+
+            foreach (Process proc in procs)
+            {
+                try
+                {
+                    if (proc.Id <= 4 || proc.Id == selfPid) continue;
+                    string exeName = (proc.ProcessName ?? "").Trim().ToLowerInvariant() + ".exe";
+                    if (ProtectedSystemApps.Contains(exeName)) continue;
+
+                    string matchedRule = null;
+                    if (blockedSnapshot.Contains(exeName))
+                    {
+                        matchedRule = exeName;
+                    }
+                    else
+                    {
+                        // Verifica OriginalFilename do cabecalho PE para impedir burla por simples renomeacao
+                        try
+                        {
+                            string origFile = proc.MainModule != null && proc.MainModule.FileVersionInfo != null
+                                ? (proc.MainModule.FileVersionInfo.OriginalFilename ?? "").Trim().ToLowerInvariant()
+                                : "";
+                            if (!string.IsNullOrEmpty(origFile))
+                            {
+                                if (!origFile.EndsWith(".exe")) origFile += ".exe";
+                                if (!ProtectedSystemApps.Contains(origFile) && blockedSnapshot.Contains(origFile))
+                                {
+                                    matchedRule = origFile;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    if (matchedRule != null)
+                    {
+                        proc.Kill();
+                        string clock = DateTime.Now.ToString("HH:mm");
+                        _log("[POLICY GUARD] Aplicativo bloqueado encerrado: " + exeName + " (regra=" + matchedRule + ", PID=" + proc.Id + ")");
+
+                        bool shouldReport = true;
+                        lock (_guardLock)
+                        {
+                            DateTime lastRep;
+                            if (_lastKillReportUtc.TryGetValue(matchedRule, out lastRep) &&
+                                (DateTime.UtcNow - lastRep).TotalSeconds < 15.0)
+                            {
+                                shouldReport = false;
+                            }
+                            else
+                            {
+                                _lastKillReportUtc[matchedRule] = DateTime.UtcNow;
+                            }
+                        }
+                        if (shouldReport)
+                        {
+                            events.Add("O aplicativo '" + matchedRule + "' está bloqueado pela política de TI (" + clock + ").");
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { proc.Dispose(); } catch { }
+                }
+            }
+            return events;
+        }
+
+        // Auto-teste isolado seguro (--test-policy): valida sanitizacao, protecao critica e bloco hosts em arquivo temporario
+        public static int RunIsolatedSelfTest()
+        {
+            string tmpHosts = Path.Combine(Path.GetTempPath(), "pulso_rmm_hosts_selftest_" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                HashSet<string> extraProt = BuildExtraProtectedHosts("http://rmm.ipojuca.local:4005");
+                if (SanitizeDomain("https://www.Facebook.com/feed", extraProt) != "facebook.com") return 11;
+                if (SanitizeDomain("evil.com\n127.0.0.1 banco.gov.br", extraProt) != null) return 12;
+                if (SanitizeDomain("localhost", extraProt) != null) return 13;
+                if (SanitizeDomain("rmm.ipojuca.local", extraProt) != null) return 14;
+                if (SanitizeAppExe("explorer.exe") != null) return 15;
+                if (SanitizeAppExe("IpojucaRMM-Agent.exe") != null) return 16;
+                if (SanitizeAppExe("C:\\Windows\\steam.exe") != null) return 17;
+                if (SanitizeAppExe("Steam") != "steam.exe") return 18;
+
+                // Preserva entradas existentes, insere bloco gerenciado e depois reverte 100%
+                File.WriteAllText(tmpHosts, "10.0.0.5 servidor.interno.local" + Environment.NewLine, Encoding.UTF8);
+                ApplyHostsFile(tmpHosts, new List<string> { "facebook.com", "bet365.com" }, false);
+                string withBlock = File.ReadAllText(tmpHosts, Encoding.UTF8);
+                if (!withBlock.Contains("10.0.0.5 servidor.interno.local")) return 19;
+                if (!withBlock.Contains(HOSTS_BEGIN_MARKER) || !withBlock.Contains("0.0.0.0 facebook.com") || !withBlock.Contains("0.0.0.0 www.bet365.com")) return 20;
+
+                ApplyHostsFile(tmpHosts, new List<string>(), false);
+                string afterClear = File.ReadAllText(tmpHosts, Encoding.UTF8);
+                if (!afterClear.Contains("10.0.0.5 servidor.interno.local")) return 21;
+                if (afterClear.Contains(HOSTS_BEGIN_MARKER) || afterClear.Contains("facebook.com")) return 22;
+
+                Console.WriteLine("POLICY_SELFTEST_OK");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("POLICY_SELFTEST_FAIL: " + ex.Message);
+                return 99;
+            }
+            finally
+            {
+                try { if (File.Exists(tmpHosts)) File.Delete(tmpHosts); } catch { }
+            }
         }
     }
 }

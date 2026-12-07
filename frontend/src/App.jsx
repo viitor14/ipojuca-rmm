@@ -1435,6 +1435,9 @@ function DashboardApp() {
   });
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [drawerTabRequest, setDrawerTabRequest] = useState(null);
+  const [policySyncNonce, setPolicySyncNonce] = useState(0);
+  const [settingsInitialSection, setSettingsInitialSection] = useState(null);
+  const [policyTargetMachine, setPolicyTargetMachine] = useState(null);
   const [topControlsCollapsed, setTopControlsCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem('rmm.topControlsCollapsed') === '1';
@@ -1801,6 +1804,12 @@ function DashboardApp() {
         if (auditEntry && auditEntry.id) {
           setLatestAuditEvent(auditEntry);
         }
+      },
+      onPoliciesUpdated: () => {
+        setPolicySyncNonce((n) => n + 1);
+      },
+      onPolicyMachineSynced: () => {
+        setPolicySyncNonce((n) => n + 1);
       },
     });
 
@@ -3105,12 +3114,19 @@ function DashboardApp() {
             })()}
 
             <DiagnosticDrawer
+              token={auth.token}
               diagnostics={diagnostics}
               units={units}
               chatMessages={chatMessages}
               taskCatalog={taskCatalog}
               currentUser={auth.user || { name: 'Operador', role: 'VIEWER' }}
               requestedTab={drawerTabRequest}
+              policySyncNonce={policySyncNonce}
+              onManageMachinePolicies={(targetMachine) => {
+                setSettingsInitialSection('POLICIES');
+                setPolicyTargetMachine(targetMachine || null);
+                setActiveModule('SETTINGS');
+              }}
               onDispatchTask={handleDispatchTask}
               onLoadPrinters={handleLoadPrinters}
               onRefreshTelemetryNow={handleRefreshTelemetryNow}
@@ -3376,10 +3392,15 @@ function DashboardApp() {
                 <SettingsView
                   token={auth.token}
                   currentUser={auth.user}
+                  units={units}
                   allMachines={allMachines}
                   agentInfo={agentInfo}
                   onDownloadAgent={handleDownloadAgent}
                   onRevokeMachine={handleRevokeMachine}
+                  initialSection={settingsInitialSection}
+                  policySyncNonce={policySyncNonce}
+                  policyTargetMachine={policyTargetMachine}
+                  onClearPolicyTarget={() => setPolicyTargetMachine(null)}
                 />
               )}
             </Suspense>

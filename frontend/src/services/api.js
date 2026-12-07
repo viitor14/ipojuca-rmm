@@ -269,6 +269,35 @@ export const rmmApi = {
   getAlerts(token) {
     return request('/api/alerts', { token });
   },
+  getPolicyCatalog(token) {
+    return request('/api/policies/catalog', { token });
+  },
+  getPolicies(token) {
+    return request('/api/policies', { token });
+  },
+  createPolicy(token, payload) {
+    return request('/api/policies', {
+      method: 'POST',
+      token,
+      body: payload,
+    });
+  },
+  updatePolicy(token, policyId, payload) {
+    return request(`/api/policies/${policyId}`, {
+      method: 'PUT',
+      token,
+      body: payload,
+    });
+  },
+  deletePolicy(token, policyId) {
+    return request(`/api/policies/${policyId}`, {
+      method: 'DELETE',
+      token,
+    });
+  },
+  getMachineEffectivePolicy(token, machineId) {
+    return request(`/api/machines/${machineId}/effective-policy`, { token });
+  },
   simulateAgentHeartbeat({ agentUuid, agentToken, inventory, metrics }) {
     return request('/api/heartbeat', {
       method: 'POST',
@@ -318,6 +347,12 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onAuditCreated) {
     socket.on('audit:created', handlers.onAuditCreated);
+  }
+  if (handlers.onPoliciesUpdated) {
+    socket.on('policies:updated', handlers.onPoliciesUpdated);
+  }
+  if (handlers.onPolicyMachineSynced) {
+    socket.on('policy:machine_synced', handlers.onPolicyMachineSynced);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

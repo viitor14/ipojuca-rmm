@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
+import { EndpointPoliciesSection } from './EndpointPoliciesSection';
 import {
   IconKey,
   IconUsers,
@@ -484,13 +485,24 @@ function getInitials(name) {
 export function SettingsView({
   token,
   currentUser,
+  units = [],
   allMachines = [],
   agentInfo = null,
   onDownloadAgent,
   onRevokeMachine,
+  initialSection = null,
+  policySyncNonce = 0,
+  policyTargetMachine = null,
+  onClearPolicyTarget = null,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
-  const [section, setSection] = useState(isAdmin ? 'USERS' : 'ACCOUNT');
+  const [section, setSection] = useState(initialSection || (isAdmin ? 'USERS' : 'ACCOUNT'));
+
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection);
+    }
+  }, [initialSection]);
 
   // --- Minha senha ---
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
@@ -727,6 +739,15 @@ export function SettingsView({
               </NavItem>
             </>
           )}
+          <NavItem
+            type="button"
+            data-settings-nav="POLICIES"
+            $active={section === 'POLICIES'}
+            onClick={() => setSection('POLICIES')}
+          >
+            <IconBan size={15} />
+            <span>Bloqueios (Sites e Apps)</span>
+          </NavItem>
         </SideNav>
 
         <ContentPanel>
@@ -1177,6 +1198,18 @@ export function SettingsView({
                 </TableScroller>
               </SurfaceCard>
             </>
+          )}
+
+          {section === 'POLICIES' && (
+            <EndpointPoliciesSection
+              token={token}
+              isAdmin={isAdmin}
+              units={units}
+              allMachines={allMachines}
+              policySyncNonce={policySyncNonce}
+              presetMachine={policyTargetMachine}
+              onClearPresetMachine={onClearPolicyTarget}
+            />
           )}
         </ContentPanel>
       </SettingsGrid>

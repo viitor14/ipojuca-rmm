@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import styled, { keyframes } from "styled-components";
 import { RISK_LABELS, fixTextEncoding, isAgentOutdated, theme } from "../styles/theme";
+import { rmmApi } from "../services/api";
 import {
   IconCrosshair,
   IconChevronLeft,
@@ -24,6 +25,8 @@ import {
   IconCpu,
   IconSparkles,
   IconClock,
+  IconBan,
+  IconShieldCheck,
 } from "./Icons";
 
 const ACTION_GROUPS = [
@@ -676,6 +679,74 @@ const PrimaryFooterBtn = styled.button`
 
   &:disabled {
     opacity: 0.55;
+  }
+`;
+
+const PolicySummaryCard = styled.div`
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: 9px;
+  padding: 11px 12px;
+  background: #f9faf8;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+
+  .ps-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ps-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+  .ps-pill {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .ps-counts {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    line-height: 1.4;
+  }
+  .ps-event {
+    font-size: 0.69rem;
+    color: #9a3412;
+    background: rgba(180, 83, 9, 0.08);
+    border-radius: 6px;
+    padding: 5px 8px;
+    line-height: 1.35;
+  }
+  .ps-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.68rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+  .ps-link {
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: #ffffff;
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 0.69rem;
+    font-weight: 700;
+    cursor: pointer;
+
+    &:hover {
+      background: ${({ theme }) => theme.colors.brandPrimarySubtle};
+    }
   }
 `;
 
@@ -1773,12 +1844,15 @@ function TelemetryOscilloscope({ telemetryHistory = [] }) {
 }
 
 export function DiagnosticDrawer({
+  token = null,
   diagnostics,
   units = [],
   chatMessages = [],
   taskCatalog = [],
   currentUser,
   requestedTab = null,
+  policySyncNonce = 0,
+  onManageMachinePolicies = null,
   onDispatchTask,
   onLoadPrinters,
   onRefreshTelemetryNow,
@@ -1789,6 +1863,7 @@ export function DiagnosticDrawer({
   onFocusCamera,
 }) {
   const [busyTask, setBusyTask] = useState(null);
+  const [effectivePolicy, setEffectivePolicy] = useState(null);
   const [refreshingNow, setRefreshingNow] = useState(false);
   const [chatText, setChatText] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
@@ -1818,6 +1893,26 @@ export function DiagnosticDrawer({
     const timer = setInterval(() => setNowTimestamp(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const currentMachineId = diagnostics?.machine?.id || null;
+  useEffect(() => {
+    if (!token || !currentMachineId) {
+      setEffectivePolicy(null);
+      return undefined;
+    }
+    let cancelled = false;
+    rmmApi
+      .getMachineEffectivePolicy(token, currentMachineId)
+      .then((res) => {
+        if (!cancelled) setEffectivePolicy(res || null);
+      })
+      .catch(() => {
+        if (!cancelled) setEffectivePolicy(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentMachineId, policySyncNonce]);
 
   useEffect(() => {
     return () => {
@@ -2583,8 +2678,87 @@ export function DiagnosticDrawer({
               (grp) => grp.items.length > 0 && (actionFilter === "ALL" || actionFilter === grp.id)
             );
 
+            const syncStatus = effectivePolicy?.sync?.status || "NONE";
+            const syncMeta =
+              syncStatus === "APPLIED"
+                ? { label: "Aplicado", bg: "rgba(45,106,79,0.12)", color: "#1F513B" }
+                : syncStatus === "PENDING"
+                  ? { label: "Aguardando agente", bg: "rgba(180,83,9,0.12)", color: "#B45309" }
+                  : syncStatus === "ERROR"
+                    ? { label: "Erro ao aplicar", bg: "rgba(200,30,30,0.12)", color: "#B91C1C" }
+                    : { label: "Sem bloqueios", bg: "rgba(107,114,128,0.12)", color: "#4B5563" };
+            const sitesBlockedCnt = effectivePolicy?.blocked_domains?.length || 0;
+            const appsBlockedCnt = effectivePolicy?.blocked_apps?.length || 0;
+            const sitesAllowedCnt = effectivePolicy?.allowed_domains?.length || 0;
+            const canManagePolicies = currentUser?.role === "ADMIN_N2" && Boolean(onManageMachinePolicies);
+
             return (
               <>
+                {effectivePolicy && (
+                  <PolicySummaryCard data-machine-policy-card="true">
+                    <div className="ps-top">
+                      <span className="ps-title">
+                        {sitesBlockedCnt + appsBlockedCnt > 0 ? (
+                          <IconBan size={13} />
+                        ) : (
+                          <IconShieldCheck size={13} />
+                        )}
+                        <span>Bloqueios nesta estação</span>
+                      </span>
+                      <span
+                        className="ps-pill"
+                        data-machine-policy-sync={syncStatus}
+                        style={{ background: syncMeta.bg, color: syncMeta.color }}
+                      >
+                        {syncMeta.label}
+                      </span>
+                    </div>
+
+                    <div className="ps-counts">
+                      {sitesBlockedCnt + appsBlockedCnt > 0 ? (
+                        <>
+                          <strong>{sitesBlockedCnt}</strong>{" "}
+                          {sitesBlockedCnt === 1 ? "site bloqueado" : "sites bloqueados"} ·{" "}
+                          <strong>{appsBlockedCnt}</strong>{" "}
+                          {appsBlockedCnt === 1 ? "programa bloqueado" : "programas bloqueados"}
+                          {sitesAllowedCnt > 0 ? ` · ${sitesAllowedCnt} exceção(ões)` : ""}
+                        </>
+                      ) : (
+                        "Nenhuma restrição ativa para esta estação."
+                      )}
+                    </div>
+
+                    {effectivePolicy.sync?.last_blocked_event && (
+                      <div className="ps-event">
+                        Último bloqueio: {fixTextEncoding(effectivePolicy.sync.last_blocked_event)}
+                      </div>
+                    )}
+
+                    <div className="ps-foot">
+                      <span>
+                        {(effectivePolicy.matched_policies || []).length > 0
+                          ? `Regras: ${effectivePolicy.matched_policies
+                              .map((p) => fixTextEncoding(p.name))
+                              .slice(0, 2)
+                              .join(", ")}${
+                              effectivePolicy.matched_policies.length > 2 ? "…" : ""
+                            }`
+                          : "Herança: Global → Unidade → Setor → Estação"}
+                      </span>
+                      {canManagePolicies && (
+                        <button
+                          type="button"
+                          className="ps-link"
+                          data-drawer-manage-policies="true"
+                          onClick={() => onManageMachinePolicies(machine)}
+                        >
+                          Gerenciar bloqueios
+                        </button>
+                      )}
+                    </div>
+                  </PolicySummaryCard>
+                )}
+
                 <SectionLead>
                   <span>Catálogo homologado</span>
                   <span className="lead-meta">HMAC-SHA256</span>

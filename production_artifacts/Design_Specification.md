@@ -336,3 +336,18 @@ Para assegurar credibilidade visual de maquete arquitetônica premium (estética
   - Em edifícios multi-pavimentos, andares inferiores fechados sob laje renderizam apenas a envoltória de fachada (sem montar mobiliário, estações nem interiores invisíveis).
 - **Cache de Texturas PBR & Clonagem Seletiva (`pbrMaterials.js` + `assetLoader.js`):** cache compartilhado por `repeat` quantizado (`0,25 m`), clonagem seletiva somente dos materiais dinâmicos (`ScreenDisplay`, `StatusLed`, `ActivityLed`) nas estações de trabalho e remoção de `backdrop-filter: blur` nos rótulos flutuantes HTML sobre o WebGL.
 - **3 Perfis Adaptativos de Desempenho (`Realista` · `Equilibrado` · `Fluido`):** ciclo em 1 clique na barra do Mapa persistido em `localStorage` (`rmm.twinQuality`) com auto-detecção inicial por capacidade da máquina (`navigator.hardwareConcurrency`), calibragem de DPR (`[1, 1.5]` / `[1, 1.15]` / `1`), flags WebGL rápidas (`preserveDrawingBuffer: false`, `stencil: false`) e `React.memo(DigitalTwin3D)` blindado contra ticks de 1s do HUD.
+
+
+---
+
+## 18. Bloqueio Centralizado de Sites e Programas (Políticas de Endpoints) — Ciclo #70
+
+**Data:** 2026-12-07 · **Responsáveis:** `@lead`, `@pm`, `@security`, `@dba`, `@engineer`, `@designer`, `@frontend`, `@qa`
+
+- **Políticas Hierárquicas com Exceções (`endpointPolicies.js` + `12_endpoint_blocking_policies.sql`):** cascata determinística **`GLOBAL → UNIT → SECTOR → MACHINE`** onde exceções liberadas (`allowed_domains` / `allowed_apps`) em escopo igual ou mais específico sobrescrevem bloqueios mais amplos, protegidas por allowlist inviolável de processos críticos do Windows/Pulso RMM e validação anti-injeção de `hosts`.
+- **Agente Windows Nativo `v2.8.0-native-exe` (`EndpointPolicyEnforcer` em `IpojucaAgent.cs`):**
+  - **Camada Web:** políticas oficiais `HKLM\SOFTWARE\Policies` para Chrome, Edge e Firefox (`URLBlocklist` / `URLAllowlist` + `DnsOverHttpsMode = off`) somadas a bloco gerenciado delimitado (`# BEGIN/END PULSO-RMM-WEB-POLICY`) no arquivo `hosts` (preservando entradas manuais + `ipconfig /flushdns`).
+  - **Camada Apps:** `Policies\Explorer\DisallowRun` + `ProcessGuard` leve (`2,5 s`) validando `ProcessName` e `OriginalFilename` do cabeçalho PE (anti-renomeação), com aviso transparente via Named Pipe IPC na bandeja (`--tray`), cache offline em `C:\ProgramData\PulsoRMM\secrets\policy_cache.json` e limpeza automática ao pausar/excluir políticas ou rodar `--uninstall`.
+- **Interface Editorial (`Configurações → Bloqueios (Sites e Apps)` + `DiagnosticDrawer`):**
+  - Nova seção [EndpointPoliciesSection.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/EndpointPoliciesSection.jsx) sem adicionar abas à `TopBar`, com KPIs de conformidade, filtros por escopo, editor em modal com 6 categorias prontas de sites + 12 atalhos de programas + campos de exceções e toggle instantâneo `Pausar / Ativar` (`ADMIN_N2`; leitura para `TECH_N1`/`VIEWER`).
+  - Cartão compacto **"Bloqueios nesta estação"** na aba `Ações` do `DiagnosticDrawer` atualizado em tempo real via Socket.io (`policies:updated` / `policy:machine_synced`) exibindo status (`Aplicado` / `Aguardando agente` / `Sem bloqueios`), contagem efetiva, último app bloqueado e atalho direto `Gerenciar bloqueios`.
