@@ -14,6 +14,8 @@ import {
   IconClock,
   IconAlertTriangle,
   IconRefresh,
+  IconEye,
+  IconRotateCcw,
 } from './Icons';
 
 const SCOPE_LABELS = {
@@ -523,6 +525,218 @@ const CheckRow = styled.label`
   }
 `;
 
+const SubTabBar = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  padding: 0 20px;
+  background: #fbfcfa;
+`;
+
+const SubTabBtn = styled.button`
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 11px 12px;
+  font-size: 0.8rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textSecondary};
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: ${({ $active, theme }) => ($active ? theme.colors.brandPrimary : 'transparent')};
+  }
+
+  &:hover {
+    color: ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : theme.colors.textPrimary};
+  }
+`;
+
+const CategoryGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 820px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const CategoryCard = styled.article`
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  .cat-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .cat-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  h3 {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+  .cat-desc {
+    font-size: 0.74rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    margin-top: 2px;
+  }
+  .cat-meta {
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    margin-top: 2px;
+  }
+`;
+
+const DomainChipWrap = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 8px;
+  background: #f8f9f7;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+`;
+
+const DomainTag = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #ffffff;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.69rem;
+  color: ${({ theme }) => theme.colors.textPrimary};
+
+  button {
+    border: none;
+    background: transparent;
+    color: #9ca3af;
+    cursor: pointer;
+    padding: 0 1px;
+    display: inline-flex;
+    align-items: center;
+    line-height: 1;
+    &:hover {
+      color: #c81e1e;
+    }
+  }
+`;
+
+const CatChipGroup = styled.div`
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid
+    ${({ $active, theme }) => ($active ? theme.colors.brandPrimary : theme.colors.borderSubtle)};
+  background: ${({ $active, theme }) => ($active ? theme.colors.brandPrimarySubtle : '#FFFFFF')};
+
+  .cat-main-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 9px;
+    border: none;
+    background: transparent;
+    color: ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : theme.colors.textSecondary};
+    font-size: 0.74rem;
+    font-weight: ${({ $active }) => ($active ? 700 : 500)};
+    cursor: pointer;
+  }
+  .cat-eye-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 7px;
+    border: none;
+    border-left: 1px solid
+      ${({ $active, theme }) =>
+        $active ? 'rgba(45, 106, 79, 0.25)' : theme.colors.borderSubtle};
+    background: ${({ $inspected }) => ($inspected ? 'rgba(45, 106, 79, 0.16)' : 'transparent')};
+    color: ${({ $inspected, theme }) =>
+      $inspected ? theme.colors.brandPrimary : theme.colors.textMuted};
+    cursor: pointer;
+    &:hover {
+      background: rgba(45, 106, 79, 0.12);
+      color: ${({ theme }) => theme.colors.brandPrimary};
+    }
+  }
+`;
+
+const InlineCatPreview = styled.div`
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .ip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.74rem;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+  .ip-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+`;
+
+const MiniLinkBtn = styled.button`
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: #ffffff;
+  color: ${({ theme }) => theme.colors.brandPrimary};
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.brandPrimarySubtle};
+  }
+`;
+
 function createEmptyForm(presetMachine = null) {
   if (presetMachine) {
     return {
@@ -601,12 +815,19 @@ export function EndpointPoliciesSection({
     policies: [],
   });
   const [loading, setLoading] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState('POLICIES'); // 'POLICIES' | 'CATEGORIES'
   const [scopeFilter, setScopeFilter] = useState('ALL');
   const [notice, setNotice] = useState({ type: '', text: '' });
   const [toggleBusyId, setToggleBusyId] = useState(null);
   const [editor, setEditor] = useState(null);
+  const [inspectedCatKey, setInspectedCatKey] = useState(null); // null | '__SELECTED__' | category.key
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  // Estado de gestão de categorias (Ciclo #70.2)
+  const [catEditor, setCatEditor] = useState(null);
+  const [catDeleteTarget, setCatDeleteTarget] = useState(null);
+  const [catBusyKey, setCatBusyKey] = useState(null);
 
   const loadData = useCallback(async () => {
     if (!token) return;
@@ -668,11 +889,13 @@ export function EndpointPoliciesSection({
 
   function openCreateModal() {
     setNotice({ type: '', text: '' });
+    setInspectedCatKey(null);
     setEditor(createEmptyForm());
   }
 
   function openEditModal(policy) {
     setNotice({ type: '', text: '' });
+    setInspectedCatKey(null);
     setEditor({
       mode: 'EDIT',
       id: policy.id,
@@ -692,6 +915,142 @@ export function EndpointPoliciesSection({
       busy: false,
       error: '',
     });
+  }
+
+  function selectAllCategoriesInEditor() {
+    setEditor((prev) => {
+      if (!prev) return prev;
+      const allKeys = (catalog.categories || []).map((c) => c.key);
+      return { ...prev, block_categories: allKeys };
+    });
+  }
+
+  function clearCategoriesInEditor() {
+    setEditor((prev) => (prev ? { ...prev, block_categories: [] } : prev));
+  }
+
+  function openCreateCategoryModal() {
+    setNotice({ type: '', text: '' });
+    setCatEditor({
+      mode: 'CREATE',
+      key: '',
+      label: '',
+      description: '',
+      domains: [],
+      addInput: '',
+      is_system: false,
+      busy: false,
+      error: '',
+    });
+  }
+
+  function openEditCategoryModal(cat) {
+    setNotice({ type: '', text: '' });
+    setCatEditor({
+      mode: 'EDIT',
+      key: cat.key,
+      label: cat.label || '',
+      description: cat.description || '',
+      domains: Array.isArray(cat.domains) ? [...cat.domains] : [],
+      addInput: '',
+      is_system: Boolean(cat.is_system),
+      busy: false,
+      error: '',
+    });
+  }
+
+  function addDomainsToCatEditor() {
+    setCatEditor((prev) => {
+      if (!prev) return prev;
+      const incoming = splitTokens(prev.addInput).map((d) =>
+        d
+          .toLowerCase()
+          .replace(/^https?:\/\//, '')
+          .replace(/^\*\./, '')
+          .split('/')[0]
+          .replace(/^www\./, '')
+          .trim()
+      );
+      const merged = [...new Set([...prev.domains, ...incoming.filter(Boolean)])].sort();
+      return { ...prev, domains: merged, addInput: '', error: '' };
+    });
+  }
+
+  function removeDomainFromCatEditor(dom) {
+    setCatEditor((prev) =>
+      prev ? { ...prev, domains: prev.domains.filter((d) => d !== dom) } : prev
+    );
+  }
+
+  async function handleSaveCategory(e) {
+    e.preventDefault();
+    if (!catEditor || !isAdmin) return;
+    const pendingExtra = splitTokens(catEditor.addInput);
+    const combinedDomains = [...new Set([...catEditor.domains, ...pendingExtra])];
+    setCatEditor((p) => ({ ...p, busy: true, error: '' }));
+
+    try {
+      const payload = {
+        label: catEditor.label.trim(),
+        description: catEditor.description.trim(),
+        domains: combinedDomains,
+      };
+      const res =
+        catEditor.mode === 'EDIT'
+          ? await rmmApi.updatePolicyCategory(token, catEditor.key, payload)
+          : await rmmApi.createPolicyCategory(token, payload);
+      if (res?.catalog) setCatalog(res.catalog);
+      if (res?.overview) setOverview(res.overview);
+      setNotice({
+        type: 'success',
+        text:
+          catEditor.mode === 'EDIT'
+            ? `Categoria "${payload.label}" atualizada (${res?.category?.domains?.length || combinedDomains.length} sites). Estações vinculadas sincronizam automaticamente.`
+            : `Categoria "${payload.label}" criada com ${res?.category?.domains?.length || combinedDomains.length} sites.`,
+      });
+      setCatEditor(null);
+    } catch (err) {
+      setCatEditor((p) => ({ ...p, busy: false, error: err.message || 'Erro ao salvar categoria.' }));
+    }
+  }
+
+  async function handleResetCategory(cat) {
+    if (!isAdmin) return;
+    setCatBusyKey(cat.key);
+    setNotice({ type: '', text: '' });
+    try {
+      const res = await rmmApi.resetPolicyCategory(token, cat.key);
+      if (res?.catalog) setCatalog(res.catalog);
+      if (res?.overview) setOverview(res.overview);
+      setNotice({
+        type: 'success',
+        text: `Categoria "${cat.label}" restaurada para os sites padrão de fábrica.`,
+      });
+    } catch (err) {
+      setNotice({ type: 'error', text: err.message || 'Falha ao restaurar categoria.' });
+    } finally {
+      setCatBusyKey(null);
+    }
+  }
+
+  async function handleConfirmDeleteCategory() {
+    if (!catDeleteTarget || !isAdmin) return;
+    setCatBusyKey(catDeleteTarget.key);
+    try {
+      const res = await rmmApi.deletePolicyCategory(token, catDeleteTarget.key);
+      if (res?.catalog) setCatalog(res.catalog);
+      if (res?.overview) setOverview(res.overview);
+      setNotice({
+        type: 'success',
+        text: `Categoria personalizada "${catDeleteTarget.label}" excluída.`,
+      });
+      setCatDeleteTarget(null);
+    } catch (err) {
+      setNotice({ type: 'error', text: err.message || 'Não foi possível excluir a categoria.' });
+      setCatDeleteTarget(null);
+    } finally {
+      setCatBusyKey(null);
+    }
   }
 
   function toggleCategoryInEditor(key) {
@@ -848,14 +1207,45 @@ export function EndpointPoliciesSection({
               <IconRefresh size={13} />
               <span>Atualizar</span>
             </GhostBtn>
-            {isAdmin && (
+            {isAdmin && activeSubTab === 'POLICIES' && (
               <PrimaryBtn type="button" data-new-policy-btn="true" onClick={openCreateModal}>
                 <IconPlus size={14} />
                 <span>Nova política</span>
               </PrimaryBtn>
             )}
+            {isAdmin && activeSubTab === 'CATEGORIES' && (
+              <PrimaryBtn type="button" data-new-category-btn="true" onClick={openCreateCategoryModal}>
+                <IconPlus size={14} />
+                <span>Nova categoria</span>
+              </PrimaryBtn>
+            )}
           </ActionGroup>
         </CardHead>
+
+        <SubTabBar role="tablist" aria-label="Visões de bloqueios">
+          <SubTabBtn
+            type="button"
+            role="tab"
+            data-policies-tab="POLICIES"
+            aria-selected={activeSubTab === 'POLICIES'}
+            $active={activeSubTab === 'POLICIES'}
+            onClick={() => setActiveSubTab('POLICIES')}
+          >
+            <span>Políticas</span>
+            <Badge>{(overview.policies || []).length}</Badge>
+          </SubTabBtn>
+          <SubTabBtn
+            type="button"
+            role="tab"
+            data-policies-tab="CATEGORIES"
+            aria-selected={activeSubTab === 'CATEGORIES'}
+            $active={activeSubTab === 'CATEGORIES'}
+            onClick={() => setActiveSubTab('CATEGORIES')}
+          >
+            <span>Categorias de sites</span>
+            <Badge>{(catalog.categories || []).length}</Badge>
+          </SubTabBtn>
+        </SubTabBar>
 
         <CardBody>
           {!isAdmin && (
@@ -863,7 +1253,7 @@ export function EndpointPoliciesSection({
               <IconShieldCheck size={15} />
               <span>
                 Visualização somente leitura. Apenas contas <strong>Admin N2</strong> podem criar,
-                editar ou remover políticas de bloqueio.
+                editar ou remover políticas e categorias de bloqueio.
               </span>
             </NoticeBar>
           )}
@@ -890,7 +1280,96 @@ export function EndpointPoliciesSection({
             </NoticeBar>
           )}
 
-          <ToolbarRow>
+          {activeSubTab === 'CATEGORIES' ? (
+            <CategoryGrid data-categories-view="true">
+              {(catalog.categories || []).map((cat) => (
+                <CategoryCard key={cat.key} data-category-card={cat.key}>
+                  <div className="cat-head">
+                    <div>
+                      <div className="cat-title-row">
+                        <h3>{fixTextEncoding(cat.label)}</h3>
+                        <Badge
+                          $bg={
+                            cat.is_system
+                              ? cat.is_customized
+                                ? 'rgba(180, 83, 9, 0.12)'
+                                : 'rgba(45, 106, 79, 0.10)'
+                              : 'rgba(37, 99, 235, 0.10)'
+                          }
+                          $color={
+                            cat.is_system
+                              ? cat.is_customized
+                                ? '#B45309'
+                                : '#1F513B'
+                              : '#1D4ED8'
+                          }
+                        >
+                          {cat.is_system
+                            ? cat.is_customized
+                              ? 'Padrão (editada)'
+                              : 'Padrão'
+                            : 'Personalizada'}
+                        </Badge>
+                      </div>
+                      {cat.description && (
+                        <p className="cat-desc">{fixTextEncoding(cat.description)}</p>
+                      )}
+                      <p className="cat-meta">
+                        <strong>{(cat.domains || []).length}</strong>{' '}
+                        {(cat.domains || []).length === 1 ? 'site incluído' : 'sites incluídos'} ·{' '}
+                        {cat.policies_using_count ?? 0}{' '}
+                        {(cat.policies_using_count ?? 0) === 1 ? 'política usando' : 'políticas usando'}
+                      </p>
+                    </div>
+
+                    {isAdmin && (
+                      <ActionGroup>
+                        <GhostBtn
+                          type="button"
+                          data-category-edit={cat.key}
+                          onClick={() => openEditCategoryModal(cat)}
+                        >
+                          <IconEdit size={13} />
+                          <span>Editar sites</span>
+                        </GhostBtn>
+                        {cat.is_system && cat.is_customized && (
+                          <GhostBtn
+                            type="button"
+                            data-category-reset={cat.key}
+                            disabled={catBusyKey === cat.key}
+                            title="Restaurar lista de sites padrão de fábrica"
+                            onClick={() => handleResetCategory(cat)}
+                          >
+                            <IconRotateCcw size={13} />
+                            <span>Restaurar</span>
+                          </GhostBtn>
+                        )}
+                        {!cat.is_system && (
+                          <GhostBtn
+                            type="button"
+                            $danger
+                            data-category-delete={cat.key}
+                            disabled={catBusyKey === cat.key}
+                            onClick={() => setCatDeleteTarget(cat)}
+                          >
+                            <IconTrash size={13} />
+                          </GhostBtn>
+                        )}
+                      </ActionGroup>
+                    )}
+                  </div>
+
+                  <DomainChipWrap>
+                    {(cat.domains || []).map((dom) => (
+                      <DomainTag key={`${cat.key}-${dom}`}>{dom}</DomainTag>
+                    ))}
+                  </DomainChipWrap>
+                </CategoryCard>
+              ))}
+            </CategoryGrid>
+          ) : (
+            <>
+              <ToolbarRow>
             <FilterGroup>
               {[
                 { key: 'ALL', label: `Todas (${(overview.policies || []).length})` },
@@ -1050,6 +1529,8 @@ export function EndpointPoliciesSection({
               })}
             </PolicyList>
           )}
+            </>
+          )}
         </CardBody>
       </SurfaceCard>
 
@@ -1171,27 +1652,136 @@ export function EndpointPoliciesSection({
                   </div>
 
                   <Field>
-                    <label>Categorias prontas (1 clique)</label>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <label style={{ margin: 0 }}>Categorias prontas (1 clique)</label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <MiniLinkBtn
+                          type="button"
+                          data-select-all-cats="true"
+                          onClick={
+                            editor.block_categories.length === (catalog.categories || []).length &&
+                            (catalog.categories || []).length > 0
+                              ? clearCategoriesInEditor
+                              : selectAllCategoriesInEditor
+                          }
+                        >
+                          {editor.block_categories.length === (catalog.categories || []).length &&
+                          (catalog.categories || []).length > 0
+                            ? 'Limpar seleção'
+                            : 'Selecionar todas'}
+                        </MiniLinkBtn>
+                        {editor.block_categories.length > 0 && (
+                          <MiniLinkBtn
+                            type="button"
+                            data-preview-selected-cats="true"
+                            onClick={() =>
+                              setInspectedCatKey((cur) => (cur === '__SELECTED__' ? null : '__SELECTED__'))
+                            }
+                          >
+                            <IconEye size={12} />
+                            <span>
+                              {inspectedCatKey === '__SELECTED__'
+                                ? 'Ocultar sites'
+                                : `Ver sites selecionados (${
+                                    new Set(
+                                      (catalog.categories || [])
+                                        .filter((c) => editor.block_categories.includes(c.key))
+                                        .flatMap((c) => c.domains || [])
+                                    ).size
+                                  })`}
+                            </span>
+                          </MiniLinkBtn>
+                        )}
+                      </div>
+                    </div>
                     <ChipList>
                       {(catalog.categories || []).map((cat) => {
                         const active = editor.block_categories.includes(cat.key);
+                        const inspected = inspectedCatKey === cat.key;
                         return (
-                          <ToggleChip
-                            key={cat.key}
-                            type="button"
-                            data-cat-chip={cat.key}
-                            $active={active}
-                            title={cat.description}
-                            onClick={() => toggleCategoryInEditor(cat.key)}
-                          >
-                            {active ? <IconCheck size={12} /> : <IconBan size={12} />}
-                            <span>
-                              {cat.label} ({cat.domains.length})
-                            </span>
-                          </ToggleChip>
+                          <CatChipGroup key={cat.key} $active={active} $inspected={inspected}>
+                            <button
+                              type="button"
+                              className="cat-main-btn"
+                              data-cat-chip={cat.key}
+                              title={cat.description}
+                              onClick={() => toggleCategoryInEditor(cat.key)}
+                            >
+                              {active ? <IconCheck size={12} /> : <IconBan size={12} />}
+                              <span>
+                                {fixTextEncoding(cat.label)} ({(cat.domains || []).length})
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="cat-eye-btn"
+                              data-inspect-cat={cat.key}
+                              title={`Ver os ${(cat.domains || []).length} sites dentro de ${fixTextEncoding(cat.label)}`}
+                              aria-label={`Ver sites de ${fixTextEncoding(cat.label)}`}
+                              onClick={() =>
+                                setInspectedCatKey((cur) => (cur === cat.key ? null : cat.key))
+                              }
+                            >
+                              <IconEye size={12} />
+                            </button>
+                          </CatChipGroup>
                         );
                       })}
                     </ChipList>
+
+                    {inspectedCatKey && (() => {
+                      const isAllSel = inspectedCatKey === '__SELECTED__';
+                      const targetCat = isAllSel
+                        ? null
+                        : (catalog.categories || []).find((c) => c.key === inspectedCatKey);
+                      const previewDomains = isAllSel
+                        ? [
+                            ...new Set(
+                              (catalog.categories || [])
+                                .filter((c) => editor.block_categories.includes(c.key))
+                                .flatMap((c) => c.domains || [])
+                            ),
+                          ].sort()
+                        : targetCat?.domains || [];
+                      const previewTitle = isAllSel
+                        ? `Sites incluídos nas ${editor.block_categories.length} categoria(s) selecionadas (${previewDomains.length})`
+                        : `${fixTextEncoding(targetCat?.label || '')} — ${previewDomains.length} sites incluídos`;
+                      if (!isAllSel && !targetCat) return null;
+                      return (
+                        <InlineCatPreview data-inline-cat-preview="true">
+                          <div className="ip-head">
+                            <strong>{previewTitle}</strong>
+                            <div className="ip-actions">
+                              {isAdmin && targetCat && (
+                                <MiniLinkBtn
+                                  type="button"
+                                  onClick={() => openEditCategoryModal(targetCat)}
+                                >
+                                  <IconEdit size={11} />
+                                  <span>Editar esta categoria</span>
+                                </MiniLinkBtn>
+                              )}
+                              <MiniLinkBtn type="button" onClick={() => setInspectedCatKey(null)}>
+                                Fechar
+                              </MiniLinkBtn>
+                            </div>
+                          </div>
+                          <DomainChipWrap>
+                            {previewDomains.map((d) => (
+                              <DomainTag key={`prev-${d}`}>{d}</DomainTag>
+                            ))}
+                          </DomainChipWrap>
+                        </InlineCatPreview>
+                      );
+                    })()}
                   </Field>
 
                   <FormRow2>
@@ -1347,6 +1937,174 @@ export function EndpointPoliciesSection({
                 </PrimaryBtn>
               </div>
             </form>
+          </ModalCard>
+        </ModalBackdrop>
+      )}
+
+      {/* MODAL CRIAR / EDITAR CATEGORIA DE SITES (Ciclo #70.2) */}
+      {catEditor && (
+        <ModalBackdrop style={{ zIndex: 980 }} onClick={() => !catEditor.busy && setCatEditor(null)}>
+          <ModalCard
+            style={{ width: 'min(620px, 100%)' }}
+            data-category-modal="true"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="m-head">
+              <h3>
+                {catEditor.mode === 'EDIT'
+                  ? `Editar categoria — ${fixTextEncoding(catEditor.label)}`
+                  : 'Nova categoria de sites'}
+              </h3>
+              <GhostBtn type="button" onClick={() => !catEditor.busy && setCatEditor(null)}>
+                <IconClose size={14} />
+              </GhostBtn>
+            </div>
+            <form
+              onSubmit={handleSaveCategory}
+              style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}
+            >
+              <div className="m-body">
+                {catEditor.error && (
+                  <NoticeBar $type="error">
+                    <IconAlertTriangle size={15} />
+                    <span>{catEditor.error}</span>
+                  </NoticeBar>
+                )}
+
+                <FormRow2>
+                  <Field>
+                    <label htmlFor="cat-label">Nome da categoria</label>
+                    <input
+                      id="cat-label"
+                      type="text"
+                      required
+                      maxLength={80}
+                      placeholder="Ex.: Compras Online"
+                      value={catEditor.label}
+                      onChange={(e) => setCatEditor((p) => ({ ...p, label: e.target.value }))}
+                    />
+                  </Field>
+                  <Field>
+                    <label htmlFor="cat-desc">Descrição (opcional)</label>
+                    <input
+                      id="cat-desc"
+                      type="text"
+                      maxLength={255}
+                      placeholder="Ex.: Marketplaces e lojas virtuais"
+                      value={catEditor.description}
+                      onChange={(e) => setCatEditor((p) => ({ ...p, description: e.target.value }))}
+                    />
+                  </Field>
+                </FormRow2>
+
+                <Field>
+                  <label>
+                    Sites nesta categoria ({catEditor.domains.length}) — clique no × para remover
+                  </label>
+                  {catEditor.domains.length === 0 ? (
+                    <span className="hint">
+                      Nenhum domínio adicionado ainda. Informe os domínios abaixo.
+                    </span>
+                  ) : (
+                    <DomainChipWrap>
+                      {catEditor.domains.map((dom) => (
+                        <DomainTag key={`ed-${dom}`}>
+                          <span>{dom}</span>
+                          <button
+                            type="button"
+                            data-remove-cat-domain={dom}
+                            aria-label={`Remover ${dom}`}
+                            onClick={() => removeDomainFromCatEditor(dom)}
+                          >
+                            ×
+                          </button>
+                        </DomainTag>
+                      ))}
+                    </DomainChipWrap>
+                  )}
+                </Field>
+
+                <Field>
+                  <label htmlFor="cat-add-domains">Adicionar novos sites</label>
+                  <textarea
+                    id="cat-add-domains"
+                    placeholder={'mercadolivre.com.br\nshopee.com.br, shein.com'}
+                    value={catEditor.addInput}
+                    onChange={(e) => setCatEditor((p) => ({ ...p, addInput: e.target.value }))}
+                  />
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span className="hint">
+                      Um por linha ou vírgula (também entram automaticamente ao salvar).
+                    </span>
+                    <MiniLinkBtn
+                      type="button"
+                      data-cat-add-btn="true"
+                      onClick={addDomainsToCatEditor}
+                    >
+                      <IconPlus size={11} />
+                      <span>Incluir na lista</span>
+                    </MiniLinkBtn>
+                  </div>
+                </Field>
+              </div>
+              <div className="m-foot">
+                <GhostBtn type="button" disabled={catEditor.busy} onClick={() => setCatEditor(null)}>
+                  Cancelar
+                </GhostBtn>
+                <PrimaryBtn type="submit" data-category-save-btn="true" disabled={catEditor.busy}>
+                  {catEditor.busy ? 'Salvando…' : 'Salvar categoria'}
+                </PrimaryBtn>
+              </div>
+            </form>
+          </ModalCard>
+        </ModalBackdrop>
+      )}
+
+      {/* MODAL CONFIRMAR EXCLUSÃO DE CATEGORIA PERSONALIZADA */}
+      {catDeleteTarget && (
+        <ModalBackdrop onClick={() => !catBusyKey && setCatDeleteTarget(null)}>
+          <ModalCard
+            style={{ width: 'min(440px, 100%)' }}
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="m-head">
+              <h3>Excluir categoria personalizada</h3>
+              <GhostBtn type="button" onClick={() => !catBusyKey && setCatDeleteTarget(null)}>
+                <IconClose size={14} />
+              </GhostBtn>
+            </div>
+            <div className="m-body">
+              <p style={{ fontSize: '0.82rem', lineHeight: 1.5 }}>
+                Deseja excluir a categoria{' '}
+                <strong>{fixTextEncoding(catDeleteTarget.label)}</strong>? Ela só poderá ser
+                removida se não estiver vinculada a nenhuma política.
+              </p>
+            </div>
+            <div className="m-foot">
+              <GhostBtn type="button" disabled={Boolean(catBusyKey)} onClick={() => setCatDeleteTarget(null)}>
+                Cancelar
+              </GhostBtn>
+              <PrimaryBtn
+                type="button"
+                data-category-confirm-delete="true"
+                style={{ background: '#C81E1E' }}
+                disabled={Boolean(catBusyKey)}
+                onClick={handleConfirmDeleteCategory}
+              >
+                Excluir categoria
+              </PrimaryBtn>
+            </div>
           </ModalCard>
         </ModalBackdrop>
       )}

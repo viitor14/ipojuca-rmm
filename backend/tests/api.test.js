@@ -367,7 +367,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.8.1-native-exe');
+  assert.equal(verRes.data.latest_version, '2.8.2-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -396,7 +396,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.8.1-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.8.2-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2230,6 +2230,8 @@ test('27. Ciclo #70: Bloqueio Centralizado de Sites e Programas (Herança, Exce�
   const effB = await requestJson('GET', `/api/machines/${machineB.id}/effective-policy`, { headers: viewerHdr });
   assert.equal(effB.status, 200);
   assert.equal(effB.data.blocked_domains.includes('youtube.com'), false, 'Exceção do setor deve liberar youtube.com');
+  assert.equal(effB.data.blocked_domains.includes('youtu.be'), false, 'Exceção de youtube.com também deve liberar youtu.be');
+  assert.ok(effA.data.blocked_domains.includes('youtube-nocookie.com'), 'Bloquear youtube.com deve cobrir youtube-nocookie.com');
   assert.ok(effB.data.allowed_domains.includes('youtube.com'));
   assert.ok(effB.data.blocked_domains.includes('netflix.com'));
   assert.equal(effB.data.blocked_apps.includes('discord.exe'), false, 'Exceção do setor deve liberar discord.exe');
@@ -2298,4 +2300,114 @@ test('27. Ciclo #70: Bloqueio Centralizado de Sites e Programas (Herança, Exce�
   const delGlobal = await requestJson('DELETE', `/api/policies/${globalPol.id}`, { headers: adminHdr });
   assert.equal(delGlobal.status, 200);
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_POLICY_DELETED'));
+});
+
+test('28. Ciclo #70.2: Categorias Editáveis de Sites (CRUD, RBAC, Reset, Proteção em Uso e Recálculo Automático do Hash)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+
+  const machine = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-cat-test-01',
+    agentToken: 'tok-cat-test-secret',
+    unitId: 1,
+    sectorId: 1,
+    inventory: { hostname: 'USF-CAT-01', ip_address: '10.70.2.11', agent_version: '2.8.1-native-exe' },
+  });
+  const agentHdr = { 'X-Agent-Uuid': 'agt-cat-test-01', 'X-Agent-Token': 'tok-cat-test-secret' };
+
+  // 1. RBAC: TECH_N1 não pode criar/editar/excluir categorias (403)
+  const techCreate = await requestJson('POST', '/api/policies/categories', {
+    headers: techHdr,
+    body: { label: 'Compras', domains: ['shopee.com.br'] },
+  });
+  assert.equal(techCreate.status, 403);
+
+  // 2. Validação anti-injeção e proteção do sistema (400)
+  const badDom = await requestJson('POST', '/api/policies/categories', {
+    headers: adminHdr,
+    body: { label: 'Maliciosa', domains: ['localhost'] },
+  });
+  assert.equal(badDom.status, 400);
+
+  // 3. Criar categoria personalizada "Compras Online"
+  const createCat = await requestJson('POST', '/api/policies/categories', {
+    headers: adminHdr,
+    body: {
+      label: 'Compras Online',
+      description: 'Lojas virtuais e marketplaces',
+      domains: ['https://www.MercadoLivre.com.br', 'shopee.com.br', 'shein.com'],
+    },
+  });
+  assert.equal(createCat.status, 201);
+  const customKey = createCat.data.category.key;
+  assert.equal(customKey, 'COMPRAS_ONLINE');
+  assert.deepEqual(createCat.data.category.domains, ['mercadolivre.com.br', 'shein.com', 'shopee.com.br']);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_CATEGORY_CREATED'));
+
+  // 4. Criar política Global usando a nova categoria personalizada + STREAMING
+  const createPol = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: {
+      name: 'Bloqueio Compras + Streaming',
+      scope_type: 'GLOBAL',
+      block_categories: [customKey, 'STREAMING'],
+    },
+  });
+  assert.equal(createPol.status, 201);
+
+  const polBefore = await requestJson('GET', '/api/agent/policy', { headers: agentHdr });
+  assert.equal(polBefore.status, 200);
+  assert.ok(polBefore.data.blocked_domains.includes('shopee.com.br'));
+  assert.ok(polBefore.data.blocked_domains.includes('youtube.com'));
+  const hashBefore = polBefore.data.policy_hash;
+
+  // 5. Editar categoria personalizada (adicionar amazon.com.br e remover shein.com) -> policy_hash muda automaticamente!
+  const editCat = await requestJson('PUT', `/api/policies/categories/${customKey}`, {
+    headers: adminHdr,
+    body: {
+      domains: ['mercadolivre.com.br', 'shopee.com.br', 'amazon.com.br'],
+    },
+  });
+  assert.equal(editCat.status, 200);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_CATEGORY_UPDATED'));
+
+  const polAfterEdit = await requestJson('GET', '/api/agent/policy', { headers: agentHdr });
+  assert.notEqual(polAfterEdit.data.policy_hash, hashBefore, 'Editar categoria deve alterar policy_hash do agente');
+  assert.ok(polAfterEdit.data.blocked_domains.includes('amazon.com.br'));
+  assert.equal(polAfterEdit.data.blocked_domains.includes('shein.com'), false);
+
+  // 6. Editar categoria de fábrica STREAMING e depois restaurar para padrão (reset)
+  const editSys = await requestJson('PUT', '/api/policies/categories/STREAMING', {
+    headers: adminHdr,
+    body: { domains: ['netflix.com'] },
+  });
+  assert.equal(editSys.status, 200);
+  assert.equal(editSys.data.category.is_customized, true);
+
+  const polAfterSysEdit = await requestJson('GET', '/api/agent/policy', { headers: agentHdr });
+  assert.equal(polAfterSysEdit.data.blocked_domains.includes('youtube.com'), false);
+
+  const resetSys = await requestJson('POST', '/api/policies/categories/STREAMING/reset', {
+    headers: adminHdr,
+  });
+  assert.equal(resetSys.status, 200);
+  assert.equal(resetSys.data.category.is_customized, false);
+  assert.ok(resetSys.data.category.domains.includes('youtube.com'));
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_CATEGORY_RESET'));
+
+  // 7. Proteção 409 ao tentar excluir categoria de fábrica OU categoria em uso por política
+  const delSystem = await requestJson('DELETE', '/api/policies/categories/STREAMING', { headers: adminHdr });
+  assert.equal(delSystem.status, 409);
+
+  const delInUse = await requestJson('DELETE', `/api/policies/categories/${customKey}`, { headers: adminHdr });
+  assert.equal(delInUse.status, 409);
+
+  // Após remover política, exclusão da categoria personalizada funciona (200)
+  await requestJson('DELETE', `/api/policies/${createPol.data.policy.id}`, { headers: adminHdr });
+  const delCustomOk = await requestJson('DELETE', `/api/policies/categories/${customKey}`, { headers: adminHdr });
+  assert.equal(delCustomOk.status, 200);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENDPOINT_CATEGORY_DELETED'));
 });

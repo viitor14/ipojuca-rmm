@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.8.1.0")]
+[assembly: AssemblyVersion("2.8.2.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.8.1-native-exe";
-        public const string DISPLAY_VERSION = "2.8.1";
+        public const string CURRENT_VERSION = "2.8.2-native-exe";
+        public const string DISPLAY_VERSION = "2.8.2";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -6934,6 +6934,19 @@ namespace IpojucaRMM
             return true;
         }
 
+        [DllImport("userenv.dll", SetLastError = true)]
+        private static extern bool RefreshPolicyEx(bool bMachine, uint dwOptions);
+
+        private static void TriggerImmediateBrowserPolicyRefresh()
+        {
+            // Sinaliza o evento de GPO do Windows (RegisterGPNotification) para que Chrome/Edge/Brave
+            // ja abertos recarreguem URLBlocklist imediatamente sem esperar 15 min ou reiniciar o navegador
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { RefreshPolicyEx(true, 0); } catch { }
+            });
+        }
+
         private static void ApplyBrowserPolicies(List<string> blockedDomains, List<string> allowedDomains)
         {
             using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -6941,8 +6954,10 @@ namespace IpojucaRMM
                 ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Google\Chrome", blockedDomains, allowedDomains);
                 ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Microsoft\Edge", blockedDomains, allowedDomains);
                 ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\BraveSoftware\Brave", blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Vivaldi", blockedDomains, allowedDomains);
                 ApplyFirefoxPolicy(hklm64, blockedDomains, allowedDomains);
             }
+            TriggerImmediateBrowserPolicyRefresh();
         }
 
         private static void ApplyChromiumPolicy(RegistryKey hklm64, string basePath, List<string> blocked, List<string> allowed)
@@ -7036,6 +7051,8 @@ namespace IpojucaRMM
                     int idx = 1;
                     foreach (string dom in blocked)
                     {
+                        blockKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "https://" + dom + "/*", RegistryValueKind.String);
+                        blockKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "http://" + dom + "/*", RegistryValueKind.String);
                         blockKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "https://*." + dom + "/*", RegistryValueKind.String);
                         blockKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "http://*." + dom + "/*", RegistryValueKind.String);
                     }
@@ -7051,6 +7068,8 @@ namespace IpojucaRMM
                         int idx = 1;
                         foreach (string dom in allowed)
                         {
+                            exKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "https://" + dom + "/*", RegistryValueKind.String);
+                            exKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "http://" + dom + "/*", RegistryValueKind.String);
                             exKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "https://*." + dom + "/*", RegistryValueKind.String);
                             exKey.SetValue((idx++).ToString(CultureInfo.InvariantCulture), "http://*." + dom + "/*", RegistryValueKind.String);
                         }

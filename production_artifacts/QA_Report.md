@@ -1127,3 +1127,16 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **Agente Nativo `v2.8.0-native-exe` & Self-Test** | `csc.exe` compilação limpa sem avisos para `backend/public/IpojucaRMM-Setup.exe` (`153.088 B`, FileVersion `2.8.0.0`, SHA-256 `20e358cb71dcbd538d83640d481db545dc11b14dcdaac50daf15091912b9a262`); execução isolada `--test-policy` retornou **`SELFTEST_EXIT=0`** (sanitização, proteção crítica e escrita/reversão do bloco `hosts` em arquivo temporário sem tocar no sistema local). | **APROVADO** |
 | **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`681` módulos em `8,36s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
 | **E2E Completo & RBAC (`qa_ciclo70_policies.mjs`)** | **`ALL_CICLO70_POLICIES_QA_PASSED`** — criação de política Global (categorias + domínios + apps) e exceção de Setor, sync ao vivo via `/api/agent/policy-ack` + Socket.io refletido no `DiagnosticDrawer` (`Aplicado`, `24 sites · 2 apps`, evento `steam.exe`), atalho `Gerenciar bloqueios` abrindo modal para a estação, toggle `Pausar/Ativar`, RBAC somente leitura em `TECH_N1`, `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `failedLocal = []`. | **APROVADO** |
+
+
+---
+
+## Ciclo #70.2 — Visualização, Edição e Gestão Completa de Categorias de Sites — 2026-12-07
+
+**Escopo Homologado:** Migration `13_policy_categories.sql` (`endpoint_policy_categories` + auto-seed não destrutivo das 6 categorias padrão registrado em `deploy_rmm_update.sh`), resolução dinâmica de categorias em `endpointPolicies.js` e `repository.js` (recalculando automaticamente o `policy_hash` de todas as estações vinculadas ao editar qualquer categoria, sem precisar atualizar o agente `v2.8.1`), endpoints `POST/PUT/DELETE /api/policies/categories` e `POST /api/policies/categories/:key/reset` (`ADMIN_N2`, auditados `ENDPOINT_CATEGORY_*`), sub-aba **`Categorias de sites`** em `Configurações → Bloqueios` com exibição completa dos domínios em tags, editor com chips removíveis (`×`) + inclusão em lote + `Restaurar`, e melhorias no editor de política (**`Selecionar todas`**, ícone **`👁`** por categoria e painel inline **`Ver sites selecionados`**).
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`28/28` PASS** (`fail 0`, `6,43s`), incluindo Suíte #28 (CRUD de categorias, RBAC `403`, validação anti-`localhost`, `reset` para padrão, `409` ao excluir categoria de fábrica ou em uso e recálculo automático do `policy_hash` do agente após edição). | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`681` módulos em `12,89s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo70_2_categories.mjs`)** | **`ALL_CICLO70_2_CATEGORIES_QA_PASSED`** — sub-aba `Categorias de sites` exibindo 6 categorias padrão com todos os domínios visíveis, edição da categoria `STREAMING` (+`vimeo.com` exibindo botão `Restaurar`), criação de categoria personalizada `Compras Online`, botão `Selecionar todas` + `Ver sites selecionados (62)` no editor de política, `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `failedLocal = []`. | **APROVADO** |

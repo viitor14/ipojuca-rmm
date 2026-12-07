@@ -272,6 +272,32 @@ export const rmmApi = {
   getPolicyCatalog(token) {
     return request('/api/policies/catalog', { token });
   },
+  createPolicyCategory(token, payload) {
+    return request('/api/policies/categories', {
+      method: 'POST',
+      token,
+      body: payload,
+    });
+  },
+  updatePolicyCategory(token, categoryKey, payload) {
+    return request(`/api/policies/categories/${encodeURIComponent(categoryKey)}`, {
+      method: 'PUT',
+      token,
+      body: payload,
+    });
+  },
+  resetPolicyCategory(token, categoryKey) {
+    return request(`/api/policies/categories/${encodeURIComponent(categoryKey)}/reset`, {
+      method: 'POST',
+      token,
+    });
+  },
+  deletePolicyCategory(token, categoryKey) {
+    return request(`/api/policies/categories/${encodeURIComponent(categoryKey)}`, {
+      method: 'DELETE',
+      token,
+    });
+  },
   getPolicies(token) {
     return request('/api/policies', { token });
   },

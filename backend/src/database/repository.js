@@ -8,9 +8,14 @@ const {
   diffInventory,
 } = require('../services/hardwareIdentity');
 const {
+  POLICY_CATEGORY_MAP,
+  getDefaultPolicyCategories,
+  normalizeStoredCategoryRow,
+  validateCategoryPayload,
   validatePolicyPayload,
   normalizeStoredPolicyRow,
   resolveEffectivePolicyForMachine,
+  getPolicyCatalog,
 } = require('../services/endpointPolicies');
 
 const ALLOWED_UNIT_TYPES = new Set([
@@ -235,6 +240,7 @@ class RmmRepository {
     this.machineMessages = [];
     this.endpointPolicies = [];
     this.nextEndpointPolicyId = 1;
+    this.policyCategories = getDefaultPolicyCategories();
     this.machinePolicyStatuses = new Map();
     this.lastBroadcastedIdleByMachine = new Map();
     this.lastPresenceWriteByMachine = new Map();
@@ -487,6 +493,17 @@ class RmmRepository {
         CONSTRAINT fk_machine_policy_status_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
         INDEX idx_machine_policy_sync (sync_status, updated_at)
       ) ENGINE=InnoDB`,
+      `CREATE TABLE IF NOT EXISTS endpoint_policy_categories (
+        category_key VARCHAR(32) PRIMARY KEY,
+        label VARCHAR(80) NOT NULL,
+        description VARCHAR(255) DEFAULT NULL,
+        domains JSON NOT NULL,
+        is_system TINYINT(1) NOT NULL DEFAULT 0,
+        updated_by_user_id INT DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_policy_categories_system (is_system, label)
+      ) ENGINE=InnoDB`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -494,6 +511,18 @@ class RmmRepository {
       } catch {
         // Coluna/indice ja existe
       }
+    }
+    // Auto-seed nao destrutivo das 6 categorias padrao de sites (Ciclo #70.2)
+    try {
+      for (const cat of getDefaultPolicyCategories()) {
+        await this.pool.execute(
+          `INSERT IGNORE INTO endpoint_policy_categories (category_key, label, description, domains, is_system)
+           VALUES (?, ?, ?, ?, 1)`,
+          [cat.key, cat.label, cat.description, JSON.stringify(cat.domains)]
+        );
+      }
+    } catch {
+      // Ignora caso tabela ainda nao esteja disponivel
     }
     try {
       await this.pool.query(
@@ -3859,8 +3888,176 @@ class RmmRepository {
     return found ? normalizeStoredPolicyRow(found) : null;
   }
 
+  async listPolicyCategories() {
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query(
+        `SELECT * FROM endpoint_policy_categories ORDER BY is_system DESC, label ASC`
+      );
+      if (rows.length === 0) {
+        return getDefaultPolicyCategories().map(normalizeStoredCategoryRow);
+      }
+      return rows.map(normalizeStoredCategoryRow);
+    }
+    return [...(this.policyCategories || getDefaultPolicyCategories())]
+      .sort((a, b) => Number(b.is_system || 0) - Number(a.is_system || 0) || String(a.label).localeCompare(String(b.label)))
+      .map(normalizeStoredCategoryRow);
+  }
+
+  async findPolicyCategoryByKey(categoryKey) {
+    const key = String(categoryKey || '').trim().toUpperCase();
+    if (!key) return null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM endpoint_policy_categories WHERE category_key = ? LIMIT 1',
+        [key]
+      );
+      return rows[0] ? normalizeStoredCategoryRow(rows[0]) : null;
+    }
+    const found = (this.policyCategories || []).find(
+      (c) => String(c.key || c.category_key).toUpperCase() === key
+    );
+    return found ? normalizeStoredCategoryRow(found) : null;
+  }
+
+  async createPolicyCategory(rawPayload, userId = null) {
+    const data = validateCategoryPayload(rawPayload);
+    const existing = await this.findPolicyCategoryByKey(data.key);
+    if (existing) {
+      throw createDomainError(`Já existe uma categoria com o código "${data.key}".`, 409);
+    }
+    const cleanUserId = userId ? Number(userId) : null;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO endpoint_policy_categories (category_key, label, description, domains, is_system, updated_by_user_id)
+         VALUES (?, ?, ?, ?, 0, ?)`,
+        [data.key, data.label, data.description, JSON.stringify(data.domains), cleanUserId]
+      );
+      return this.findPolicyCategoryByKey(data.key);
+    }
+
+    const nowIso = new Date().toISOString();
+    const record = {
+      key: data.key,
+      label: data.label,
+      description: data.description,
+      domains: data.domains,
+      is_system: 0,
+      updated_by_user_id: cleanUserId,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.policyCategories.push(record);
+    return normalizeStoredCategoryRow(record);
+  }
+
+  async updatePolicyCategory(categoryKey, rawPayload, userId = null) {
+    const existing = await this.findPolicyCategoryByKey(categoryKey);
+    if (!existing) {
+      throw createDomainError('Categoria de bloqueio não encontrada.', 404);
+    }
+    const merged = {
+      label: rawPayload.label !== undefined ? rawPayload.label : existing.label,
+      description: rawPayload.description !== undefined ? rawPayload.description : existing.description,
+      domains: rawPayload.domains !== undefined ? rawPayload.domains : existing.domains,
+    };
+    const data = validateCategoryPayload(merged, { existingKey: existing.key });
+    const cleanUserId = userId ? Number(userId) : null;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE endpoint_policy_categories
+            SET label = ?, description = ?, domains = ?, updated_by_user_id = ?, updated_at = NOW()
+          WHERE category_key = ?`,
+        [data.label, data.description, JSON.stringify(data.domains), cleanUserId, existing.key]
+      );
+      return this.findPolicyCategoryByKey(existing.key);
+    }
+
+    const idx = this.policyCategories.findIndex(
+      (c) => String(c.key || c.category_key).toUpperCase() === existing.key
+    );
+    if (idx === -1) throw createDomainError('Categoria de bloqueio não encontrada.', 404);
+    this.policyCategories[idx] = {
+      ...this.policyCategories[idx],
+      label: data.label,
+      description: data.description,
+      domains: data.domains,
+      updated_by_user_id: cleanUserId,
+      updated_at: new Date().toISOString(),
+    };
+    return normalizeStoredCategoryRow(this.policyCategories[idx]);
+  }
+
+  async resetPolicyCategory(categoryKey, userId = null) {
+    const key = String(categoryKey || '').trim().toUpperCase();
+    const factory = POLICY_CATEGORY_MAP.get(key);
+    if (!factory) {
+      throw createDomainError('Somente categorias padrão de fábrica podem ser restauradas.', 400);
+    }
+    return this.updatePolicyCategory(
+      key,
+      {
+        label: factory.label,
+        description: factory.description,
+        domains: [...factory.domains],
+      },
+      userId
+    );
+  }
+
+  async deletePolicyCategory(categoryKey) {
+    const existing = await this.findPolicyCategoryByKey(categoryKey);
+    if (!existing) {
+      throw createDomainError('Categoria de bloqueio não encontrada.', 404);
+    }
+    if (existing.is_system) {
+      throw createDomainError(
+        'Categorias padrão do sistema não podem ser excluídas (você pode editá-las ou restaurá-las).',
+        409
+      );
+    }
+    const allPolicies = await this.listEndpointPolicies();
+    const usingCount = allPolicies.filter((p) => (p.block_categories || []).includes(existing.key)).length;
+    if (usingCount > 0) {
+      throw createDomainError(
+        `Esta categoria está em uso por ${usingCount} política(s). Remova-a das políticas antes de excluir.`,
+        409
+      );
+    }
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute('DELETE FROM endpoint_policy_categories WHERE category_key = ?', [existing.key]);
+    } else {
+      this.policyCategories = this.policyCategories.filter(
+        (c) => String(c.key || c.category_key).toUpperCase() !== existing.key
+      );
+    }
+    return existing;
+  }
+
+  async getDynamicPolicyCatalog() {
+    const [categories, policies] = await Promise.all([
+      this.listPolicyCategories(),
+      this.listEndpointPolicies(),
+    ]);
+    const usageCount = new Map();
+    for (const p of policies) {
+      for (const k of p.block_categories || []) {
+        usageCount.set(k, (usageCount.get(k) || 0) + 1);
+      }
+    }
+    const enriched = categories.map((c) => ({
+      ...c,
+      policies_using_count: usageCount.get(c.key) || 0,
+    }));
+    return getPolicyCatalog(enriched);
+  }
+
   async createEndpointPolicy(rawPayload, userId = null) {
-    const data = validatePolicyPayload(rawPayload);
+    const categories = await this.listPolicyCategories();
+    const validCatKeys = new Set(categories.map((c) => c.key));
+    const data = validatePolicyPayload(rawPayload, validCatKeys);
     await this.assertPolicyScopeExists(data.scope_type, data.scope_id);
     const cleanUserId = userId ? Number(userId) : null;
 
@@ -3918,7 +4115,9 @@ class RmmRepository {
       ...existing,
       ...rawPayload,
     };
-    const data = validatePolicyPayload(mergedRaw);
+    const categories = await this.listPolicyCategories();
+    const validCatKeys = new Set(categories.map((c) => c.key));
+    const data = validatePolicyPayload(mergedRaw, validCatKeys);
     await this.assertPolicyScopeExists(data.scope_type, data.scope_id);
     const cleanUserId = userId ? Number(userId) : null;
 
@@ -4084,12 +4283,13 @@ class RmmRepository {
         : await this.findMachineById(machineOrId);
     if (!machine) return null;
 
-    const [allPolicies, statusRow] = await Promise.all([
+    const [allPolicies, categories, statusRow] = await Promise.all([
       this.listEndpointPolicies(),
+      this.listPolicyCategories(),
       this.getMachinePolicyStatus(machine.id),
     ]);
 
-    const effective = resolveEffectivePolicyForMachine(machine, allPolicies);
+    const effective = resolveEffectivePolicyForMachine(machine, allPolicies, categories);
     const isHashMatch = Boolean(
       statusRow?.applied_policy_hash && statusRow.applied_policy_hash === effective.policy_hash
     );
@@ -4122,8 +4322,9 @@ class RmmRepository {
   }
 
   async getFleetPoliciesOverview() {
-    const [policies, units, allSectors, machines, statusMap] = await Promise.all([
+    const [policies, categories, units, allSectors, machines, statusMap] = await Promise.all([
       this.listEndpointPolicies(),
+      this.listPolicyCategories(),
       this.listUnitsWithSummary(),
       this.mode === 'mysql'
         ? this.pool.query('SELECT * FROM sectors').then(([rows]) => rows)
@@ -4143,7 +4344,7 @@ class RmmRepository {
     let totalBlockedEvents = 0;
 
     const machineStats = machines.map((m) => {
-      const eff = resolveEffectivePolicyForMachine(m, policies);
+      const eff = resolveEffectivePolicyForMachine(m, policies, categories);
       const st = statusMap.get(Number(m.id)) || null;
       const isMatch = Boolean(st?.applied_policy_hash && st.applied_policy_hash === eff.policy_hash);
       totalBlockedEvents += Number(st?.blocked_events_total || 0);

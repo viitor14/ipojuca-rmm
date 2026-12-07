@@ -37,7 +37,7 @@ const pendingTasksByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.8.1-native-exe";
+const LATEST_AGENT_VERSION = "2.8.2-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1903,13 +1903,120 @@ router.post(
 // 15. Políticas Centralizadas de Bloqueio de Sites e Programas (Ciclo #70)
 // =========================================================================
 
-// 15.1 Catálogo de categorias prontas, apps sugeridos e proteções do sistema
+// 15.1 Catálogo dinâmico de categorias, apps sugeridos e proteções do sistema (Ciclo #70.2)
 router.get(
   "/policies/catalog",
   requireAuth,
-  (_req, res) => {
-    return res.json(getPolicyCatalog());
-  },
+  asyncHandler(async (_req, res) => {
+    const catalog = await repository.getDynamicPolicyCatalog();
+    return res.json(catalog);
+  }),
+);
+
+// 15.1.1 Criar categoria personalizada de sites (ADMIN_N2)
+router.post(
+  "/policies/categories",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const created = await repository.createPolicyCategory(req.body || {}, req.user.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "ENDPOINT_CATEGORY_CREATED",
+      ipAddress: req.ip,
+      details: {
+        category_key: created.key,
+        label: created.label,
+        domains_count: created.domains.length,
+      },
+    });
+    const [catalog, overview] = await Promise.all([
+      repository.getDynamicPolicyCatalog(),
+      repository.getFleetPoliciesOverview(),
+    ]);
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.status(201).json({ category: created, catalog, overview });
+  }),
+);
+
+// 15.1.2 Editar nome, descrição e lista de domínios de uma categoria (ADMIN_N2)
+router.put(
+  "/policies/categories/:key",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const updated = await repository.updatePolicyCategory(req.params.key, req.body || {}, req.user.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "ENDPOINT_CATEGORY_UPDATED",
+      ipAddress: req.ip,
+      details: {
+        category_key: updated.key,
+        label: updated.label,
+        domains_count: updated.domains.length,
+      },
+    });
+    const [catalog, overview] = await Promise.all([
+      repository.getDynamicPolicyCatalog(),
+      repository.getFleetPoliciesOverview(),
+    ]);
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.json({ category: updated, catalog, overview });
+  }),
+);
+
+// 15.1.3 Restaurar categoria de fábrica para os domínios padrão (ADMIN_N2)
+router.post(
+  "/policies/categories/:key/reset",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const restored = await repository.resetPolicyCategory(req.params.key, req.user.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "ENDPOINT_CATEGORY_RESET",
+      ipAddress: req.ip,
+      details: {
+        category_key: restored.key,
+        domains_count: restored.domains.length,
+      },
+    });
+    const [catalog, overview] = await Promise.all([
+      repository.getDynamicPolicyCatalog(),
+      repository.getFleetPoliciesOverview(),
+    ]);
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.json({ category: restored, catalog, overview });
+  }),
+);
+
+// 15.1.4 Excluir categoria personalizada sem uso (ADMIN_N2)
+router.delete(
+  "/policies/categories/:key",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const deleted = await repository.deletePolicyCategory(req.params.key);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "ENDPOINT_CATEGORY_DELETED",
+      ipAddress: req.ip,
+      details: {
+        category_key: deleted.key,
+        label: deleted.label,
+      },
+    });
+    const [catalog, overview] = await Promise.all([
+      repository.getDynamicPolicyCatalog(),
+      repository.getFleetPoliciesOverview(),
+    ]);
+    socketHub.broadcastToDashboard("policies:updated", overview);
+    return res.json({ status: "ok", deleted_key: deleted.key, catalog, overview });
+  }),
 );
 
 // 15.2 Listar políticas e conformidade geral da frota

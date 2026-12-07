@@ -57,6 +57,8 @@ const POLICY_CATEGORIES = [
     domains: [
       'youtube.com',
       'youtu.be',
+      'youtube-nocookie.com',
+      'music.youtube.com',
       'netflix.com',
       'twitch.tv',
       'primevideo.com',
@@ -180,6 +182,14 @@ const PROTECTED_SYSTEM_DOMAINS = new Set([
   'localhost.localdomain',
   'ipojuca.pe.gov.br',
 ]);
+
+// Domínios auxiliares / encurtadores que permitem burlar bloqueio via links de vídeos/compartilhamento
+const COMPANION_DOMAINS = {
+  'youtube.com': ['youtu.be', 'youtube-nocookie.com', 'music.youtube.com'],
+  'facebook.com': ['fb.com', 'fb.watch'],
+  'tiktok.com': ['vm.tiktok.com', 'vt.tiktok.com'],
+  'instagram.com': ['l.instagram.com'],
+};
 
 const DOMAIN_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const APP_REGEX = /^[a-z0-9][a-z0-9._-]{0,75}\.exe$/;
@@ -332,14 +342,16 @@ function normalizeAppList(rawList, opts = {}) {
   return out.sort();
 }
 
-function normalizeCategoryList(rawList) {
+function normalizeCategoryList(rawList, validCategoryKeys = null) {
   const seen = new Set();
   const out = [];
   const items = Array.isArray(rawList) ? rawList : [];
+  const allowedKeys = validCategoryKeys instanceof Set ? validCategoryKeys : null;
   for (const item of items) {
     const key = String(item || '').trim().toUpperCase();
     if (!key) continue;
-    if (!POLICY_CATEGORY_MAP.has(key)) {
+    const isValid = allowedKeys ? allowedKeys.has(key) : POLICY_CATEGORY_MAP.has(key);
+    if (!isValid) {
       throw createPolicyError(`Categoria de bloqueio inválida: "${key}".`);
     }
     if (!seen.has(key)) {
@@ -350,7 +362,80 @@ function normalizeCategoryList(rawList) {
   return out.sort();
 }
 
-function validatePolicyPayload(body = {}) {
+function normalizeCategoryKey(rawKey, fallbackLabel = '') {
+  const source = String(rawKey || fallbackLabel || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+  if (source.length < 2) {
+    throw createPolicyError('Informe um nome ou código válido (mínimo 2 caracteres) para a categoria.');
+  }
+  return source;
+}
+
+function getDefaultPolicyCategories() {
+  return POLICY_CATEGORIES.map((c) => ({
+    key: c.key,
+    label: c.label,
+    description: c.description,
+    domains: [...c.domains].sort(),
+    is_system: 1,
+    updated_by_user_id: null,
+    created_at: null,
+    updated_at: null,
+  }));
+}
+
+function normalizeStoredCategoryRow(row) {
+  if (!row) return null;
+  const key = String(row.category_key || row.key || '').trim().toUpperCase();
+  const domains = parseJsonArrayField(row.domains).map((d) => String(d).toLowerCase()).sort();
+  const factory = POLICY_CATEGORY_MAP.get(key);
+  const isSystem = Number(row.is_system ?? (factory ? 1 : 0)) ? 1 : 0;
+  const factorySorted = factory ? [...factory.domains].sort() : null;
+  const isCustomized = Boolean(
+    factorySorted &&
+      (factorySorted.length !== domains.length ||
+        factorySorted.some((d, i) => d !== domains[i]) ||
+        (row.label && row.label !== factory.label))
+  );
+  return {
+    key,
+    label: String(row.label || factory?.label || key),
+    description: row.description ? String(row.description) : factory?.description || '',
+    domains,
+    is_system: isSystem,
+    is_customized: isCustomized,
+    default_domains_count: factorySorted ? factorySorted.length : null,
+    updated_by_user_id: row.updated_by_user_id ? Number(row.updated_by_user_id) : null,
+    created_at: row.created_at || null,
+    updated_at: row.updated_at || null,
+  };
+}
+
+function validateCategoryPayload(body = {}, { existingKey = null } = {}) {
+  const label = String(body.label || '').trim().slice(0, 80);
+  if (label.length < 2) {
+    throw createPolicyError('Informe um nome com pelo menos 2 caracteres para a categoria.');
+  }
+  const description = body.description
+    ? String(body.description).trim().slice(0, 255)
+    : '';
+  const key = existingKey
+    ? String(existingKey).trim().toUpperCase()
+    : normalizeCategoryKey(body.key || body.category_key, label);
+  const domains = normalizeDomainList(body.domains, { allowProtected: false });
+  if (domains.length === 0) {
+    throw createPolicyError('Adicione pelo menos 1 domínio válido na categoria.');
+  }
+  return { key, label, description, domains };
+}
+
+function validatePolicyPayload(body = {}, validCategoryKeys = null) {
   const name = String(body.name || '').trim().slice(0, 120);
   if (name.length < 2) {
     throw createPolicyError('Informe um nome com pelo menos 2 caracteres para a política.');
@@ -374,7 +459,7 @@ function validatePolicyPayload(body = {}) {
     scopeId = parsedId;
   }
 
-  const blockCategories = normalizeCategoryList(body.block_categories);
+  const blockCategories = normalizeCategoryList(body.block_categories, validCategoryKeys);
   const blockedDomains = normalizeDomainList(body.blocked_domains, { allowProtected: false });
   const allowedDomains = normalizeDomainList(body.allowed_domains, { allowProtected: true });
   const blockedApps = normalizeAppList(body.blocked_apps, { allowProtected: false });
@@ -471,7 +556,12 @@ function doesPolicyMatchMachine(policy, machine) {
  * GLOBAL -> UNIT -> SECTOR -> MACHINE.
  * Exceções (allowed_domains / allowed_apps) em escopo igual ou mais específico sempre vencem bloqueios mais amplos.
  */
-function resolveEffectivePolicyForMachine(machine, allPolicies = []) {
+function resolveEffectivePolicyForMachine(machine, allPolicies = [], categoriesList = null) {
+  const categoryMap =
+    Array.isArray(categoriesList) && categoriesList.length > 0
+      ? new Map(categoriesList.map((c) => [String(c.key || c.category_key).toUpperCase(), c]))
+      : POLICY_CATEGORY_MAP;
+
   const matching = (allPolicies || [])
     .map(normalizeStoredPolicyRow)
     .filter((p) => doesPolicyMatchMachine(p, machine))
@@ -502,21 +592,43 @@ function resolveEffectivePolicyForMachine(machine, allPolicies = []) {
     if (policy.enforce_process_guard) enforceProcessGuard = true;
 
     for (const catKey of policy.block_categories) {
-      const cat = POLICY_CATEGORY_MAP.get(catKey);
+      const cat = categoryMap.get(catKey);
       if (!cat) continue;
       activeCategories.add(catKey);
-      for (const dom of cat.domains) {
+      for (const dom of cat.domains || []) {
         domainState.set(dom, { blocked: true, source, viaCategory: catKey });
+        const companions = COMPANION_DOMAINS[dom];
+        if (companions) {
+          for (const comp of companions) {
+            if (!domainState.has(comp) || domainState.get(comp).blocked) {
+              domainState.set(comp, { blocked: true, source, viaCategory: catKey });
+            }
+          }
+        }
       }
     }
 
     for (const dom of policy.blocked_domains) {
       domainState.set(dom, { blocked: true, source, viaCategory: null });
+      const companions = COMPANION_DOMAINS[dom];
+      if (companions) {
+        for (const comp of companions) {
+          if (!domainState.has(comp) || domainState.get(comp).blocked) {
+            domainState.set(comp, { blocked: true, source, viaCategory: null });
+          }
+        }
+      }
     }
 
     // Exceções liberadas do mesmo escopo ou mais específico sobrepõem bloqueios anteriores
     for (const dom of policy.allowed_domains) {
       domainState.set(dom, { blocked: false, source, viaCategory: null });
+      const companions = COMPANION_DOMAINS[dom];
+      if (companions) {
+        for (const comp of companions) {
+          domainState.set(comp, { blocked: false, source, viaCategory: null });
+        }
+      }
     }
 
     for (const exe of policy.blocked_apps) {
@@ -601,9 +713,13 @@ function resolveEffectivePolicyForMachine(machine, allPolicies = []) {
   };
 }
 
-function getPolicyCatalog() {
+function getPolicyCatalog(categoriesList = null) {
+  const categories =
+    Array.isArray(categoriesList) && categoriesList.length > 0
+      ? categoriesList
+      : getDefaultPolicyCategories();
   return {
-    categories: POLICY_CATEGORIES,
+    categories,
     suggested_apps: SUGGESTED_BLOCKED_APPS,
     protected_system_apps: [...PROTECTED_SYSTEM_APPS].sort(),
     protected_system_domains: [...getDynamicProtectedHosts()].sort(),
@@ -613,9 +729,14 @@ function getPolicyCatalog() {
 module.exports = {
   ALLOWED_SCOPE_TYPES,
   POLICY_CATEGORIES,
+  POLICY_CATEGORY_MAP,
   SUGGESTED_BLOCKED_APPS,
   PROTECTED_SYSTEM_APPS,
   PROTECTED_SYSTEM_DOMAINS,
+  getDefaultPolicyCategories,
+  normalizeCategoryKey,
+  normalizeStoredCategoryRow,
+  validateCategoryPayload,
   normalizeAndValidateDomain,
   normalizeAndValidateApp,
   validatePolicyPayload,

@@ -13,7 +13,7 @@ REPO_DIR="${REPO_DIR:-${DETECTED_REPO_DIR}}"
 FRONTEND_PORT="${FRONTEND_PORT:-8095}"
 BACKEND_PORT="${BACKEND_PORT:-4005}"
 MYSQL_EXTERNAL_PORT="${MYSQL_EXTERNAL_PORT:-3309}"
-MIGRATION_FILES="infrastructure/mysql/02_hardware_identity_upsert.sql infrastructure/mysql/03_approved_printers.sql infrastructure/mysql/04_discovered_printers.sql infrastructure/mysql/05_sector_layout_contiguous.sql infrastructure/mysql/06_sector_layout_compact.sql infrastructure/mysql/07_sector_layout_corridor.sql infrastructure/mysql/08_messages_and_migrations_control.sql infrastructure/mysql/09_unit_neighborhood.sql infrastructure/mysql/10_inbox_messages_read_state.sql infrastructure/mysql/11_sector_floor_level_and_corporate.sql infrastructure/mysql/12_endpoint_blocking_policies.sql"
+MIGRATION_FILES="infrastructure/mysql/02_hardware_identity_upsert.sql infrastructure/mysql/03_approved_printers.sql infrastructure/mysql/04_discovered_printers.sql infrastructure/mysql/05_sector_layout_contiguous.sql infrastructure/mysql/06_sector_layout_compact.sql infrastructure/mysql/07_sector_layout_corridor.sql infrastructure/mysql/08_messages_and_migrations_control.sql infrastructure/mysql/09_unit_neighborhood.sql infrastructure/mysql/10_inbox_messages_read_state.sql infrastructure/mysql/11_sector_floor_level_and_corporate.sql infrastructure/mysql/12_endpoint_blocking_policies.sql infrastructure/mysql/13_policy_categories.sql"
 DRY_RUN="${DRY_RUN:-0}"
 
 run() {
