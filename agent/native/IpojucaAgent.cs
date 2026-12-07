@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.8.0.0")]
+[assembly: AssemblyVersion("2.8.1.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.8.0-native-exe";
-        public const string DISPLAY_VERSION = "2.8.0";
+        public const string CURRENT_VERSION = "2.8.1-native-exe";
+        public const string DISPLAY_VERSION = "2.8.1";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -6863,8 +6863,15 @@ namespace IpojucaRMM
 
             bool canModifySystem = _isServiceMode || WindowsAdminAuthenticator.IsCurrentProcessElevated();
             List<string> errors = new List<string>();
+            bool needsSystemWrite =
+                (payload.EnforceBrowserPolicies && safeDomains.Count > 0) ||
+                (payload.EnforceHostsFile && safeDomains.Count > 0);
 
-            if (canModifySystem)
+            if (!canModifySystem && needsSystemWrite)
+            {
+                errors.Add("Agente em modo usuario legado (sem servico PulsoRMMService). Execute IpojucaRMM-Setup.exe como Administrador para ativar o bloqueio de sites.");
+            }
+            else if (canModifySystem)
             {
                 try
                 {
@@ -6933,6 +6940,7 @@ namespace IpojucaRMM
             {
                 ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Google\Chrome", blockedDomains, allowedDomains);
                 ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\Microsoft\Edge", blockedDomains, allowedDomains);
+                ApplyChromiumPolicy(hklm64, @"SOFTWARE\Policies\BraveSoftware\Brave", blockedDomains, allowedDomains);
                 ApplyFirefoxPolicy(hklm64, blockedDomains, allowedDomains);
             }
         }
@@ -6951,9 +6959,12 @@ namespace IpojucaRMM
                 {
                     using (RegistryKey baseKey = hklm64.OpenSubKey(basePath, true))
                     {
-                        if (baseKey != null && baseKey.GetValue("DnsOverHttpsMode") != null)
+                        if (baseKey != null)
                         {
-                            baseKey.DeleteValue("DnsOverHttpsMode", false);
+                            if (baseKey.GetValue("DnsOverHttpsMode") != null)
+                                baseKey.DeleteValue("DnsOverHttpsMode", false);
+                            if (baseKey.GetValue("BuiltInDnsClientEnabled") != null)
+                                baseKey.DeleteValue("BuiltInDnsClientEnabled", false);
                         }
                     }
                 }
@@ -6965,7 +6976,9 @@ namespace IpojucaRMM
             {
                 if (baseKey != null)
                 {
+                    // Forca Chromium a respeitar o DNS/hosts do Windows e impede bypass por DoH/DNS interno
                     baseKey.SetValue("DnsOverHttpsMode", "off", RegistryValueKind.String);
+                    baseKey.SetValue("BuiltInDnsClientEnabled", 0, RegistryValueKind.DWord);
                 }
             }
 
@@ -7143,8 +7156,16 @@ namespace IpojucaRMM
                 {
                     string clean = SanitizeDomain(dom, null);
                     if (clean == null) continue;
+                    // Bloqueia IPv4 e IPv6 (evita bypass por registro DNS AAAA em redes dual-stack)
                     preservedLines.Add("0.0.0.0 " + clean);
+                    preservedLines.Add(":: " + clean);
                     preservedLines.Add("0.0.0.0 www." + clean);
+                    preservedLines.Add(":: www." + clean);
+                    if (clean.Split('.').Length == 2)
+                    {
+                        preservedLines.Add("0.0.0.0 m." + clean);
+                        preservedLines.Add(":: m." + clean);
+                    }
                 }
                 preservedLines.Add(HOSTS_END_MARKER);
             }
@@ -7286,12 +7307,12 @@ namespace IpojucaRMM
                 if (SanitizeAppExe("C:\\Windows\\steam.exe") != null) return 17;
                 if (SanitizeAppExe("Steam") != "steam.exe") return 18;
 
-                // Preserva entradas existentes, insere bloco gerenciado e depois reverte 100%
+                // Preserva entradas existentes, insere bloco gerenciado (IPv4 + IPv6 + www + m) e depois reverte 100%
                 File.WriteAllText(tmpHosts, "10.0.0.5 servidor.interno.local" + Environment.NewLine, Encoding.UTF8);
                 ApplyHostsFile(tmpHosts, new List<string> { "facebook.com", "bet365.com" }, false);
                 string withBlock = File.ReadAllText(tmpHosts, Encoding.UTF8);
                 if (!withBlock.Contains("10.0.0.5 servidor.interno.local")) return 19;
-                if (!withBlock.Contains(HOSTS_BEGIN_MARKER) || !withBlock.Contains("0.0.0.0 facebook.com") || !withBlock.Contains("0.0.0.0 www.bet365.com")) return 20;
+                if (!withBlock.Contains(HOSTS_BEGIN_MARKER) || !withBlock.Contains("0.0.0.0 facebook.com") || !withBlock.Contains(":: facebook.com") || !withBlock.Contains("0.0.0.0 www.bet365.com") || !withBlock.Contains(":: m.facebook.com")) return 20;
 
                 ApplyHostsFile(tmpHosts, new List<string>(), false);
                 string afterClear = File.ReadAllText(tmpHosts, Encoding.UTF8);

@@ -725,6 +725,15 @@ const PolicySummaryCard = styled.div`
     padding: 5px 8px;
     line-height: 1.35;
   }
+  .ps-error {
+    font-size: 0.69rem;
+    color: #b91c1c;
+    background: rgba(200, 30, 30, 0.08);
+    border: 1px solid rgba(200, 30, 30, 0.22);
+    border-radius: 6px;
+    padding: 6px 8px;
+    line-height: 1.38;
+  }
   .ps-foot {
     display: flex;
     align-items: center;
@@ -2727,6 +2736,12 @@ export function DiagnosticDrawer({
                         "Nenhuma restrição ativa para esta estação."
                       )}
                     </div>
+
+                    {syncStatus === "ERROR" && effectivePolicy.sync?.last_error && (
+                      <div className="ps-error">
+                        {fixTextEncoding(effectivePolicy.sync.last_error)}
+                      </div>
+                    )}
 
                     {effectivePolicy.sync?.last_blocked_event && (
                       <div className="ps-event">

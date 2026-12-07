@@ -868,6 +868,21 @@ export function EndpointPoliciesSection({
             </NoticeBar>
           )}
 
+          {(summary.error_machines ?? 0) > 0 && (
+            <NoticeBar $type="error">
+              <IconAlertTriangle size={15} />
+              <span>
+                <strong>
+                  {summary.error_machines}{' '}
+                  {summary.error_machines === 1 ? 'estação reportou erro' : 'estações reportaram erro'}
+                </strong>{' '}
+                ao aplicar bloqueios (geralmente agente em modo usuário legado sem o serviço{' '}
+                <code>PulsoRMMService</code>). Abra a estação no Mapa → aba <strong>Ações</strong>{' '}
+                para ver o detalhe e execute <code>IpojucaRMM-Setup.exe</code> como Administrador.
+              </span>
+            </NoticeBar>
+          )}
+
           {notice.text && (
             <NoticeBar $type={notice.type}>
               {notice.type === 'error' ? <IconAlertTriangle size={15} /> : <IconCheckCircle size={15} />}
