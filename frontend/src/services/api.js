@@ -351,12 +351,12 @@ export const rmmApi = {
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'pulso-remote-setup.ps1';
+    link.download = 'pulso-remote-setup.cmd';
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.URL.revokeObjectURL(url);
-    return { filename: 'pulso-remote-setup.ps1', size: text.length };
+    return { filename: 'pulso-remote-setup.cmd', size: text.length };
   },
   getRemoteSessions(token, { machineId, limit = 40 } = {}) {
     const params = new URLSearchParams();

@@ -563,7 +563,7 @@ export function RemoteAccessSettingsSection({
       await rmmApi.downloadTechnicianSetupScript(token);
       setFeedback({
         type: 'ok',
-        text: 'Script pulso-remote-setup.ps1 baixado. Execute com botão direito → "Executar com PowerShell" no PC do técnico (1 única vez).',
+        text: 'Configurador pulso-remote-setup.cmd baixado. Dê 2 cliques no arquivo no PC do técnico para configurar o RustDesk e habilitar o botão 1 clique.',
       });
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
@@ -836,24 +836,24 @@ export function RemoteAccessSettingsSection({
               data-remote-download-script-btn="true"
               title={
                 hasServerCredentials
-                  ? 'Baixar configurador PowerShell do protocolo pulso-remote://'
+                  ? 'Baixar configurador 2-cliques (.cmd) do protocolo pulso-remote://'
                   : 'Configure primeiro o Servidor ID e a Chave Pública acima'
               }
             >
               <IconDownload size={14} />
-              <span>{downloadingScript ? 'Baixando...' : 'Baixar pulso-remote-setup.ps1'}</span>
+              <span>{downloadingScript ? 'Baixando...' : 'Baixar pulso-remote-setup.cmd'}</span>
             </PrimaryBtn>
           </CardHead>
           <CardBody>
             <StepsStrip>
               <li>
-                Tenha o cliente <strong>RustDesk</strong> instalado no seu computador de suporte.
+                Tenha o aplicativo <strong>RustDesk</strong> instalado no seu computador de suporte.
               </li>
               <li>
-                Baixe e execute <strong>pulso-remote-setup.ps1</strong> (não exige UAC: grava o servidor da Prefeitura e registra o protocolo seguro <code>pulso-remote://</code> apenas no seu perfil).
+                Em PCs que já possuem o agente <strong>Pulso RMM v2.9.1+</strong>, o protocolo <code>pulso-remote://</code> é registrado automaticamente. Em PCs sem o agente, basta baixar e dar <strong>2 cliques</strong> em <strong>pulso-remote-setup.cmd</strong> (sem UAC).
               </li>
               <li>
-                No mapa 3D ou inventário, abra qualquer estação e clique em <strong>Acesso Remoto</strong> na aba <strong>Ações</strong> para conectar imediatamente.
+                No mapa 3D ou inventário, abra qualquer estação pronta e clique em <strong>Acesso Remoto</strong> na aba <strong>Ações</strong> para conectar imediatamente.
               </li>
             </StepsStrip>
           </CardBody>

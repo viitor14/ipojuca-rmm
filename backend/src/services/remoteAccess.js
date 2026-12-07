@@ -252,12 +252,17 @@ function sanitizeMachineRemoteRecord(row) {
 function buildSessionLaunchPayloads({ rustdeskId, password, serverHost, publicKey }) {
   const cleanId = String(rustdeskId || '').replace(/\s+/g, '');
   const encodedPass = Buffer.from(String(password || ''), 'utf8').toString('base64url');
+  const params = new URLSearchParams();
+  params.set('id', cleanId);
+  params.set('p', encodedPass);
+  if (serverHost) params.set('s', String(serverHost).trim());
+  if (publicKey) params.set('k', String(publicKey).trim());
   return {
     rustdesk_id: cleanId,
     server_host: serverHost,
     public_key: publicKey,
     session_password: password,
-    launch_uri: `pulso-remote://connect?id=${encodeURIComponent(cleanId)}&p=${encodeURIComponent(encodedPass)}`,
+    launch_uri: `pulso-remote://connect?${params.toString()}`,
     fallback_uri: `rustdesk://${encodeURIComponent(cleanId)}`,
   };
 }
@@ -267,10 +272,10 @@ function psSingleQuoteEscape(val) {
 }
 
 /**
- * Gera script PowerShell seguro para configurar o PC do técnico em 1 clique:
- * - Grava o servidor ID/Relay e a chave pública da Prefeitura no RustDesk do técnico
- * - Registra o handler de protocolo HKCU\Software\Classes\pulso-remote (sem precisar UAC)
- *   validando estritamente o ID antes de chamar rustdesk.exe --connect <id> --password <pass>
+ * Gera configurador .cmd de 2 cliques (sem erro de ExecutionPolicy nem UAC) para o PC do tecnico:
+ * - Fecha processos RustDesk do usuario para evitar sobrescrita de config
+ * - Grava rendezvous_server na raiz e custom-rendezvous-server/relay-server/key DENTRO de [options]
+ * - Registra o handler de protocolo HKCU\Software\Classes\pulso-remote com validacao estrita de ID
  */
 function buildTechnicianSetupScript(cfg) {
   const norm = normalizeStoredRemoteConfig(cfg);
@@ -281,34 +286,48 @@ function buildTechnicianSetupScript(cfg) {
   const safeRelay = psSingleQuoteEscape(norm.relay_host || norm.server_host);
   const safeKey = psSingleQuoteEscape(norm.public_key);
 
-  return [
-    '# =============================================================================',
-    '# PULSO RMM IPOJUCA - CONFIGURADOR 1-CLIQUE DO PC DO TECNICO (RustDesk)',
-    '# - Configura Servidor/Relay e Chave Publica da Prefeitura no RustDesk local',
-    '# - Registra o protocolo pulso-remote:// no perfil do usuario (sem UAC)',
-    '# =============================================================================',
+  const psScript = [
     "$ErrorActionPreference = 'Stop'",
     `$ServerHost = '${safeHost}'`,
     `$RelayHost = '${safeRelay}'`,
     `$PublicKey = '${safeKey}'`,
     '',
-    'Write-Host "[1/3] Configurando servidor institucional no RustDesk do tecnico..." -ForegroundColor Cyan',
+    'Write-Host "==================================================================" -ForegroundColor DarkGreen',
+    'Write-Host " PULSO RMM IPOJUCA - CONFIGURADOR 1-CLIQUE DO PC DO TECNICO" -ForegroundColor Green',
+    'Write-Host "==================================================================" -ForegroundColor DarkGreen',
+    '',
+    'Write-Host "[1/3] Configurando servidor institucional no RustDesk2.toml ([options])..." -ForegroundColor Cyan',
+    'Get-Process -Name rustdesk -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force -ErrorAction SilentlyContinue',
+    'Start-Sleep -Milliseconds 600',
     '$rdConfigDir = Join-Path $env:APPDATA "RustDesk\\config"',
     'if (-not (Test-Path $rdConfigDir)) { New-Item -ItemType Directory -Path $rdConfigDir -Force | Out-Null }',
     '$tomlPath = Join-Path $rdConfigDir "RustDesk2.toml"',
-    '$existing = ""',
-    'if (Test-Path $tomlPath) { $existing = Get-Content $tomlPath -Raw -ErrorAction SilentlyContinue }',
-    '$existing = [regex]::Replace($existing, "(?m)^\\s*(custom-rendezvous-server|relay-server|key)\\s*=.*\\r?\\n?", "")',
-    '$header = @(',
-    '  "custom-rendezvous-server = \'$ServerHost\'",',
-    '  "relay-server = \'$RelayHost\'",',
-    '  "key = \'$PublicKey\'"',
-    ') -join "`r`n"',
-    'if ([string]::IsNullOrWhiteSpace($existing)) {',
-    '  Set-Content -Path $tomlPath -Value ($header + "`r`n") -Encoding UTF8',
-    '} else {',
-    '  Set-Content -Path $tomlPath -Value ($header + "`r`n" + $existing.TrimStart()) -Encoding UTF8',
+    '$raw = if (Test-Path $tomlPath) { Get-Content $tomlPath -Raw -ErrorAction SilentlyContinue } else { "" }',
+    '$lines = @($raw -split "`r?`n")',
+    '$rootLines = New-Object System.Collections.Generic.List[string]',
+    '$optLines = New-Object System.Collections.Generic.List[string]',
+    '$otherSections = New-Object System.Collections.Generic.List[string]',
+    '$sec = ""',
+    '$managed = "^\\s*(rendezvous_server|custom-rendezvous-server|relay-server|key)\\s*="',
+    'foreach ($ln in $lines) {',
+    '  $t = $ln.Trim()',
+    '  if ($t -match "^\\[(.+)\\]$") { $sec = $matches[1].Trim().ToLowerInvariant(); if ($sec -ne "options") { $otherSections.Add($ln) }; continue }',
+    '  if ($t -match $managed) { continue }',
+    '  if ($sec -eq "") { if ($t -ne "") { $rootLines.Add($ln) } }',
+    '  elseif ($sec -eq "options") { if ($t -ne "") { $optLines.Add($ln) } }',
+    '  else { $otherSections.Add($ln) }',
     '}',
+    '$out = New-Object System.Collections.Generic.List[string]',
+    '$out.Add("rendezvous_server = \'$ServerHost:21116\'")',
+    'foreach ($l in $rootLines) { $out.Add($l) }',
+    '$out.Add("")',
+    '$out.Add("[options]")',
+    '$out.Add("custom-rendezvous-server = \'$ServerHost\'")',
+    '$out.Add("relay-server = \'$RelayHost\'")',
+    '$out.Add("key = \'$PublicKey\'")',
+    'foreach ($l in $optLines) { $out.Add($l) }',
+    'if ($otherSections.Count -gt 0) { $out.Add(""); foreach ($l in $otherSections) { $out.Add($l) } }',
+    '[System.IO.File]::WriteAllText($tomlPath, ($out -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))',
     '',
     'Write-Host "[2/3] Instalando launcher seguro do protocolo pulso-remote:// ..." -ForegroundColor Cyan',
     '$helperDir = Join-Path $env:LOCALAPPDATA "PulsoRMM"',
@@ -349,7 +368,7 @@ function buildTechnicianSetupScript(cfg) {
     '  Start-Process -FilePath $exe -ArgumentList @("--connect", $id)',
     '}',
     "'@",
-    'Set-Content -Path $launcherPath -Value $launcherCode -Encoding UTF8',
+    '[System.IO.File]::WriteAllText($launcherPath, $launcherCode, (New-Object System.Text.UTF8Encoding($false)))',
     '',
     'Write-Host "[3/3] Registrando protocolo pulso-remote:// em HKCU..." -ForegroundColor Cyan',
     '$regBase = "HKCU:\\Software\\Classes\\pulso-remote"',
@@ -362,8 +381,21 @@ function buildTechnicianSetupScript(cfg) {
     'Set-ItemProperty -Path $cmdKey -Name "(Default)" -Value $cmdVal',
     '',
     'Write-Host ""',
-    'Write-Host "PRONTO! Seu PC de tecnico esta configurado para acesso remoto em 1 clique no Pulso RMM." -ForegroundColor Green',
+    'Write-Host "PRONTO! Seu PC de tecnico esta configurado para acesso remoto em 1 clique." -ForegroundColor Green',
     'Write-Host "Servidor: $ServerHost | Relay: $RelayHost" -ForegroundColor Gray',
+    'Write-Host "Protocolo: pulso-remote:// registrado com sucesso." -ForegroundColor Gray',
+  ].join('\r\n');
+
+  const encodedPs = Buffer.from(psScript, 'utf16le').toString('base64');
+
+  return [
+    '@echo off',
+    'title Pulso RMM Ipojuca - Configurador Acesso Remoto (1 clique)',
+    'REM Configurador 2-cliques (bypassa ExecutionPolicy sem exigir UAC)',
+    `REM Servidor: ${norm.server_host} | Chave Publica: ${norm.public_key} | Protocolo: pulso-remote://`,
+    `powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${encodedPs}`,
+    'echo.',
+    'pause',
   ].join('\r\n');
 }
 

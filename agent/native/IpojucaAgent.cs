@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.9.0.0")]
+[assembly: AssemblyVersion("2.9.1.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.9.0-native-exe";
-        public const string DISPLAY_VERSION = "2.9.0";
+        public const string CURRENT_VERSION = "2.9.1-native-exe";
+        public const string DISPLAY_VERSION = "2.9.1";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -434,18 +434,24 @@ namespace IpojucaRMM
             bool isVerifyAdminExit = false;
             bool isTestPolicy = false;
             bool isTestRemote = false;
+            string openRemoteUri = null;
             string customUrl = null;
             string customEnrollKey = null;
             string explicitLegacyDir = null;
 
-            foreach (string arg in args)
+            for (int argIdx = 0; argIdx < args.Length; argIdx++)
             {
+                string arg = args[argIdx] ?? "";
                 if (arg.Equals("--verify-admin-exit", StringComparison.OrdinalIgnoreCase))
                     isVerifyAdminExit = true;
                 else if (arg.Equals("--test-policy", StringComparison.OrdinalIgnoreCase))
                     isTestPolicy = true;
                 else if (arg.Equals("--test-remote", StringComparison.OrdinalIgnoreCase))
                     isTestRemote = true;
+                else if (arg.Equals("--open-remote", StringComparison.OrdinalIgnoreCase) && argIdx + 1 < args.Length)
+                    openRemoteUri = args[++argIdx];
+                else if (arg.StartsWith("--open-remote=", StringComparison.OrdinalIgnoreCase))
+                    openRemoteUri = arg.Substring(14).Trim().Trim('"');
                 else if (arg.Equals("--service", StringComparison.OrdinalIgnoreCase))
                     isServiceMode = true;
                 else if (arg.Equals("--tray", StringComparison.OrdinalIgnoreCase))
@@ -492,6 +498,16 @@ namespace IpojucaRMM
             {
                 int testExit = RemoteAccessManager.RunIsolatedSelfTest();
                 Environment.Exit(testExit);
+                return;
+            }
+
+            // 1.3 Modo launcher nativo do protocolo pulso-remote:// (1 clique no PC do tecnico, sem PowerShell)
+            if (!string.IsNullOrWhiteSpace(openRemoteUri))
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                int openExit = RemoteAccessManager.LaunchFromProtocolUri(openRemoteUri);
+                Environment.Exit(openExit);
                 return;
             }
 
@@ -1337,6 +1353,12 @@ namespace IpojucaRMM
         {
             _stopped = false;
             AppendLog("[START] Agente Pulso RMM v" + AgentConfig.CURRENT_VERSION + " iniciado (" + (_isServiceMode ? "SERVICO_WINDOWS" : "LEGADO_USUARIO") + ", UUID=" + _config.AgentUuid + ")");
+
+            // Registra protocolo pulso-remote:// em HKLM quando executando como servico (1 clique automatico)
+            if (_isServiceMode)
+            {
+                RemoteAccessManager.EnsureProtocolHandlerRegistered(AppendLog);
+            }
 
             // Carrega cache offline de politicas para manter protecao ativa mesmo sem internet (@security)
             try
@@ -7566,6 +7588,8 @@ namespace IpojucaRMM
 
     public class RemoteAccessManager
     {
+        private const int TOML_SCHEMA_VERSION = 2;
+
         private static readonly Regex SafeHostRegex = new Regex(
             @"^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,118}[a-zA-Z0-9])?$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant
@@ -7592,8 +7616,19 @@ namespace IpojucaRMM
         private string _appliedConfigHash = "";
         private string _lastAppliedServerSig = "";
         private bool _hasProvisionedPassword = false;
+        private int _tomlSchemaVersion = 0;
 
-        public string AppliedConfigHash { get { lock (_lock) { return _appliedConfigHash; } } }
+        public string AppliedConfigHash
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    // Forca re-sincronizacao imediata de estacoes migradas da v2.9.0 -> v2.9.1 (TOML [options])
+                    return _tomlSchemaVersion >= TOML_SCHEMA_VERSION ? _appliedConfigHash : "";
+                }
+            }
+        }
 
         public RemoteAccessManager(string stateFilePath, string stagingDir, bool isServiceMode, Action<string> log)
         {
@@ -7602,6 +7637,154 @@ namespace IpojucaRMM
             _isServiceMode = isServiceMode;
             _log = log ?? (_ => { });
             LoadLocalState();
+        }
+
+        public static void EnsureProtocolHandlerRegistered(Action<string> log)
+        {
+            try
+            {
+                string exePath = MachinePaths.InstalledServiceExePath;
+                if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
+
+                using (RegistryKey baseKey = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Classes\pulso-remote"))
+                {
+                    if (baseKey == null) return;
+                    baseKey.SetValue("", "URL:Pulso RMM Acesso Remoto");
+                    baseKey.SetValue("URL Protocol", "");
+                    using (RegistryKey cmdKey = baseKey.CreateSubKey(@"shell\open\command"))
+                    {
+                        if (cmdKey != null)
+                        {
+                            cmdKey.SetValue("", "\"" + exePath + "\" --open-remote \"%1\"");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("[REMOTE AVISO] Nao foi possivel registrar protocolo pulso-remote:// em HKLM: " + ex.Message);
+            }
+        }
+
+        public static int LaunchFromProtocolUri(string rawUri)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(rawUri)) return 1;
+                string trimmed = rawUri.Trim().Trim('"');
+                if (!trimmed.StartsWith("pulso-remote://", StringComparison.OrdinalIgnoreCase)) return 1;
+
+                Uri parsed;
+                if (!Uri.TryCreate(trimmed, UriKind.Absolute, out parsed)) return 1;
+
+                Dictionary<string, string> qs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string query = (parsed.Query ?? "").TrimStart('?');
+                foreach (string part in query.Split(new char[] { '&' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] kv = part.Split(new char[] { '=' }, 2);
+                    string k = Uri.UnescapeDataString((kv[0] ?? "").Replace('+', ' '));
+                    string v = kv.Length > 1 ? Uri.UnescapeDataString((kv[1] ?? "").Replace('+', ' ')) : "";
+                    qs[k] = v;
+                }
+
+                string id = qs.ContainsKey("id") ? qs["id"].Trim() : "";
+                if (!SafeIdRegex.IsMatch(id)) return 2;
+
+                string pass = "";
+                if (qs.ContainsKey("p") && !string.IsNullOrWhiteSpace(qs["p"]))
+                {
+                    string b64 = qs["p"].Trim().Replace('-', '+').Replace('_', '/');
+                    while ((b64.Length % 4) != 0) b64 += "=";
+                    pass = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                    // Bloqueia caracteres de controle/quebra de argumento
+                    if (pass.IndexOfAny(new char[] { '\r', '\n', '"', '\'', ' ' }) >= 0) return 3;
+                }
+
+                string exePath = FindRustDeskExe();
+                if (string.IsNullOrEmpty(exePath))
+                {
+                    MessageBox.Show(
+                        "O aplicativo RustDesk não foi encontrado neste computador.\n\nInstale o RustDesk para abrir sessões remotas em 1 clique pelo Pulso RMM.",
+                        "Pulso RMM — Acesso Remoto",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning
+                    );
+                    return 4;
+                }
+
+                // Garante que o RustDesk2.toml do tecnico tambem aponte para o servidor/chave da Prefeitura
+                string srvHost = qs.ContainsKey("s") ? qs["s"].Trim() : "";
+                string pubKey = qs.ContainsKey("k") ? qs["k"].Trim() : "";
+                if (SafeHostRegex.IsMatch(srvHost) && SafePublicKeyRegex.IsMatch(pubKey))
+                {
+                    try
+                    {
+                        string userAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                        if (!string.IsNullOrEmpty(userAppData))
+                        {
+                            string userToml = Path.Combine(userAppData, "RustDesk", "config", "RustDesk2.toml");
+                            string existing = File.Exists(userToml) ? File.ReadAllText(userToml, Encoding.UTF8) : "";
+                            string updated = MergeRustDeskTomlContent(existing, srvHost, srvHost, pubKey, false);
+                            if (!string.Equals(existing, updated, StringComparison.Ordinal))
+                            {
+                                CloseUserSessionRustDeskGui();
+                                Thread.Sleep(400);
+                                string dir = Path.GetDirectoryName(userToml);
+                                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                                File.WriteAllText(userToml, updated, new UTF8Encoding(false));
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                string cliArgs = string.IsNullOrEmpty(pass)
+                    ? ("--connect " + id)
+                    : ("--connect " + id + " --password " + pass);
+                ProcessStartInfo psi = new ProcessStartInfo(exePath, cliArgs);
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = Path.GetDirectoryName(exePath);
+                Process.Start(psi);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    MessageBox.Show(
+                        "Não foi possível abrir o RustDesk em 1 clique:\n" + ex.Message,
+                        "Pulso RMM — Acesso Remoto",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }
+                catch { }
+                return 9;
+            }
+        }
+
+        private static void CloseUserSessionRustDeskGui()
+        {
+            try
+            {
+                foreach (Process proc in Process.GetProcessesByName("rustdesk"))
+                {
+                    try
+                    {
+                        if (proc.SessionId != 0)
+                        {
+                            proc.Kill();
+                            proc.WaitForExit(1500);
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { proc.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
         }
 
         private void LoadLocalState()
@@ -7621,6 +7804,8 @@ namespace IpojucaRMM
                         _lastAppliedServerSig = dict["server_sig"].ToString().Trim();
                     if (dict.ContainsKey("has_provisioned_password") && dict["has_provisioned_password"] != null)
                         _hasProvisionedPassword = Convert.ToBoolean(dict["has_provisioned_password"]);
+                    if (dict.ContainsKey("toml_schema_version") && dict["toml_schema_version"] != null)
+                        _tomlSchemaVersion = Convert.ToInt32(dict["toml_schema_version"], CultureInfo.InvariantCulture);
                 }
             }
             catch { }
@@ -7631,6 +7816,7 @@ namespace IpojucaRMM
             lock (_lock)
             {
                 _appliedConfigHash = configHash ?? "";
+                _tomlSchemaVersion = TOML_SCHEMA_VERSION;
             }
             PersistLocalState();
         }
@@ -7650,6 +7836,7 @@ namespace IpojucaRMM
                         { "applied_config_hash", _appliedConfigHash },
                         { "server_sig", _lastAppliedServerSig },
                         { "has_provisioned_password", _hasProvisionedPassword },
+                        { "toml_schema_version", _tomlSchemaVersion },
                         { "updated_at", DateTime.UtcNow.ToString("o") }
                     };
                 }
@@ -7701,14 +7888,14 @@ namespace IpojucaRMM
             }
         }
 
+        // Alfanumerico criptografico de alta entropia (20 chars ~117 bits) sem #/& que quebram CLI do RustDesk (Issue #10088)
         public static string GenerateStrongPassword(int length)
         {
             if (length < 16) length = 16;
             const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
             const string lower = "abcdefghijkmnopqrstuvwxyz";
             const string digits = "23456789";
-            const string symbols = "@#%&*!-";
-            const string all = upper + lower + digits + symbols;
+            const string all = upper + lower + digits;
 
             char[] chars = new char[length];
             using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
@@ -7716,12 +7903,11 @@ namespace IpojucaRMM
                 chars[0] = PickUniformChar(rng, upper);
                 chars[1] = PickUniformChar(rng, lower);
                 chars[2] = PickUniformChar(rng, digits);
-                chars[3] = PickUniformChar(rng, symbols);
+                chars[3] = PickUniformChar(rng, upper);
                 for (int i = 4; i < length; i++)
                 {
                     chars[i] = PickUniformChar(rng, all);
                 }
-                // Embaralha com Fisher-Yates criptografico
                 for (int i = chars.Length - 1; i > 0; i--)
                 {
                     int j = NextUniformInt(rng, i + 1);
@@ -7769,30 +7955,82 @@ namespace IpojucaRMM
 
         public static string MergeRustDeskTomlContent(string existingContent, string serverHost, string relayHost, string publicKey)
         {
+            return MergeRustDeskTomlContent(existingContent, serverHost, relayHost, publicKey, true);
+        }
+
+        /// <summary>
+        /// Formato oficial RustDesk2.toml:
+        /// - Raiz: rendezvous_server = '&lt;host&gt;:21116' (e nat_type/serial preservados)
+        /// - [options]: custom-rendezvous-server, relay-server, key, verification-method, direct-server + opcoes existentes
+        /// </summary>
+        public static string MergeRustDeskTomlContent(string existingContent, string serverHost, string relayHost, string publicKey, bool includeUnattendedOptions)
+        {
             string safeServer = (serverHost ?? "").Trim();
             string safeRelay = string.IsNullOrEmpty(relayHost) ? safeServer : relayHost.Trim();
             string safeKey = (publicKey ?? "").Trim();
 
-            string cleaned = existingContent ?? "";
-            cleaned = Regex.Replace(
-                cleaned,
-                @"(?m)^\s*(custom-rendezvous-server|relay-server|key|verification-method|direct-server)\s*=.*\r?\n?",
-                ""
+            Regex managedKeyRx = new Regex(
+                @"^\s*(rendezvous_server|custom-rendezvous-server|relay-server|key|verification-method|direct-server)\s*=",
+                RegexOptions.CultureInvariant | RegexOptions.IgnoreCase
             );
+            Regex sectionHeaderRx = new Regex(@"^\s*\[([^\]]+)\]\s*$", RegexOptions.CultureInvariant);
+
+            List<string> rootLines = new List<string>();
+            List<string> optionLines = new List<string>();
+            List<string> otherSectionLines = new List<string>();
+            string currentSection = "";
+
+            string[] rawLines = (existingContent ?? "").Replace("\r\n", "\n").Split('\n');
+            foreach (string rawLine in rawLines)
+            {
+                string trimmed = rawLine.Trim();
+                Match secMatch = sectionHeaderRx.Match(trimmed);
+                if (secMatch.Success)
+                {
+                    currentSection = secMatch.Groups[1].Value.Trim().ToLowerInvariant();
+                    if (currentSection != "options")
+                    {
+                        otherSectionLines.Add(trimmed);
+                    }
+                    continue;
+                }
+
+                if (string.IsNullOrEmpty(trimmed)) continue;
+                if (managedKeyRx.IsMatch(trimmed)) continue;
+
+                if (currentSection == "")
+                {
+                    rootLines.Add(rawLine.TrimEnd());
+                }
+                else if (currentSection == "options")
+                {
+                    optionLines.Add(rawLine.TrimEnd());
+                }
+                else
+                {
+                    otherSectionLines.Add(rawLine.TrimEnd());
+                }
+            }
 
             StringBuilder sb = new StringBuilder();
+            sb.AppendLine("rendezvous_server = '" + safeServer + ":21116'");
+            foreach (string rl in rootLines) sb.AppendLine(rl);
+            sb.AppendLine();
+            sb.AppendLine("[options]");
             sb.AppendLine("custom-rendezvous-server = '" + safeServer + "'");
             sb.AppendLine("relay-server = '" + safeRelay + "'");
             sb.AppendLine("key = '" + safeKey + "'");
-            sb.AppendLine("verification-method = 'use-permanent-password'");
-            sb.AppendLine("direct-server = 'Y'");
+            if (includeUnattendedOptions)
+            {
+                sb.AppendLine("verification-method = 'use-permanent-password'");
+                sb.AppendLine("direct-server = 'Y'");
+            }
+            foreach (string ol in optionLines) sb.AppendLine(ol);
 
-            string remainder = cleaned.TrimStart('\r', '\n');
-            if (!string.IsNullOrWhiteSpace(remainder))
+            if (otherSectionLines.Count > 0)
             {
                 sb.AppendLine();
-                sb.Append(remainder);
-                if (!remainder.EndsWith("\n")) sb.AppendLine();
+                foreach (string oth in otherSectionLines) sb.AppendLine(oth);
             }
             return sb.ToString();
         }
@@ -7882,22 +8120,30 @@ namespace IpojucaRMM
             }
         }
 
-        private bool EnsureRustDeskServiceRunning(bool forceRestart)
+        private bool StopRustDeskServiceIfRunning()
         {
             try
             {
                 using (ServiceController sc = new ServiceController("RustDesk"))
                 {
-                    ServiceControllerStatus st = sc.Status;
-                    if (forceRestart && (st == ServiceControllerStatus.Running || st == ServiceControllerStatus.StartPending))
+                    if (sc.Status == ServiceControllerStatus.Running || sc.Status == ServiceControllerStatus.StartPending)
                     {
-                        try
-                        {
-                            sc.Stop();
-                            sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(15));
-                        }
-                        catch { }
+                        sc.Stop();
+                        sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(15));
+                        return true;
                     }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private bool EnsureRustDeskServiceRunning()
+        {
+            try
+            {
+                using (ServiceController sc = new ServiceController("RustDesk"))
+                {
                     sc.Refresh();
                     if (sc.Status != ServiceControllerStatus.Running)
                     {
@@ -8020,40 +8266,97 @@ namespace IpojucaRMM
             }
         }
 
-        private bool WriteRustDeskConfigToml(string serverHost, string relayHost, string publicKey, out bool changedAny)
+        private List<string> CollectAllRustDeskTomlPaths()
         {
-            changedAny = false;
-            List<string> tomlPaths = new List<string>();
+            List<string> paths = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> addPath = (p) =>
+            {
+                if (!string.IsNullOrWhiteSpace(p) && seen.Add(p)) paths.Add(p);
+            };
+
             if (_isServiceMode || WindowsAdminAuthenticator.IsCurrentProcessElevated())
             {
-                tomlPaths.Add(@"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml");
-                tomlPaths.Add(@"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config\RustDesk2.toml");
+                addPath(@"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml");
+                addPath(@"C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\config\RustDesk2.toml");
+
+                // Tambem atualiza perfis de usuarios interativos existentes (garante GUI e rustdesk:// sincronizados)
+                try
+                {
+                    string usersRoot = @"C:\Users";
+                    if (Directory.Exists(usersRoot))
+                    {
+                        HashSet<string> skipDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            "Public", "Default", "Default User", "All Users"
+                        };
+                        foreach (string userDir in Directory.GetDirectories(usersRoot))
+                        {
+                            string leaf = Path.GetFileName(userDir);
+                            if (string.IsNullOrEmpty(leaf) || skipDirs.Contains(leaf)) continue;
+                            string roaming = Path.Combine(userDir, "AppData", "Roaming");
+                            if (Directory.Exists(roaming))
+                            {
+                                addPath(Path.Combine(roaming, "RustDesk", "config", "RustDesk2.toml"));
+                            }
+                        }
+                    }
+                }
+                catch { }
             }
+
             try
             {
                 string userAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 if (!string.IsNullOrEmpty(userAppData))
                 {
-                    string userToml = Path.Combine(userAppData, "RustDesk", "config", "RustDesk2.toml");
-                    if (!tomlPaths.Contains(userToml)) tomlPaths.Add(userToml);
+                    addPath(Path.Combine(userAppData, "RustDesk", "config", "RustDesk2.toml"));
                 }
             }
             catch { }
 
-            int written = 0;
+            return paths;
+        }
+
+        private bool WriteRustDeskConfigToml(string serverHost, string relayHost, string publicKey, out bool changedAny)
+        {
+            changedAny = false;
+            List<string> tomlPaths = CollectAllRustDeskTomlPaths();
+            List<KeyValuePair<string, string>> pendingWrites = new List<KeyValuePair<string, string>>();
+
             foreach (string path in tomlPaths)
             {
                 try
                 {
-                    string dir = Path.GetDirectoryName(path);
-                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
                     string existing = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
-                    string updated = MergeRustDeskTomlContent(existing, serverHost, relayHost, publicKey);
+                    string updated = MergeRustDeskTomlContent(existing, serverHost, relayHost, publicKey, true);
                     if (!string.Equals(existing, updated, StringComparison.Ordinal))
                     {
-                        File.WriteAllText(path, updated, new UTF8Encoding(false));
-                        changedAny = true;
+                        pendingWrites.Add(new KeyValuePair<string, string>(path, updated));
                     }
+                }
+                catch { }
+            }
+
+            if (pendingWrites.Count == 0)
+            {
+                return tomlPaths.Count > 0;
+            }
+
+            // Critico: parar servico RustDesk e GUI de usuario ANTES de gravar RustDesk2.toml para nao ser sobrescrito no desligamento!
+            StopRustDeskServiceIfRunning();
+            CloseUserSessionRustDeskGui();
+            Thread.Sleep(700);
+
+            int written = 0;
+            foreach (KeyValuePair<string, string> item in pendingWrites)
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(item.Key);
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    File.WriteAllText(item.Key, item.Value, new UTF8Encoding(false));
+                    changedAny = true;
                     written++;
                 }
                 catch { }
@@ -8107,8 +8410,8 @@ namespace IpojucaRMM
                 return outcome;
             }
 
-            EnsureRustDeskServiceRunning(tomlChanged);
-            if (tomlChanged) Thread.Sleep(1500);
+            EnsureRustDeskServiceRunning();
+            if (tomlChanged) Thread.Sleep(2000);
 
             string idOut;
             int idExit;
@@ -8116,8 +8419,7 @@ namespace IpojucaRMM
             string rdId = ParseRustDeskId(idOut);
             if (string.IsNullOrEmpty(rdId))
             {
-                // Segunda tentativa apos breve espera pelo servico RustDesk
-                Thread.Sleep(2000);
+                Thread.Sleep(2500);
                 TryRunProcess(exePath, "--get-id", 10000, out idOut, out idExit);
                 rdId = ParseRustDeskId(idOut);
             }
@@ -8136,7 +8438,10 @@ namespace IpojucaRMM
             bool needPasswordProvision;
             lock (_lock)
             {
-                needPasswordProvision = forceRotate || !_hasProvisionedPassword || !string.Equals(_lastAppliedServerSig, serverSig, StringComparison.Ordinal);
+                needPasswordProvision = forceRotate ||
+                    !_hasProvisionedPassword ||
+                    _tomlSchemaVersion < TOML_SCHEMA_VERSION ||
+                    !string.Equals(_lastAppliedServerSig, serverSig, StringComparison.Ordinal);
             }
 
             if (needPasswordProvision)
@@ -8157,9 +8462,10 @@ namespace IpojucaRMM
                 {
                     _hasProvisionedPassword = true;
                     _lastAppliedServerSig = serverSig;
+                    _tomlSchemaVersion = TOML_SCHEMA_VERSION;
                 }
                 PersistLocalState();
-                _log("[REMOTE OK] RustDesk configurado em modo desassistido (ID=" + rdId + ", senha rotacionada com sucesso).");
+                _log("[REMOTE OK] RustDesk configurado em modo desassistido (ID=" + rdId + ", schema=v" + TOML_SCHEMA_VERSION + ", senha rotacionada com sucesso).");
             }
             else
             {
@@ -8172,29 +8478,35 @@ namespace IpojucaRMM
             return outcome;
         }
 
-        // Auto-teste isolado seguro (--test-remote): valida entropia, TOML e parser de ID sem alterar o OS
+        // Auto-teste isolado seguro (--test-remote): valida entropia CLI-safe, TOML [options] e parser de ID sem alterar o OS
         public static int RunIsolatedSelfTest()
         {
             string tmpToml = Path.Combine(Path.GetTempPath(), "pulso_rmm_rustdesk_selftest_" + Guid.NewGuid().ToString("N") + ".toml");
             try
             {
-                // 1. Senha individual criptografica de alta entropia (20 chars, diversificada, sem aspas/espacos)
+                // 1. Senha individual criptografica de alta entropia (20 chars alfanumericos CLI-safe, sem #/&/aspas/espacos)
                 string p1 = GenerateStrongPassword(20);
                 string p2 = GenerateStrongPassword(20);
                 if (p1.Length != 20 || p2.Length != 20 || p1 == p2) return 31;
-                if (!Regex.IsMatch(p1, "[A-Z]") || !Regex.IsMatch(p1, "[a-z]") || !Regex.IsMatch(p1, "[0-9]") || !Regex.IsMatch(p1, "[@#%&*!-]")) return 32;
-                if (p1.Contains(" ") || p1.Contains("\"") || p1.Contains("'") || p1.Contains("\\")) return 33;
+                if (!Regex.IsMatch(p1, "[A-Z]") || !Regex.IsMatch(p1, "[a-z]") || !Regex.IsMatch(p1, "[0-9]")) return 32;
+                if (!Regex.IsMatch(p1, "^[A-Za-z0-9]{20}$")) return 33;
 
-                // 2. Mesclagem segura de RustDesk2.toml preservando secoes customizadas do cliente
-                string original = "custom-rendezvous-server = 'old.example.com'\n[options]\nallow-remote-config-modification = 'N'\n";
-                string merged = MergeRustDeskTomlContent(original, "31.97.86.253", "31.97.86.253", "IpojucaKeyEd25519TestValue123456=");
+                // 2. Mesclagem oficial RustDesk2.toml: rendezvous_server na raiz e custom-rendezvous-server/key DENTRO de [options]
+                string original = "rendezvous_server = 'rs-ny.rustdesk.com:21116'\nnat_type = 1\nserial = 0\n\n[options]\nav1-test = 'Y'\nlocal-ip-addr = '10.200.33.198'\n";
+                string merged = MergeRustDeskTomlContent(original, "31.97.86.253", "31.97.86.253", "IpojucaKeyEd25519TestValue123456=", true);
                 File.WriteAllText(tmpToml, merged, new UTF8Encoding(false));
                 string readBack = File.ReadAllText(tmpToml, Encoding.UTF8);
-                if (!readBack.Contains("custom-rendezvous-server = '31.97.86.253'")) return 34;
-                if (!readBack.Contains("key = 'IpojucaKeyEd25519TestValue123456='")) return 35;
-                if (!readBack.Contains("verification-method = 'use-permanent-password'")) return 36;
-                if (!readBack.Contains("allow-remote-config-modification = 'N'")) return 37;
-                if (readBack.Contains("old.example.com")) return 38;
+
+                int idxRootRendezvous = readBack.IndexOf("rendezvous_server = '31.97.86.253:21116'", StringComparison.Ordinal);
+                int idxOptions = readBack.IndexOf("[options]", StringComparison.Ordinal);
+                int idxCustomSrv = readBack.IndexOf("custom-rendezvous-server = '31.97.86.253'", StringComparison.Ordinal);
+                int idxKey = readBack.IndexOf("key = 'IpojucaKeyEd25519TestValue123456='", StringComparison.Ordinal);
+                int idxVerif = readBack.IndexOf("verification-method = 'use-permanent-password'", StringComparison.Ordinal);
+
+                if (idxRootRendezvous < 0 || idxOptions < 0 || idxRootRendezvous > idxOptions) return 34;
+                if (idxCustomSrv <= idxOptions || idxKey <= idxOptions || idxVerif <= idxOptions) return 35;
+                if (!readBack.Contains("nat_type = 1") || !readBack.Contains("av1-test = 'Y'")) return 36;
+                if (readBack.Contains("rs-ny.rustdesk.com")) return 37;
 
                 // 3. Parser seguro de RustDesk ID
                 if (ParseRustDeskId("842 910 331\r\n") != "842910331") return 39;

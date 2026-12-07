@@ -43,7 +43,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.9.0-native-exe";
+const LATEST_AGENT_VERSION = "2.9.1-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -2272,7 +2272,7 @@ router.get(
     const cfg = await repository.getRemoteAccessConfig();
     const scriptContent = buildTechnicianSetupScript(cfg);
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    res.setHeader("Content-Disposition", 'attachment; filename="pulso-remote-setup.ps1"');
+    res.setHeader("Content-Disposition", 'attachment; filename="pulso-remote-setup.cmd"');
     return res.send(scriptContent);
   }),
 );
