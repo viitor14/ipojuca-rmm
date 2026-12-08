@@ -47,7 +47,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.10.0-native-exe";
+const LATEST_AGENT_VERSION = "2.10.1-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -2604,16 +2604,36 @@ router.get(
   }),
 );
 
-// 17.2 Detalhe completo de um ativo de rede (métricas, snapshots, alertas e sonda)
+// 17.2 Detalhe completo de um ativo de rede (métricas, snapshots, alertas, sonda e auditoria de impressões)
 router.get(
   "/network/devices/:id",
   requireAuth,
   asyncHandler(async (req, res) => {
-    const detail = await repository.getNetworkDeviceDetail(req.params.id);
+    const days = req.query.days ? Number(req.query.days) : 30;
+    const detail = await repository.getNetworkDeviceDetail(req.params.id, { days });
     if (!detail) {
       return res.status(404).json({ error: "Ativo de rede não encontrado." });
     }
     return res.json(detail);
+  }),
+);
+
+// 17.25 Auditoria de impressões e fila ao vivo de uma impressora (por período 1/7/30 dias)
+router.get(
+  "/network/devices/:id/print-audit",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const raw = await repository.findNetworkDeviceByIdRaw(req.params.id);
+    if (!raw) {
+      return res.status(404).json({ error: "Impressora não encontrada." });
+    }
+    const detail = await repository.getNetworkDeviceDetail(req.params.id, {
+      days: req.query.days ? Number(req.query.days) : 30,
+    });
+    return res.json({
+      device_id: Number(raw.id),
+      print_audit: detail.print_audit,
+    });
   }),
 );
 
@@ -2945,6 +2965,26 @@ router.post(
       unit_id: Number(req.machine.unit_id),
       discovered_count: discovered.length,
     });
+  }),
+);
+
+// 17.12 Agente Windows reporta auditoria de impressões (Event 307/372) e fila ao vivo do Spooler (LGPD: sem nome de documento)
+router.post(
+  "/agent/print-audit-report",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const outcome = await repository.recordAgentPrintAuditReport(req.machine, req.body || {});
+    if (outcome.inserted_jobs > 0 || outcome.touched_device_ids.length > 0) {
+      socketHub.broadcastToDashboard("network:print_updated", {
+        unit_id: Number(req.machine.unit_id),
+        machine_id: Number(req.machine.id),
+        device_ids: outcome.touched_device_ids,
+        inserted_jobs: outcome.inserted_jobs,
+        queue_count: outcome.queue_count,
+      });
+    }
+    return res.json({ status: "ok", ...outcome });
   }),
 );
 

@@ -35,6 +35,8 @@ const {
   sanitizeNetworkDevice,
   sanitizeUnitProbeSetting,
   sanitizeDiscoveredDevice,
+  sanitizePrintJobEntry,
+  sanitizePrintQueueEntry,
   parseJsonSafe,
 } = require('../services/networkMonitoring');
 const crypto = require('crypto');
@@ -277,6 +279,10 @@ class RmmRepository {
     this.nextNetworkAlertId = 1;
     this.networkDiscoveredDevices = [];
     this.nextNetworkDiscoveredId = 1;
+    this.networkPrintJobs = [];
+    this.nextPrintJobId = 1;
+    this.networkPrintQueue = [];
+    this.nextPrintQueueId = 1;
     this.pendingImmediateProbeByDevice = new Map();
     this.probeDispatchLeaseByDevice = new Map();
     this.pendingDiscoveryByUnit = new Map();
@@ -5198,10 +5204,25 @@ class RmmRepository {
       alertCountByDevice.set(did, (alertCountByDevice.get(did) || 0) + 1);
     }
 
-    const enriched = devices.map((d) => ({
-      ...d,
-      open_alerts_count: alertCountByDevice.get(d.id) || 0,
-    }));
+    const enriched = await Promise.all(
+      devices.map(async (d) => {
+        let queueCount = 0;
+        let pagesToday = 0;
+        if (d.device_type === 'PRINTER') {
+          try {
+            const pSum = await this.getPrinterQuickStats(d.unit_id, d.ip_address);
+            queueCount = pSum.queue_count;
+            pagesToday = pSum.pages_today;
+          } catch {}
+        }
+        return {
+          ...d,
+          open_alerts_count: alertCountByDevice.get(d.id) || 0,
+          queue_count: queueCount,
+          pages_today: pagesToday,
+        };
+      })
+    );
 
     const unitProbeMap = {};
     const targetUnits = unitId ? units.filter((u) => Number(u.id) === Number(unitId)) : units;
@@ -5240,7 +5261,7 @@ class RmmRepository {
     };
   }
 
-  async getNetworkDeviceDetail(id) {
+  async getNetworkDeviceDetail(id, { days = 30 } = {}) {
     const raw = await this.findNetworkDeviceByIdRaw(id);
     if (!raw) return null;
     const device = sanitizeNetworkDevice(raw);
@@ -5265,9 +5286,12 @@ class RmmRepository {
         .slice(-24);
     }
 
-    const [alerts, probeInfo] = await Promise.all([
+    const [alerts, probeInfo, printAudit] = await Promise.all([
       this.listNetworkDeviceAlerts({ deviceId: device.id, limit: 20 }),
       this.resolveUnitProbeInfo(device.unit_id),
+      device.device_type === 'PRINTER'
+        ? this.getPrinterAuditSummary(device, { days })
+        : Promise.resolve(null),
     ]);
 
     return {
@@ -5275,6 +5299,7 @@ class RmmRepository {
       snapshots,
       alerts,
       unit_probe: probeInfo,
+      print_audit: printAudit,
     };
   }
 
@@ -6138,6 +6163,335 @@ class RmmRepository {
       found.acknowledged_by = ackBy;
     }
     return { ...found };
+  }
+
+  // =========================================================================
+  // Ciclo #72.1: Auditoria de Impressões (Por Quem / Páginas) & Fila ao Vivo
+  // =========================================================================
+
+  async getPrinterQuickStats(unitId, printerIp) {
+    const uid = Number(unitId);
+    const ip = String(printerIp || '').trim();
+    if (!uid || !ip) return { queue_count: 0, pages_today: 0 };
+
+    if (this.mode === 'mysql') {
+      try {
+        const [[qRow]] = await this.pool.execute(
+          `SELECT COUNT(*) AS cnt
+             FROM network_print_queue
+            WHERE unit_id = ? AND printer_ip = ? AND updated_at >= (NOW() - INTERVAL 5 MINUTE)`,
+          [uid, ip]
+        );
+        const [[pRow]] = await this.pool.execute(
+          `SELECT COALESCE(SUM(pages), 0) AS pages
+             FROM network_print_jobs
+            WHERE unit_id = ? AND printer_ip = ? AND status = 'COMPLETED' AND DATE(printed_at) = CURDATE()`,
+          [uid, ip]
+        );
+        return {
+          queue_count: Number(qRow?.cnt || 0),
+          pages_today: Number(pRow?.pages || 0),
+        };
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return { queue_count: 0, pages_today: 0 };
+        throw err;
+      }
+    }
+
+    const cutoffQueueMs = Date.now() - 5 * 60 * 1000;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const queueCount = this.networkPrintQueue.filter(
+      (q) =>
+        Number(q.unit_id) === uid &&
+        q.printer_ip === ip &&
+        new Date(q.updated_at).getTime() >= cutoffQueueMs
+    ).length;
+    const pagesToday = this.networkPrintJobs
+      .filter(
+        (j) =>
+          Number(j.unit_id) === uid &&
+          j.printer_ip === ip &&
+          j.status === 'COMPLETED' &&
+          String(j.printed_at || '').slice(0, 10) === todayStr
+      )
+      .reduce((acc, j) => acc + Number(j.pages || 0), 0);
+
+    return { queue_count: queueCount, pages_today: pagesToday };
+  }
+
+  async recordAgentPrintAuditReport(machine, payload = {}) {
+    const uid = Number(machine.unit_id);
+    const mid = Number(machine.id);
+    const hostname = String(machine.hostname || 'Estação').slice(0, 80);
+
+    const rawJobs = Array.isArray(payload.jobs) ? payload.jobs.slice(0, 100) : [];
+    const rawQueue = Array.isArray(payload.queue) ? payload.queue.slice(0, 60) : [];
+
+    const jobs = rawJobs.map(sanitizePrintJobEntry).filter(Boolean);
+    const queue = rawQueue.map(sanitizePrintQueueEntry).filter(Boolean);
+
+    // Mapeia IPs -> device_id na unidade para vínculo imediato
+    let deviceIdByIp = new Map();
+    if (this.mode === 'mysql') {
+      try {
+        const [dRows] = await this.pool.execute(
+          'SELECT id, ip_address FROM network_devices WHERE unit_id = ?',
+          [uid]
+        );
+        for (const r of dRows) deviceIdByIp.set(r.ip_address, Number(r.id));
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      for (const d of this.networkDevices) {
+        if (Number(d.unit_id) === uid) deviceIdByIp.set(d.ip_address, Number(d.id));
+      }
+    }
+
+    let insertedJobs = 0;
+    const touchedDeviceIds = new Set();
+
+    if (this.mode === 'mysql') {
+      try {
+        for (const j of jobs) {
+          const devId = deviceIdByIp.get(j.printer_ip) || null;
+          if (devId) touchedDeviceIds.add(devId);
+          const [res] = await this.pool.execute(
+            `INSERT IGNORE INTO network_print_jobs
+               (unit_id, device_id, machine_id, printer_ip, printer_name, user_name, machine_hostname,
+                event_record_id, pages, copies, size_bytes, status, error_message, printed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              uid,
+              devId,
+              mid,
+              j.printer_ip,
+              j.printer_name,
+              j.user_name,
+              hostname,
+              j.event_record_id,
+              j.pages,
+              j.copies,
+              j.size_bytes,
+              j.status,
+              j.error_message,
+              toMysqlDatetime(j.printed_at),
+            ]
+          );
+          if (Number(res?.affectedRows || 0) > 0) insertedJobs += 1;
+        }
+
+        // Atualiza fila ao vivo desta estação (substituição limpa para refletir conclusão/remoção)
+        await this.pool.execute('DELETE FROM network_print_queue WHERE machine_id = ?', [mid]);
+        for (const q of queue) {
+          const devId = deviceIdByIp.get(q.printer_ip) || null;
+          if (devId) touchedDeviceIds.add(devId);
+          await this.pool.execute(
+            `INSERT INTO network_print_queue
+               (unit_id, device_id, machine_id, printer_ip, printer_name, spooler_job_id,
+                user_name, machine_hostname, pages_total, pages_printed, job_status, is_error, submitted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              uid,
+              devId,
+              mid,
+              q.printer_ip,
+              q.printer_name,
+              q.spooler_job_id,
+              q.user_name,
+              hostname,
+              q.pages_total,
+              q.pages_printed,
+              q.job_status,
+              q.is_error,
+              toMysqlDatetime(q.submitted_at),
+            ]
+          );
+        }
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      for (const j of jobs) {
+        const devId = deviceIdByIp.get(j.printer_ip) || null;
+        if (devId) touchedDeviceIds.add(devId);
+        const dup =
+          j.event_record_id > 0 &&
+          this.networkPrintJobs.some(
+            (x) => Number(x.machine_id) === mid && Number(x.event_record_id) === j.event_record_id
+          );
+        if (dup) continue;
+        this.networkPrintJobs.unshift({
+          id: this.nextPrintJobId++,
+          unit_id: uid,
+          device_id: devId,
+          machine_id: mid,
+          machine_hostname: hostname,
+          ...j,
+          created_at: new Date().toISOString(),
+        });
+        insertedJobs += 1;
+      }
+      if (this.networkPrintJobs.length > 5000) {
+        this.networkPrintJobs.length = 4000;
+      }
+
+      const nowIso = new Date().toISOString();
+      this.networkPrintQueue = this.networkPrintQueue.filter((q) => Number(q.machine_id) !== mid);
+      for (const q of queue) {
+        const devId = deviceIdByIp.get(q.printer_ip) || null;
+        if (devId) touchedDeviceIds.add(devId);
+        this.networkPrintQueue.push({
+          id: this.nextPrintQueueId++,
+          unit_id: uid,
+          device_id: devId,
+          machine_id: mid,
+          machine_hostname: hostname,
+          ...q,
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    return {
+      inserted_jobs: insertedJobs,
+      queue_count: queue.length,
+      touched_device_ids: [...touchedDeviceIds],
+    };
+  }
+
+  async getPrinterAuditSummary(device, { days = 30 } = {}) {
+    const safeDays = Math.min(365, Math.max(1, Number(days) || 30));
+    const uid = Number(device.unit_id);
+    const ip = String(device.ip_address || '').trim();
+    const cutoffMs = Date.now() - safeDays * 86400 * 1000;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const queueCutoffMs = Date.now() - 5 * 60 * 1000;
+
+    let periodJobs = [];
+    let liveQueue = [];
+
+    if (this.mode === 'mysql') {
+      try {
+        const [jRows] = await this.pool.execute(
+          `SELECT id, user_name, machine_id, machine_hostname, printer_name, pages, copies,
+                  size_bytes, status, error_message, printed_at
+             FROM network_print_jobs
+            WHERE unit_id = ? AND printer_ip = ?
+              AND printed_at >= (NOW() - INTERVAL ? DAY)
+            ORDER BY printed_at DESC, id DESC
+            LIMIT 500`,
+          [uid, ip, safeDays]
+        );
+        periodJobs = jRows;
+
+        const [qRows] = await this.pool.execute(
+          `SELECT id, machine_id, machine_hostname, spooler_job_id, user_name,
+                  pages_total, pages_printed, job_status, is_error, submitted_at, updated_at
+             FROM network_print_queue
+            WHERE unit_id = ? AND printer_ip = ?
+              AND updated_at >= (NOW() - INTERVAL 5 MINUTE)
+            ORDER BY is_error DESC, submitted_at ASC`,
+          [uid, ip]
+        );
+        liveQueue = qRows;
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      periodJobs = this.networkPrintJobs
+        .filter(
+          (j) =>
+            Number(j.unit_id) === uid &&
+            j.printer_ip === ip &&
+            new Date(j.printed_at).getTime() >= cutoffMs
+        )
+        .slice(0, 500);
+      liveQueue = this.networkPrintQueue.filter(
+        (q) =>
+          Number(q.unit_id) === uid &&
+          q.printer_ip === ip &&
+          new Date(q.updated_at).getTime() >= queueCutoffMs
+      );
+    }
+
+    let jobsToday = 0;
+    let pagesToday = 0;
+    let jobsPeriod = 0;
+    let pagesPeriod = 0;
+    let errorsPeriod = 0;
+    const userAgg = new Map();
+
+    for (const j of periodJobs) {
+      const pCount = Number(j.pages || 0);
+      const isErr = String(j.status || '').toUpperCase() === 'ERROR';
+      const pDate = new Date(j.printed_at).toISOString().slice(0, 10);
+
+      if (isErr) {
+        errorsPeriod += 1;
+      } else {
+        jobsPeriod += 1;
+        pagesPeriod += pCount;
+        if (pDate === todayStr) {
+          jobsToday += 1;
+          pagesToday += pCount;
+        }
+      }
+
+      const uKey = String(j.user_name || 'Usuário');
+      if (!userAgg.has(uKey)) {
+        userAgg.set(uKey, {
+          user_name: uKey,
+          jobs_count: 0,
+          pages_total: 0,
+          errors_count: 0,
+          machines: new Set(),
+          last_printed_at: j.printed_at,
+        });
+      }
+      const entry = userAgg.get(uKey);
+      if (isErr) {
+        entry.errors_count += 1;
+      } else {
+        entry.jobs_count += 1;
+        entry.pages_total += pCount;
+      }
+      if (j.machine_hostname) entry.machines.add(j.machine_hostname);
+      if (new Date(j.printed_at) > new Date(entry.last_printed_at)) {
+        entry.last_printed_at = j.printed_at;
+      }
+    }
+
+    const byUser = [...userAgg.values()]
+      .map((u) => ({
+        user_name: u.user_name,
+        jobs_count: u.jobs_count,
+        pages_total: u.pages_total,
+        errors_count: u.errors_count,
+        machines: [...u.machines].slice(0, 5),
+        last_printed_at: u.last_printed_at,
+      }))
+      .sort((a, b) => b.pages_total - a.pages_total || b.jobs_count - a.jobs_count)
+      .slice(0, 20);
+
+    return {
+      days: safeDays,
+      totals: {
+        jobs_today: jobsToday,
+        pages_today: pagesToday,
+        jobs_period: jobsPeriod,
+        pages_period: pagesPeriod,
+        errors_period: errorsPeriod,
+        unique_users: byUser.length,
+      },
+      by_user: byUser,
+      recent_jobs: periodJobs.slice(0, 25),
+      live_queue: liveQueue,
+      ipp_queued_count:
+        device.metrics?.queued_jobs_count !== undefined && device.metrics?.queued_jobs_count !== null
+          ? Number(device.metrics.queued_jobs_count)
+          : null,
+    };
   }
 }
 

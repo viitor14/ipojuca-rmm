@@ -429,8 +429,9 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
           const level = t?.level_pct !== undefined && t?.level_pct !== null ? Number(t.level_pct) : null;
           return {
             name: String(t?.name || 'Suprimento').trim().slice(0, 64),
-            color: String(t?.color || inferTonerColor(t?.name)).trim().toLowerCase().slice(0, 16),
+            color: normalizeTonerColor(t?.color, t?.name),
             level_pct: level !== null && Number.isFinite(level) ? Math.max(0, Math.min(100, Math.round(level))) : null,
+            supply_status: t?.supply_status ? String(t.supply_status).trim().slice(0, 24) : null,
           };
         })
         .filter((t) => t.name)
@@ -488,6 +489,11 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
   const knownTonerLevels = toners.filter((t) => t.level_pct !== null).map((t) => t.level_pct);
   const minTonerPct = knownTonerLevels.length > 0 ? Math.min(...knownTonerLevels) : null;
 
+  const queuedJobsCount =
+    m.queued_jobs_count !== undefined && m.queued_jobs_count !== null && Number.isFinite(Number(m.queued_jobs_count))
+      ? Math.max(0, Math.round(Number(m.queued_jobs_count)))
+      : null;
+
   return {
     snmp_ok: Boolean(m.snmp_ok),
     ipp_ok: Boolean(m.ipp_ok),
@@ -495,6 +501,7 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
     toners,
     min_toner_pct: minTonerPct,
     page_count: pageCount,
+    queued_jobs_count: queuedJobsCount,
     printer_status: m.printer_status ? String(m.printer_status).trim().slice(0, 48) : null,
     printer_errors: printerErrors,
     ports_total: portsTotal,
@@ -509,13 +516,75 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
   };
 }
 
+function normalizeTonerColor(rawColor, name) {
+  const c = String(rawColor || '').trim().toLowerCase();
+  if (c === '#00ffff' || c === 'cyan' || c === 'ciano') return 'cyan';
+  if (c === '#ff00ff' || c === 'magenta') return 'magenta';
+  if (c === '#ffff00' || c === 'yellow' || c === 'amarelo') return 'yellow';
+  if (c === '#000000' || c === 'black' || c === 'preto') return 'black';
+  if (c === 'drum') return 'drum';
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c;
+  return inferTonerColor(name);
+}
+
 function inferTonerColor(name) {
   const s = String(name || '').toLowerCase();
   if (/cyan|ciano/.test(s)) return 'cyan';
   if (/magenta/.test(s)) return 'magenta';
   if (/yellow|amarel/.test(s)) return 'yellow';
-  if (/drum|cilindro|imagem|imaging|fuser|fusor/.test(s)) return 'drum';
+  if (/drum|cilindro|imagem|imaging|fuser|fusor|waste|residuo/.test(s)) return 'drum';
   return 'black';
+}
+
+/**
+ * Sanitiza um trabalho de impressão concluído/com erro (LGPD: nunca aceita/persiste nome de documento).
+ */
+function sanitizePrintJobEntry(raw) {
+  if (!raw || !isPrivateIpv4Strict(raw.printer_ip)) return null;
+  const userName = String(raw.user_name || 'Usuário').trim().slice(0, 80) || 'Usuário';
+  const pages = Math.max(1, Math.min(50000, Math.round(Number(raw.pages || 1))));
+  const copies = Math.max(1, Math.min(1000, Math.round(Number(raw.copies || 1))));
+  const recId = Math.max(0, Math.round(Number(raw.event_record_id || 0)));
+  const sizeBytes =
+    raw.size_bytes !== undefined && raw.size_bytes !== null && Number.isFinite(Number(raw.size_bytes))
+      ? Math.max(0, Math.round(Number(raw.size_bytes)))
+      : null;
+  const status = String(raw.status || 'COMPLETED').toUpperCase() === 'ERROR' ? 'ERROR' : 'COMPLETED';
+  const printedAt = raw.printed_at && !Number.isNaN(new Date(raw.printed_at).getTime())
+    ? new Date(raw.printed_at).toISOString()
+    : new Date().toISOString();
+  return {
+    printer_ip: String(raw.printer_ip).trim(),
+    printer_name: raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null,
+    user_name: userName,
+    event_record_id: recId,
+    pages,
+    copies,
+    size_bytes: sizeBytes,
+    status,
+    error_message: raw.error_message ? String(raw.error_message).trim().slice(0, 255) : null,
+    printed_at: printedAt,
+  };
+}
+
+/**
+ * Sanitiza um item da fila de impressão ao vivo (LGPD: sem nome do arquivo/prontuário).
+ */
+function sanitizePrintQueueEntry(raw) {
+  if (!raw || !isPrivateIpv4Strict(raw.printer_ip)) return null;
+  return {
+    printer_ip: String(raw.printer_ip).trim(),
+    printer_name: raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null,
+    spooler_job_id: Math.max(0, Math.round(Number(raw.spooler_job_id || 0))),
+    user_name: String(raw.user_name || 'Usuário').trim().slice(0, 80) || 'Usuário',
+    pages_total: Math.max(0, Math.min(50000, Math.round(Number(raw.pages_total || 0)))),
+    pages_printed: Math.max(0, Math.min(50000, Math.round(Number(raw.pages_printed || 0)))),
+    job_status: String(raw.job_status || 'Na fila').trim().slice(0, 80) || 'Na fila',
+    is_error: raw.is_error ? 1 : 0,
+    submitted_at: raw.submitted_at && !Number.isNaN(new Date(raw.submitted_at).getTime())
+      ? new Date(raw.submitted_at).toISOString()
+      : new Date().toISOString(),
+  };
 }
 
 /**
@@ -763,5 +832,7 @@ module.exports = {
   sanitizeNetworkDevice,
   sanitizeUnitProbeSetting,
   sanitizeDiscoveredDevice,
+  sanitizePrintJobEntry,
+  sanitizePrintQueueEntry,
   parseJsonSafe,
 };

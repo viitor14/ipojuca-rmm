@@ -762,6 +762,31 @@ export function NetworkDevicesView({
   const renderMetricSummary = (d) => {
     const m = d.metrics || {};
     if (d.device_type === 'PRINTER') {
+      const queueBadge =
+        Number(d.queue_count || 0) > 0 ? (
+          <span
+            style={{
+              display: 'inline-block',
+              marginLeft: 6,
+              padding: '1px 6px',
+              borderRadius: 999,
+              fontSize: '0.66rem',
+              fontWeight: 700,
+              background: 'rgba(29, 78, 216, 0.12)',
+              color: '#1D4ED8',
+            }}
+          >
+            {d.queue_count} na fila
+          </span>
+        ) : null;
+      const pagesLine = (
+        <div style={{ fontSize: '0.69rem', color: '#64748B', marginTop: 2 }}>
+          {m.page_count ? `${Number(m.page_count).toLocaleString('pt-BR')} págs` : ''}
+          {m.page_count && Number(d.pages_today || 0) > 0 ? ' · ' : ''}
+          {Number(d.pages_today || 0) > 0 ? `${d.pages_today} hoje` : ''}
+          {queueBadge}
+        </div>
+      );
       if (m.min_toner_pct !== null && m.min_toner_pct !== undefined) {
         const pct = Number(m.min_toner_pct);
         const col =
@@ -778,15 +803,18 @@ export function NetworkDevicesView({
               </div>
               <span className="txt">{pct}%</span>
             </MiniTonerBar>
-            {m.page_count ? (
-              <div style={{ fontSize: '0.69rem', color: '#64748B', marginTop: 2 }}>
-                {Number(m.page_count).toLocaleString('pt-BR')} págs
-              </div>
-            ) : null}
+            {pagesLine}
           </div>
         );
       }
-      return <span style={{ color: '#64748B', fontSize: '0.73rem' }}>{m.ipp_ok ? 'IPP ativo' : 'Ping / Porta'}</span>;
+      return (
+        <div>
+          <span style={{ color: '#64748B', fontSize: '0.73rem' }}>
+            {m.ipp_ok ? 'IPP ativo' : 'Ping / Porta'}
+          </span>
+          {(Number(d.pages_today || 0) > 0 || Number(d.queue_count || 0) > 0) && pagesLine}
+        </div>
+      );
     }
 
     if (d.device_type === 'SWITCH' || d.device_type === 'ROUTER' || d.device_type === 'ACCESS_POINT') {

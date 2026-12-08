@@ -1172,3 +1172,16 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 
 **Parecer do Gate de Qualidade — Ciclo #72:** **APROVADO PELO `@qa` E `@security`**.
 
+---
+
+## Ciclo #72.1 — Auditoria de Impressões por Usuário, Fila ao Vivo, IPP Tinta/Toner e Identificação de Roteadores (`v2.10.1`) — 2026-12-08
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`32/32` PASS** (`fail 0`, `7,19s`), incluindo **Suíte #32** (ingestão `POST /api/agent/print-audit-report`, deduplicação `(machine_id, event_record_id)`, ranking `by_user`, fila consolidada multi-estação, limpeza automática da fila e garantia LGPD descartando `document_name`). | **APROVADO** |
+| **Agente Nativo `v2.10.1-native-exe` & Self-Tests** | `csc.exe` compilação limpa para `backend/public/IpojucaRMM-Setup.exe` (`229.376 B`, FileVersion `2.10.1.0`, SHA-256 `0d7651f8a6810ebb4e67dac87db1d2842de3ca8814fa7d4ce298a0aa6ae96e89`); `--test-probe` → **`PROBE_SELFTEST_OK` (`exit 0`)** (incluindo OUI `74:FE:CE` → `TP-Link` `ROUTER`, `ExtractHtmlTitle`, parser IPP RFC 8011 `marker-names`/`marker-levels`/`printer-state-reasons` e parser XML Event ID `307` LGPD sem `Param2`), `--test-policy` → **`exit 0`**, `--test-remote` → **`exit 0`**. | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`685` módulos em `9,50s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo72_network_devices.mjs`)** | **`QA_CICLO72_ALL_PASS`** (`T1`–`T7`) — tabela `Ativos de Rede` exibindo `52 hoje` + badge `1 na fila`; Drawer da Impressora validado visualmente com `Tinta/Toner`, `Fila de impressão ao vivo` (`dr.carlos · 4/10 pág(s)` + botão `Limpar fila`), `Impressões auditadas (Hoje/7d/30d)` com ranking `dr.carlos` (34 págs) e `maria.recepcao` (18 págs); Discovery identificando `10.200.33.133` (`74:FE:CE:BE:B2:12`) como `Roteador · TP-Link TL-WR849N`. | **APROVADO** |
+
+**Parecer do Gate de Qualidade — Ciclo #72.1:** **APROVADO PELO `@qa` E `@security`**.
+

@@ -495,6 +495,124 @@ const KeyValueList = styled.div`
   }
 `;
 
+const PeriodPills = styled.div`
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+
+  button {
+    border: none;
+    background: transparent;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 3px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+
+    &.active {
+      background: ${({ theme }) => theme.colors.bgSurface};
+      color: ${({ theme }) => theme.colors.brandPrimary};
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+  }
+`;
+
+const MiniKpiGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+
+  .mk {
+    padding: 7px 8px;
+    border-radius: 6px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mk-lbl {
+    font-size: 0.64rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textMuted};
+    text-transform: uppercase;
+  }
+
+  .mk-val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const CompactTable = styled.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.73rem;
+
+  th {
+    text-align: left;
+    font-size: 0.64rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: ${({ theme }) => theme.colors.textMuted};
+    padding: 5px 6px;
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  }
+
+  td {
+    padding: 6px 6px;
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    vertical-align: middle;
+  }
+
+  tr:last-child td {
+    border-bottom: none;
+  }
+
+  .num {
+    text-align: right;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-weight: 700;
+  }
+`;
+
+const QueueRow = styled.div`
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid ${({ $err, theme }) => ($err ? 'rgba(200,30,30,0.28)' : theme.colors.borderSubtle)};
+  background: ${({ $err, theme }) => ($err ? 'rgba(200,30,30,0.06)' : theme.colors.bgSurfaceSubtle)};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+
+  .q-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .q-title {
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .q-sub {
+    font-size: 0.69rem;
+    color: ${({ $err, theme }) => ($err ? '#991B1B' : theme.colors.textMuted)};
+  }
+`;
+
 export function NetworkDeviceDrawer({
   token,
   deviceId,
@@ -508,6 +626,7 @@ export function NetworkDeviceDrawer({
   onOpenProbeMachine,
 }) {
   const [detail, setDetail] = useState(null);
+  const [auditDays, setAuditDays] = useState(30);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
@@ -519,14 +638,14 @@ export function NetworkDeviceDrawer({
   const loadDetail = useCallback(async () => {
     if (!token || !deviceId) return;
     try {
-      const data = await rmmApi.getNetworkDeviceDetail(token, deviceId);
+      const data = await rmmApi.getNetworkDeviceDetail(token, deviceId, auditDays);
       setDetail(data);
     } catch (err) {
       setFeedback({ tone: 'danger', text: err.message || 'Falha ao carregar ativo de rede.' });
     } finally {
       setLoading(false);
     }
-  }, [token, deviceId]);
+  }, [token, deviceId, auditDays]);
 
   useEffect(() => {
     setLoading(true);
@@ -540,6 +659,7 @@ export function NetworkDeviceDrawer({
   const snapshots = detail?.snapshots || [];
   const alerts = detail?.alerts || [];
   const unitProbe = detail?.unit_probe || null;
+  const printAudit = detail?.print_audit || null;
   const metrics = device?.metrics || {};
   const typeMeta = DEVICE_TYPE_META[device?.device_type] || DEVICE_TYPE_META.OTHER;
   const statusMeta = device?.maintenance_mode
@@ -600,6 +720,28 @@ export function NetworkDeviceDrawer({
       await loadDetail();
     } catch (err) {
       setFeedback({ tone: 'danger', text: err.message });
+    }
+  };
+
+  const handleRestartStationSpooler = async (machineId, machineHostname) => {
+    if (!canOperate || busy || !machineId) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await rmmApi.dispatchAuthorizedTask(token, {
+        machineId,
+        taskCode: 'RESTART_SPOOLER',
+        parameters: {},
+        reason: `Limpar fila de impressão travada (${device?.name || device?.ip_address})`,
+      });
+      setFeedback({
+        tone: 'ok',
+        text: `Reinício do Spooler enviado para ${machineHostname || 'a estação'}. A fila deve normalizar em instantes.`,
+      });
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message || 'Falha ao reiniciar spooler.' });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -777,55 +919,243 @@ export function NetworkDeviceDrawer({
 
               {/* SEÇÃO ESPECIALIZADA: IMPRESSORA */}
               {device.device_type === 'PRINTER' && (
-                <SectionCard>
-                  <div className="sec-head">
-                    <span className="sec-title">
-                      <IconPrinter size={14} /> Suprimentos & Impressão
-                    </span>
-                    {metrics.page_count !== null && metrics.page_count !== undefined && (
+                <>
+                  <SectionCard>
+                    <div className="sec-head">
+                      <span className="sec-title">
+                        <IconPrinter size={14} /> Tinta / Toner & Status de Hardware
+                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        {metrics.printer_status && (
+                          <span
+                            style={{
+                              fontSize: '0.66rem',
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: 'rgba(31,122,84,0.1)',
+                              color: '#166534',
+                            }}
+                          >
+                            {metrics.printer_status}
+                          </span>
+                        )}
+                        {metrics.page_count !== null && metrics.page_count !== undefined && (
+                          <span className="sec-sub">
+                            <strong>{Number(metrics.page_count).toLocaleString('pt-BR')}</strong> págs totais
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {Array.isArray(metrics.printer_errors) && metrics.printer_errors.length > 0 && (
+                      <NoticeBanner $tone="danger">
+                        <IconAlertTriangle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        <strong>Erros detectados:</strong> {metrics.printer_errors.join(' · ')}
+                      </NoticeBanner>
+                    )}
+
+                    {Array.isArray(metrics.toners) && metrics.toners.length > 0 ? (
+                      metrics.toners.map((t, idx) => {
+                        const pct = t.level_pct;
+                        const isCrit = pct !== null && pct <= Number(device.toner_crit_pct ?? 5);
+                        const isWarn = pct !== null && !isCrit && pct <= Number(device.toner_warn_pct ?? 15);
+                        const barColor =
+                          t.color && t.color.startsWith('#')
+                            ? t.color
+                            : TONER_COLORS[t.color] || TONER_COLORS.black;
+                        return (
+                          <TonerRow
+                            key={`${t.name}-${idx}`}
+                            $color={barColor}
+                            $warn={isWarn}
+                            $crit={isCrit}
+                          >
+                            <div className="t-top">
+                              <span className="t-name">{t.name}</span>
+                              <span className="t-pct">
+                                {pct !== null ? `${pct}%` : t.supply_status || 'OK'}
+                              </span>
+                            </div>
+                            <div className="t-bar">
+                              <div className="t-fill" style={{ width: `${pct !== null ? pct : 100}%` }} />
+                            </div>
+                          </TonerRow>
+                        );
+                      })
+                    ) : (
                       <span className="sec-sub">
-                        <strong>{Number(metrics.page_count).toLocaleString('pt-BR')}</strong> páginas
+                        {metrics.snmp_ok || metrics.ipp_ok
+                          ? 'A impressora respondeu ao protocolo, mas este modelo não expôs os níveis de tinta/toner via SNMP nem IPP.'
+                          : 'Para ler nível de tinta/toner automaticamente, mantenha IPP (porta 631) ou SNMP v2c (community "public") ativos na interface web da impressora.'}
                       </span>
                     )}
-                  </div>
+                  </SectionCard>
 
-                  {Array.isArray(metrics.printer_errors) && metrics.printer_errors.length > 0 && (
-                    <NoticeBanner $tone="danger">
-                      <IconAlertTriangle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      <strong>Alertas de hardware:</strong> {metrics.printer_errors.join(' · ')}
-                    </NoticeBanner>
-                  )}
+                  {/* FILA DE IMPRESSÃO AO VIVO */}
+                  <SectionCard data-printer-queue="true">
+                    <div className="sec-head">
+                      <span className="sec-title">
+                        <IconClock size={14} /> Fila de impressão ao vivo
+                      </span>
+                      <span className="sec-sub">
+                        {printAudit?.live_queue?.length || 0} na fila das estações
+                        {printAudit?.ipp_queued_count !== null &&
+                        printAudit?.ipp_queued_count !== undefined
+                          ? ` · ${printAudit.ipp_queued_count} na impressora (IPP)`
+                          : ''}
+                      </span>
+                    </div>
 
-                  {Array.isArray(metrics.toners) && metrics.toners.length > 0 ? (
-                    metrics.toners.map((t, idx) => {
-                      const pct = t.level_pct;
-                      const isCrit = pct !== null && pct <= Number(device.toner_crit_pct ?? 5);
-                      const isWarn = pct !== null && !isCrit && pct <= Number(device.toner_warn_pct ?? 15);
-                      return (
-                        <TonerRow
-                          key={`${t.name}-${idx}`}
-                          $color={TONER_COLORS[t.color] || TONER_COLORS.black}
-                          $warn={isWarn}
-                          $crit={isCrit}
+                    {printAudit?.live_queue && printAudit.live_queue.length > 0 ? (
+                      printAudit.live_queue.map((q) => (
+                        <QueueRow key={`${q.machine_id}-${q.spooler_job_id}-${q.id}`} $err={Boolean(q.is_error)}>
+                          <div className="q-main">
+                            <span className="q-title">
+                              {q.user_name} · {q.machine_hostname}
+                            </span>
+                            <span className="q-sub">
+                              {q.job_status}
+                              {q.pages_total > 0 ? ` · ${q.pages_printed}/${q.pages_total} pág(s)` : ''}
+                            </span>
+                          </div>
+                          {canOperate && q.machine_id && (
+                            <Btn
+                              type="button"
+                              style={{ height: 26, padding: '0 8px', fontSize: '0.7rem' }}
+                              disabled={busy}
+                              onClick={() => handleRestartStationSpooler(q.machine_id, q.machine_hostname)}
+                              title="Reiniciar serviço Spooler na estação para destravar a fila"
+                            >
+                              Limpar fila
+                            </Btn>
+                          )}
+                        </QueueRow>
+                      ))
+                    ) : (
+                      <span className="sec-sub">Nenhum trabalho pendente na fila de impressão no momento.</span>
+                    )}
+                  </SectionCard>
+
+                  {/* AUDITORIA DE IMPRESSÕES: QUANTAS E POR QUEM */}
+                  <SectionCard data-printer-audit="true">
+                    <div className="sec-head">
+                      <span className="sec-title">
+                        <IconActivity size={14} /> Impressões auditadas (por quem)
+                      </span>
+                      <PeriodPills>
+                        {[
+                          { d: 1, label: 'Hoje' },
+                          { d: 7, label: '7d' },
+                          { d: 30, label: '30d' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.d}
+                            type="button"
+                            className={auditDays === opt.d ? 'active' : ''}
+                            onClick={() => setAuditDays(opt.d)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </PeriodPills>
+                    </div>
+
+                    <MiniKpiGrid>
+                      <div className="mk">
+                        <span className="mk-lbl">Págs hoje</span>
+                        <span className="mk-val">{printAudit?.totals?.pages_today ?? 0}</span>
+                      </div>
+                      <div className="mk">
+                        <span className="mk-lbl">Págs ({auditDays}d)</span>
+                        <span className="mk-val">{printAudit?.totals?.pages_period ?? 0}</span>
+                      </div>
+                      <div className="mk">
+                        <span className="mk-lbl">Trabalhos</span>
+                        <span className="mk-val">{printAudit?.totals?.jobs_period ?? 0}</span>
+                      </div>
+                      <div className="mk">
+                        <span className="mk-lbl">Erros</span>
+                        <span
+                          className="mk-val"
+                          style={{
+                            color: (printAudit?.totals?.errors_period || 0) > 0 ? '#C81E1E' : undefined,
+                          }}
                         >
-                          <div className="t-top">
-                            <span className="t-name">{t.name}</span>
-                            <span className="t-pct">{pct !== null ? `${pct}%` : 'OK'}</span>
+                          {printAudit?.totals?.errors_period ?? 0}
+                        </span>
+                      </div>
+                    </MiniKpiGrid>
+
+                    {printAudit?.by_user && printAudit.by_user.length > 0 ? (
+                      <>
+                        <CompactTable>
+                          <thead>
+                            <tr>
+                              <th>Usuário</th>
+                              <th>Estação</th>
+                              <th style={{ textAlign: 'right' }}>Trabs.</th>
+                              <th style={{ textAlign: 'right' }}>Págs.</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {printAudit.by_user.slice(0, 8).map((u) => (
+                              <tr key={u.user_name}>
+                                <td style={{ fontWeight: 600 }}>{u.user_name}</td>
+                                <td style={{ color: '#64748B', fontSize: '0.69rem' }}>
+                                  {(u.machines || []).join(', ') || '—'}
+                                </td>
+                                <td className="num">{u.jobs_count}</td>
+                                <td className="num">{u.pages_total}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </CompactTable>
+
+                        {printAudit.recent_jobs && printAudit.recent_jobs.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                            <span className="sec-sub" style={{ fontWeight: 700 }}>
+                              Últimas impressões
+                            </span>
+                            {printAudit.recent_jobs.slice(0, 6).map((j) => (
+                              <div
+                                key={j.id}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  fontSize: '0.71rem',
+                                  padding: '4px 0',
+                                  borderBottom: '1px solid rgba(148,163,184,0.16)',
+                                }}
+                              >
+                                <span>
+                                  <strong>{j.user_name}</strong> · {j.machine_hostname}
+                                </span>
+                                <span
+                                  style={{
+                                    fontFamily: 'monospace',
+                                    color: j.status === 'ERROR' ? '#C81E1E' : '#334155',
+                                  }}
+                                >
+                                  {j.status === 'ERROR' ? 'Erro' : `${j.pages} pág`} ·{' '}
+                                  {new Date(j.printed_at).toLocaleTimeString('pt-BR', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                          <div className="t-bar">
-                            <div className="t-fill" style={{ width: `${pct !== null ? pct : 100}%` }} />
-                          </div>
-                        </TonerRow>
-                      );
-                    })
-                  ) : (
-                    <span className="sec-sub">
-                      {metrics.snmp_ok
-                        ? 'Esta impressora respondeu ao SNMP, mas não expôs a tabela de suprimentos Printer-MIB.'
-                        : 'Ative SNMP v2c (community "public") na interface web da impressora para ler nível de toner e páginas.'}
-                    </span>
-                  )}
-                </SectionCard>
+                        )}
+                      </>
+                    ) : (
+                      <span className="sec-sub">
+                        Nenhuma impressão auditada neste período ainda. Assim que as estações com PulsoRMMService v2.10.1+ imprimirem nesta impressora, a contagem por usuário aparecerá aqui automaticamente (LGPD: títulos de documentos não são coletados).
+                      </span>
+                    )}
+                  </SectionCard>
+                </>
               )}
 
               {/* SEÇÃO ESPECIALIZADA: SWITCH / ROTEADOR / ACCESS POINT */}

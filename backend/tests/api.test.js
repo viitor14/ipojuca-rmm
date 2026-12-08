@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.10.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.10.1-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.1-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2986,4 +2986,143 @@ test('31. Ciclo #72: Monitoramento de Ativos de Rede via Sonda Local (SNMP Vault
   assert.equal(techDel.status, 403);
   const adminDel = await requestJson('DELETE', `/api/network/devices/${upsId}`, { headers: adminHdr });
   assert.equal(adminDel.status, 200);
+});
+
+test('32. Ciclo #72.1: Auditoria de Impressões por Usuário (LGPD), Deduplicação e Fila de Impressão ao Vivo', async () => {
+  const m1 = await enrollTestMachine();
+  const m2 = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-usf-nso-cons02',
+    agentToken: 'tok-usf-nso-cons02-secret',
+    unitId: 1,
+    sectorId: 2,
+    inventory: { hostname: 'USF-NSO-CONS02', ip_address: '10.14.1.15', agent_version: '2.10.1-native-exe' },
+  });
+
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const m1Hdr = { 'X-Agent-Uuid': 'agt-usf-nso-rec01', 'X-Agent-Token': 'tok-usf-nso-rec01-secret' };
+  const m2Hdr = { 'X-Agent-Uuid': 'agt-usf-nso-cons02', 'X-Agent-Token': 'tok-usf-nso-cons02-secret' };
+
+  // Cadastra impressora na unidade 1
+  const cPrn = await requestJson('POST', '/api/network/devices', {
+    headers: techHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'Epson EcoTank Recepção',
+      device_type: 'PRINTER',
+      ip_address: '10.14.1.60',
+    },
+  });
+  assert.equal(cPrn.status, 201);
+  const prnId = cPrn.data.device.id;
+
+  // 1. Estação 1 envia 2 trabalhos concluídos (tentando enviar document_name que deve ser descartado por LGPD) + 1 job na fila
+  const rep1 = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: m1Hdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: '10.14.1.60',
+          printer_name: 'Epson Recepção',
+          user_name: 'maria.recepcao',
+          event_record_id: 9001,
+          pages: 12,
+          status: 'COMPLETED',
+          document_name: 'PRONTUARIO_CONFIDENCIAL_PACIENTE.pdf',
+        },
+        {
+          printer_ip: '10.14.1.60',
+          user_name: 'maria.recepcao',
+          event_record_id: 9002,
+          pages: 5,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [
+        {
+          printer_ip: '10.14.1.60',
+          spooler_job_id: 41,
+          user_name: 'maria.recepcao',
+          pages_total: 8,
+          pages_printed: 3,
+          job_status: 'Imprimindo',
+          is_error: false,
+        },
+      ],
+    },
+  });
+  assert.equal(rep1.status, 200);
+  assert.equal(rep1.data.inserted_jobs, 2);
+  assert.equal(rep1.data.queue_count, 1);
+
+  // 2. Reenvio duplicado do mesmo event_record_id (9001) NÃO duplica páginas!
+  const dupRep = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: m1Hdr,
+    body: {
+      jobs: [{ printer_ip: '10.14.1.60', user_name: 'maria.recepcao', event_record_id: 9001, pages: 12 }],
+      queue: [
+        {
+          printer_ip: '10.14.1.60',
+          spooler_job_id: 41,
+          user_name: 'maria.recepcao',
+          pages_total: 8,
+          pages_printed: 3,
+          job_status: 'Imprimindo',
+          is_error: false,
+        },
+      ],
+    },
+  });
+  assert.equal(dupRep.data.inserted_jobs, 0, 'Deduplicação por (machine_id, event_record_id) deve evitar contagem dupla');
+
+  // 3. Estação 2 envia 1 trabalho concluído + 1 erro + 1 item travado na fila
+  const rep2 = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: m2Hdr,
+    body: {
+      jobs: [
+        { printer_ip: '10.14.1.60', user_name: 'dr.joao', event_record_id: 101, pages: 25, status: 'COMPLETED' },
+        { printer_ip: '10.14.1.60', user_name: 'dr.joao', event_record_id: 102, pages: 3, status: 'ERROR', error_message: 'Sem papel na bandeja' },
+      ],
+      queue: [
+        { printer_ip: '10.14.1.60', spooler_job_id: 77, user_name: 'dr.joao', pages_total: 4, pages_printed: 0, job_status: 'Erro - Sem papel', is_error: true },
+      ],
+    },
+  });
+  assert.equal(rep2.status, 200);
+  assert.equal(rep2.data.inserted_jobs, 2);
+
+  // 4. Consulta detalhe da impressora: valida ranking por usuário, totais, fila consolidada e LGPD (zero document_name)
+  const det = await requestJson('GET', `/api/network/devices/${prnId}?days=30`, { headers: viewerHdr });
+  assert.equal(det.status, 200);
+  assert.equal(JSON.stringify(det.data).includes('PRONTUARIO_CONFIDENCIAL'), false, 'LGPD: nunca armazenar/expor nome do documento');
+
+  const pa = det.data.print_audit;
+  assert.equal(pa.totals.pages_period, 42, '25 (dr.joao) + 17 (maria.recepcao) = 42 páginas');
+  assert.equal(pa.totals.jobs_period, 3);
+  assert.equal(pa.totals.errors_period, 1);
+  assert.equal(pa.totals.unique_users, 2);
+  assert.equal(pa.by_user[0].user_name, 'dr.joao');
+  assert.equal(pa.by_user[0].pages_total, 25);
+  assert.equal(pa.by_user[1].user_name, 'maria.recepcao');
+  assert.equal(pa.by_user[1].pages_total, 17);
+  assert.equal(pa.live_queue.length, 2, 'Fila consolidada deve unir trabalhos das 2 estações');
+
+  // Lista geral mostra queue_count=2 e pages_today=42 na tabela
+  const listRes = await requestJson('GET', '/api/network/devices?unitId=1', { headers: viewerHdr });
+  const prnRow = listRes.data.devices.find((d) => d.id === prnId);
+  assert.equal(prnRow.queue_count, 2);
+  assert.equal(prnRow.pages_today, 42);
+
+  // 5. Quando estação 1 conclui sua fila (queue: []), fila consolidada cai de 2 para 1 imediatamente
+  await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: m1Hdr,
+    body: { jobs: [], queue: [] },
+  });
+  const afterClear = await requestJson('GET', `/api/network/devices/${prnId}/print-audit?days=7`, { headers: viewerHdr });
+  assert.equal(afterClear.status, 200);
+  assert.equal(afterClear.data.print_audit.live_queue.length, 1);
+  assert.equal(afterClear.data.print_audit.live_queue[0].user_name, 'dr.joao');
 });

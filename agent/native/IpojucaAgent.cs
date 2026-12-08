@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -22,20 +23,21 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Xml;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Pulso RMM - Agente Windows")]
-[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
+[assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.10.0.0")]
+[assembly: AssemblyVersion("2.10.1.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.10.0-native-exe";
-        public const string DISPLAY_VERSION = "2.10.0";
+        public const string CURRENT_VERSION = "2.10.1-native-exe";
+        public const string DISPLAY_VERSION = "2.10.1";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1322,8 +1324,11 @@ namespace IpojucaRMM
         private System.Threading.Timer _heartbeatTimer;
         private System.Threading.Timer _commandPollTimer;
         private System.Threading.Timer _processGuardTimer;
+        private System.Threading.Timer _printAuditTimer;
         private readonly EndpointPolicyEnforcer _policyEnforcer;
         private readonly RemoteAccessManager _remoteManager;
+        private PrintAuditCollector _printAuditCollector;
+        private volatile bool _isAuditingPrints = false;
         private readonly List<ChatEntry> _chatHistory = new List<ChatEntry>();
         private readonly HashSet<string> _executedTaskIds = new HashSet<string>();
         private readonly List<string> _pendingBlockedEvents = new List<string>();
@@ -1464,6 +1469,24 @@ namespace IpojucaRMM
             {
                 if (!_stopped) RunProcessGuardSweep();
             }, null, 2500, 2500);
+
+            // Auditoria de impressoes (Event 307/372) + fila ao vivo (Ciclo #72.1)
+            try
+            {
+                _printAuditCollector = new PrintAuditCollector(_configDir, AppendLog);
+                if (_isServiceMode)
+                {
+                    _printAuditCollector.EnsurePrintLogEnabled();
+                }
+                _printAuditTimer = new System.Threading.Timer(_ =>
+                {
+                    if (!_stopped) RunPrintAuditSweep();
+                }, null, 12000, 15000);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[PRINT AVISO] Falha ao iniciar auditor de impressoes: " + ex.Message);
+            }
         }
 
         public void Stop(bool sendDisconnect)
@@ -1481,9 +1504,11 @@ namespace IpojucaRMM
             try { if (_heartbeatTimer != null) _heartbeatTimer.Dispose(); } catch { }
             try { if (_commandPollTimer != null) _commandPollTimer.Dispose(); } catch { }
             try { if (_processGuardTimer != null) _processGuardTimer.Dispose(); } catch { }
+            try { if (_printAuditTimer != null) _printAuditTimer.Dispose(); } catch { }
             _heartbeatTimer = null;
             _commandPollTimer = null;
             _processGuardTimer = null;
+            _printAuditTimer = null;
             if (sendDisconnect)
             {
                 SendDisconnectSignal();
@@ -1741,6 +1766,54 @@ namespace IpojucaRMM
                     _isDiscoveringNetwork = false;
                 }
             });
+        }
+
+        private void RunPrintAuditSweep()
+        {
+            if (_isAuditingPrints || _printAuditCollector == null) return;
+            if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return;
+
+            _isAuditingPrints = true;
+            try
+            {
+                List<Dictionary<string, object>> newJobs;
+                List<Dictionary<string, object>> liveQueue;
+                bool shouldSend = _printAuditCollector.CollectDelta(out newJobs, out liveQueue);
+                if (!shouldSend) return;
+
+                string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/print-audit-report";
+                Dictionary<string, object> payload = new Dictionary<string, object>
+                {
+                    { "jobs", newJobs },
+                    { "queue", liveQueue }
+                };
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = 2 * 1024 * 1024;
+                byte[] bytes = Encoding.UTF8.GetBytes(serializer.Serialize(payload));
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 10000;
+                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                req.Headers["X-Agent-Token"] = _config.AgentToken;
+                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                req.ContentLength = bytes.Length;
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+                _printAuditCollector.MarkDelivered();
+            }
+            catch
+            {
+                // Silencioso: tenta novamente no proximo ciclo
+            }
+            finally
+            {
+                _isAuditingPrints = false;
+            }
         }
 
         private void RunProcessGuardSweep()
@@ -9508,20 +9581,35 @@ namespace IpojucaRMM
 
         private static readonly Dictionary<string, string> OuiVendors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            // Impressoras: HP, Brother, Ricoh, Kyocera, Epson, Lexmark, Xerox, Samsung, Canon
             { "3C:D9:2B", "HP" }, { "00:1E:0B", "HP" }, { "D4:C9:EF", "HP" }, { "A0:1D:48", "HP" }, { "FC:15:B4", "HP" },
-            { "00:80:77", "Brother" }, { "30:05:5C", "Brother" }, { "B4:22:00", "Brother" }, { "00:1B:A9", "Brother" },
-            { "00:00:74", "Ricoh" }, { "00:26:73", "Ricoh" },
+            { "6C:C2:17", "HP" }, { "9C:B6:54", "HP" }, { "B4:B5:2F", "HP" }, { "10:60:4B", "HP" }, { "2C:44:FD", "HP" },
+            { "00:80:77", "Brother" }, { "30:05:5C", "Brother" }, { "B4:22:00", "Brother" }, { "00:1B:A9", "Brother" }, { "54:13:79", "Brother" },
+            { "00:00:74", "Ricoh" }, { "00:26:73", "Ricoh" }, { "58:38:79", "Ricoh" },
             { "00:C0:EE", "Kyocera" }, { "00:17:C8", "Kyocera" },
-            { "00:00:48", "Epson" }, { "64:EB:8C", "Epson" }, { "44:D2:44", "Epson" },
+            { "00:00:48", "Epson" }, { "64:EB:8C", "Epson" }, { "44:D2:44", "Epson" }, { "38:9D:92", "Epson" }, { "A4:D7:3C", "Epson" }, { "F8:D0:27", "Epson" },
             { "00:21:B7", "Lexmark" }, { "00:04:00", "Lexmark" },
             { "00:00:AA", "Xerox" }, { "9C:93:4E", "Xerox" },
-            { "00:15:99", "Samsung" }, { "84:25:DB", "Samsung" },
-            { "B0:4E:26", "TP-Link" }, { "50:C7:BF", "TP-Link" }, { "C0:25:E9", "TP-Link" }, { "14:CC:20", "TP-Link" },
+            { "00:15:99", "Samsung" }, { "84:25:DB", "Samsung" }, { "30:CD:A7", "Samsung" },
+            { "00:1E:8F", "Canon" }, { "F4:81:39", "Canon" }, { "88:87:17", "Canon" },
+            // Roteadores, Switches e APs: TP-Link, Intelbras, MikroTik, Ubiquiti, Cisco, D-Link, Huawei, Mercusys, Tenda
+            { "74:FE:CE", "TP-Link" }, { "B0:4E:26", "TP-Link" }, { "50:C7:BF", "TP-Link" }, { "C0:25:E9", "TP-Link" },
+            { "14:CC:20", "TP-Link" }, { "E8:48:B8", "TP-Link" }, { "60:E3:27", "TP-Link" }, { "AC:84:C6", "TP-Link" },
+            { "98:DA:C4", "TP-Link" }, { "30:B5:C2", "TP-Link" }, { "EC:08:6B", "TP-Link" }, { "A4:2B:B0", "TP-Link" },
+            { "F4:F2:6D", "TP-Link" }, { "C4:6E:1F", "TP-Link" }, { "70:4F:57", "TP-Link" }, { "0C:80:63", "TP-Link" },
+            { "54:AF:97", "TP-Link" }, { "B0:95:75", "TP-Link" }, { "90:F6:52", "TP-Link" }, { "D8:0D:17", "TP-Link" },
             { "E0:62:90", "Intelbras" }, { "B8:3A:9D", "Intelbras" }, { "00:1A:3F", "Intelbras" }, { "38:E1:AA", "Intelbras" },
-            { "00:1B:2F", "Cisco" }, { "00:24:14", "Cisco" }, { "F4:CF:E2", "Cisco" },
-            { "18:E8:29", "Ubiquiti" }, { "78:8A:20", "Ubiquiti" }, { "FC:EC:DA", "Ubiquiti" },
-            { "4C:5E:0C", "MikroTik" }, { "D4:CA:6D", "MikroTik" }, { "64:D1:54", "MikroTik" },
-            { "1C:7E:E5", "D-Link" }, { "B8:A3:86", "D-Link" },
+            { "14:6B:9C", "Intelbras" }, { "A0:BD:CD", "Intelbras" }, { "40:2C:76", "Intelbras" }, { "EC:4C:8C", "Intelbras" },
+            { "4C:5E:0C", "MikroTik" }, { "D4:CA:6D", "MikroTik" }, { "64:D1:54", "MikroTik" }, { "CC:2D:E0", "MikroTik" },
+            { "B8:69:F4", "MikroTik" }, { "74:4D:28", "MikroTik" }, { "DC:2C:6E", "MikroTik" }, { "08:55:31", "MikroTik" },
+            { "18:E8:29", "Ubiquiti" }, { "78:8A:20", "Ubiquiti" }, { "FC:EC:DA", "Ubiquiti" }, { "F0:9F:C2", "Ubiquiti" },
+            { "80:2A:A8", "Ubiquiti" }, { "44:D9:E7", "Ubiquiti" }, { "B4:FB:E4", "Ubiquiti" }, { "24:5A:4C", "Ubiquiti" },
+            { "00:1B:2F", "Cisco" }, { "00:24:14", "Cisco" }, { "F4:CF:E2", "Cisco" }, { "00:1A:A1", "Cisco" },
+            { "1C:7E:E5", "D-Link" }, { "B8:A3:86", "D-Link" }, { "C8:BE:19", "D-Link" }, { "F0:7D:68", "D-Link" },
+            { "00:E0:FC", "Huawei" }, { "48:46:FB", "Huawei" }, { "D4:6A:A8", "Huawei" },
+            { "C8:3A:35", "Tenda" }, { "50:0F:F5", "Tenda" },
+            { "9C:53:22", "Mercusys" }, { "E4:FA:C4", "Mercusys" },
+            // Nobreaks e Servidores
             { "00:C0:B7", "APC" }, { "00:20:85", "Eaton" },
             { "00:14:22", "Dell" }, { "F8:BC:12", "Dell" }
         };
@@ -9562,12 +9650,16 @@ namespace IpojucaRMM
             if (s.Contains("lexmark")) return "Lexmark";
             if (s.Contains("xerox")) return "Xerox";
             if (s.Contains("samsung")) return "Samsung";
-            if (s.Contains("tp-link") || s.Contains("tplink") || s.Contains("tl-sg") || s.Contains("omada")) return "TP-Link";
+            if (s.Contains("tp-link") || s.Contains("tplink") || s.Contains("tl-sg") || s.Contains("tl-wr") || s.Contains("archer") || s.Contains("omada") || s.Contains("deco")) return "TP-Link";
             if (s.Contains("intelbras")) return "Intelbras";
             if (s.Contains("cisco")) return "Cisco";
-            if (s.Contains("ubiquiti") || s.Contains("unifi") || s.Contains("edgeswitch")) return "Ubiquiti";
+            if (s.Contains("ubiquiti") || s.Contains("unifi") || s.Contains("edgeswitch") || s.Contains("edgerouter")) return "Ubiquiti";
             if (s.Contains("mikrotik") || s.Contains("routeros")) return "MikroTik";
             if (s.Contains("d-link") || s.Contains("dlink")) return "D-Link";
+            if (s.Contains("huawei")) return "Huawei";
+            if (s.Contains("mercusys")) return "Mercusys";
+            if (s.Contains("tenda")) return "Tenda";
+            if (s.Contains("canon")) return "Canon";
             if (s.Contains("apc") || s.Contains("schneider")) return "APC";
             if (s.Contains("eaton")) return "Eaton";
             if (s.Contains("nhs")) return "NHS";
@@ -9575,6 +9667,361 @@ namespace IpojucaRMM
             if (s.Contains("elgin")) return "Elgin";
             if (s.Contains("zebra")) return "Zebra";
             return null;
+        }
+
+        public static string ExtractHtmlTitle(string html)
+        {
+            if (string.IsNullOrWhiteSpace(html)) return null;
+            Match m = Regex.Match(html, @"<title[^>]*>\s*([^<]{1,120}?)\s*</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!m.Success) return null;
+            string t = Regex.Replace(m.Groups[1].Value, @"\s+", " ").Trim();
+            t = t.Replace("&amp;", "&").Replace("&nbsp;", " ").Replace("&#39;", "'").Replace("&quot;", "\"");
+            if (string.IsNullOrWhiteSpace(t)) return null;
+            string low = t.ToLowerInvariant();
+            if (low == "400 bad request" || low == "401 unauthorized" || low == "403 forbidden" || low == "404 not found" || low == "index" || low == "login" || low == "document")
+                return null;
+            return t.Length > 95 ? t.Substring(0, 95) : t;
+        }
+
+        public static void ProbeHttpFingerprint(string ip, int port, int timeoutMs, out string title, out string serverHdr)
+        {
+            title = null;
+            serverHdr = null;
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    IAsyncResult ar = client.BeginConnect(ip, port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(timeoutMs, false)) return;
+                    client.EndConnect(ar);
+                    client.ReceiveTimeout = timeoutMs;
+                    client.SendTimeout = timeoutMs;
+
+                    NetworkStream ns = client.GetStream();
+                    byte[] req = Encoding.ASCII.GetBytes("GET / HTTP/1.0\r\nHost: " + ip + "\r\nUser-Agent: PulsoRMM-Probe/2.10\r\nConnection: close\r\n\r\n");
+                    ns.Write(req, 0, req.Length);
+
+                    byte[] buf = new byte[8192];
+                    int total = 0;
+                    DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+                    while (total < buf.Length && DateTime.UtcNow < deadline)
+                    {
+                        try
+                        {
+                            int n = ns.Read(buf, total, buf.Length - total);
+                            if (n <= 0) break;
+                            total += n;
+                            if (total >= 2048 && Encoding.UTF8.GetString(buf, 0, total).IndexOf("</title>", StringComparison.OrdinalIgnoreCase) >= 0)
+                                break;
+                        }
+                        catch { break; }
+                    }
+                    if (total <= 0) return;
+
+                    string raw = Encoding.UTF8.GetString(buf, 0, total);
+                    Match sm = Regex.Match(raw, @"^Server:\s*([^\r\n]{1,80})", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+                    if (sm.Success) serverHdr = sm.Groups[1].Value.Trim();
+
+                    Match rm = Regex.Match(raw, @"WWW-Authenticate:[^\r\n]*realm=""([^""]{2,80})""", RegexOptions.IgnoreCase);
+                    title = ExtractHtmlTitle(raw);
+                    if (string.IsNullOrWhiteSpace(title) && rm.Success)
+                    {
+                        title = rm.Groups[1].Value.Trim();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static string ProbeSshBanner(string ip, int timeoutMs)
+        {
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    IAsyncResult ar = client.BeginConnect(ip, 22, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(timeoutMs, false)) return null;
+                    client.EndConnect(ar);
+                    client.ReceiveTimeout = timeoutMs;
+                    NetworkStream ns = client.GetStream();
+                    byte[] buf = new byte[128];
+                    int n = ns.Read(buf, 0, buf.Length);
+                    if (n <= 0) return null;
+                    string s = Encoding.ASCII.GetString(buf, 0, n).Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+                    return s.Length > 80 ? s.Substring(0, 80) : s;
+                }
+            }
+            catch { return null; }
+        }
+
+        public static string ClassifyDiscoveredDevice(
+            string ip,
+            List<int> openPorts,
+            string sysDescr,
+            string httpTitle,
+            string httpServer,
+            string sshBanner,
+            string vendor)
+        {
+            bool hasPrinterPort = openPorts != null && (openPorts.Contains(9100) || openPorts.Contains(631) || openPorts.Contains(515));
+            string combined = ((sysDescr ?? "") + " " + (httpTitle ?? "") + " " + (httpServer ?? "") + " " + (sshBanner ?? "")).ToLowerInvariant();
+            string vLow = (vendor ?? "").ToLowerInvariant();
+
+            if (hasPrinterPort ||
+                combined.Contains("printer") || combined.Contains("laserjet") || combined.Contains("officejet") ||
+                combined.Contains("deskjet") || combined.Contains("ecotank") || combined.Contains("mfc-") ||
+                combined.Contains("dcp-") || combined.Contains("hl-") || combined.Contains("ecosys") ||
+                vLow == "brother" || vLow == "epson" || vLow == "ricoh" || vLow == "kyocera" ||
+                vLow == "lexmark" || vLow == "xerox" || vLow == "canon")
+            {
+                return "PRINTER";
+            }
+
+            if (combined.Contains("ups") || combined.Contains("nobreak") || combined.Contains("smart-ups") ||
+                vLow == "apc" || vLow == "eaton" || vLow == "nhs")
+            {
+                return "UPS";
+            }
+
+            if (combined.Contains("switch") || combined.Contains("tl-sg") || combined.Contains("tl-sf") ||
+                Regex.IsMatch(combined, @"\bsg\s?\d{3,4}") || combined.Contains("catalyst") ||
+                combined.Contains("procurve") || combined.Contains("edgeswitch") || combined.Contains("aruba"))
+            {
+                return "SWITCH";
+            }
+
+            if (combined.Contains("access point") || combined.Contains("unifi") || combined.Contains("omada") ||
+                Regex.IsMatch(combined, @"\beap\d") || combined.Contains("deco") || combined.Contains("wbs") ||
+                Regex.IsMatch(combined, @"\bap\s?\d{3,4}") || combined.Contains("uap-"))
+            {
+                return "ACCESS_POINT";
+            }
+
+            if (combined.Contains("router") || combined.Contains("roteador") || combined.Contains("mikrotik") ||
+                combined.Contains("routeros") || combined.Contains("fortigate") || combined.Contains("openwrt") ||
+                combined.Contains("pfsense") || combined.Contains("archer") || combined.Contains("tl-wr") ||
+                combined.Contains("tl-mr") || combined.Contains("tl-er") || combined.Contains("edgerouter") ||
+                combined.Contains("dropbear") || (openPorts != null && openPorts.Contains(8291)) ||
+                ip.EndsWith(".1"))
+            {
+                return "ROUTER";
+            }
+
+            if (vLow == "tp-link" || vLow == "intelbras" || vLow == "mikrotik" || vLow == "ubiquiti" ||
+                vLow == "d-link" || vLow == "huawei" || vLow == "mercusys" || vLow == "tenda" || vLow == "cisco")
+            {
+                return "ROUTER";
+            }
+
+            return "OTHER";
+        }
+
+        // IPP RFC 8011 (porta 631): coleta nivel de tinta/toner, status, erros e fila direto da impressora mesmo sem SNMP!
+        public class IppTelemetryResult
+        {
+            public bool Ok;
+            public string Model;
+            public string Name;
+            public string PrinterStatus;
+            public int? QueuedJobsCount;
+            public List<string> Errors = new List<string>();
+            public List<Dictionary<string, object>> Toners = new List<Dictionary<string, object>>();
+        }
+
+        private static void WriteIppAttr(MemoryStream ms, byte valueTag, string name, byte[] valueBytes)
+        {
+            ms.WriteByte(valueTag);
+            byte[] nameBytes = Encoding.UTF8.GetBytes(name ?? "");
+            ms.WriteByte((byte)((nameBytes.Length >> 8) & 0xFF));
+            ms.WriteByte((byte)(nameBytes.Length & 0xFF));
+            if (nameBytes.Length > 0) ms.Write(nameBytes, 0, nameBytes.Length);
+            ms.WriteByte((byte)((valueBytes.Length >> 8) & 0xFF));
+            ms.WriteByte((byte)(valueBytes.Length & 0xFF));
+            if (valueBytes.Length > 0) ms.Write(valueBytes, 0, valueBytes.Length);
+        }
+
+        public static byte[] BuildIppGetAttributesRequest(string printerUri)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                ms.WriteByte(0x01); ms.WriteByte(0x01); // IPP 1.1
+                ms.WriteByte(0x00); ms.WriteByte(0x0B); // Get-Printer-Attributes
+                ms.WriteByte(0x00); ms.WriteByte(0x00); ms.WriteByte(0x00); ms.WriteByte(0x01); // req-id = 1
+                ms.WriteByte(0x01); // operation-attributes-tag
+                WriteIppAttr(ms, 0x47, "attributes-charset", Encoding.ASCII.GetBytes("utf-8"));
+                WriteIppAttr(ms, 0x48, "attributes-natural-language", Encoding.ASCII.GetBytes("en"));
+                WriteIppAttr(ms, 0x45, "printer-uri", Encoding.UTF8.GetBytes(printerUri));
+
+                string[] reqAttrs = new string[]
+                {
+                    "printer-name",
+                    "printer-make-and-model",
+                    "printer-state",
+                    "printer-state-reasons",
+                    "queued-job-count",
+                    "marker-names",
+                    "marker-levels",
+                    "marker-colors"
+                };
+                for (int i = 0; i < reqAttrs.Length; i++)
+                {
+                    WriteIppAttr(ms, 0x44, i == 0 ? "requested-attributes" : "", Encoding.ASCII.GetBytes(reqAttrs[i]));
+                }
+                ms.WriteByte(0x03); // end-of-attributes-tag
+                return ms.ToArray();
+            }
+        }
+
+        public static string TranslateIppReason(string reason)
+        {
+            if (string.IsNullOrWhiteSpace(reason)) return null;
+            string r = reason.Trim().ToLowerInvariant();
+            if (r == "none" || r == "other" || r.Contains("moving-to-paused")) return null;
+            if (r.Contains("media-empty") || r.Contains("input-tray-empty")) return "Sem papel";
+            if (r.Contains("media-low") || r.Contains("media-needed")) return "Papel baixo / necessario";
+            if (r.Contains("media-jam")) return "Papel preso";
+            if (r.Contains("toner-empty") || r.Contains("marker-supply-empty") || r.Contains("ink-empty")) return "Tinta/Toner vazio";
+            if (r.Contains("toner-low") || r.Contains("marker-supply-low") || r.Contains("ink-low")) return "Tinta/Toner baixo";
+            if (r.Contains("cover-open") || r.Contains("door-open") || r.Contains("interlock-open")) return "Tampa aberta";
+            if (r.Contains("marker-waste-full")) return "Reservatorio de residuo cheio";
+            if (r.Contains("offline") || r.Contains("shutdown")) return "Impressora offline";
+            if (r.Contains("paused") || r.Contains("stopped")) return "Impressora pausada";
+            if (r.EndsWith("-error")) return "Erro: " + reason;
+            return null;
+        }
+
+        public static IppTelemetryResult ParseIppResponse(byte[] resp)
+        {
+            IppTelemetryResult res = new IppTelemetryResult();
+            if (resp == null || resp.Length < 12) return res;
+            int statusCode = (resp[2] << 8) | resp[3];
+            if (statusCode >= 0x0400) return res; // erro IPP cliente/servidor
+
+            Dictionary<string, List<string>> strAttrs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, List<int>> intAttrs = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+
+            int pos = 8;
+            string currentName = "";
+            while (pos < resp.Length)
+            {
+                byte tag = resp[pos++];
+                if (tag == 0x03) break; // end-of-attributes
+                if (tag <= 0x0F) continue; // delimiter group tag (0x01, 0x02, 0x04, etc.)
+                if (pos + 2 > resp.Length) break;
+                int nameLen = (resp[pos] << 8) | resp[pos + 1];
+                pos += 2;
+                if (pos + nameLen + 2 > resp.Length) break;
+                if (nameLen > 0)
+                {
+                    currentName = Encoding.UTF8.GetString(resp, pos, nameLen);
+                    pos += nameLen;
+                }
+                int valLen = (resp[pos] << 8) | resp[pos + 1];
+                pos += 2;
+                if (pos + valLen > resp.Length) break;
+
+                if (!string.IsNullOrEmpty(currentName))
+                {
+                    if ((tag == 0x21 || tag == 0x23) && valLen == 4) // integer or enum
+                    {
+                        int iv = (resp[pos] << 24) | (resp[pos + 1] << 16) | (resp[pos + 2] << 8) | resp[pos + 3];
+                        List<int> list;
+                        if (!intAttrs.TryGetValue(currentName, out list)) { list = new List<int>(); intAttrs[currentName] = list; }
+                        list.Add(iv);
+                    }
+                    else if (tag >= 0x41 && tag <= 0x4A && valLen > 0)
+                    {
+                        string sv = Encoding.UTF8.GetString(resp, pos, valLen).Trim();
+                        List<string> list;
+                        if (!strAttrs.TryGetValue(currentName, out list)) { list = new List<string>(); strAttrs[currentName] = list; }
+                        list.Add(sv);
+                    }
+                }
+                pos += valLen;
+            }
+
+            res.Ok = strAttrs.Count > 0 || intAttrs.Count > 0;
+            List<string> sList;
+            List<int> iList;
+
+            if (strAttrs.TryGetValue("printer-make-and-model", out sList) && sList.Count > 0) res.Model = sList[0];
+            if (strAttrs.TryGetValue("printer-name", out sList) && sList.Count > 0) res.Name = sList[0];
+            if (intAttrs.TryGetValue("queued-job-count", out iList) && iList.Count > 0) res.QueuedJobsCount = iList[0];
+            if (intAttrs.TryGetValue("printer-state", out iList) && iList.Count > 0)
+            {
+                int st = iList[0];
+                res.PrinterStatus = st == 3 ? "PRONTO" : (st == 4 ? "IMPRIMINDO" : (st == 5 ? "PARADA / ERRO" : "EM ATENCAO"));
+            }
+            if (strAttrs.TryGetValue("printer-state-reasons", out sList))
+            {
+                foreach (string r in sList)
+                {
+                    string translated = TranslateIppReason(r);
+                    if (!string.IsNullOrEmpty(translated) && !res.Errors.Contains(translated))
+                        res.Errors.Add(translated);
+                }
+            }
+
+            List<string> mNames = null;
+            List<int> mLevels = null;
+            List<string> mColors = null;
+            strAttrs.TryGetValue("marker-names", out mNames);
+            intAttrs.TryGetValue("marker-levels", out mLevels);
+            strAttrs.TryGetValue("marker-colors", out mColors);
+            if (mNames != null && mLevels != null)
+            {
+                int cnt = Math.Min(mNames.Count, mLevels.Count);
+                for (int i = 0; i < cnt; i++)
+                {
+                    string nm = mNames[i];
+                    if (string.IsNullOrWhiteSpace(nm)) continue;
+                    int lv = mLevels[i];
+                    int? pct = (lv >= 0 && lv <= 100) ? (int?)lv : null;
+                    string stTxt = lv == -3 ? "OK" : (lv == 0 ? "Vazio" : null);
+                    string col = (mColors != null && i < mColors.Count) ? mColors[i] : "";
+                    res.Toners.Add(new Dictionary<string, object>
+                    {
+                        { "name", nm },
+                        { "color", col },
+                        { "level_pct", pct },
+                        { "supply_status", stTxt }
+                    });
+                }
+            }
+            return res;
+        }
+
+        public static IppTelemetryResult QueryIppPrinterTelemetry(string ip)
+        {
+            string[] paths = new string[] { "/ipp/print", "/ipp", "/" };
+            foreach (string path in paths)
+            {
+                try
+                {
+                    string url = "http://" + ip + ":631" + path;
+                    byte[] body = BuildIppGetAttributesRequest("ipp://" + ip + ":631" + path);
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Method = "POST";
+                    req.ContentType = "application/ipp";
+                    req.Timeout = 1800;
+                    req.ReadWriteTimeout = 1800;
+                    req.ContentLength = body.Length;
+                    using (Stream s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (Stream rs = resp.GetResponseStream())
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        byte[] buf = new byte[4096];
+                        int r;
+                        while ((r = rs.Read(buf, 0, buf.Length)) > 0 && ms.Length < 65536)
+                            ms.Write(buf, 0, r);
+                        IppTelemetryResult parsed = ParseIppResponse(ms.ToArray());
+                        if (parsed.Ok) return parsed;
+                    }
+                }
+                catch { }
+            }
+            return new IppTelemetryResult();
         }
 
         public static string ResolveMacViaArp(string ip)
@@ -9769,6 +10216,15 @@ namespace IpojucaRMM
                         }, 1400);
                         if (pBase.TryGetValue("1.3.6.1.2.1.43.10.2.1.4.1.1", out vb) && vb.IntValue.HasValue)
                             pageCount = vb.IntValue.Value;
+                        if (!pageCount.HasValue || pageCount.Value <= 0)
+                        {
+                            List<SnmpVarBind> lifeWalk = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.10.2.1.4", 6, 1200);
+                            foreach (SnmpVarBind lv in lifeWalk)
+                            {
+                                if (lv.IntValue.HasValue && lv.IntValue.Value > 0 && (!pageCount.HasValue || lv.IntValue.Value > pageCount.Value))
+                                    pageCount = lv.IntValue.Value;
+                            }
+                        }
                         if (pBase.TryGetValue("1.3.6.1.2.1.25.3.2.1.3.1", out vb) && !string.IsNullOrWhiteSpace(vb.StringValue))
                             detectedModel = vb.StringValue;
                         if (pBase.TryGetValue("1.3.6.1.2.1.25.3.5.1.1.1", out vb) && vb.IntValue.HasValue)
@@ -9778,25 +10234,52 @@ namespace IpojucaRMM
                         }
                         if (pBase.TryGetValue("1.3.6.1.2.1.25.3.5.1.2.1", out vb) && vb.RawBytes != null)
                         {
-                            printerErrors.AddRange(DecodePrinterErrorBits(vb.RawBytes));
+                            foreach (string eTxt in DecodePrinterErrorBits(vb.RawBytes))
+                                if (!printerErrors.Contains(eTxt)) printerErrors.Add(eTxt);
                         }
 
-                        // Walk de suprimentos (Printer-MIB RFC 3805)
+                        // Walk de alertas textuais reais da impressora (prtAlertDescription — RFC 3805)
+                        List<SnmpVarBind> alertWalk = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.18.1.1.8", 8, 1000);
+                        foreach (SnmpVarBind av in alertWalk)
+                        {
+                            string aMsg = (av.StringValue ?? "").Trim();
+                            if (string.IsNullOrEmpty(aMsg)) continue;
+                            string aLow = aMsg.ToLowerInvariant();
+                            if (aLow.Contains("sleep") || aLow.Contains("power save") || aLow.Contains("ready") || aLow == "ok") continue;
+                            if (!printerErrors.Contains(aMsg)) printerErrors.Add(aMsg);
+                        }
+
+                        // Walk de suprimentos pareado por sufixo OID (Printer-MIB RFC 3805 — suporta tinta/toner/cilindro)
                         List<SnmpVarBind> sDescs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.6", 12, 1200);
                         List<SnmpVarBind> sMaxs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.8", 12, 1200);
                         List<SnmpVarBind> sLvls = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.9", 12, 1200);
-                        int supCount = Math.Min(sDescs.Count, Math.Min(sMaxs.Count, sLvls.Count));
-                        for (int i = 0; i < supCount; i++)
+
+                        Dictionary<string, long> maxBySuffix = new Dictionary<string, long>(StringComparer.Ordinal);
+                        foreach (SnmpVarBind sm in sMaxs)
                         {
-                            string sName = sDescs[i].StringValue;
-                            if (string.IsNullOrWhiteSpace(sName)) continue;
-                            long maxV = sMaxs[i].IntValue.HasValue ? sMaxs[i].IntValue.Value : 0;
-                            long lvlV = sLvls[i].IntValue.HasValue ? sLvls[i].IntValue.Value : -2;
+                            if (sm.Oid != null && sm.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.8.") && sm.IntValue.HasValue)
+                                maxBySuffix[sm.Oid.Substring("1.3.6.1.2.1.43.11.1.1.8.".Length)] = sm.IntValue.Value;
+                        }
+                        Dictionary<string, long> lvlBySuffix = new Dictionary<string, long>(StringComparer.Ordinal);
+                        foreach (SnmpVarBind sl in sLvls)
+                        {
+                            if (sl.Oid != null && sl.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.9.") && sl.IntValue.HasValue)
+                                lvlBySuffix[sl.Oid.Substring("1.3.6.1.2.1.43.11.1.1.9.".Length)] = sl.IntValue.Value;
+                        }
+                        foreach (SnmpVarBind sd in sDescs)
+                        {
+                            string sName = sd.StringValue;
+                            if (string.IsNullOrWhiteSpace(sName) || sd.Oid == null || !sd.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.6.")) continue;
+                            string suf = sd.Oid.Substring("1.3.6.1.2.1.43.11.1.1.6.".Length);
+                            long maxV = maxBySuffix.ContainsKey(suf) ? maxBySuffix[suf] : 0;
+                            long lvlV = lvlBySuffix.ContainsKey(suf) ? lvlBySuffix[suf] : -2;
                             int? pct = ComputeSupplyPercent(lvlV, maxV);
+                            string supStatus = lvlV == -3 ? "OK" : (lvlV == 0 ? "Vazio" : null);
                             Dictionary<string, object> tItem = new Dictionary<string, object>
                             {
                                 { "name", sName },
-                                { "level_pct", pct }
+                                { "level_pct", pct },
+                                { "supply_status", supStatus }
                             };
                             toners.Add(tItem);
                         }
@@ -9857,26 +10340,53 @@ namespace IpojucaRMM
                 }
             }
 
-            // 4. Fallback IPP para impressoras sem SNMP
-            if (deviceType == "PRINTER" && (icmpOk || openPorts.Count > 0) && string.IsNullOrEmpty(detectedModel))
+            // 4. Telemetria IPP RFC 8011 (porta 631) para impressoras: tinta/toner, erros e fila mesmo sem SNMP!
+            int? queuedJobsCount = null;
+            if (deviceType == "PRINTER" && (icmpOk || openPorts.Count > 0))
             {
                 try
                 {
-                    string ippName, ippModel;
-                    PrinterDiscovery.ResolveIppIdentity(ip, out ippName, out ippModel);
-                    if (!string.IsNullOrWhiteSpace(ippModel) || !string.IsNullOrWhiteSpace(ippName))
+                    IppTelemetryResult ippRes = QueryIppPrinterTelemetry(ip);
+                    if (ippRes.Ok)
                     {
                         ippOk = true;
-                        if (!string.IsNullOrWhiteSpace(ippModel)) detectedModel = ippModel;
-                        else if (!string.IsNullOrWhiteSpace(ippName)) detectedModel = ippName;
+                        if (string.IsNullOrWhiteSpace(detectedModel) && !string.IsNullOrWhiteSpace(ippRes.Model))
+                            detectedModel = ippRes.Model;
+                        if (string.IsNullOrWhiteSpace(printerStatus) && !string.IsNullOrWhiteSpace(ippRes.PrinterStatus))
+                            printerStatus = ippRes.PrinterStatus;
+                        if (ippRes.QueuedJobsCount.HasValue)
+                            queuedJobsCount = ippRes.QueuedJobsCount;
+                        if (toners.Count == 0 && ippRes.Toners.Count > 0)
+                            toners.AddRange(ippRes.Toners);
+                        foreach (string iErr in ippRes.Errors)
+                            if (!printerErrors.Contains(iErr)) printerErrors.Add(iErr);
+                    }
+                    else if (string.IsNullOrEmpty(detectedModel))
+                    {
+                        string ippName, ippModel;
+                        PrinterDiscovery.ResolveIppIdentity(ip, out ippName, out ippModel);
+                        if (!string.IsNullOrWhiteSpace(ippModel) || !string.IsNullOrWhiteSpace(ippName))
+                        {
+                            ippOk = true;
+                            detectedModel = !string.IsNullOrWhiteSpace(ippModel) ? ippModel : ippName;
+                        }
                     }
                 }
                 catch { }
             }
 
+            // 4.5 Fallback HTTP Title para equipamentos sem SNMP (roteadores TP-Link/Intelbras, switches, impressoras)
+            string httpTitle = null;
+            string httpServer = null;
+            if ((icmpOk || openPorts.Count > 0) && string.IsNullOrWhiteSpace(detectedModel) && openPorts.Contains(80))
+            {
+                ProbeHttpFingerprint(ip, 80, 750, out httpTitle, out httpServer);
+                if (!string.IsNullOrWhiteSpace(httpTitle)) detectedModel = httpTitle;
+            }
+
             bool reachable = icmpOk || openPorts.Count > 0 || snmpOk || ippOk;
             string mac = reachable ? ResolveMacViaArp(ip) : null;
-            string vendor = LookupVendorByText(sysDescr) ?? LookupVendorByText(detectedModel) ?? LookupVendorByMac(mac);
+            string vendor = LookupVendorByText(sysDescr) ?? LookupVendorByText(detectedModel) ?? LookupVendorByText(httpServer) ?? LookupVendorByMac(mac);
             if (string.IsNullOrWhiteSpace(detectedModel) && !string.IsNullOrWhiteSpace(sysDescr))
             {
                 detectedModel = sysDescr.Length > 95 ? sysDescr.Substring(0, 95) : sysDescr;
@@ -9889,6 +10399,7 @@ namespace IpojucaRMM
                 { "open_ports", openPorts },
                 { "toners", toners },
                 { "page_count", pageCount },
+                { "queued_jobs_count", queuedJobsCount },
                 { "printer_status", printerStatus },
                 { "printer_errors", printerErrors },
                 { "ports_total", portsTotal },
@@ -10010,33 +10521,39 @@ namespace IpojucaRMM
                         if (!isPrinterPort && !snmpOk && openPorts.Count == 0) return;
                         if (!isPrinterPort && !string.IsNullOrEmpty(sysDescr) && sysDescr.ToLowerInvariant().Contains("windows")) return;
 
-                        string mac = ResolveMacViaArp(targetIp);
-                        string vendor = LookupVendorByText(sysDescr) ?? LookupVendorByText(ippModel) ?? LookupVendorByMac(mac);
-                        string suggestedType = "OTHER";
-                        string lowerDescr = (sysDescr ?? "").ToLowerInvariant();
-                        if (isPrinterPort || lowerDescr.Contains("printer") || lowerDescr.Contains("laserjet") || lowerDescr.Contains("brother") || lowerDescr.Contains("ricoh") || lowerDescr.Contains("kyocera") || lowerDescr.Contains("epson"))
+                        string httpTitle = null;
+                        string httpServer = null;
+                        if (!isPrinterPort && openPorts.Contains(80))
                         {
-                            suggestedType = "PRINTER";
+                            ProbeHttpFingerprint(targetIp, 80, 650, out httpTitle, out httpServer);
                         }
-                        else if (lowerDescr.Contains("ups") || lowerDescr.Contains("nobreak") || lowerDescr.Contains("apc") || lowerDescr.Contains("smart-ups"))
+                        else if (isPrinterPort && string.IsNullOrWhiteSpace(ippModel) && openPorts.Contains(80))
                         {
-                            suggestedType = "UPS";
-                        }
-                        else if (lowerDescr.Contains("switch") || lowerDescr.Contains("tl-sg") || lowerDescr.Contains("sg ") || lowerDescr.Contains("catalyst") || lowerDescr.Contains("procurve") || lowerDescr.Contains("edgeswitch"))
-                        {
-                            suggestedType = "SWITCH";
-                        }
-                        else if (lowerDescr.Contains("router") || lowerDescr.Contains("mikrotik") || lowerDescr.Contains("fortigate") || targetIp.EndsWith(".1"))
-                        {
-                            suggestedType = "ROUTER";
-                        }
-                        else if (lowerDescr.Contains("unifi") || lowerDescr.Contains("access point") || lowerDescr.Contains("eap"))
-                        {
-                            suggestedType = "ACCESS_POINT";
+                            ProbeHttpFingerprint(targetIp, 80, 650, out httpTitle, out httpServer);
                         }
 
-                        string model = ippModel ?? (!string.IsNullOrWhiteSpace(sysDescr) ? (sysDescr.Length > 95 ? sysDescr.Substring(0, 95) : sysDescr) : null);
-                        string hint = !string.IsNullOrWhiteSpace(sysName) ? sysName : (!string.IsNullOrWhiteSpace(ippName) ? ippName : null);
+                        string sshBanner = (!isPrinterPort && openPorts.Contains(22))
+                            ? ProbeSshBanner(targetIp, 450)
+                            : null;
+
+                        string mac = ResolveMacViaArp(targetIp);
+                        string vendor = LookupVendorByText(sysDescr)
+                            ?? LookupVendorByText(ippModel)
+                            ?? LookupVendorByText(httpTitle)
+                            ?? LookupVendorByText(httpServer)
+                            ?? LookupVendorByText(sshBanner)
+                            ?? LookupVendorByMac(mac);
+
+                        string suggestedType = ClassifyDiscoveredDevice(
+                            targetIp, openPorts, sysDescr, httpTitle, httpServer, sshBanner, vendor);
+
+                        string model = ippModel
+                            ?? httpTitle
+                            ?? (!string.IsNullOrWhiteSpace(sysDescr) ? (sysDescr.Length > 95 ? sysDescr.Substring(0, 95) : sysDescr) : null)
+                            ?? (!string.IsNullOrWhiteSpace(httpServer) ? httpServer : null);
+                        string hint = !string.IsNullOrWhiteSpace(sysName)
+                            ? sysName
+                            : (!string.IsNullOrWhiteSpace(ippName) ? ippName : httpTitle);
 
                         Dictionary<string, object> item = new Dictionary<string, object>
                         {
@@ -10128,6 +10645,42 @@ namespace IpojucaRMM
                 if (ComputeSupplyPercent(-3, 100).HasValue) return 66;
                 if (LookupVendorByMac("3C:D9:2B:11:22:33") != "HP") return 67;
                 if (LookupVendorByMac("E0:62:90:AA:BB:CC") != "Intelbras") return 68;
+                if (LookupVendorByMac("74:FE:CE:BE:B2:12") != "TP-Link") return 69;
+
+                // 5. Classificacao de Roteador TP-Link sem SNMP (porta 80, 22 + MAC 74:FE:CE) + ExtractHtmlTitle
+                string routerType = ClassifyDiscoveredDevice(
+                    "10.200.33.133", new List<int> { 80, 22 }, null, "TL-WR849N", "TP-LINK Router", "SSH-2.0-dropbear", "TP-Link");
+                if (routerType != "ROUTER") return 70;
+                if (ExtractHtmlTitle("<html><head><title>  Archer C6  </title></head></html>") != "Archer C6") return 71;
+
+                // 6. Parser IPP RFC 8011 sintetico (marker-names, marker-levels, printer-state-reasons, queued-job-count)
+                using (MemoryStream ippMs = new MemoryStream())
+                {
+                    ippMs.WriteByte(0x01); ippMs.WriteByte(0x01); // IPP 1.1
+                    ippMs.WriteByte(0x00); ippMs.WriteByte(0x00); // successful-ok
+                    ippMs.WriteByte(0x00); ippMs.WriteByte(0x00); ippMs.WriteByte(0x00); ippMs.WriteByte(0x01);
+                    ippMs.WriteByte(0x04); // printer-attributes-tag
+                    WriteIppAttr(ippMs, 0x41, "printer-make-and-model", Encoding.UTF8.GetBytes("EPSON L3250 Series"));
+                    WriteIppAttr(ippMs, 0x21, "queued-job-count", new byte[] { 0, 0, 0, 2 });
+                    WriteIppAttr(ippMs, 0x42, "marker-names", Encoding.UTF8.GetBytes("Tinta Preta"));
+                    WriteIppAttr(ippMs, 0x42, "", Encoding.UTF8.GetBytes("Tinta Ciano"));
+                    WriteIppAttr(ippMs, 0x21, "marker-levels", new byte[] { 0, 0, 0, 14 });
+                    WriteIppAttr(ippMs, 0x21, "", new byte[] { 0, 0, 0, 72 });
+                    WriteIppAttr(ippMs, 0x44, "printer-state-reasons", Encoding.ASCII.GetBytes("media-empty"));
+                    ippMs.WriteByte(0x03);
+                    IppTelemetryResult ippParsed = ParseIppResponse(ippMs.ToArray());
+                    if (!ippParsed.Ok || ippParsed.Model != "EPSON L3250 Series") return 72;
+                    if (!ippParsed.QueuedJobsCount.HasValue || ippParsed.QueuedJobsCount.Value != 2) return 73;
+                    if (ippParsed.Toners.Count != 2 || Convert.ToInt32(ippParsed.Toners[0]["level_pct"]) != 14) return 74;
+                    if (!ippParsed.Errors.Contains("Sem papel")) return 75;
+                }
+
+                // 7. Parser XML Event ID 307 (PrintAuditCollector — garante LGPD sem document_name)
+                string sample307 = "<Event><System><EventID>307</EventID><EventRecordID>5512</EventRecordID></System><UserData><DocumentPrinted><Param1>12</Param1><Param2>PRONTUARIO_SECRETO.pdf</Param2><Param3>maria.usf</Param3><Param4>\\\\PC-REC01</Param4><Param5>HP Recepção</Param5><Param6>IP_10.200.33.50</Param6><Param7>24500</Param7><Param8>7</Param8></DocumentPrinted></UserData></Event>";
+                Dictionary<string, object> evJob = PrintAuditCollector.ParsePrintEventXml(sample307, 307, 5512, DateTime.UtcNow, new Dictionary<string, string>());
+                if (evJob == null || Convert.ToString(evJob["printer_ip"]) != "10.200.33.50") return 76;
+                if (Convert.ToString(evJob["user_name"]) != "maria.usf" || Convert.ToInt32(evJob["pages"]) != 7) return 77;
+                if (evJob.ContainsKey("document_name")) return 78;
 
                 Console.WriteLine("PROBE_SELFTEST_OK");
                 return 0;
@@ -10136,6 +10689,337 @@ namespace IpojucaRMM
             {
                 Console.Error.WriteLine("PROBE_SELFTEST_FAIL: " + ex.Message);
                 return 97;
+            }
+        }
+    }
+
+    // =========================================================================
+    // Ciclo #72.1: Auditoria de Impressoes (Event ID 307/372) & Fila ao Vivo
+    // Coleta quantas paginas foram impressas, por qual usuario e a fila atual
+    // do Spooler Windows — LGPD: nunca coleta nome do documento/arquivo.
+    // =========================================================================
+    public class PrintAuditCollector
+    {
+        private readonly string _cursorFile;
+        private readonly Action<string> _log;
+        private long _lastRecordId = 0;
+        private long _pendingCursorId = 0;
+        private string _lastQueueSignature = "";
+        private DateTime _lastQueueHeartbeatUtc = DateTime.MinValue;
+        private Dictionary<string, string> _printerIpCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private DateTime _lastPortMapUtc = DateTime.MinValue;
+
+        public PrintAuditCollector(string configDir, Action<string> log)
+        {
+            _cursorFile = Path.Combine(configDir ?? Path.GetTempPath(), "print_audit_cursor.json");
+            _log = log;
+            LoadCursor();
+        }
+
+        private void LoadCursor()
+        {
+            try
+            {
+                if (!File.Exists(_cursorFile)) return;
+                string txt = File.ReadAllText(_cursorFile, Encoding.UTF8);
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> d = ser.Deserialize<Dictionary<string, object>>(txt);
+                if (d != null && d.ContainsKey("last_record_id") && d["last_record_id"] != null)
+                    _lastRecordId = Convert.ToInt64(d["last_record_id"], CultureInfo.InvariantCulture);
+            }
+            catch { }
+        }
+
+        private void SaveCursor(long recId)
+        {
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string json = ser.Serialize(new Dictionary<string, object> { { "last_record_id", recId } });
+                File.WriteAllText(_cursorFile, json, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        public void EnsurePrintLogEnabled()
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("wevtutil.exe", "sl Microsoft-Windows-PrintService/Operational /e:true");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(5000);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_log != null) _log("[PRINT AVISO] Nao foi possivel habilitar PrintService/Operational: " + ex.Message);
+            }
+        }
+
+        public static string ExtractPrivateIpFromText(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            Match m = Regex.Match(raw, @"(?<![0-9])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?![0-9])");
+            if (!m.Success) return null;
+            string ip = m.Groups[1].Value;
+            return NetworkProbeEngine.IsPrivateIpv4Strict(ip) ? ip : null;
+        }
+
+        private Dictionary<string, string> GetPrinterNameToIpMap()
+        {
+            if ((DateTime.UtcNow - _lastPortMapUtc).TotalSeconds < 60 && _printerIpCache.Count > 0)
+                return _printerIpCache;
+
+            Dictionary<string, string> portToIp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (ManagementObjectSearcher sPorts = new ManagementObjectSearcher("SELECT Name, HostAddress FROM Win32_TCPIPPrinterPort"))
+                {
+                    foreach (ManagementObject obj in sPorts.Get())
+                    {
+                        string pName = Convert.ToString(obj["Name"] ?? "").Trim();
+                        string host = Convert.ToString(obj["HostAddress"] ?? "").Trim();
+                        string ip = ExtractPrivateIpFromText(host) ?? ExtractPrivateIpFromText(pName);
+                        if (!string.IsNullOrEmpty(pName) && !string.IsNullOrEmpty(ip))
+                            portToIp[pName] = ip;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using (ManagementObjectSearcher sPrn = new ManagementObjectSearcher("SELECT Name, PortName FROM Win32_Printer"))
+                {
+                    foreach (ManagementObject obj in sPrn.Get())
+                    {
+                        string name = Convert.ToString(obj["Name"] ?? "").Trim();
+                        string port = Convert.ToString(obj["PortName"] ?? "").Trim();
+                        if (string.IsNullOrEmpty(name)) continue;
+                        string ip = null;
+                        if (!string.IsNullOrEmpty(port))
+                        {
+                            if (!portToIp.TryGetValue(port, out ip))
+                                ip = ExtractPrivateIpFromText(port);
+                        }
+                        if (!string.IsNullOrEmpty(ip))
+                        {
+                            map[name] = ip;
+                            if (!string.IsNullOrEmpty(port)) map[port] = ip;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            _printerIpCache = map;
+            _lastPortMapUtc = DateTime.UtcNow;
+            return map;
+        }
+
+        public static Dictionary<string, object> ParsePrintEventXml(
+            string xmlText,
+            int eventId,
+            long recordId,
+            DateTime timeCreatedUtc,
+            Dictionary<string, string> printerIpMap)
+        {
+            if (string.IsNullOrWhiteSpace(xmlText)) return null;
+            try
+            {
+                XmlDocument doc = new XmlDocument();
+                doc.XmlResolver = null; // @security: bloqueia XXE
+                doc.LoadXml(xmlText);
+
+                string userName = "";
+                string printerName = "";
+                string portName = "";
+                long sizeBytes = 0;
+                int pages = 1;
+                string errMsg = null;
+
+                XmlNodeList nodes = doc.GetElementsByTagName("*");
+                foreach (XmlNode n in nodes)
+                {
+                    string ln = n.LocalName;
+                    // LGPD: Param2 (nome do documento) e intencionalmente IGNORADO!
+                    if (ln == "Param3") userName = (n.InnerText ?? "").Trim();
+                    else if (ln == "Param5") printerName = (n.InnerText ?? "").Trim();
+                    else if (ln == "Param6") portName = (n.InnerText ?? "").Trim();
+                    else if (ln == "Param7") long.TryParse((n.InnerText ?? "").Trim(), out sizeBytes);
+                    else if (ln == "Param8") int.TryParse((n.InnerText ?? "").Trim(), out pages);
+                }
+
+                if (eventId == 372)
+                {
+                    errMsg = "Falha ao imprimir no spooler Windows";
+                }
+
+                string ip = ExtractPrivateIpFromText(portName);
+                if (string.IsNullOrEmpty(ip) && printerIpMap != null)
+                {
+                    if (!string.IsNullOrEmpty(portName) && printerIpMap.ContainsKey(portName))
+                        ip = printerIpMap[portName];
+                    else if (!string.IsNullOrEmpty(printerName) && printerIpMap.ContainsKey(printerName))
+                        ip = printerIpMap[printerName];
+                }
+                if (string.IsNullOrEmpty(ip)) return null;
+
+                if (string.IsNullOrWhiteSpace(userName)) userName = "Usuario";
+                if (pages < 1) pages = 1;
+
+                return new Dictionary<string, object>
+                {
+                    { "printer_ip", ip },
+                    { "printer_name", printerName },
+                    { "user_name", userName },
+                    { "event_record_id", recordId },
+                    { "pages", pages },
+                    { "copies", 1 },
+                    { "size_bytes", sizeBytes > 0 ? (object)sizeBytes : null },
+                    { "status", eventId == 372 ? "ERROR" : "COMPLETED" },
+                    { "error_message", errMsg },
+                    { "printed_at", timeCreatedUtc.ToString("o", CultureInfo.InvariantCulture) }
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private List<Dictionary<string, object>> ReadNewPrintEvents(Dictionary<string, string> ipMap, out long maxSeenRecordId)
+        {
+            List<Dictionary<string, object>> jobs = new List<Dictionary<string, object>>();
+            maxSeenRecordId = _lastRecordId;
+            try
+            {
+                string queryStr = _lastRecordId > 0
+                    ? "*[System[(EventID=307 or EventID=372) and EventRecordID>" + _lastRecordId + "]]"
+                    : "*[System[(EventID=307 or EventID=372) and TimeCreated[timediff(@SystemTime) <= 86400000]]]";
+
+                EventLogQuery elq = new EventLogQuery("Microsoft-Windows-PrintService/Operational", PathType.LogName, queryStr);
+                using (EventLogReader reader = new EventLogReader(elq))
+                {
+                    EventRecord rec;
+                    int safety = 0;
+                    while ((rec = reader.ReadEvent()) != null && safety < 80)
+                    {
+                        safety++;
+                        using (rec)
+                        {
+                            long recId = rec.RecordId.HasValue ? rec.RecordId.Value : 0;
+                            if (recId > maxSeenRecordId) maxSeenRecordId = recId;
+                            DateTime ts = rec.TimeCreated.HasValue ? rec.TimeCreated.Value.ToUniversalTime() : DateTime.UtcNow;
+                            string xml = rec.ToXml();
+                            Dictionary<string, object> job = ParsePrintEventXml(xml, rec.Id, recId, ts, ipMap);
+                            if (job != null) jobs.Add(job);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Canal pode estar desabilitado em contas sem privilegio
+            }
+            return jobs;
+        }
+
+        private List<Dictionary<string, object>> ReadLiveSpoolerQueue(Dictionary<string, string> ipMap)
+        {
+            List<Dictionary<string, object>> queue = new List<Dictionary<string, object>>();
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher(
+                    "SELECT Name, JobId, Owner, TotalPages, PagesPrinted, Status, JobStatus FROM Win32_PrintJob"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        string rawName = Convert.ToString(obj["Name"] ?? "").Trim();
+                        string prnName = rawName.Contains(",") ? rawName.Split(',')[0].Trim() : rawName;
+                        string ip = null;
+                        if (ipMap != null && !string.IsNullOrEmpty(prnName) && ipMap.ContainsKey(prnName))
+                            ip = ipMap[prnName];
+                        if (string.IsNullOrEmpty(ip)) ip = ExtractPrivateIpFromText(prnName);
+                        if (string.IsNullOrEmpty(ip)) continue;
+
+                        int jobId = 0;
+                        int.TryParse(Convert.ToString(obj["JobId"] ?? "0"), out jobId);
+                        int totalPages = 0;
+                        int.TryParse(Convert.ToString(obj["TotalPages"] ?? "0"), out totalPages);
+                        int pagesPrinted = 0;
+                        int.TryParse(Convert.ToString(obj["PagesPrinted"] ?? "0"), out pagesPrinted);
+                        string owner = Convert.ToString(obj["Owner"] ?? "Usuario").Trim();
+                        string jStatus = Convert.ToString(obj["JobStatus"] ?? obj["Status"] ?? "Na fila").Trim();
+                        if (string.IsNullOrEmpty(jStatus)) jStatus = "Na fila";
+                        string lowSt = jStatus.ToLowerInvariant();
+                        bool isErr = lowSt.Contains("error") || lowSt.Contains("erro") || lowSt.Contains("paper") ||
+                                     lowSt.Contains("papel") || lowSt.Contains("offline") || lowSt.Contains("blocked") ||
+                                     lowSt.Contains("jam");
+
+                        // LGPD: propriedade Document NUNCA e consultada nem enviada
+                        queue.Add(new Dictionary<string, object>
+                        {
+                            { "printer_ip", ip },
+                            { "printer_name", prnName },
+                            { "spooler_job_id", jobId },
+                            { "user_name", string.IsNullOrEmpty(owner) ? "Usuario" : owner },
+                            { "pages_total", totalPages },
+                            { "pages_printed", pagesPrinted },
+                            { "job_status", jStatus },
+                            { "is_error", isErr },
+                            { "submitted_at", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) }
+                        });
+                    }
+                }
+            }
+            catch { }
+            return queue;
+        }
+
+        public bool CollectDelta(out List<Dictionary<string, object>> newJobs, out List<Dictionary<string, object>> liveQueue)
+        {
+            Dictionary<string, string> ipMap = GetPrinterNameToIpMap();
+            long maxRecId;
+            newJobs = ReadNewPrintEvents(ipMap, out maxRecId);
+            _pendingCursorId = maxRecId;
+            liveQueue = ReadLiveSpoolerQueue(ipMap);
+
+            StringBuilder sig = new StringBuilder();
+            foreach (Dictionary<string, object> q in liveQueue)
+            {
+                sig.Append(q["printer_ip"]).Append('#').Append(q["spooler_job_id"]).Append(':').Append(q["job_status"]).Append(':').Append(q["pages_printed"]).Append(';');
+            }
+            string qSig = sig.ToString();
+            bool queueChanged = !string.Equals(qSig, _lastQueueSignature, StringComparison.Ordinal);
+            bool needHeartbeat = liveQueue.Count > 0 && (DateTime.UtcNow - _lastQueueHeartbeatUtc).TotalSeconds >= 60;
+
+            if (newJobs.Count == 0 && !queueChanged && !needHeartbeat)
+            {
+                if (_pendingCursorId > _lastRecordId)
+                {
+                    _lastRecordId = _pendingCursorId;
+                    SaveCursor(_lastRecordId);
+                }
+                return false;
+            }
+
+            _lastQueueSignature = qSig;
+            if (liveQueue.Count > 0) _lastQueueHeartbeatUtc = DateTime.UtcNow;
+            return true;
+        }
+
+        public void MarkDelivered()
+        {
+            if (_pendingCursorId > _lastRecordId)
+            {
+                _lastRecordId = _pendingCursorId;
+                SaveCursor(_lastRecordId);
             }
         }
     }

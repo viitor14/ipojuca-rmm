@@ -1869,6 +1869,9 @@ function DashboardApp() {
       onNetworkProbeUpdated: () => {
         setNetworkSyncNonce((n) => n + 1);
       },
+      onNetworkPrintUpdated: () => {
+        setNetworkSyncNonce((n) => n + 1);
+      },
     });
 
     return () => {

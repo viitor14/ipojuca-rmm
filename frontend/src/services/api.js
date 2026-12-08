@@ -391,8 +391,14 @@ export const rmmApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/network/devices${suffix}`, { token });
   },
-  getNetworkDeviceDetail(token, id) {
-    return request(`/api/network/devices/${id}`, { token });
+  getNetworkDeviceDetail(token, id, days = 30) {
+    const qs = days ? `?days=${encodeURIComponent(String(days))}` : '';
+    return request(`/api/network/devices/${id}${qs}`, { token });
+  },
+  getNetworkDevicePrintAudit(token, id, days = 30) {
+    return request(`/api/network/devices/${id}/print-audit?days=${encodeURIComponent(String(days))}`, {
+      token,
+    });
   },
   createNetworkDevice(token, payload) {
     return request('/api/network/devices', { method: 'POST', token, body: payload });
@@ -506,6 +512,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onNetworkProbeUpdated) {
     socket.on('network:probe_updated', handlers.onNetworkProbeUpdated);
+  }
+  if (handlers.onNetworkPrintUpdated) {
+    socket.on('network:print_updated', handlers.onNetworkPrintUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);
