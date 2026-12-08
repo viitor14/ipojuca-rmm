@@ -885,6 +885,7 @@ const TvCard = styled.button`
 export function NetworkOverviewView({
   units = [],
   allMachines = [],
+  networkDevices = [],
   nowTimestamp,
   socketConnected = false,
   onOpenUnitInMap,
@@ -936,30 +937,50 @@ export function NetworkOverviewView({
       machinesByUnit.get(uid).push(m);
     }
 
+    const netDevicesByUnit = new Map();
+    for (const nd of networkDevices) {
+      const uid = Number(nd.unit_id);
+      if (!netDevicesByUnit.has(uid)) netDevicesByUnit.set(uid, []);
+      netDevicesByUnit.get(uid).push(nd);
+    }
+
     return units.map((u) => {
       const unitMachines = machinesByUnit.get(Number(u.id)) || [];
+      const unitNetDevices = netDevicesByUnit.get(Number(u.id)) || [];
+      const netOffline = unitNetDevices.filter((d) => !d.maintenance_mode && d.health_status === 'OFFLINE').length;
+      const netCritical = unitNetDevices.filter((d) => !d.maintenance_mode && d.health_status === 'CRITICAL').length;
+      const netWarning = unitNetDevices.filter((d) => !d.maintenance_mode && d.health_status === 'WARNING').length;
+      const netSummary = {
+        total: unitNetDevices.length,
+        offline: netOffline,
+        critical: netCritical,
+        warning: netWarning,
+        issues: netOffline + netCritical + netWarning,
+      };
       const summary = computeUnitOperationalSummary(unitMachines, nowTimestamp);
       const neighborhoodKey = getUnitNeighborhoodKey(u);
       const neighborhoodLabel = formatNeighborhoodLabel(neighborhoodKey);
 
       let health = 'NORMAL';
-      if (summary.critical > 0) health = 'CRITICAL';
+      if (summary.critical > 0 || netCritical > 0 || netOffline > 0) health = 'CRITICAL';
       else if (summary.offline24h > 0) health = 'OFFLINE_24H';
-      else if (summary.warning > 0) health = 'WARNING';
-      else if (summary.total === 0) health = 'EMPTY';
+      else if (summary.warning > 0 || netWarning > 0) health = 'WARNING';
+      else if (summary.total === 0 && netSummary.total === 0) health = 'EMPTY';
       else if (summary.online === 0 && summary.offline > 0) health = 'OFFLINE';
 
       const hasIncident =
         summary.critical > 0 ||
         summary.warning > 0 ||
         summary.offline24h > 0 ||
-        summary.totalPendingMessages > 0;
+        summary.totalPendingMessages > 0 ||
+        netSummary.issues > 0;
 
       const severityScore =
         summary.critical * 1000 +
+        (netOffline + netCritical) * 600 +
         summary.offline24h * 260 +
         summary.withMessages * 140 +
-        summary.warning * 80 +
+        (summary.warning + netWarning) * 80 +
         summary.offline * 15;
 
       const availabilityPct =
@@ -983,6 +1004,7 @@ export function NetworkOverviewView({
         neighborhoodKey,
         neighborhoodLabel,
         summary,
+        netSummary,
         health,
         hasIncident,
         severityScore,
@@ -990,7 +1012,7 @@ export function NetworkOverviewView({
         firstMessageMachine,
       };
     });
-  }, [units, allMachines, nowTimestamp]);
+  }, [units, allMachines, networkDevices, nowTimestamp]);
 
   const globalKpis = useMemo(() => {
     const fleet = computeUnitOperationalSummary(allMachines, nowTimestamp);
@@ -1849,6 +1871,21 @@ export function NetworkOverviewView({
                           </span>
                         )}
                         {offLt24 > 0 && <span>{offLt24} off</span>}
+                        {card.netSummary?.total > 0 && (
+                          <span
+                            className={
+                              card.netSummary.offline + card.netSummary.critical > 0
+                                ? 'uc-m-crit'
+                                : card.netSummary.warning > 0
+                                ? 'uc-m-warn'
+                                : ''
+                            }
+                            title="Ativos de rede monitorados nesta unidade (impressoras, switches, nobreaks)"
+                          >
+                            {card.netSummary.total} rede
+                            {card.netSummary.issues > 0 ? ` (${card.netSummary.issues} alerta)` : ''}
+                          </span>
+                        )}
                       </div>
                       <span>
                         {card.availabilityPct === null ? '—' : `${card.availabilityPct}%`}

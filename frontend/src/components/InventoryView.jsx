@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
 import { rmmApi } from '../services/api';
+import { NetworkDevicesView } from './NetworkDevicesView';
 import {
   NO_NEIGHBORHOOD_KEY,
   formatNeighborhoodLabel,
@@ -757,9 +758,13 @@ export function InventoryView({
   token,
   units = [],
   allMachines = [],
+  networkDevices = [],
+  networkSyncNonce = 0,
+  latestDiscoveryEvent = null,
   currentUser,
-  latestAgentVersion = '2.7.0-native-exe',
+  latestAgentVersion = '2.10.0-native-exe',
   onOpenMachineInMap,
+  onOpenUnitInMap,
   onUpdateLocation,
   onRevokeMachine,
   onRefreshFleet,
@@ -1190,7 +1195,42 @@ export function InventoryView({
         </div>
       </PageHeader>
 
-      {/* FAIXA DE INDICADORES CONSOLIDADOS */}
+      {/* SUB-ABAS: COMPUTADORES, ATIVOS DE REDE E ALTERAÇÕES DE HARDWARE */}
+      <TabBar>
+        <div className="tabs-left">
+          <TabBtn
+            type="button"
+            data-inventory-tab="EQUIPMENT"
+            $active={activeTab === 'EQUIPMENT'}
+            onClick={() => setActiveTab('EQUIPMENT')}
+          >
+            <span>Computadores</span>
+            <span className="t-badge">{filteredMachines.length}</span>
+          </TabBtn>
+          <TabBtn
+            type="button"
+            data-inventory-tab="NETWORK_DEVICES"
+            $active={activeTab === 'NETWORK_DEVICES'}
+            onClick={() => setActiveTab('NETWORK_DEVICES')}
+          >
+            <span>Ativos de Rede</span>
+            <span className="t-badge">{networkDevices.length}</span>
+          </TabBtn>
+          <TabBtn
+            type="button"
+            data-inventory-tab="CHANGES"
+            $active={activeTab === 'CHANGES'}
+            onClick={() => setActiveTab('CHANGES')}
+          >
+            <span>Alterações de hardware</span>
+            <span className="t-badge">{changes.length}</span>
+          </TabBtn>
+        </div>
+      </TabBar>
+
+      {/* FAIXA DE INDICADORES CONSOLIDADOS (ESTACOES) */}
+      {activeTab !== 'NETWORK_DEVICES' && (
+      <>
       <KpiBand aria-label="Resumo quantitativo da frota">
         <KpiCell $color="#1E2420">
           <span className="k-label">
@@ -1435,30 +1475,23 @@ export function InventoryView({
           </QuantList>
         </QuantColumn>
       </QuantPanel>
+      </>
+      )}
 
-      {/* SUB-ABAS: EQUIPAMENTOS E ALTERAÇÕES DE HARDWARE */}
-      <TabBar>
-        <div className="tabs-left">
-          <TabBtn
-            type="button"
-            $active={activeTab === 'EQUIPMENT'}
-            onClick={() => setActiveTab('EQUIPMENT')}
-          >
-            <span>Equipamentos</span>
-            <span className="t-badge">{filteredMachines.length}</span>
-          </TabBtn>
-          <TabBtn
-            type="button"
-            $active={activeTab === 'CHANGES'}
-            onClick={() => setActiveTab('CHANGES')}
-          >
-            <span>Alterações de hardware</span>
-            <span className="t-badge">{changes.length}</span>
-          </TabBtn>
-        </div>
-      </TabBar>
-
-      {activeTab === 'EQUIPMENT' ? (
+      {activeTab === 'NETWORK_DEVICES' ? (
+        <NetworkDevicesView
+          token={token}
+          units={units}
+          currentUser={currentUser}
+          networkSyncNonce={networkSyncNonce}
+          latestDiscoveryEvent={latestDiscoveryEvent}
+          onOpenUnitInMap={onOpenUnitInMap}
+          onOpenMachineInMap={(machineId) => {
+            const m = allMachines.find((x) => Number(x.id) === Number(machineId));
+            if (m && onOpenMachineInMap) onOpenMachineInMap(m);
+          }}
+        />
+      ) : activeTab === 'EQUIPMENT' ? (
         <>
           <FilterBar>
             <div className="search-box">

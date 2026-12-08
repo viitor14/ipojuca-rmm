@@ -5,6 +5,7 @@ import { GlobalStyles } from './styles/GlobalStyles';
 import { rmmApi, connectDashboardSocket } from './services/api';
 import { LoginScreen } from './components/LoginScreen';
 import { DiagnosticDrawer } from './components/DiagnosticDrawer';
+import { NetworkDeviceDrawer } from './components/NetworkDeviceDrawer';
 import { UnitSectorManagerModal } from './components/UnitSectorManagerModal';
 import {
   UnitNeighborhoodPicker,
@@ -1437,6 +1438,11 @@ function DashboardApp() {
   const [drawerTabRequest, setDrawerTabRequest] = useState(null);
   const [policySyncNonce, setPolicySyncNonce] = useState(0);
   const [remoteSyncNonce, setRemoteSyncNonce] = useState(0);
+  const [networkDevices, setNetworkDevices] = useState([]);
+  const [networkAlerts, setNetworkAlerts] = useState([]);
+  const [networkSyncNonce, setNetworkSyncNonce] = useState(0);
+  const [latestDiscoveryEvent, setLatestDiscoveryEvent] = useState(null);
+  const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState(null);
   const [settingsInitialSection, setSettingsInitialSection] = useState(null);
   const [policyTargetMachine, setPolicyTargetMachine] = useState(null);
   const [topControlsCollapsed, setTopControlsCollapsed] = useState(() => {
@@ -1611,11 +1617,12 @@ function DashboardApp() {
 
   const loadAllData = useCallback(async (token, unitId, machineId) => {
     try {
-      const [unitsRes, machinesRes, catalogRes, alertsRes] = await Promise.all([
+      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes] = await Promise.all([
         rmmApi.getUnits(token),
         rmmApi.getMachines(token),
         rmmApi.getTaskCatalog(token),
         rmmApi.getAlerts(token),
+        rmmApi.getNetworkDevices(token).catch(() => ({ devices: [], open_alerts: [] })),
       ]);
       const loadedAll = machinesRes.machines || [];
       const loadedUnitMachines = loadedAll.filter(
@@ -1625,6 +1632,8 @@ function DashboardApp() {
       setAllMachines(loadedAll);
       setTaskCatalog(catalogRes.tasks || []);
       setAlerts(alertsRes.alerts || []);
+      setNetworkDevices(netDevRes.devices || []);
+      setNetworkAlerts(netDevRes.open_alerts || []);
 
       const targetId =
         machineId && loadedUnitMachines.some((m) => m.id === Number(machineId))
@@ -1821,6 +1830,45 @@ function DashboardApp() {
       onRemoteMachineUpdated: () => {
         setRemoteSyncNonce((n) => n + 1);
       },
+      onNetworkDeviceUpdated: (payload) => {
+        setNetworkSyncNonce((n) => n + 1);
+        if (payload?.action === 'deleted' && payload.device_id) {
+          setNetworkDevices((prev) =>
+            prev.filter((d) => Number(d.id) !== Number(payload.device_id))
+          );
+          return;
+        }
+        if (payload?.device) {
+          setNetworkDevices((prev) => {
+            const exists = prev.some((d) => Number(d.id) === Number(payload.device.id));
+            if (exists) {
+              return prev.map((d) =>
+                Number(d.id) === Number(payload.device.id) ? payload.device : d
+              );
+            }
+            return [payload.device, ...prev];
+          });
+        }
+      },
+      onNetworkDiscoveryCompleted: (payload) => {
+        setLatestDiscoveryEvent({ ...payload, nonce: Date.now() });
+      },
+      onNetworkAlert: (payload) => {
+        setNetworkSyncNonce((n) => n + 1);
+        if (!payload?.alert) return;
+        setNetworkAlerts((prev) => {
+          const id = Number(payload.alert.id);
+          if (payload.action === 'resolved') {
+            return prev.filter((a) => Number(a.id) !== id);
+          }
+          const exists = prev.some((a) => Number(a.id) === id);
+          if (exists) return prev.map((a) => (Number(a.id) === id ? payload.alert : a));
+          return [payload.alert, ...prev];
+        });
+      },
+      onNetworkProbeUpdated: () => {
+        setNetworkSyncNonce((n) => n + 1);
+      },
     });
 
     return () => {
@@ -1849,6 +1897,11 @@ function DashboardApp() {
   const machines = useMemo(
     () => allMachines.filter((m) => Number(m.unit_id) === Number(selectedUnitId)),
     [allMachines, selectedUnitId]
+  );
+
+  const unitNetworkDevices = useMemo(
+    () => networkDevices.filter((d) => Number(d.unit_id) === Number(selectedUnitId)),
+    [networkDevices, selectedUnitId]
   );
 
   const activeUnit =
@@ -2278,7 +2331,9 @@ function DashboardApp() {
           <DigitalTwin3D
             activeUnit={activeUnit}
             machines={machines}
+            networkDevices={unitNetworkDevices}
             selectedMachine={selectedMachine}
+            selectedNetworkDeviceId={selectedNetworkDeviceId}
             selectedSector={selectedSector}
             activeFloor={activeFloor}
             activeFilter={statusFilter}
@@ -2289,6 +2344,7 @@ function DashboardApp() {
             sceneLayers={sceneLayers}
             onUserOrbit={handleUserOrbit}
             onSelectMachine={handleSelectMapMachine}
+            onSelectNetworkDevice={(dev) => setSelectedNetworkDeviceId(dev?.id || null)}
             onOpenMachineChat={handleOpenMachineChat}
             onSelectSector={handleSelectSector}
             onEnterSector={handleEnterSector}
@@ -3352,6 +3408,7 @@ function DashboardApp() {
                 <NetworkOverviewView
                   units={units}
                   allMachines={allMachines}
+                  networkDevices={networkDevices}
                   nowTimestamp={nowTimestamp}
                   socketConnected={socketConnected}
                   onOpenUnitInMap={handleOpenUnitFromOverview}
@@ -3383,9 +3440,17 @@ function DashboardApp() {
                   token={auth.token}
                   units={units}
                   allMachines={allMachines}
+                  networkDevices={networkDevices}
+                  networkSyncNonce={networkSyncNonce}
+                  latestDiscoveryEvent={latestDiscoveryEvent}
                   currentUser={auth.user}
-                  latestAgentVersion={agentInfo?.latest_version || '2.7.0-native-exe'}
+                  latestAgentVersion={agentInfo?.latest_version || '2.10.0-native-exe'}
                   onOpenMachineInMap={handleOpenMachineInMap}
+                  onOpenUnitInMap={(unitId, netDevId) => {
+                    const u = units.find((x) => Number(x.id) === Number(unitId));
+                    if (u) handleOpenUnitFromOverview(u);
+                    if (netDevId) setSelectedNetworkDeviceId(netDevId);
+                  }}
                   onUpdateLocation={handleUpdateLocation}
                   onRevokeMachine={handleRevokeMachine}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
@@ -3397,6 +3462,7 @@ function DashboardApp() {
                   units={units}
                   allMachines={allMachines}
                   alerts={alerts}
+                  networkAlerts={networkAlerts}
                   currentUser={auth.user}
                   latestAuditEvent={latestAuditEvent}
                   onOpenMachineInMap={handleOpenMachineInMap}
@@ -3446,6 +3512,26 @@ function DashboardApp() {
         }
         defaultFloorLevel={activeFloor !== 'ALL' ? Number(activeFloor) : 1}
       />
+
+      {selectedNetworkDeviceId && activeModule === 'MAP' && (
+        <NetworkDeviceDrawer
+          token={auth.token}
+          deviceId={selectedNetworkDeviceId}
+          currentUser={auth.user}
+          syncNonce={networkSyncNonce}
+          onClose={() => setSelectedNetworkDeviceId(null)}
+          onDeletedDevice={() => {
+            setSelectedNetworkDeviceId(null);
+            loadAllData(auth.token, selectedUnitId, selectedMachineId);
+          }}
+          onUpdatedDevice={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
+          onOpenProbeMachine={(machineId) => {
+            setSelectedNetworkDeviceId(null);
+            const m = allMachines.find((x) => Number(x.id) === Number(machineId));
+            if (m) handleOpenMachineInMap(m);
+          }}
+        />
+      )}
 
       {updateAllConfirm.open && (
         <ConfirmBackdrop

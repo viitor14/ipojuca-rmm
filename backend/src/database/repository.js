@@ -25,6 +25,18 @@ const {
   validateAgentRemoteStatusPayload,
   sanitizeMachineRemoteRecord,
 } = require('../services/remoteAccess');
+const {
+  createNetworkError,
+  decryptSnmpCommunity,
+  validateDevicePayload,
+  validateUnitProbeSettings,
+  resolveUnitProbeMachine,
+  evaluateNetworkDeviceProbe,
+  sanitizeNetworkDevice,
+  sanitizeUnitProbeSetting,
+  sanitizeDiscoveredDevice,
+  parseJsonSafe,
+} = require('../services/networkMonitoring');
 const crypto = require('crypto');
 
 const ALLOWED_UNIT_TYPES = new Set([
@@ -255,6 +267,20 @@ class RmmRepository {
     this.machineRemoteAccess = new Map();
     this.remoteSessions = [];
     this.nextRemoteSessionId = 1;
+    // Ciclo #72: Monitoramento de Ativos de Rede via Sonda Local
+    this.unitProbeSettings = new Map();
+    this.networkDevices = [];
+    this.nextNetworkDeviceId = 1;
+    this.networkDeviceSnapshots = [];
+    this.nextNetworkSnapshotId = 1;
+    this.networkDeviceAlerts = [];
+    this.nextNetworkAlertId = 1;
+    this.networkDiscoveredDevices = [];
+    this.nextNetworkDiscoveredId = 1;
+    this.pendingImmediateProbeByDevice = new Map();
+    this.probeDispatchLeaseByDevice = new Map();
+    this.pendingDiscoveryByUnit = new Map();
+    this.lastDiscoveryRequestByUnit = new Map();
     this.lastBroadcastedIdleByMachine = new Map();
     this.lastPresenceWriteByMachine = new Map();
 
@@ -4907,6 +4933,1211 @@ class RmmRepository {
       },
       recent_sessions: recentSessions,
     };
+  }
+
+  // =========================================================================
+  // Ciclo #72: Monitoramento e Controle de Ativos de Rede via Sonda Local
+  // =========================================================================
+
+  async getUnitProbeSettingRaw(unitId) {
+    const uid = Number(unitId);
+    if (!uid) return null;
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          'SELECT * FROM unit_probe_settings WHERE unit_id = ? LIMIT 1',
+          [uid]
+        );
+        return rows[0] || null;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return null;
+        throw err;
+      }
+    }
+    return this.unitProbeSettings.get(uid) || null;
+  }
+
+  async getUnitProbeSetting(unitId) {
+    const raw = await this.getUnitProbeSettingRaw(unitId);
+    return sanitizeUnitProbeSetting(raw, unitId);
+  }
+
+  async upsertUnitProbeSetting(unitId, payload, userId = null) {
+    const uid = Number(unitId);
+    const unit = await this.findUnitById(uid);
+    if (!unit) throw createNetworkError('Unidade de saúde não encontrada.', 404);
+
+    const validated = validateUnitProbeSettings(payload || {});
+    if (validated.preferred_machine_id) {
+      const m = await this.findMachineById(validated.preferred_machine_id);
+      if (!m || Number(m.unit_id) !== uid) {
+        throw createNetworkError('A estação sonda preferencial deve pertencer à mesma unidade.', 400);
+      }
+    }
+
+    const existing = await this.getUnitProbeSettingRaw(uid);
+    const nextCommEnc =
+      validated.default_snmp_community_enc !== undefined
+        ? validated.default_snmp_community_enc
+        : existing?.default_snmp_community_enc || null;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO unit_probe_settings
+           (unit_id, probe_mode, preferred_machine_id, subnet_cidr, default_snmp_community_enc, updated_by_user_id)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           probe_mode = VALUES(probe_mode),
+           preferred_machine_id = VALUES(preferred_machine_id),
+           subnet_cidr = VALUES(subnet_cidr),
+           default_snmp_community_enc = VALUES(default_snmp_community_enc),
+           updated_by_user_id = VALUES(updated_by_user_id)`,
+        [
+          uid,
+          validated.probe_mode,
+          validated.preferred_machine_id,
+          validated.subnet_cidr,
+          nextCommEnc,
+          userId ? Number(userId) : null,
+        ]
+      );
+      return this.resolveUnitProbeInfo(uid);
+    }
+
+    this.unitProbeSettings.set(uid, {
+      unit_id: uid,
+      probe_mode: validated.probe_mode,
+      preferred_machine_id: validated.preferred_machine_id,
+      subnet_cidr: validated.subnet_cidr,
+      default_snmp_community_enc: nextCommEnc,
+      updated_by_user_id: userId ? Number(userId) : null,
+      updated_at: new Date().toISOString(),
+    });
+    return this.resolveUnitProbeInfo(uid);
+  }
+
+  async resolveUnitProbeInfo(unitId) {
+    const uid = Number(unitId);
+    const [settingRaw, unitMachines, remoteMap] = await Promise.all([
+      this.getUnitProbeSettingRaw(uid),
+      this.listMachines({ unitId: uid }),
+      this.listMachineRemoteAccessMap(),
+    ]);
+    const resolved = resolveUnitProbeMachine(unitMachines, settingRaw);
+    const elected = resolved.machine;
+    const remoteRec = elected ? remoteMap.get(Number(elected.id)) : null;
+
+    return {
+      unit_id: uid,
+      settings: sanitizeUnitProbeSetting(settingRaw, uid),
+      mode: resolved.mode,
+      failover_active: resolved.failover_active,
+      capable: resolved.capable,
+      online_candidates: resolved.online_candidates,
+      elected_machine: elected
+        ? {
+            id: Number(elected.id),
+            hostname: elected.hostname,
+            ip_address: elected.ip_address,
+            agent_version: elected.agent_version,
+            health_status: elected.health_status,
+            rustdesk_ready: Boolean(
+              remoteRec &&
+                Number(remoteRec.unattended_ready) &&
+                remoteRec.rustdesk_id &&
+                remoteRec.password_ciphertext
+            ),
+          }
+        : null,
+      candidates: unitMachines
+        .filter((m) => !m.is_revoked)
+        .map((m) => ({
+          id: Number(m.id),
+          hostname: m.hostname,
+          ip_address: m.ip_address,
+          agent_version: m.agent_version,
+          health_status: m.health_status,
+        })),
+    };
+  }
+
+  async findNetworkDeviceByIdRaw(id) {
+    const devId = Number(id);
+    if (!devId) return null;
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          `SELECT nd.*,
+                  u.name AS unit_name,
+                  u.code AS unit_code,
+                  u.neighborhood AS unit_neighborhood,
+                  s.name AS sector_name,
+                  pm.hostname AS last_probe_hostname
+             FROM network_devices nd
+             JOIN health_units u ON u.id = nd.unit_id
+             LEFT JOIN sectors s ON s.id = nd.sector_id
+             LEFT JOIN machines pm ON pm.id = nd.last_probe_machine_id
+            WHERE nd.id = ?
+            LIMIT 1`,
+          [devId]
+        );
+        return rows[0] || null;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return null;
+        throw err;
+      }
+    }
+    const found = this.networkDevices.find((d) => Number(d.id) === devId);
+    if (!found) return null;
+    const u = this.units.find((x) => Number(x.id) === Number(found.unit_id));
+    const s = this.sectors.find((x) => Number(x.id) === Number(found.sector_id));
+    const pm = this.machines.find((x) => Number(x.id) === Number(found.last_probe_machine_id));
+    return {
+      ...found,
+      unit_name: u?.name || 'Unidade',
+      unit_code: u?.code || '',
+      unit_neighborhood: u?.neighborhood || null,
+      sector_name: s?.name || null,
+      last_probe_hostname: pm?.hostname || null,
+    };
+  }
+
+  async listNetworkDevices({ unitId = null, type = null, status = null, search = '' } = {}) {
+    let rawRows = [];
+    if (this.mode === 'mysql') {
+      try {
+        const where = [];
+        const params = [];
+        if (unitId) {
+          where.push('nd.unit_id = ?');
+          params.push(Number(unitId));
+        }
+        if (type && type !== 'ALL') {
+          where.push('nd.device_type = ?');
+          params.push(String(type).toUpperCase());
+        }
+        if (status && status !== 'ALL') {
+          where.push('nd.health_status = ?');
+          params.push(String(status).toUpperCase());
+        }
+        const sql = `
+          SELECT nd.*,
+                 u.name AS unit_name,
+                 u.code AS unit_code,
+                 u.neighborhood AS unit_neighborhood,
+                 s.name AS sector_name,
+                 pm.hostname AS last_probe_hostname
+            FROM network_devices nd
+            JOIN health_units u ON u.id = nd.unit_id
+            LEFT JOIN sectors s ON s.id = nd.sector_id
+            LEFT JOIN machines pm ON pm.id = nd.last_probe_machine_id
+            ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+           ORDER BY
+             CASE nd.health_status
+               WHEN 'OFFLINE' THEN 0
+               WHEN 'CRITICAL' THEN 1
+               WHEN 'WARNING' THEN 2
+               WHEN 'UNKNOWN' THEN 3
+               ELSE 4
+             END,
+             u.name ASC,
+             nd.name ASC
+        `;
+        const [rows] = await this.pool.execute(sql, params);
+        rawRows = rows;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') rawRows = [];
+        else throw err;
+      }
+    } else {
+      rawRows = this.networkDevices
+        .filter((d) => {
+          if (unitId && Number(d.unit_id) !== Number(unitId)) return false;
+          if (type && type !== 'ALL' && d.device_type !== String(type).toUpperCase()) return false;
+          if (status && status !== 'ALL' && d.health_status !== String(status).toUpperCase()) return false;
+          return true;
+        })
+        .map((d) => {
+          const u = this.units.find((x) => Number(x.id) === Number(d.unit_id));
+          const s = this.sectors.find((x) => Number(x.id) === Number(d.sector_id));
+          const pm = this.machines.find((x) => Number(x.id) === Number(d.last_probe_machine_id));
+          return {
+            ...d,
+            unit_name: u?.name || 'Unidade',
+            unit_code: u?.code || '',
+            unit_neighborhood: u?.neighborhood || null,
+            sector_name: s?.name || null,
+            last_probe_hostname: pm?.hostname || null,
+          };
+        });
+    }
+
+    const q = String(search || '').trim().toLowerCase();
+    const devices = rawRows
+      .map(sanitizeNetworkDevice)
+      .filter((d) => {
+        if (!q) return true;
+        return (
+          String(d.name || '').toLowerCase().includes(q) ||
+          String(d.ip_address || '').toLowerCase().includes(q) ||
+          String(d.vendor || '').toLowerCase().includes(q) ||
+          String(d.model || '').toLowerCase().includes(q) ||
+          String(d.unit_name || '').toLowerCase().includes(q) ||
+          String(d.sector_name || '').toLowerCase().includes(q)
+        );
+      });
+
+    const [allAlerts, units] = await Promise.all([
+      this.listNetworkDeviceAlerts({ unitId, status: 'OPEN', limit: 200 }),
+      this.listUnitsWithSummary(),
+    ]);
+
+    const alertCountByDevice = new Map();
+    for (const a of allAlerts) {
+      const did = Number(a.device_id);
+      alertCountByDevice.set(did, (alertCountByDevice.get(did) || 0) + 1);
+    }
+
+    const enriched = devices.map((d) => ({
+      ...d,
+      open_alerts_count: alertCountByDevice.get(d.id) || 0,
+    }));
+
+    const unitProbeMap = {};
+    const targetUnits = unitId ? units.filter((u) => Number(u.id) === Number(unitId)) : units;
+    let activeProbesCount = 0;
+    for (const u of targetUnits) {
+      const probeInfo = await this.resolveUnitProbeInfo(u.id);
+      unitProbeMap[u.id] = probeInfo;
+      if (probeInfo.elected_machine) activeProbesCount += 1;
+    }
+
+    const summary = {
+      total: enriched.length,
+      online: enriched.filter((d) => d.health_status === 'ONLINE').length,
+      warning: enriched.filter((d) => d.health_status === 'WARNING').length,
+      critical: enriched.filter((d) => d.health_status === 'CRITICAL').length,
+      offline: enriched.filter((d) => d.health_status === 'OFFLINE').length,
+      unknown: enriched.filter((d) => d.health_status === 'UNKNOWN').length,
+      maintenance: enriched.filter((d) => Boolean(d.maintenance_mode)).length,
+      open_alerts: allAlerts.length,
+      active_probes: activeProbesCount,
+      by_type: {
+        PRINTER: enriched.filter((d) => d.device_type === 'PRINTER').length,
+        SWITCH: enriched.filter((d) => d.device_type === 'SWITCH').length,
+        ROUTER: enriched.filter((d) => d.device_type === 'ROUTER').length,
+        ACCESS_POINT: enriched.filter((d) => d.device_type === 'ACCESS_POINT').length,
+        UPS: enriched.filter((d) => d.device_type === 'UPS').length,
+        OTHER: enriched.filter((d) => d.device_type === 'OTHER').length,
+      },
+    };
+
+    return {
+      devices: enriched,
+      summary,
+      unit_probes: unitProbeMap,
+      open_alerts: allAlerts,
+    };
+  }
+
+  async getNetworkDeviceDetail(id) {
+    const raw = await this.findNetworkDeviceByIdRaw(id);
+    if (!raw) return null;
+    const device = sanitizeNetworkDevice(raw);
+
+    let snapshots = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          `SELECT * FROM network_device_snapshots
+            WHERE device_id = ?
+            ORDER BY recorded_at DESC
+            LIMIT 24`,
+          [device.id]
+        );
+        snapshots = rows.reverse();
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      snapshots = this.networkDeviceSnapshots
+        .filter((s) => Number(s.device_id) === device.id)
+        .slice(-24);
+    }
+
+    const [alerts, probeInfo] = await Promise.all([
+      this.listNetworkDeviceAlerts({ deviceId: device.id, limit: 20 }),
+      this.resolveUnitProbeInfo(device.unit_id),
+    ]);
+
+    return {
+      device,
+      snapshots,
+      alerts,
+      unit_probe: probeInfo,
+    };
+  }
+
+  async upsertApprovedPrinterFromDevice({ unit_id, name, ip_address, model = null }) {
+    const uid = unit_id ? Number(unit_id) : null;
+    const cleanName = String(name || '').trim().slice(0, 64);
+    const cleanIp = String(ip_address || '').trim();
+    const cleanModel = model ? String(model).trim().slice(0, 80) : null;
+    if (!cleanName || !cleanIp) return;
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO approved_printers (unit_id, name, ip_address, model, is_active)
+         VALUES (?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE name = VALUES(name), model = COALESCE(VALUES(model), model), is_active = 1`,
+        [uid, cleanName, cleanIp, cleanModel]
+      );
+      return;
+    }
+    const existing = this.approvedPrinters.find(
+      (p) => Number(p.unit_id) === Number(uid) && p.ip_address === cleanIp
+    );
+    if (existing) {
+      existing.name = cleanName;
+      existing.model = cleanModel || existing.model;
+      existing.is_active = 1;
+    } else {
+      this.approvedPrinters.push({
+        id: this.approvedPrinters.length + 1,
+        unit_id: uid,
+        name: cleanName,
+        ip_address: cleanIp,
+        model: cleanModel,
+        is_active: 1,
+        created_at: new Date().toISOString(),
+      });
+    }
+  }
+
+  async createNetworkDevice(payload) {
+    const data = validateDevicePayload(payload, { partial: false });
+    const unit = await this.findUnitById(data.unit_id);
+    if (!unit) throw createNetworkError('Unidade de saúde não encontrada.', 404);
+
+    if (data.sector_id) {
+      const sectors = await this.listSectorsByUnit(data.unit_id);
+      if (!sectors.some((s) => Number(s.id) === Number(data.sector_id))) {
+        throw createNetworkError('O setor selecionado não pertence à unidade informada.', 400);
+      }
+    }
+
+    // Limite de segurança anti-flood: máx. 60 ativos por unidade
+    const existingList = await this.listNetworkDevices({ unitId: data.unit_id });
+    if (existingList.devices.length >= 60) {
+      throw createNetworkError('Limite de 60 ativos monitorados por unidade atingido.', 400);
+    }
+    if (existingList.devices.some((d) => d.ip_address === data.ip_address)) {
+      throw createNetworkError(`O IP ${data.ip_address} já está cadastrado nesta unidade.`, 409);
+    }
+
+    let createdId = null;
+    if (this.mode === 'mysql') {
+      const [res] = await this.pool.execute(
+        `INSERT INTO network_devices
+           (unit_id, sector_id, name, device_type, ip_address, mac_address, vendor, model, serial_number,
+            management_url, notes, check_mode, tcp_ports_json, snmp_enabled, snmp_version, snmp_port,
+            snmp_community_enc, poll_interval_sec, toner_warn_pct, toner_crit_pct, maintenance_mode,
+            is_enabled, sync_approved_printer)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          data.unit_id,
+          data.sector_id ?? null,
+          data.name,
+          data.device_type,
+          data.ip_address,
+          data.mac_address ?? null,
+          data.vendor ?? null,
+          data.model ?? null,
+          data.serial_number ?? null,
+          data.management_url || null,
+          data.notes ?? null,
+          data.check_mode,
+          JSON.stringify(data.tcp_ports_json || []),
+          data.snmp_enabled,
+          data.snmp_version,
+          data.snmp_port,
+          data.snmp_community_enc || null,
+          data.poll_interval_sec,
+          data.toner_warn_pct,
+          data.toner_crit_pct,
+          data.maintenance_mode,
+          data.is_enabled,
+          data.sync_approved_printer,
+        ]
+      );
+      createdId = Number(res.insertId);
+    } else {
+      createdId = this.nextNetworkDeviceId++;
+      const nowIso = new Date().toISOString();
+      this.networkDevices.push({
+        id: createdId,
+        ...data,
+        health_status: 'UNKNOWN',
+        status_reason: 'Aguardando 1ª sondagem da unidade',
+        latency_ms: null,
+        packet_loss_pct: null,
+        consecutive_failures: 0,
+        uptime_seconds: null,
+        sys_name: null,
+        sys_descr: null,
+        metrics_json: {},
+        last_probe_machine_id: null,
+        last_checked_at: null,
+        last_online_at: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+    }
+
+    if (data.device_type === 'PRINTER' && data.sync_approved_printer) {
+      try {
+        await this.upsertApprovedPrinterFromDevice({
+          unit_id: data.unit_id,
+          name: data.name.slice(0, 64),
+          ip_address: data.ip_address,
+          model: data.model ? data.model.slice(0, 80) : null,
+        });
+      } catch {
+        // Ignora caso falhe sincronização opcional
+      }
+    }
+
+    // Agenda sondagem imediata na próxima janela da sonda local
+    this.pendingImmediateProbeByDevice.set(createdId, Date.now());
+    const raw = await this.findNetworkDeviceByIdRaw(createdId);
+    return sanitizeNetworkDevice(raw);
+  }
+
+  async updateNetworkDevice(id, payload) {
+    const devId = Number(id);
+    const existing = await this.findNetworkDeviceByIdRaw(devId);
+    if (!existing) throw createNetworkError('Ativo de rede não encontrado.', 404);
+
+    const data = validateDevicePayload(payload, { partial: true, existing });
+    const nextUnitId = data.unit_id ?? Number(existing.unit_id);
+    if (data.sector_id !== undefined && data.sector_id !== null) {
+      const sectors = await this.listSectorsByUnit(nextUnitId);
+      if (!sectors.some((s) => Number(s.id) === Number(data.sector_id))) {
+        throw createNetworkError('O setor selecionado não pertence à unidade do ativo.', 400);
+      }
+    }
+
+    if (this.mode === 'mysql') {
+      const fields = [];
+      const values = [];
+      for (const [k, v] of Object.entries(data)) {
+        if (k === 'tcp_ports_json') {
+          fields.push('tcp_ports_json = ?');
+          values.push(JSON.stringify(v || []));
+        } else {
+          fields.push(`${k} = ?`);
+          values.push(v);
+        }
+      }
+      if (fields.length > 0) {
+        values.push(devId);
+        await this.pool.execute(
+          `UPDATE network_devices SET ${fields.join(', ')}, updated_at = NOW() WHERE id = ?`,
+          values
+        );
+      }
+    } else {
+      const idx = this.networkDevices.findIndex((d) => Number(d.id) === devId);
+      if (idx >= 0) {
+        this.networkDevices[idx] = {
+          ...this.networkDevices[idx],
+          ...data,
+          updated_at: new Date().toISOString(),
+        };
+      }
+    }
+
+    if (data.maintenance_mode === 1 || data.is_enabled === 0) {
+      await this.resolveOpenNetworkAlertsByDevice(devId);
+    }
+
+    const updated = await this.findNetworkDeviceByIdRaw(devId);
+    if (updated?.device_type === 'PRINTER' && Number(updated.sync_approved_printer)) {
+      try {
+        await this.upsertApprovedPrinterFromDevice({
+          unit_id: updated.unit_id,
+          name: String(updated.name).slice(0, 64),
+          ip_address: updated.ip_address,
+          model: updated.model ? String(updated.model).slice(0, 80) : null,
+        });
+      } catch {
+        // Já existe em approved_printers
+      }
+    }
+    return sanitizeNetworkDevice(updated);
+  }
+
+  async deleteNetworkDevice(id) {
+    const devId = Number(id);
+    const existing = await this.findNetworkDeviceByIdRaw(devId);
+    if (!existing) throw createNetworkError('Ativo de rede não encontrado.', 404);
+
+    this.pendingImmediateProbeByDevice.delete(devId);
+    this.probeDispatchLeaseByDevice.delete(devId);
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute('DELETE FROM network_devices WHERE id = ?', [devId]);
+    } else {
+      this.networkDevices = this.networkDevices.filter((d) => Number(d.id) !== devId);
+      this.networkDeviceSnapshots = this.networkDeviceSnapshots.filter((s) => Number(s.device_id) !== devId);
+      this.networkDeviceAlerts = this.networkDeviceAlerts.filter((a) => Number(a.device_id) !== devId);
+    }
+    return sanitizeNetworkDevice(existing);
+  }
+
+  async requestImmediateNetworkProbe(deviceId) {
+    const devId = Number(deviceId);
+    const existing = await this.findNetworkDeviceByIdRaw(devId);
+    if (!existing) throw createNetworkError('Ativo de rede não encontrado.', 404);
+    const probeInfo = await this.resolveUnitProbeInfo(existing.unit_id);
+    if (!probeInfo.elected_machine) {
+      throw createNetworkError(
+        'Nenhuma estação ONLINE disponível nesta unidade para atuar como Sonda Local.',
+        409
+      );
+    }
+    this.pendingImmediateProbeByDevice.set(devId, Date.now());
+    this.probeDispatchLeaseByDevice.delete(devId);
+    return {
+      queued: true,
+      device_id: devId,
+      probe_machine: probeInfo.elected_machine,
+    };
+  }
+
+  async requestUnitNetworkDiscovery(unitId, { subnetCidr = null } = {}) {
+    const uid = Number(unitId);
+    const unit = await this.findUnitById(uid);
+    if (!unit) throw createNetworkError('Unidade de saúde não encontrada.', 404);
+
+    const lastReq = this.lastDiscoveryRequestByUnit.get(uid) || 0;
+    const elapsedSec = Math.floor((Date.now() - lastReq) / 1000);
+    if (elapsedSec < 60) {
+      throw createNetworkError(
+        `Aguarde ${60 - elapsedSec}s antes de iniciar outra varredura de rede nesta unidade.`,
+        429
+      );
+    }
+
+    const probeInfo = await this.resolveUnitProbeInfo(uid);
+    if (!probeInfo.elected_machine) {
+      throw createNetworkError(
+        'Nenhuma estação ONLINE nesta unidade para executar a descoberta de equipamentos.',
+        409
+      );
+    }
+
+    const settingRaw = await this.getUnitProbeSettingRaw(uid);
+    const validatedCidr = subnetCidr
+      ? validateUnitProbeSettings({ subnet_cidr: subnetCidr }).subnet_cidr
+      : settingRaw?.subnet_cidr || null;
+    const snmpCommunity = decryptSnmpCommunity(settingRaw?.default_snmp_community_enc) || 'public';
+
+    this.lastDiscoveryRequestByUnit.set(uid, Date.now());
+    const job = {
+      unit_id: uid,
+      subnet_cidr: validatedCidr,
+      snmp_community: snmpCommunity,
+      requested_at: new Date().toISOString(),
+    };
+    this.pendingDiscoveryByUnit.set(uid, job);
+
+    return {
+      queued: true,
+      unit_id: uid,
+      subnet_cidr: validatedCidr,
+      probe_machine: probeInfo.elected_machine,
+      capable: probeInfo.capable,
+    };
+  }
+
+  async getDueNetworkProbeJobsForMachine(machine) {
+    if (!machine || !machine.unit_id) {
+      return { is_elected_probe: false, due_devices: [], discovery_job: null };
+    }
+    const uid = Number(machine.unit_id);
+    const [settingRaw, unitMachines] = await Promise.all([
+      this.getUnitProbeSettingRaw(uid),
+      this.listMachines({ unitId: uid }),
+    ]);
+    const resolved = resolveUnitProbeMachine(unitMachines, settingRaw);
+    if (!resolved.machine || Number(resolved.machine.id) !== Number(machine.id)) {
+      return { is_elected_probe: false, due_devices: [], discovery_job: null };
+    }
+
+    const defaultComm = decryptSnmpCommunity(settingRaw?.default_snmp_community_enc) || 'public';
+    const discoveryJob = this.pendingDiscoveryByUnit.get(uid) || null;
+    if (discoveryJob) {
+      this.pendingDiscoveryByUnit.delete(uid);
+    }
+
+    let unitDevices = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          'SELECT * FROM network_devices WHERE unit_id = ? AND is_enabled = 1 ORDER BY last_checked_at ASC',
+          [uid]
+        );
+        unitDevices = rows;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') unitDevices = [];
+        else throw err;
+      }
+    } else {
+      unitDevices = this.networkDevices.filter(
+        (d) => Number(d.unit_id) === uid && Number(d.is_enabled) === 1
+      );
+    }
+
+    const nowMs = Date.now();
+    const dueDevices = [];
+    for (const dev of unitDevices) {
+      if (dueDevices.length >= 15) break;
+      const devId = Number(dev.id);
+      const isImmediate = this.pendingImmediateProbeByDevice.has(devId);
+      const leaseUntil = this.probeDispatchLeaseByDevice.get(devId) || 0;
+      if (!isImmediate && leaseUntil > nowMs) continue;
+
+      const intervalMs = Math.max(30, Number(dev.poll_interval_sec || 60)) * 1000;
+      const lastCheckedMs = dev.last_checked_at ? new Date(dev.last_checked_at).getTime() : 0;
+      const isDue = isImmediate || !lastCheckedMs || nowMs - lastCheckedMs >= intervalMs;
+      if (!isDue) continue;
+
+      this.pendingImmediateProbeByDevice.delete(devId);
+      this.probeDispatchLeaseByDevice.set(devId, nowMs + 25000);
+
+      const decryptedComm = decryptSnmpCommunity(dev.snmp_community_enc) || defaultComm;
+      dueDevices.push({
+        device_id: devId,
+        name: dev.name,
+        device_type: dev.device_type,
+        ip_address: dev.ip_address,
+        check_mode: dev.check_mode || 'AUTO',
+        tcp_ports: parseJsonSafe(dev.tcp_ports_json, []),
+        snmp_enabled: Boolean(Number(dev.snmp_enabled ?? 1)),
+        snmp_version: dev.snmp_version || '2c',
+        snmp_port: Number(dev.snmp_port || 161),
+        snmp_community: decryptedComm,
+      });
+    }
+
+    return {
+      is_elected_probe: true,
+      due_devices: dueDevices,
+      discovery_job: discoveryJob,
+    };
+  }
+
+  async resolveOpenNetworkAlertsByDevice(deviceId, keepTypesSet = new Set()) {
+    const devId = Number(deviceId);
+    const resolved = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [openRows] = await this.pool.execute(
+          `SELECT * FROM network_device_alerts WHERE device_id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+          [devId]
+        );
+        for (const row of openRows) {
+          if (keepTypesSet.has(row.alert_type)) continue;
+          await this.pool.execute(
+            `UPDATE network_device_alerts SET status = 'RESOLVED', resolved_at = NOW() WHERE id = ?`,
+            [row.id]
+          );
+          resolved.push({ ...row, status: 'RESOLVED', resolved_at: new Date().toISOString() });
+        }
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+      return resolved;
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const a of this.networkDeviceAlerts) {
+      if (
+        Number(a.device_id) === devId &&
+        (a.status === 'OPEN' || a.status === 'ACKNOWLEDGED') &&
+        !keepTypesSet.has(a.alert_type)
+      ) {
+        a.status = 'RESOLVED';
+        a.resolved_at = nowIso;
+        resolved.push({ ...a });
+      }
+    }
+    return resolved;
+  }
+
+  async upsertOpenNetworkAlert(device, alertDef) {
+    const devId = Number(device.id);
+    const unitId = Number(device.unit_id);
+    const incidentKey = `NETDEV-${devId}-${alertDef.alert_type}-${new Date().toISOString().slice(0, 10)}`;
+
+    if (this.mode === 'mysql') {
+      const [existing] = await this.pool.execute(
+        `SELECT * FROM network_device_alerts
+          WHERE device_id = ? AND alert_type = ? AND status IN ('OPEN', 'ACKNOWLEDGED')
+          LIMIT 1`,
+        [devId, alertDef.alert_type]
+      );
+      if (existing.length > 0) {
+        await this.pool.execute(
+          'UPDATE network_device_alerts SET message = ?, severity = ? WHERE id = ?',
+          [alertDef.message.slice(0, 255), alertDef.severity, existing[0].id]
+        );
+        return { isNew: false, alert: { ...existing[0], message: alertDef.message, severity: alertDef.severity } };
+      }
+
+      const [res] = await this.pool.execute(
+        `INSERT INTO network_device_alerts
+           (device_id, unit_id, incident_key, severity, alert_type, message, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'OPEN')`,
+        [devId, unitId, incidentKey, alertDef.severity, alertDef.alert_type, alertDef.message.slice(0, 255)]
+      );
+      const [rows] = await this.pool.execute('SELECT * FROM network_device_alerts WHERE id = ?', [
+        res.insertId,
+      ]);
+      return { isNew: true, alert: rows[0] };
+    }
+
+    const found = this.networkDeviceAlerts.find(
+      (a) =>
+        Number(a.device_id) === devId &&
+        a.alert_type === alertDef.alert_type &&
+        (a.status === 'OPEN' || a.status === 'ACKNOWLEDGED')
+    );
+    if (found) {
+      found.message = alertDef.message.slice(0, 255);
+      found.severity = alertDef.severity;
+      return { isNew: false, alert: { ...found } };
+    }
+
+    const alert = {
+      id: this.nextNetworkAlertId++,
+      device_id: devId,
+      unit_id: unitId,
+      incident_key: incidentKey,
+      severity: alertDef.severity,
+      alert_type: alertDef.alert_type,
+      message: alertDef.message.slice(0, 255),
+      status: 'OPEN',
+      external_ticket_id: null,
+      opened_at: new Date().toISOString(),
+      acknowledged_at: null,
+      acknowledged_by: null,
+      resolved_at: null,
+    };
+    this.networkDeviceAlerts.unshift(alert);
+    return { isNew: true, alert: { ...alert } };
+  }
+
+  async markNetworkAlertNotified(alertId, externalTicketId) {
+    const id = Number(alertId);
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        'UPDATE network_device_alerts SET external_ticket_id = ? WHERE id = ?',
+        [externalTicketId || null, id]
+      );
+      return;
+    }
+    const found = this.networkDeviceAlerts.find((a) => Number(a.id) === id);
+    if (found) found.external_ticket_id = externalTicketId || null;
+  }
+
+  async recordNetworkProbeReports(probeMachine, reports = []) {
+    const items = Array.isArray(reports) ? reports.slice(0, 30) : [];
+    const updatedDevices = [];
+    const openedAlerts = [];
+    const resolvedAlerts = [];
+
+    for (const rep of items) {
+      const devId = Number(rep?.device_id);
+      if (!devId) continue;
+      const rawDev = await this.findNetworkDeviceByIdRaw(devId);
+      if (!rawDev) continue;
+      // @security: garante que a sonda só atualiza ativos da própria unidade
+      if (Number(rawDev.unit_id) !== Number(probeMachine.unit_id)) continue;
+
+      this.probeDispatchLeaseByDevice.delete(devId);
+      const evalRes = evaluateNetworkDeviceProbe(rawDev, rep);
+      const nowIso = new Date().toISOString();
+
+      const nextMac = evalRes.mac_address || rawDev.mac_address || null;
+      const nextVendor = evalRes.vendor || rawDev.vendor || null;
+      const nextModel = evalRes.model || rawDev.model || null;
+      const nextSysName = evalRes.sys_name || rawDev.sys_name || null;
+      const nextSysDescr = evalRes.sys_descr || rawDev.sys_descr || null;
+
+      if (this.mode === 'mysql') {
+        await this.pool.execute(
+          `UPDATE network_devices
+              SET health_status = ?,
+                  status_reason = ?,
+                  latency_ms = ?,
+                  packet_loss_pct = ?,
+                  consecutive_failures = ?,
+                  uptime_seconds = ?,
+                  sys_name = ?,
+                  sys_descr = ?,
+                  mac_address = ?,
+                  vendor = ?,
+                  model = ?,
+                  metrics_json = ?,
+                  last_probe_machine_id = ?,
+                  last_checked_at = NOW(),
+                  last_online_at = CASE WHEN ? = 1 THEN NOW() ELSE last_online_at END,
+                  updated_at = NOW()
+            WHERE id = ?`,
+          [
+            evalRes.health_status,
+            evalRes.status_reason,
+            evalRes.latency_ms,
+            evalRes.packet_loss_pct,
+            evalRes.consecutive_failures,
+            evalRes.uptime_seconds,
+            nextSysName,
+            nextSysDescr,
+            nextMac,
+            nextVendor,
+            nextModel,
+            JSON.stringify(evalRes.metrics || {}),
+            Number(probeMachine.id),
+            evalRes.reachable ? 1 : 0,
+            devId,
+          ]
+        );
+
+        await this.pool.execute(
+          `INSERT INTO network_device_snapshots
+             (device_id, health_status, latency_ms, min_toner_pct, ports_up, ports_total, battery_pct)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            devId,
+            evalRes.health_status,
+            evalRes.latency_ms,
+            evalRes.metrics.min_toner_pct,
+            evalRes.metrics.ports_up,
+            evalRes.metrics.ports_total,
+            evalRes.metrics.battery_pct,
+          ]
+        );
+
+        // Retenção enxuta (7 dias) executada esporadicamente sem sobrecarregar escrita
+        if (Math.random() < 0.05) {
+          this.pool
+            .execute(
+              'DELETE FROM network_device_snapshots WHERE recorded_at < (NOW() - INTERVAL 7 DAY)'
+            )
+            .catch(() => {});
+        }
+      } else {
+        const idx = this.networkDevices.findIndex((d) => Number(d.id) === devId);
+        if (idx >= 0) {
+          this.networkDevices[idx] = {
+            ...this.networkDevices[idx],
+            health_status: evalRes.health_status,
+            status_reason: evalRes.status_reason,
+            latency_ms: evalRes.latency_ms,
+            packet_loss_pct: evalRes.packet_loss_pct,
+            consecutive_failures: evalRes.consecutive_failures,
+            uptime_seconds: evalRes.uptime_seconds,
+            sys_name: nextSysName,
+            sys_descr: nextSysDescr,
+            mac_address: nextMac,
+            vendor: nextVendor,
+            model: nextModel,
+            metrics_json: evalRes.metrics,
+            last_probe_machine_id: Number(probeMachine.id),
+            last_checked_at: nowIso,
+            last_online_at: evalRes.reachable ? nowIso : this.networkDevices[idx].last_online_at,
+            updated_at: nowIso,
+          };
+        }
+
+        this.networkDeviceSnapshots.push({
+          id: this.nextNetworkSnapshotId++,
+          device_id: devId,
+          health_status: evalRes.health_status,
+          latency_ms: evalRes.latency_ms,
+          min_toner_pct: evalRes.metrics.min_toner_pct,
+          ports_up: evalRes.metrics.ports_up,
+          ports_total: evalRes.metrics.ports_total,
+          battery_pct: evalRes.metrics.battery_pct,
+          recorded_at: nowIso,
+        });
+        if (this.networkDeviceSnapshots.length > 2000) {
+          this.networkDeviceSnapshots.splice(0, this.networkDeviceSnapshots.length - 1500);
+        }
+      }
+
+      const freshDev = sanitizeNetworkDevice(await this.findNetworkDeviceByIdRaw(devId));
+      updatedDevices.push(freshDev);
+
+      const activeTypes = new Set(evalRes.alertsToOpen.map((a) => a.alert_type));
+      // Se 1ª falha (histerese), preserva eventual alerta OFFLINE anterior até confirmar
+      if (!evalRes.reachable && evalRes.consecutive_failures === 1) {
+        activeTypes.add('OFFLINE');
+      }
+
+      for (const alertDef of evalRes.alertsToOpen) {
+        const upRes = await this.upsertOpenNetworkAlert(freshDev, alertDef);
+        if (upRes.isNew && upRes.alert) {
+          openedAlerts.push({ alert: upRes.alert, device: freshDev });
+        }
+      }
+
+      const resolvedNow = await this.resolveOpenNetworkAlertsByDevice(devId, activeTypes);
+      for (const ra of resolvedNow) {
+        resolvedAlerts.push({ alert: ra, device: freshDev });
+      }
+    }
+
+    return { updatedDevices, openedAlerts, resolvedAlerts };
+  }
+
+  async recordUnitNetworkDiscovery(probeMachine, rawDevices = []) {
+    const uid = Number(probeMachine.unit_id);
+    const sanitized = (Array.isArray(rawDevices) ? rawDevices : [])
+      .slice(0, 128)
+      .map(sanitizeDiscoveredDevice)
+      .filter(Boolean);
+
+    if (this.mode === 'mysql') {
+      for (const d of sanitized) {
+        await this.pool.execute(
+          `INSERT INTO network_discovered_devices
+             (unit_id, ip_address, mac_address, suggested_type, hostname_hint, vendor, model,
+              open_ports_json, snmp_responsive, discovered_by_machine_id, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+           ON DUPLICATE KEY UPDATE
+             mac_address = COALESCE(VALUES(mac_address), mac_address),
+             suggested_type = VALUES(suggested_type),
+             hostname_hint = COALESCE(VALUES(hostname_hint), hostname_hint),
+             vendor = COALESCE(VALUES(vendor), vendor),
+             model = COALESCE(VALUES(model), model),
+             open_ports_json = VALUES(open_ports_json),
+             snmp_responsive = VALUES(snmp_responsive),
+             discovered_by_machine_id = VALUES(discovered_by_machine_id),
+             last_seen_at = NOW()`,
+          [
+            uid,
+            d.ip_address,
+            d.mac_address,
+            d.suggested_type,
+            d.hostname_hint,
+            d.vendor,
+            d.model,
+            JSON.stringify(d.open_ports || []),
+            d.snmp_responsive,
+            Number(probeMachine.id),
+          ]
+        );
+      }
+    } else {
+      const nowIso = new Date().toISOString();
+      for (const d of sanitized) {
+        const idx = this.networkDiscoveredDevices.findIndex(
+          (x) => Number(x.unit_id) === uid && x.ip_address === d.ip_address
+        );
+        const rec = {
+          id: idx >= 0 ? this.networkDiscoveredDevices[idx].id : this.nextNetworkDiscoveredId++,
+          unit_id: uid,
+          ...d,
+          open_ports_json: d.open_ports,
+          discovered_by_machine_id: Number(probeMachine.id),
+          last_seen_at: nowIso,
+        };
+        if (idx >= 0) this.networkDiscoveredDevices[idx] = rec;
+        else this.networkDiscoveredDevices.push(rec);
+      }
+    }
+
+    // Sincroniza impressoras descobertas com o catálogo legado discovered_printers
+    const printersOnly = sanitized.filter((d) => d.suggested_type === 'PRINTER');
+    if (printersOnly.length > 0 && typeof this.upsertDiscoveredPrinters === 'function') {
+      try {
+        await this.upsertDiscoveredPrinters(
+          probeMachine.id,
+          uid,
+          printersOnly.map((p) => ({
+            ip_address: p.ip_address,
+            name: (p.hostname_hint || p.model || `Impressora ${p.ip_address}`).slice(0, 64),
+            model: p.model || p.vendor || null,
+            port: p.open_ports?.[0] || 9100,
+            source: 'NETWORK',
+          }))
+        );
+      } catch {
+        // Nunca bloqueia discovery se sincronização legada falhar
+      }
+    }
+
+    return this.listDiscoveredNetworkDevices(uid);
+  }
+
+  async listDiscoveredNetworkDevices(unitId) {
+    const uid = Number(unitId);
+    const monitored = await this.listNetworkDevices({ unitId: uid });
+    const monitoredByIp = new Map(monitored.devices.map((d) => [d.ip_address, d]));
+
+    let rows = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [r] = await this.pool.execute(
+          `SELECT nd.*, m.hostname AS discovered_by_hostname
+             FROM network_discovered_devices nd
+             LEFT JOIN machines m ON m.id = nd.discovered_by_machine_id
+            WHERE nd.unit_id = ?
+            ORDER BY nd.last_seen_at DESC, nd.ip_address ASC`,
+          [uid]
+        );
+        rows = r;
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      rows = this.networkDiscoveredDevices
+        .filter((x) => Number(x.unit_id) === uid)
+        .map((x) => {
+          const pm = this.machines.find((m) => Number(m.id) === Number(x.discovered_by_machine_id));
+          return {
+            ...x,
+            discovered_by_hostname: pm?.hostname || null,
+          };
+        })
+        .sort((a, b) => new Date(b.last_seen_at) - new Date(a.last_seen_at));
+    }
+
+    return rows.map((row) => {
+      const mon = monitoredByIp.get(row.ip_address) || null;
+      return {
+        id: Number(row.id),
+        unit_id: Number(row.unit_id),
+        ip_address: row.ip_address,
+        mac_address: row.mac_address || null,
+        suggested_type: row.suggested_type || 'OTHER',
+        hostname_hint: row.hostname_hint || null,
+        vendor: row.vendor || null,
+        model: row.model || null,
+        open_ports: parseJsonSafe(row.open_ports_json, row.open_ports || []),
+        snmp_responsive: Boolean(Number(row.snmp_responsive || 0)),
+        discovered_by_machine_id: row.discovered_by_machine_id ? Number(row.discovered_by_machine_id) : null,
+        discovered_by_hostname: row.discovered_by_hostname || null,
+        last_seen_at: row.last_seen_at,
+        already_monitored: Boolean(mon),
+        monitored_device_id: mon ? mon.id : null,
+      };
+    });
+  }
+
+  async listNetworkDeviceAlerts({ unitId = null, deviceId = null, status = null, limit = 50 } = {}) {
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+    if (this.mode === 'mysql') {
+      try {
+        const where = [];
+        const params = [];
+        if (unitId) {
+          where.push('a.unit_id = ?');
+          params.push(Number(unitId));
+        }
+        if (deviceId) {
+          where.push('a.device_id = ?');
+          params.push(Number(deviceId));
+        }
+        if (status && status !== 'ALL') {
+          if (status === 'ACTIVE') {
+            where.push(`a.status IN ('OPEN', 'ACKNOWLEDGED')`);
+          } else {
+            where.push('a.status = ?');
+            params.push(String(status).toUpperCase());
+          }
+        }
+        params.push(safeLimit);
+        const [rows] = await this.pool.query(
+          `SELECT a.*,
+                  nd.name AS device_name,
+                  nd.device_type,
+                  nd.ip_address AS device_ip,
+                  u.name AS unit_name,
+                  s.name AS sector_name
+             FROM network_device_alerts a
+             JOIN network_devices nd ON nd.id = a.device_id
+             JOIN health_units u ON u.id = a.unit_id
+             LEFT JOIN sectors s ON s.id = nd.sector_id
+             ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+            ORDER BY a.opened_at DESC, a.id DESC
+            LIMIT ?`,
+          params
+        );
+        return rows;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return [];
+        throw err;
+      }
+    }
+
+    return this.networkDeviceAlerts
+      .filter((a) => {
+        if (unitId && Number(a.unit_id) !== Number(unitId)) return false;
+        if (deviceId && Number(a.device_id) !== Number(deviceId)) return false;
+        if (status && status !== 'ALL') {
+          if (status === 'ACTIVE') {
+            if (a.status !== 'OPEN' && a.status !== 'ACKNOWLEDGED') return false;
+          } else if (a.status !== String(status).toUpperCase()) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .slice(0, safeLimit)
+      .map((a) => {
+        const d = this.networkDevices.find((x) => Number(x.id) === Number(a.device_id));
+        const u = this.units.find((x) => Number(x.id) === Number(a.unit_id));
+        const s = this.sectors.find((x) => Number(x.id) === Number(d?.sector_id));
+        return {
+          ...a,
+          device_name: d?.name || 'Ativo de Rede',
+          device_type: d?.device_type || 'OTHER',
+          device_ip: d?.ip_address || '',
+          unit_name: u?.name || 'Unidade',
+          sector_name: s?.name || null,
+        };
+      });
+  }
+
+  async acknowledgeNetworkDeviceAlert(alertId, userName) {
+    const id = Number(alertId);
+    const ackBy = String(userName || 'Operador').trim().slice(0, 120);
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute('SELECT * FROM network_device_alerts WHERE id = ? LIMIT 1', [
+        id,
+      ]);
+      if (!rows[0]) return null;
+      await this.pool.execute(
+        `UPDATE network_device_alerts
+            SET status = 'ACKNOWLEDGED', acknowledged_at = NOW(), acknowledged_by = ?
+          WHERE id = ? AND status = 'OPEN'`,
+        [ackBy, id]
+      );
+      const [updated] = await this.pool.execute('SELECT * FROM network_device_alerts WHERE id = ?', [id]);
+      return updated[0];
+    }
+
+    const found = this.networkDeviceAlerts.find((a) => Number(a.id) === id);
+    if (!found) return null;
+    if (found.status === 'OPEN') {
+      found.status = 'ACKNOWLEDGED';
+      found.acknowledged_at = new Date().toISOString();
+      found.acknowledged_by = ackBy;
+    }
+    return { ...found };
   }
 }
 

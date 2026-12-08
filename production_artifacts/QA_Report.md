@@ -1156,3 +1156,19 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **E2E Visual Chrome Headless (`qa_ciclo71_remote.mjs`)** | **`QA_CICLO71_ALL_PASS`** (`T1`–`T8`) — configuração e ativação do servidor, download `pulso-remote-setup.ps1`, sync em tempo real via Socket.io (`Estações prontas: 1 / 6`), cartão `Pronto · 1 clique` com ID `842 910 331` no `DiagnosticDrawer`, sessão auditada com URI `pulso-remote://` + senha mascarada + aviso LGPD entregue ao agente, encerramento ativando rotação (`remote_rotate_requested: true`) e histórico persistido (`Chamado #4412`), RBAC somente leitura em `VIEWER`, `1280×720` zero overflow (`1280/1280`), `jsErrors = []`, `httpErrors = []`. | **APROVADO** |
 
 **Parecer do Gate de Qualidade — Ciclo #71:** **APROVADO PELO `@qa` E `@security`**.
+
+---
+
+## Ciclo #72 — Monitoramento e Controle de Switches, Impressoras e Equipamentos de Rede via Sonda Local — 2026-12-08
+
+**Escopo Homologado:** Migration `15_network_devices_monitoring.sql` (`unit_probe_settings`, `network_devices`, `network_device_snapshots`, `network_device_alerts`, `network_discovered_devices` registrada em `deploy_rmm_update.sh`), serviço de domínio e cofre SNMP AES-256-GCM `backend/src/services/networkMonitoring.js`, rotas REST + Socket.io (`network:*`) + integração n8n/WhatsApp (`triggerN8nNetworkDeviceWebhook`) com eleição e failover automático de sonda em `GET /api/agent/pending`, agente nativo Windows **`v2.10.0-native-exe`** (`SnmpV2Client` BER puro somente leitura + `NetworkProbeEngine` ICMP/TCP/SNMP/IPP/`SendARP`/OUI/Discovery `/24` + `--test-probe`), sub-aba **`Inventário → Ativos de Rede`** (`NetworkDevicesView.jsx`), **Drawer de Diagnóstico** (`NetworkDeviceDrawer.jsx`), renderização **Digital Twin 3D** (`NetworkDeviceModel.jsx`) e indicadores integrados ao **Painel NOC** (`NetworkOverviewView.jsx`) e **Monitoramento** (`MonitoringAuditView.jsx`).
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`31/31` PASS** (`fail 0`, `8,17s`), incluindo **Suíte #31** (cofre AES-256-GCM sem vazamento em leitura, bloqueio anti-SSRF RFC 1918, eleição + failover automático de sonda entre 2 PCs, isolamento multi-unidade, histerese 2 falhas para `OFFLINE` + resolução automática, toner baixo / nobreak em bateria / portas de switch, rate limit `429` em discovery `/24`, modo manutenção e RBAC `VIEWER`/`TECH_N1`/`ADMIN_N2`). | **APROVADO** |
+| **Agente Nativo `v2.10.0-native-exe` & Self-Tests** | `csc.exe` compilação limpa para `backend/public/IpojucaRMM-Setup.exe` (`207.872 B`, FileVersion `2.10.0.0`, SHA-256 `e88e29a75982e3bda2aa29f1e0720b3e0c9d5d088f25c8b9cf8bd54c769d5a43`); `--test-probe` → **`PROBE_SELFTEST_OK` (`exit 0`)**, `--test-policy` → **`POLICY_SELFTEST_OK` (`exit 0`)** e `--test-remote` → **`REMOTE_SELFTEST_OK` (`exit 0`)**. | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`685` módulos em `11,23s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo72_network_devices.mjs`)** | **`QA_CICLO72_ALL_PASS`** (`T1`–`T7`) — sub-aba `Ativos de Rede` acima da dobra (`4` ativos + KPIs + métricas SNMP), Drawer da Impressora (`toner 11%`, `18.429 páginas`, `Latência 7 ms`, `Uptime 4d 18h`, `SNMP Ativo`), Drawer do Switch (`12/16 portas UP`, grade 4×4 `1 Gbps`/`100 Mbps`/`DOWN`), descoberta assistida + promoção 1-clique (`4 → 5` ativos), Painel NOC & Monitoramento integrados, Digital Twin 3D com impressora PBR e LED de status na Recepção, RBAC `VIEWER` somente leitura, `1280×720` zero overflow, `jsErrors = []`, `httpErrors = []`. | **APROVADO** |
+
+**Parecer do Gate de Qualidade — Ciclo #72:** **APROVADO PELO `@qa` E `@security`**.
+

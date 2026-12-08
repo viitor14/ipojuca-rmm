@@ -443,6 +443,7 @@ export function MonitoringAuditView({
   units = [],
   allMachines = [],
   alerts = [],
+  networkAlerts = [],
   currentUser,
   latestAuditEvent = null,
   onOpenMachineInMap,
@@ -536,8 +537,24 @@ export function MonitoringAuditView({
       })
       .filter(Boolean);
 
-    return [...liveInactivity, ...alerts];
-  }, [allMachines, alerts]);
+    const normalizedNetAlerts = (networkAlerts || []).map((na) => ({
+      id: `net-${na.id}`,
+      machine_id: null,
+      network_device_id: na.device_id,
+      unit_id: na.unit_id,
+      hostname: `${na.device_name || 'Ativo de Rede'} (${na.device_ip || 'LAN'})`,
+      unit_name: na.unit_name || '',
+      severity: na.severity === 'OFFLINE' ? 'CRITICAL' : na.severity || 'WARNING',
+      metric_name: na.alert_type || 'NETWORK_DEVICE',
+      status: na.status || 'OPEN',
+      message: na.message,
+      created_at: na.opened_at || new Date().toISOString(),
+      external_ticket_id: na.external_ticket_id || null,
+      is_network_device: true,
+    }));
+
+    return [...liveInactivity, ...normalizedNetAlerts, ...alerts];
+  }, [allMachines, alerts, networkAlerts]);
 
   const alertKpis = useMemo(() => {
     let open = 0;

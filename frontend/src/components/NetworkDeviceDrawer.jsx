@@ -1,0 +1,1026 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import styled from 'styled-components';
+import { rmmApi } from '../services/api';
+import {
+  IconClose,
+  IconRefresh,
+  IconPrinter,
+  IconHardDrive,
+  IconWifi,
+  IconPower,
+  IconActivity,
+  IconCopy,
+  IconCheck,
+  IconMapPin,
+  IconEdit,
+  IconTrash,
+  IconMonitor,
+  IconAlertTriangle,
+  IconCheckCircle,
+  IconShieldCheck,
+  IconClock,
+} from './Icons';
+
+export const DEVICE_TYPE_META = {
+  PRINTER: { label: 'Impressora', short: 'Impressora', color: '#2D6A4F' },
+  SWITCH: { label: 'Switch', short: 'Switch', color: '#1D4ED8' },
+  ROUTER: { label: 'Roteador', short: 'Roteador', color: '#0F766E' },
+  ACCESS_POINT: { label: 'Access Point', short: 'Wi-Fi AP', color: '#6D28D9' },
+  UPS: { label: 'Nobreak (UPS)', short: 'Nobreak', color: '#B45309' },
+  OTHER: { label: 'Ativo de Rede', short: 'Outro', color: '#475569' },
+};
+
+export const DEVICE_STATUS_META = {
+  ONLINE: { label: 'Online', bg: 'rgba(31, 122, 84, 0.12)', fg: '#166534', dot: '#1F7A54' },
+  WARNING: { label: 'Atenção', bg: 'rgba(217, 119, 6, 0.14)', fg: '#92400E', dot: '#D97706' },
+  CRITICAL: { label: 'Crítico', bg: 'rgba(200, 30, 30, 0.12)', fg: '#991B1B', dot: '#C81E1E' },
+  OFFLINE: { label: 'Offline', bg: 'rgba(200, 30, 30, 0.12)', fg: '#991B1B', dot: '#C81E1E' },
+  UNKNOWN: { label: 'Aguardando', bg: 'rgba(100, 116, 139, 0.12)', fg: '#475569', dot: '#64748B' },
+};
+
+const TONER_COLORS = {
+  black: '#1F2937',
+  cyan: '#0284C7',
+  magenta: '#BE185D',
+  yellow: '#CA8A04',
+  drum: '#64748B',
+};
+
+export function renderDeviceTypeIcon(type, size = 15) {
+  switch (type) {
+    case 'PRINTER':
+      return <IconPrinter size={size} />;
+    case 'SWITCH':
+      return <IconHardDrive size={size} />;
+    case 'ROUTER':
+    case 'ACCESS_POINT':
+      return <IconWifi size={size} />;
+    case 'UPS':
+      return <IconPower size={size} />;
+    default:
+      return <IconActivity size={size} />;
+  }
+}
+
+export function formatUptimeShort(seconds) {
+  if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return '—';
+  const s = Math.max(0, Math.floor(Number(seconds)));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
+const Backdrop = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(15, 23, 42, 0.28);
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: auto;
+`;
+
+const DrawerPanel = styled.aside`
+  width: min(470px, 96vw);
+  height: 100vh;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border-left: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  box-shadow: -8px 0 28px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: ${({ theme }) => theme.colors.textPrimary};
+`;
+
+const DrawerHeader = styled.div`
+  padding: 16px 20px;
+  border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+
+  .title-wrap {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 1.06rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    word-break: break-word;
+  }
+
+  .sub-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.75rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+`;
+
+const CloseBtn = styled.button`
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textSecondary};
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    color: ${({ theme }) => theme.colors.textPrimary};
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+  }
+`;
+
+const DrawerBody = styled.div`
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`;
+
+const StatusPill = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: ${({ $bg }) => $bg};
+  color: ${({ $fg }) => $fg};
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: ${({ $dot }) => $dot};
+  }
+`;
+
+const MonoChip = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+`;
+
+const StatStrip = styled.div`
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.md};
+  overflow: hidden;
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+
+  .cell {
+    padding: 10px 10px;
+    border-right: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .cell:last-child {
+    border-right: none;
+  }
+
+  .lbl {
+    font-size: 0.66rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textMuted};
+    text-transform: uppercase;
+  }
+
+  .val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+`;
+
+const SectionCard = styled.section`
+  flex-shrink: 0;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.md};
+  padding: 13px 14px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sec-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .sec-sub {
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+`;
+
+const TonerRow = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  .t-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.76rem;
+  }
+
+  .t-name {
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-weight: 500;
+  }
+
+  .t-pct {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-weight: 700;
+    color: ${({ $warn, $crit }) => ($crit ? '#C81E1E' : $warn ? '#B45309' : '#1E2420')};
+  }
+
+  .t-bar {
+    height: 8px;
+    border-radius: 999px;
+    background: #e7ebe8;
+    overflow: hidden;
+  }
+
+  .t-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: ${({ $color }) => $color || '#1F2937'};
+    transition: width 240ms ease;
+  }
+`;
+
+const PortGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+`;
+
+const PortTile = styled.div`
+  border: 1px solid ${({ $up }) => ($up ? 'rgba(31, 122, 84, 0.35)' : '#E2E8F0')};
+  background: ${({ $up }) => ($up ? 'rgba(31, 122, 84, 0.08)' : '#F8FAFC')};
+  border-radius: 6px;
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  .p-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: ${({ $up }) => ($up ? '#166534' : '#64748B')};
+  }
+
+  .p-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: ${({ $up }) => ($up ? '#1F7A54' : '#CBD5E1')};
+  }
+
+  .p-name {
+    font-size: 0.65rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .p-spd {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.63rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+`;
+
+const HistoryBars = styled.div`
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 40px;
+  padding-top: 4px;
+
+  .bar {
+    flex: 1;
+    min-width: 6px;
+    border-radius: 3px 3px 0 0;
+    transition: height 180ms ease;
+  }
+`;
+
+const ActionGrid = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
+const Btn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 33px;
+  padding: 0 11px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid
+    ${({ $variant, theme }) =>
+      $variant === 'primary'
+        ? theme.colors.brandPrimary
+        : $variant === 'danger'
+        ? 'rgba(200, 30, 30, 0.35)'
+        : theme.colors.borderStrong};
+  background: ${({ $variant, theme }) =>
+    $variant === 'primary'
+      ? theme.colors.brandPrimary
+      : $variant === 'danger'
+      ? 'rgba(200, 30, 30, 0.06)'
+      : theme.colors.bgSurface};
+  color: ${({ $variant, theme }) =>
+    $variant === 'primary'
+      ? '#FFFFFF'
+      : $variant === 'danger'
+      ? '#B91C1C'
+      : theme.colors.textPrimary};
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    filter: brightness(0.97);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+`;
+
+const NoticeBanner = styled.div`
+  flex-shrink: 0;
+  padding: 9px 11px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  background: ${({ $tone }) =>
+    $tone === 'ok'
+      ? 'rgba(31, 122, 84, 0.1)'
+      : $tone === 'danger'
+      ? 'rgba(200, 30, 30, 0.09)'
+      : 'rgba(217, 119, 6, 0.11)'};
+  color: ${({ $tone }) =>
+    $tone === 'ok' ? '#166534' : $tone === 'danger' ? '#991B1B' : '#92400E'};
+  border: 1px solid
+    ${({ $tone }) =>
+      $tone === 'ok'
+        ? 'rgba(31, 122, 84, 0.25)'
+        : $tone === 'danger'
+        ? 'rgba(200, 30, 30, 0.25)'
+        : 'rgba(217, 119, 6, 0.28)'};
+`;
+
+const AlertRow = styled.div`
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+
+  .a-msg {
+    color: ${({ theme }) => theme.colors.textPrimary};
+    line-height: 1.35;
+  }
+
+  .a-meta {
+    font-size: 0.68rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    margin-top: 2px;
+  }
+`;
+
+const KeyValueList = styled.div`
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  row-gap: 6px;
+  column-gap: 10px;
+  font-size: 0.75rem;
+
+  .k {
+    color: ${({ theme }) => theme.colors.textMuted};
+    font-weight: 600;
+  }
+
+  .v {
+    color: ${({ theme }) => theme.colors.textPrimary};
+    word-break: break-word;
+  }
+
+  .mono {
+    font-family: ${({ theme }) => theme.fonts.mono};
+  }
+`;
+
+export function NetworkDeviceDrawer({
+  token,
+  deviceId,
+  currentUser,
+  syncNonce = 0,
+  onClose,
+  onEditDevice,
+  onDeletedDevice,
+  onUpdatedDevice,
+  onOpenUnitInMap,
+  onOpenProbeMachine,
+}) {
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [copiedIp, setCopiedIp] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  const canOperate = currentUser?.role === 'TECH_N1' || currentUser?.role === 'ADMIN_N2';
+  const isAdmin = currentUser?.role === 'ADMIN_N2';
+
+  const loadDetail = useCallback(async () => {
+    if (!token || !deviceId) return;
+    try {
+      const data = await rmmApi.getNetworkDeviceDetail(token, deviceId);
+      setDetail(data);
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message || 'Falha ao carregar ativo de rede.' });
+    } finally {
+      setLoading(false);
+    }
+  }, [token, deviceId]);
+
+  useEffect(() => {
+    setLoading(true);
+    setFeedback(null);
+    loadDetail();
+  }, [loadDetail, syncNonce]);
+
+  if (!deviceId) return null;
+
+  const device = detail?.device || null;
+  const snapshots = detail?.snapshots || [];
+  const alerts = detail?.alerts || [];
+  const unitProbe = detail?.unit_probe || null;
+  const metrics = device?.metrics || {};
+  const typeMeta = DEVICE_TYPE_META[device?.device_type] || DEVICE_TYPE_META.OTHER;
+  const statusMeta = device?.maintenance_mode
+    ? { label: 'Em manutenção', bg: 'rgba(100, 116, 139, 0.14)', fg: '#334155', dot: '#64748B' }
+    : DEVICE_STATUS_META[device?.health_status] || DEVICE_STATUS_META.UNKNOWN;
+
+  const handleCopyIp = () => {
+    if (!device?.ip_address) return;
+    navigator.clipboard?.writeText(device.ip_address).catch(() => {});
+    setCopiedIp(true);
+    setTimeout(() => setCopiedIp(false), 1800);
+  };
+
+  const handleProbeNow = async () => {
+    if (!device || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await rmmApi.probeNetworkDeviceNow(token, device.id);
+      setFeedback({
+        tone: 'ok',
+        text: `Sondagem imediata enviada para a sonda ${res.probe_machine?.hostname || 'da unidade'}. Os dados atualizam em alguns segundos.`,
+      });
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleMaintenance = async () => {
+    if (!device || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const nextVal = !device.maintenance_mode;
+      const res = await rmmApi.updateNetworkDevice(token, device.id, {
+        maintenance_mode: nextVal,
+      });
+      setFeedback({
+        tone: 'ok',
+        text: nextVal
+          ? 'Modo manutenção ativado — alertas deste ativo foram silenciados.'
+          : 'Modo manutenção desativado — monitoramento normal retomado.',
+      });
+      onUpdatedDevice?.(res.device);
+      await loadDetail();
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAckAlert = async (alertId) => {
+    try {
+      await rmmApi.acknowledgeNetworkAlert(token, alertId);
+      await loadDetail();
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!device || !isAdmin || busy) return;
+    if (!window.confirm(`Remover "${device.name}" (${device.ip_address}) do monitoramento?`)) return;
+    setBusy(true);
+    try {
+      await rmmApi.deleteNetworkDevice(token, device.id);
+      onDeletedDevice?.(device.id);
+      onClose?.();
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message });
+      setBusy(false);
+    }
+  };
+
+  const maxLat = Math.max(
+    20,
+    ...snapshots.map((s) => (s.latency_ms !== null && s.latency_ms !== undefined ? Number(s.latency_ms) : 0))
+  );
+
+  return (
+    <Backdrop onClick={onClose} data-network-drawer="true">
+      <DrawerPanel onClick={(e) => e.stopPropagation()}>
+        <DrawerHeader>
+          <div className="title-wrap">
+            <span className="eyebrow">
+              {renderDeviceTypeIcon(device?.device_type, 13)}
+              {typeMeta.label}
+              {device?.unit_name ? ` · ${device.unit_name}` : ''}
+            </span>
+            <h2>{device?.name || (loading ? 'Carregando ativo...' : 'Ativo de Rede')}</h2>
+            {device && (
+              <div className="sub-meta">
+                <StatusPill $bg={statusMeta.bg} $fg={statusMeta.fg} $dot={statusMeta.dot}>
+                  <span className="dot" />
+                  {statusMeta.label}
+                </StatusPill>
+                <MonoChip type="button" onClick={handleCopyIp} title="Copiar endereço IP">
+                  {device.ip_address}
+                  {copiedIp ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                </MonoChip>
+                {device.sector_name && <span>{device.sector_name}</span>}
+              </div>
+            )}
+          </div>
+          <CloseBtn type="button" onClick={onClose} aria-label="Fechar painel do ativo">
+            <IconClose size={16} />
+          </CloseBtn>
+        </DrawerHeader>
+
+        <DrawerBody>
+          {loading && !device && (
+            <NoticeBanner $tone="ok">Carregando telemetria do ativo de rede...</NoticeBanner>
+          )}
+
+          {feedback && <NoticeBanner $tone={feedback.tone}>{feedback.text}</NoticeBanner>}
+
+          {device && (
+            <>
+              {device.status_reason && device.health_status !== 'ONLINE' && (
+                <NoticeBanner
+                  $tone={
+                    device.health_status === 'OFFLINE' || device.health_status === 'CRITICAL'
+                      ? 'danger'
+                      : 'warn'
+                  }
+                >
+                  <strong>Diagnóstico:</strong> {device.status_reason}
+                </NoticeBanner>
+              )}
+
+              <StatStrip>
+                <div className="cell">
+                  <span className="lbl">Latência</span>
+                  <span className="val">
+                    {device.latency_ms !== null && device.latency_ms !== undefined
+                      ? `${device.latency_ms} ms`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="cell">
+                  <span className="lbl">Perda</span>
+                  <span className="val">
+                    {device.packet_loss_pct !== null && device.packet_loss_pct !== undefined
+                      ? `${device.packet_loss_pct}%`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="cell">
+                  <span className="lbl">Uptime</span>
+                  <span className="val">{formatUptimeShort(device.uptime_seconds)}</span>
+                </div>
+                <div className="cell">
+                  <span className="lbl">SNMP</span>
+                  <span className="val">{metrics.snmp_ok ? 'Ativo' : metrics.ipp_ok ? 'IPP' : 'ICMP/TCP'}</span>
+                </div>
+              </StatStrip>
+
+              {/* AÇÕES OPERACIONAIS SEGURAS */}
+              <SectionCard>
+                <div className="sec-head">
+                  <span className="sec-title">
+                    <IconShieldCheck size={14} /> Ações operacionais
+                  </span>
+                  {unitProbe?.elected_machine && (
+                    <span className="sec-sub">
+                      Sonda: <strong>{unitProbe.elected_machine.hostname}</strong>
+                      {unitProbe.failover_active ? ' (failover)' : ''}
+                    </span>
+                  )}
+                </div>
+
+                <ActionGrid>
+                  {canOperate && (
+                    <Btn type="button" $variant="primary" onClick={handleProbeNow} disabled={busy}>
+                      <IconRefresh size={14} /> Testar agora
+                    </Btn>
+                  )}
+
+                  {unitProbe?.elected_machine && onOpenProbeMachine && (
+                    <Btn
+                      type="button"
+                      onClick={() => onOpenProbeMachine(unitProbe.elected_machine.id)}
+                      title="Abrir estação sonda da mesma LAN (para acessar a interface web via RustDesk)"
+                    >
+                      <IconMonitor size={14} />
+                      {unitProbe.elected_machine.rustdesk_ready
+                        ? 'Acessar via Sonda (RustDesk)'
+                        : 'Abrir PC Sonda'}
+                    </Btn>
+                  )}
+
+                  {device.management_url && (
+                    <Btn
+                      type="button"
+                      onClick={() => window.open(device.management_url, '_blank', 'noopener,noreferrer')}
+                    >
+                      Abrir interface web
+                    </Btn>
+                  )}
+
+                  {device.sector_id && onOpenUnitInMap && (
+                    <Btn
+                      type="button"
+                      onClick={() => {
+                        onOpenUnitInMap(device.unit_id, device.id);
+                        onClose?.();
+                      }}
+                    >
+                      <IconMapPin size={14} /> Ver no Mapa 3D
+                    </Btn>
+                  )}
+
+                  {canOperate && (
+                    <Btn type="button" onClick={handleToggleMaintenance} disabled={busy}>
+                      {device.maintenance_mode ? 'Sair de manutenção' : 'Modo manutenção'}
+                    </Btn>
+                  )}
+
+                  {canOperate && onEditDevice && (
+                    <Btn type="button" onClick={() => onEditDevice(device)}>
+                      <IconEdit size={14} /> Editar
+                    </Btn>
+                  )}
+
+                  {isAdmin && (
+                    <Btn type="button" $variant="danger" onClick={handleDelete} disabled={busy}>
+                      <IconTrash size={14} /> Excluir
+                    </Btn>
+                  )}
+                </ActionGrid>
+              </SectionCard>
+
+              {/* SEÇÃO ESPECIALIZADA: IMPRESSORA */}
+              {device.device_type === 'PRINTER' && (
+                <SectionCard>
+                  <div className="sec-head">
+                    <span className="sec-title">
+                      <IconPrinter size={14} /> Suprimentos & Impressão
+                    </span>
+                    {metrics.page_count !== null && metrics.page_count !== undefined && (
+                      <span className="sec-sub">
+                        <strong>{Number(metrics.page_count).toLocaleString('pt-BR')}</strong> páginas
+                      </span>
+                    )}
+                  </div>
+
+                  {Array.isArray(metrics.printer_errors) && metrics.printer_errors.length > 0 && (
+                    <NoticeBanner $tone="danger">
+                      <IconAlertTriangle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      <strong>Alertas de hardware:</strong> {metrics.printer_errors.join(' · ')}
+                    </NoticeBanner>
+                  )}
+
+                  {Array.isArray(metrics.toners) && metrics.toners.length > 0 ? (
+                    metrics.toners.map((t, idx) => {
+                      const pct = t.level_pct;
+                      const isCrit = pct !== null && pct <= Number(device.toner_crit_pct ?? 5);
+                      const isWarn = pct !== null && !isCrit && pct <= Number(device.toner_warn_pct ?? 15);
+                      return (
+                        <TonerRow
+                          key={`${t.name}-${idx}`}
+                          $color={TONER_COLORS[t.color] || TONER_COLORS.black}
+                          $warn={isWarn}
+                          $crit={isCrit}
+                        >
+                          <div className="t-top">
+                            <span className="t-name">{t.name}</span>
+                            <span className="t-pct">{pct !== null ? `${pct}%` : 'OK'}</span>
+                          </div>
+                          <div className="t-bar">
+                            <div className="t-fill" style={{ width: `${pct !== null ? pct : 100}%` }} />
+                          </div>
+                        </TonerRow>
+                      );
+                    })
+                  ) : (
+                    <span className="sec-sub">
+                      {metrics.snmp_ok
+                        ? 'Esta impressora respondeu ao SNMP, mas não expôs a tabela de suprimentos Printer-MIB.'
+                        : 'Ative SNMP v2c (community "public") na interface web da impressora para ler nível de toner e páginas.'}
+                    </span>
+                  )}
+                </SectionCard>
+              )}
+
+              {/* SEÇÃO ESPECIALIZADA: SWITCH / ROTEADOR / ACCESS POINT */}
+              {(device.device_type === 'SWITCH' ||
+                device.device_type === 'ROUTER' ||
+                device.device_type === 'ACCESS_POINT') && (
+                <SectionCard>
+                  <div className="sec-head">
+                    <span className="sec-title">
+                      <IconHardDrive size={14} /> Interfaces & Portas
+                    </span>
+                    {metrics.ports_total ? (
+                      <span className="sec-sub">
+                        <strong>{metrics.ports_up ?? 0}</strong> / {metrics.ports_total} UP
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {Array.isArray(metrics.ports) && metrics.ports.length > 0 ? (
+                    <PortGrid>
+                      {metrics.ports.map((p) => (
+                        <PortTile
+                          key={`${p.index}-${p.name}`}
+                          $up={p.status === 'UP'}
+                          title={`${p.name} — ${p.status}${p.speed_mbps ? ` (${p.speed_mbps} Mbps)` : ''}`}
+                        >
+                          <div className="p-top">
+                            <span>#{p.index}</span>
+                            <span className="p-dot" />
+                          </div>
+                          <span className="p-name">{p.name}</span>
+                          <span className="p-spd">
+                            {p.status === 'UP'
+                              ? p.speed_mbps >= 1000
+                                ? `${(p.speed_mbps / 1000).toFixed(0)} Gbps`
+                                : p.speed_mbps
+                                ? `${p.speed_mbps} Mbps`
+                                : 'UP'
+                              : 'DOWN'}
+                          </span>
+                        </PortTile>
+                      ))}
+                    </PortGrid>
+                  ) : (
+                    <span className="sec-sub">
+                      {metrics.snmp_ok
+                        ? 'Sem tabela IF-MIB retornada.'
+                        : 'Habilite SNMP v2c no equipamento para visualizar o mapa de portas UP/DOWN.'}
+                    </span>
+                  )}
+                </SectionCard>
+              )}
+
+              {/* SEÇÃO ESPECIALIZADA: NOBREAK (UPS) */}
+              {device.device_type === 'UPS' && (
+                <SectionCard>
+                  <div className="sec-head">
+                    <span className="sec-title">
+                      <IconPower size={14} /> Energia & Bateria (UPS-MIB)
+                    </span>
+                    <StatusPill
+                      $bg={metrics.on_battery ? 'rgba(200,30,30,0.12)' : 'rgba(31,122,84,0.12)'}
+                      $fg={metrics.on_battery ? '#991B1B' : '#166534'}
+                      $dot={metrics.on_battery ? '#C81E1E' : '#1F7A54'}
+                    >
+                      <span className="dot" />
+                      {metrics.on_battery ? 'Em bateria' : 'Rede elétrica'}
+                    </StatusPill>
+                  </div>
+
+                  <TonerRow
+                    $color={metrics.battery_pct !== null && metrics.battery_pct <= 25 ? '#C81E1E' : '#1F7A54'}
+                    $crit={metrics.battery_pct !== null && metrics.battery_pct <= 25}
+                  >
+                    <div className="t-top">
+                      <span className="t-name">Carga da bateria</span>
+                      <span className="t-pct">
+                        {metrics.battery_pct !== null && metrics.battery_pct !== undefined
+                          ? `${metrics.battery_pct}%`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="t-bar">
+                      <div className="t-fill" style={{ width: `${metrics.battery_pct ?? 0}%` }} />
+                    </div>
+                  </TonerRow>
+
+                  <KeyValueList>
+                    <span className="k">Tensão entrada</span>
+                    <span className="v mono">
+                      {metrics.input_voltage !== null && metrics.input_voltage !== undefined
+                        ? `${metrics.input_voltage} V`
+                        : '—'}
+                    </span>
+                    <span className="k">Carga saída</span>
+                    <span className="v mono">
+                      {metrics.output_load_pct !== null && metrics.output_load_pct !== undefined
+                        ? `${metrics.output_load_pct}%`
+                        : '—'}
+                    </span>
+                  </KeyValueList>
+                </SectionCard>
+              )}
+
+              {/* HISTÓRICO COMPACTO DE SONDAGENS */}
+              {snapshots.length > 0 && (
+                <SectionCard>
+                  <div className="sec-head">
+                    <span className="sec-title">
+                      <IconClock size={14} /> Últimas {snapshots.length} sondagens
+                    </span>
+                    <span className="sec-sub">Disponibilidade e latência</span>
+                  </div>
+                  <HistoryBars>
+                    {snapshots.map((s, idx) => {
+                      const isOff = s.health_status === 'OFFLINE' || s.health_status === 'CRITICAL';
+                      const isWarn = s.health_status === 'WARNING';
+                      const hPct = isOff
+                        ? 100
+                        : Math.max(18, Math.min(100, Math.round(((s.latency_ms || 3) / maxLat) * 100)));
+                      const color = isOff ? '#C81E1E' : isWarn ? '#D97706' : '#1F7A54';
+                      return (
+                        <div
+                          key={s.id || idx}
+                          className="bar"
+                          style={{ height: `${hPct}%`, background: color }}
+                          title={`${s.health_status} · ${s.latency_ms !== null ? `${s.latency_ms}ms` : 'sem resposta'}`}
+                        />
+                      );
+                    })}
+                  </HistoryBars>
+                </SectionCard>
+              )}
+
+              {/* ALERTAS DO EQUIPAMENTO */}
+              {alerts.length > 0 && (
+                <SectionCard>
+                  <div className="sec-head">
+                    <span className="sec-title">
+                      <IconAlertTriangle size={14} /> Histórico de alertas ({alerts.length})
+                    </span>
+                  </div>
+                  {alerts.slice(0, 6).map((a) => (
+                    <AlertRow key={a.id}>
+                      <div>
+                        <div className="a-msg">{a.message}</div>
+                        <div className="a-meta">
+                          {a.status} · {a.alert_type}
+                          {a.acknowledged_by ? ` · Reconhecido por ${a.acknowledged_by}` : ''}
+                        </div>
+                      </div>
+                      {a.status === 'OPEN' && canOperate && (
+                        <Btn type="button" onClick={() => handleAckAlert(a.id)}>
+                          <IconCheckCircle size={13} /> Reconhecer
+                        </Btn>
+                      )}
+                    </AlertRow>
+                  ))}
+                </SectionCard>
+              )}
+
+              {/* IDENTIDADE TÉCNICA */}
+              <SectionCard>
+                <div className="sec-head">
+                  <span className="sec-title">Identidade e configuração</span>
+                </div>
+                <KeyValueList>
+                  <span className="k">Fabricante</span>
+                  <span className="v">{device.vendor || '—'}</span>
+                  <span className="k">Modelo</span>
+                  <span className="v">{device.model || '—'}</span>
+                  <span className="k">MAC Address</span>
+                  <span className="v mono">{device.mac_address || '—'}</span>
+                  <span className="k">Portas abertas</span>
+                  <span className="v mono">
+                    {Array.isArray(metrics.open_ports) && metrics.open_ports.length > 0
+                      ? metrics.open_ports.join(', ')
+                      : '—'}
+                  </span>
+                  <span className="k">sysDescr</span>
+                  <span className="v">{device.sys_descr || '—'}</span>
+                  <span className="k">Intervalo</span>
+                  <span className="v mono">{device.poll_interval_sec}s</span>
+                  <span className="k">Última sonda</span>
+                  <span className="v">
+                    {device.last_checked_at
+                      ? `${new Date(device.last_checked_at).toLocaleString('pt-BR')} (${device.last_probe_hostname || 'sonda'})`
+                      : 'Aguardando 1ª leitura'}
+                  </span>
+                </KeyValueList>
+              </SectionCard>
+            </>
+          )}
+        </DrawerBody>
+      </DrawerPanel>
+    </Backdrop>
+  );
+}

@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.9.4-native-exe');
+  assert.equal(verRes.data.latest_version, '2.10.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.4-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -414,7 +414,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const pollNewerVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.0-native-exe&idle_seconds=420',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.11.0-native-exe&idle_seconds=420',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2700,4 +2700,290 @@ test('30. Hotfix v2.9.4: Detecção OFFLINE em 45s e atualização em tempo real
   const recovered = await repository.findMachineById(machine.id);
   assert.equal(recovered.health_status, 'NORMAL');
   assert.equal(recovered.ip_address, '10.200.44.99');
+});
+
+test('31. Ciclo #72: Monitoramento de Ativos de Rede via Sonda Local (SNMP Vault, Anti-SSRF, Failover, Histerese e Discovery)', async () => {
+  const probe1 = await enrollTestMachine();
+  // Enrola 2ª estação na mesma unidade (failover) e 3ª em outra unidade (isolamento)
+  const probe2 = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-usf-nso-adm02',
+    agentToken: 'tok-usf-nso-adm02-secret',
+    unitId: 1,
+    sectorId: 4,
+    inventory: { hostname: 'USF-NSO-ADM02', ip_address: '10.14.1.12', agent_version: '2.10.0-native-exe' },
+  });
+  const otherUnitProbe = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-poli-rec01',
+    agentToken: 'tok-poli-rec01-secret',
+    unitId: 2,
+    sectorId: 5,
+    inventory: { hostname: 'POLI-REC01', ip_address: '10.14.2.10', agent_version: '2.10.0-native-exe' },
+  });
+  // Atualiza versão da probe1 para 2.10.0 também
+  repository.machines.find((m) => m.id === probe1.id).agent_version = '2.10.0-native-exe';
+
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const probe1Hdr = { 'X-Agent-Uuid': 'agt-usf-nso-rec01', 'X-Agent-Token': 'tok-usf-nso-rec01-secret' };
+  const probe2Hdr = { 'X-Agent-Uuid': 'agt-usf-nso-adm02', 'X-Agent-Token': 'tok-usf-nso-adm02-secret' };
+  const otherUnitHdr = { 'X-Agent-Uuid': 'agt-poli-rec01', 'X-Agent-Token': 'tok-poli-rec01-secret' };
+
+  // 1. Healthcheck expõe nova capability
+  const health = await requestJson('GET', '/api/health');
+  assert.ok(health.data.capabilities.includes('network:devices-probe'));
+
+  // 2. RBAC: VIEWER não pode criar, descobrir nem alterar sonda; TECH_N1 não pode configurar sonda nem excluir
+  const viewerCreate = await requestJson('POST', '/api/network/devices', {
+    headers: viewerHdr,
+    body: { unit_id: 1, name: 'Imp Rec', device_type: 'PRINTER', ip_address: '10.14.1.50' },
+  });
+  assert.equal(viewerCreate.status, 403);
+
+  const techProbeCfg = await requestJson('PUT', '/api/network/units/1/probe', {
+    headers: techHdr,
+    body: { probe_mode: 'PINNED', preferred_machine_id: probe1.id },
+  });
+  assert.equal(techProbeCfg.status, 403);
+
+  // 3. Anti-SSRF RFC 1918: rejeita IPs públicos, loopback, metadata cloud e broadcast
+  for (const badIp of ['8.8.8.8', '127.0.0.1', '169.254.169.254', '10.14.1.255', '172.32.0.1']) {
+    const badRes = await requestJson('POST', '/api/network/devices', {
+      headers: techHdr,
+      body: { unit_id: 1, name: 'Alvo Proibido', device_type: 'SWITCH', ip_address: badIp },
+    });
+    assert.equal(badRes.status, 400, `Deve bloquear IP fora RFC 1918: ${badIp}`);
+  }
+
+  // 4. Cadastro de Impressora, Switch e Nobreak (com community SNMP secreta cifrada em AES-256-GCM)
+  const secretComm = 'ipojuca_snmp_ro_2026';
+  const cPrinter = await requestJson('POST', '/api/network/devices', {
+    headers: techHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'HP LaserJet Recepção',
+      device_type: 'PRINTER',
+      ip_address: '10.14.1.50',
+      snmp_community: secretComm,
+      sync_approved_printer: true,
+    },
+  });
+  assert.equal(cPrinter.status, 201);
+  const printerId = cPrinter.data.device.id;
+  assert.equal(cPrinter.data.device.has_snmp_community, true);
+  assert.equal(JSON.stringify(cPrinter.data).includes(secretComm), false, 'Community SNMP não pode vazar na resposta');
+  assert.ok(repository.approvedPrinters.some((p) => p.ip_address === '10.14.1.50'));
+
+  const cSwitch = await requestJson('POST', '/api/network/devices', {
+    headers: techHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 4,
+      name: 'Switch Core 24P USF',
+      device_type: 'SWITCH',
+      ip_address: '10.14.1.2',
+      snmp_community: 'public',
+    },
+  });
+  assert.equal(cSwitch.status, 201);
+  const switchId = cSwitch.data.device.id;
+
+  const cUps = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 4,
+      name: 'Nobreak Rack TI',
+      device_type: 'UPS',
+      ip_address: '10.14.1.3',
+    },
+  });
+  assert.equal(cUps.status, 201);
+  const upsId = cUps.data.device.id;
+
+  // Confirma que community está cifrada no banco e não vaza no GET list nem detail
+  const rawPrinter = await repository.findNetworkDeviceByIdRaw(printerId);
+  assert.ok(rawPrinter.snmp_community_enc.startsWith('aes256gcm:'));
+  assert.equal(rawPrinter.snmp_community_enc.includes(secretComm), false);
+
+  const listAll = await requestJson('GET', '/api/network/devices?unitId=1', { headers: viewerHdr });
+  assert.equal(listAll.status, 200);
+  assert.equal(listAll.data.devices.length, 3);
+  assert.equal(JSON.stringify(listAll.data).includes(secretComm), false);
+  assert.equal(listAll.data.unit_probes[1].elected_machine.id, probe1.id);
+
+  // 5. Sonda eleita (probe1) recebe os 3 jobs via /api/agent/pending; probe2 (standby) recebe []
+  const p2Standby = await requestJson('GET', '/api/agent/pending', { headers: probe2Hdr });
+  assert.equal(p2Standby.status, 200);
+  assert.equal(p2Standby.data.network_probe_jobs.length, 0, 'Estação standby não deve duplicar sondagem');
+
+  const p1Jobs = await requestJson('GET', '/api/agent/pending', { headers: probe1Hdr });
+  assert.equal(p1Jobs.status, 200);
+  assert.equal(p1Jobs.data.network_probe_jobs.length, 3);
+  const printerJob = p1Jobs.data.network_probe_jobs.find((j) => j.device_id === printerId);
+  assert.equal(printerJob.snmp_community, secretComm, 'Sonda autorizada recebe community para consulta SNMP');
+
+  // 6. Sonda da Unidade 2 NÃO consegue alterar ativos da Unidade 1 (isolamento multi-unidade)
+  const spoofReport = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: otherUnitHdr,
+    body: { reports: [{ device_id: printerId, reachable: false }] },
+  });
+  assert.equal(spoofReport.status, 200);
+  assert.equal(spoofReport.data.processed, 0, 'Sonda de outra unidade não pode sobrescrever ativo alheio');
+
+  // 7. Relatório real da Sonda 1: Impressora com toner baixo (12%) + Switch saudável 18/24 UP + Nobreak em bateria (40%)
+  const rep1 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: probe1Hdr,
+    body: {
+      reports: [
+        {
+          device_id: printerId,
+          reachable: true,
+          latency_ms: 4,
+          mac_address: '3c:d9:2b:11:22:33',
+          vendor: 'HP',
+          model: 'HP LaserJet Pro M404dn',
+          metrics: {
+            snmp_ok: true,
+            open_ports: [9100, 631, 80],
+            page_count: 14820,
+            toners: [{ name: 'Toner Preto CF258A', color: 'black', level_pct: 12 }],
+            printer_errors: [],
+          },
+        },
+        {
+          device_id: switchId,
+          reachable: true,
+          latency_ms: 2,
+          uptime_seconds: 864000,
+          sys_name: 'SW-USF-NSO-01',
+          sys_descr: 'TP-Link TL-SG1024DE 24-Port Gigabit',
+          metrics: {
+            snmp_ok: true,
+            open_ports: [80],
+            ports_total: 24,
+            ports_up: 18,
+            ports: [
+              { index: 1, name: 'GigabitEthernet1/0/1', status: 'UP', speed_mbps: 1000 },
+              { index: 2, name: 'GigabitEthernet1/0/2', status: 'DOWN', speed_mbps: 0 },
+            ],
+          },
+        },
+        {
+          device_id: upsId,
+          reachable: true,
+          latency_ms: 3,
+          metrics: {
+            snmp_ok: true,
+            on_battery: true,
+            seconds_on_battery: 45,
+            battery_pct: 40,
+            input_voltage: 0,
+            output_load_pct: 52,
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(rep1.status, 200);
+  assert.equal(rep1.data.processed, 3);
+  assert.equal(rep1.data.opened_alerts, 2, 'Deve abrir TONER_LOW na impressora e UPS_ON_BATTERY no nobreak');
+
+  const detailPrinter = await requestJson('GET', `/api/network/devices/${printerId}`, { headers: viewerHdr });
+  assert.equal(detailPrinter.data.device.health_status, 'WARNING');
+  assert.equal(detailPrinter.data.device.metrics.min_toner_pct, 12);
+  assert.equal(detailPrinter.data.device.metrics.page_count, 14820);
+  assert.equal(detailPrinter.data.snapshots.length, 1);
+
+  // 8. Histerese anti-falso-positivo no Switch: 1ª falha -> WARNING (0 alerta OFFLINE); 2ª falha -> OFFLINE (abre alerta); retorno -> resolve alerta!
+  const fail1 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: probe1Hdr,
+    body: { reports: [{ device_id: switchId, reachable: false }] },
+  });
+  assert.equal(fail1.data.opened_alerts, 0, '1ª falha não deve abrir alerta OFFLINE');
+  const swAfter1 = await requestJson('GET', `/api/network/devices/${switchId}`, { headers: viewerHdr });
+  assert.equal(swAfter1.data.device.health_status, 'WARNING');
+  assert.equal(swAfter1.data.device.consecutive_failures, 1);
+
+  const fail2 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: probe1Hdr,
+    body: { reports: [{ device_id: switchId, reachable: false }] },
+  });
+  assert.equal(fail2.data.opened_alerts, 1, '2ª falha consecutiva deve abrir alerta OFFLINE');
+  const swAfter2 = await requestJson('GET', `/api/network/devices/${switchId}`, { headers: viewerHdr });
+  assert.equal(swAfter2.data.device.health_status, 'OFFLINE');
+
+  // Recuperação resolve o alerta automaticamente
+  const recSw = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: probe1Hdr,
+    body: { reports: [{ device_id: switchId, reachable: true, latency_ms: 3 }] },
+  });
+  assert.equal(recSw.data.resolved_alerts, 1);
+
+  // 9. Failover automático da Sonda: se probe1 cair OFFLINE, probe2 assume imediatamente!
+  const probe1Mem = repository.machines.find((m) => m.id === probe1.id);
+  probe1Mem.health_status = 'OFFLINE';
+  const probeNow = await requestJson('POST', `/api/network/devices/${switchId}/probe-now`, { headers: techHdr });
+  assert.equal(probeNow.status, 200);
+  assert.equal(probeNow.data.probe_machine.id, probe2.id, 'Failover deve eleger probe2 automaticamente');
+
+  const p2FailoverJobs = await requestJson('GET', '/api/agent/pending', { headers: probe2Hdr });
+  assert.ok(p2FailoverJobs.data.network_probe_jobs.some((j) => j.device_id === switchId));
+
+  // 10. Descoberta assistida na LAN + rate limit 429 + relatório da sonda + marcação already_monitored
+  const disc1 = await requestJson('POST', '/api/network/units/1/discover', {
+    headers: techHdr,
+    body: { subnet_cidr: '10.14.1.0/24' },
+  });
+  assert.equal(disc1.status, 202);
+  assert.equal(disc1.data.probe_machine.id, probe2.id);
+
+  const discRateLimited = await requestJson('POST', '/api/network/units/1/discover', {
+    headers: techHdr,
+    body: { subnet_cidr: '10.14.1.0/24' },
+  });
+  assert.equal(discRateLimited.status, 429, 'Rate limit de 60s deve bloquear 2º discovery imediato');
+
+  const p2DiscPoll = await requestJson('GET', '/api/agent/pending', { headers: probe2Hdr });
+  assert.ok(p2DiscPoll.data.network_discovery_job);
+  assert.equal(p2DiscPoll.data.network_discovery_job.subnet_cidr, '10.14.1.0/24');
+
+  const discReport = await requestJson('POST', '/api/agent/network-discovery-report', {
+    headers: probe2Hdr,
+    body: {
+      devices: [
+        { ip_address: '10.14.1.50', suggested_type: 'PRINTER', vendor: 'HP', model: 'M404dn', open_ports: [9100], snmp_responsive: true },
+        { ip_address: '10.14.1.99', suggested_type: 'SWITCH', vendor: 'Intelbras', model: 'SG 2404 MR', open_ports: [80, 443], snmp_responsive: true },
+        { ip_address: '8.8.8.8', suggested_type: 'ROUTER', vendor: 'External', open_ports: [80] }, // deve ser descartado!
+      ],
+    },
+  });
+  assert.equal(discReport.status, 200);
+  assert.equal(discReport.data.discovered_count, 2, 'IP público 8.8.8.8 deve ser filtrado');
+
+  const discList = await requestJson('GET', '/api/network/units/1/discovered', { headers: viewerHdr });
+  assert.equal(discList.status, 200);
+  const d50 = discList.data.discovered.find((d) => d.ip_address === '10.14.1.50');
+  const d99 = discList.data.discovered.find((d) => d.ip_address === '10.14.1.99');
+  assert.equal(d50.already_monitored, true);
+  assert.equal(d99.already_monitored, false);
+
+  // 11. Modo manutenção silencia alertas + exclusão restrita a ADMIN_N2
+  const maint = await requestJson('PATCH', `/api/network/devices/${upsId}`, {
+    headers: techHdr,
+    body: { maintenance_mode: true },
+  });
+  assert.equal(maint.status, 200);
+  assert.equal(maint.data.device.maintenance_mode, 1);
+  const openUpsAlerts = await requestJson('GET', `/api/network/alerts?deviceId=${upsId}&status=OPEN`, { headers: viewerHdr });
+  assert.equal(openUpsAlerts.data.alerts.length, 0, 'Modo manutenção deve encerrar alertas abertos');
+
+  const techDel = await requestJson('DELETE', `/api/network/devices/${upsId}`, { headers: techHdr });
+  assert.equal(techDel.status, 403);
+  const adminDel = await requestJson('DELETE', `/api/network/devices/${upsId}`, { headers: adminHdr });
+  assert.equal(adminDel.status, 200);
 });

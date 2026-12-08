@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.9.4.0")]
+[assembly: AssemblyVersion("2.10.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.9.4-native-exe";
-        public const string DISPLAY_VERSION = "2.9.4";
+        public const string CURRENT_VERSION = "2.10.0-native-exe";
+        public const string DISPLAY_VERSION = "2.10.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -434,6 +434,7 @@ namespace IpojucaRMM
             bool isVerifyAdminExit = false;
             bool isTestPolicy = false;
             bool isTestRemote = false;
+            bool isTestProbe = false;
             string openRemoteUri = null;
             string customUrl = null;
             string customEnrollKey = null;
@@ -448,6 +449,8 @@ namespace IpojucaRMM
                     isTestPolicy = true;
                 else if (arg.Equals("--test-remote", StringComparison.OrdinalIgnoreCase))
                     isTestRemote = true;
+                else if (arg.Equals("--test-probe", StringComparison.OrdinalIgnoreCase))
+                    isTestProbe = true;
                 else if (arg.Equals("--open-remote", StringComparison.OrdinalIgnoreCase) && argIdx + 1 < args.Length)
                     openRemoteUri = args[++argIdx];
                 else if (arg.StartsWith("--open-remote=", StringComparison.OrdinalIgnoreCase))
@@ -497,6 +500,14 @@ namespace IpojucaRMM
             if (isTestRemote)
             {
                 int testExit = RemoteAccessManager.RunIsolatedSelfTest();
+                Environment.Exit(testExit);
+                return;
+            }
+
+            // 1.25 Modo de auto-teste isolado da Sonda Local de Rede (Ciclo #72 — SNMP BER, OUI, Anti-SSRF)
+            if (isTestProbe)
+            {
+                int testExit = NetworkProbeEngine.RunIsolatedSelfTest();
                 Environment.Exit(testExit);
                 return;
             }
@@ -1345,6 +1356,8 @@ namespace IpojucaRMM
         private volatile bool _isUpdating = false;
         private volatile bool _isSyncingPolicy = false;
         private volatile bool _isSyncingRemote = false;
+        private volatile bool _isProbingNetwork = false;
+        private volatile bool _isDiscoveringNetwork = false;
         private volatile bool _pendingTrayRestart = false;
         private volatile bool _stopped = false;
         private volatile bool _networkIpDirty = true;
@@ -1593,6 +1606,141 @@ namespace IpojucaRMM
             {
                 AppendLog("[REMOTE AVISO] Falha ao reportar status do RustDesk: " + ex.Message);
             }
+        }
+
+        private void RunNetworkProbeJobsAsync(System.Collections.ArrayList rawJobs)
+        {
+            if (_isProbingNetwork || rawJobs == null || rawJobs.Count == 0) return;
+            if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return;
+
+            List<Dictionary<string, object>> jobs = new List<Dictionary<string, object>>();
+            foreach (object item in rawJobs)
+            {
+                Dictionary<string, object> dict = item as Dictionary<string, object>;
+                if (dict != null && dict.ContainsKey("device_id") && dict.ContainsKey("ip_address"))
+                {
+                    jobs.Add(dict);
+                }
+            }
+            if (jobs.Count == 0) return;
+
+            _isProbingNetwork = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    List<Dictionary<string, object>> reports = new List<Dictionary<string, object>>();
+                    foreach (Dictionary<string, object> job in jobs)
+                    {
+                        if (_stopped) break;
+                        Dictionary<string, object> rep = NetworkProbeEngine.ProbeSingleDevice(job);
+                        if (rep != null) reports.Add(rep);
+                    }
+                    if (reports.Count > 0)
+                    {
+                        SendNetworkProbeReports(reports);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[SONDA AVISO] Erro na sondagem de ativos de rede: " + ex.Message);
+                }
+                finally
+                {
+                    _isProbingNetwork = false;
+                }
+            });
+        }
+
+        private void SendNetworkProbeReports(List<Dictionary<string, object>> reports)
+        {
+            try
+            {
+                string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/network-probe-report";
+                Dictionary<string, object> payload = new Dictionary<string, object>
+                {
+                    { "reports", reports }
+                };
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = 4 * 1024 * 1024;
+                byte[] bytes = Encoding.UTF8.GetBytes(serializer.Serialize(payload));
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 15000;
+                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                req.Headers["X-Agent-Token"] = _config.AgentToken;
+                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                req.ContentLength = bytes.Length;
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[SONDA AVISO] Falha ao enviar relatorio da sonda: " + ex.Message);
+            }
+        }
+
+        private void RunNetworkDiscoveryJobAsync(Dictionary<string, object> discoveryJob)
+        {
+            if (_isDiscoveringNetwork || discoveryJob == null) return;
+            if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return;
+
+            string subnetCidr = (discoveryJob.ContainsKey("subnet_cidr") && discoveryJob["subnet_cidr"] != null)
+                ? discoveryJob["subnet_cidr"].ToString().Trim()
+                : "";
+            string snmpComm = (discoveryJob.ContainsKey("snmp_community") && discoveryJob["snmp_community"] != null)
+                ? discoveryJob["snmp_community"].ToString().Trim()
+                : "public";
+            string localIp = !string.IsNullOrEmpty(_cachedPrimaryIp)
+                ? _cachedPrimaryIp
+                : HardwareCollector.GetCurrentPrimaryIpAddress(_config.BackendUrl);
+
+            _isDiscoveringNetwork = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    AppendLog("[SONDA] Iniciando descoberta assistida na LAN (" + (string.IsNullOrEmpty(subnetCidr) ? ("sub-rede local de " + localIp) : subnetCidr) + ")...");
+                    List<Dictionary<string, object>> found = NetworkProbeEngine.DiscoverLanDevices(subnetCidr, snmpComm, localIp);
+                    AppendLog("[SONDA] Descoberta concluida: " + found.Count + " ativo(s) de infraestrutura identificado(s).");
+
+                    string url = _config.BackendUrl.TrimEnd('/') + "/api/agent/network-discovery-report";
+                    Dictionary<string, object> payload = new Dictionary<string, object>
+                    {
+                        { "devices", found }
+                    };
+                    JavaScriptSerializer serializer = new JavaScriptSerializer();
+                    serializer.MaxJsonLength = 4 * 1024 * 1024;
+                    byte[] bytes = Encoding.UTF8.GetBytes(serializer.Serialize(payload));
+
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Method = "POST";
+                    req.ContentType = "application/json; charset=utf-8";
+                    req.Timeout = 15000;
+                    req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                    req.Headers["X-Agent-Token"] = _config.AgentToken;
+                    req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                    req.ContentLength = bytes.Length;
+                    using (Stream reqStream = req.GetRequestStream())
+                    {
+                        reqStream.Write(bytes, 0, bytes.Length);
+                    }
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("[SONDA AVISO] Falha na descoberta de rede local: " + ex.Message);
+                }
+                finally
+                {
+                    _isDiscoveringNetwork = false;
+                }
+            });
         }
 
         private void RunProcessGuardSweep()
@@ -2123,6 +2271,21 @@ namespace IpojucaRMM
                              !string.Equals(remoteCfgHash, _remoteManager.AppliedConfigHash, StringComparison.OrdinalIgnoreCase)))
                         {
                             SyncRemoteAccessAsync(remoteCfgHash, remoteRotateRequested);
+                        }
+
+                        // Sonda Local de Rede (Ciclo #72): recebe lote de ativos vencidos e/ou discovery sob demanda
+                        if (result.ContainsKey("network_probe_jobs") && result["network_probe_jobs"] is System.Collections.ArrayList)
+                        {
+                            System.Collections.ArrayList probeJobs = (System.Collections.ArrayList)result["network_probe_jobs"];
+                            if (probeJobs.Count > 0)
+                            {
+                                RunNetworkProbeJobsAsync(probeJobs);
+                            }
+                        }
+
+                        if (result.ContainsKey("network_discovery_job") && result["network_discovery_job"] is Dictionary<string, object>)
+                        {
+                            RunNetworkDiscoveryJobAsync((Dictionary<string, object>)result["network_discovery_job"]);
                         }
 
                         if (result.ContainsKey("tasks") && result["tasks"] is System.Collections.ArrayList)
@@ -8933,6 +9096,1046 @@ namespace IpojucaRMM
             finally
             {
                 try { if (File.Exists(tmpToml)) File.Delete(tmpToml); } catch { }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Ciclo #72: Sonda Local de Rede (NetworkProbeEngine + SnmpV2Client BER)
+    // Monitoramento de Switches, Impressoras, Roteadores e Nobreaks sem hardware extra.
+    // Somente leitura (SNMP GET/GETNEXT), validacao estrita RFC 1918 anti-SSRF.
+    // =========================================================================
+
+    public class SnmpVarBind
+    {
+        public string Oid;
+        public byte Tag;
+        public long? IntValue;
+        public string StringValue;
+        public byte[] RawBytes;
+
+        public bool IsEndOrError
+        {
+            get { return Tag == 0x80 || Tag == 0x81 || Tag == 0x82 || Tag == 0x05; }
+        }
+    }
+
+    public static class SnmpV2Client
+    {
+        private static int _reqCounter = 1000;
+
+        public static byte[] EncodeLength(int len)
+        {
+            if (len < 0x80) return new byte[] { (byte)len };
+            if (len <= 0xFF) return new byte[] { 0x81, (byte)len };
+            return new byte[] { 0x82, (byte)((len >> 8) & 0xFF), (byte)(len & 0xFF) };
+        }
+
+        public static byte[] EncodeTlv(byte tag, byte[] content)
+        {
+            byte[] lenBytes = EncodeLength(content.Length);
+            byte[] res = new byte[1 + lenBytes.Length + content.Length];
+            res[0] = tag;
+            Buffer.BlockCopy(lenBytes, 0, res, 1, lenBytes.Length);
+            Buffer.BlockCopy(content, 0, res, 1 + lenBytes.Length, content.Length);
+            return res;
+        }
+
+        public static byte[] EncodeInteger(int value)
+        {
+            List<byte> bytes = new List<byte>();
+            int v = value;
+            if (v == 0)
+            {
+                bytes.Add(0);
+            }
+            else
+            {
+                bool neg = v < 0;
+                Stack<byte> st = new Stack<byte>();
+                while (true)
+                {
+                    byte b = (byte)(v & 0xFF);
+                    st.Push(b);
+                    v >>= 8;
+                    if ((!neg && v == 0 && (b & 0x80) == 0) || (neg && v == -1 && (b & 0x80) != 0))
+                        break;
+                }
+                while (st.Count > 0) bytes.Add(st.Pop());
+            }
+            return EncodeTlv(0x02, bytes.ToArray());
+        }
+
+        public static byte[] EncodeOctetString(string value)
+        {
+            byte[] raw = Encoding.ASCII.GetBytes(value ?? "");
+            return EncodeTlv(0x04, raw);
+        }
+
+        public static byte[] EncodeOid(string oid)
+        {
+            string[] parts = (oid ?? "").Trim('.').Split('.');
+            if (parts.Length < 2) throw new ArgumentException("OID invalido: " + oid);
+            List<byte> body = new List<byte>();
+            uint first = uint.Parse(parts[0], CultureInfo.InvariantCulture);
+            uint second = uint.Parse(parts[1], CultureInfo.InvariantCulture);
+            body.Add((byte)(first * 40 + second));
+
+            for (int i = 2; i < parts.Length; i++)
+            {
+                uint val = uint.Parse(parts[i], CultureInfo.InvariantCulture);
+                if (val < 128)
+                {
+                    body.Add((byte)val);
+                }
+                else
+                {
+                    Stack<byte> enc = new Stack<byte>();
+                    enc.Push((byte)(val & 0x7F));
+                    val >>= 7;
+                    while (val > 0)
+                    {
+                        enc.Push((byte)((val & 0x7F) | 0x80));
+                        val >>= 7;
+                    }
+                    while (enc.Count > 0) body.Add(enc.Pop());
+                }
+            }
+            return EncodeTlv(0x06, body.ToArray());
+        }
+
+        public static byte[] Concat(params byte[][] arrays)
+        {
+            int total = 0;
+            foreach (byte[] a in arrays) if (a != null) total += a.Length;
+            byte[] dst = new byte[total];
+            int offset = 0;
+            foreach (byte[] a in arrays)
+            {
+                if (a == null) continue;
+                Buffer.BlockCopy(a, 0, dst, offset, a.Length);
+                offset += a.Length;
+            }
+            return dst;
+        }
+
+        // Constroi PDU estritamente somente-leitura: 0xA0 (GetRequest) ou 0xA1 (GetNextRequest)
+        public static byte[] BuildRequestPacket(string community, int version, byte pduTag, int requestId, string[] oids)
+        {
+            if (pduTag != 0xA0 && pduTag != 0xA1)
+                throw new InvalidOperationException("Somente operacoes SNMP GET/GETNEXT sao permitidas.");
+
+            List<byte[]> varBinds = new List<byte[]>();
+            foreach (string oid in oids)
+            {
+                byte[] vb = EncodeTlv(0x30, Concat(EncodeOid(oid), new byte[] { 0x05, 0x00 }));
+                varBinds.Add(vb);
+            }
+            byte[] vbList = EncodeTlv(0x30, Concat(varBinds.ToArray()));
+            byte[] pduContent = Concat(
+                EncodeInteger(requestId),
+                EncodeInteger(0), // error-status
+                EncodeInteger(0), // error-index
+                vbList
+            );
+            byte[] pdu = EncodeTlv(pduTag, pduContent);
+            byte[] msgContent = Concat(
+                EncodeInteger(version), // 0 = v1, 1 = v2c
+                EncodeOctetString(community),
+                pdu
+            );
+            return EncodeTlv(0x30, msgContent);
+        }
+
+        private static bool ReadTlv(byte[] data, ref int pos, int limit, out byte tag, out int valStart, out int valLen)
+        {
+            tag = 0; valStart = 0; valLen = 0;
+            if (pos + 2 > limit) return false;
+            tag = data[pos++];
+            byte lenByte = data[pos++];
+            if ((lenByte & 0x80) == 0)
+            {
+                valLen = lenByte;
+            }
+            else
+            {
+                int numBytes = lenByte & 0x7F;
+                if (numBytes == 0 || numBytes > 4 || pos + numBytes > limit) return false;
+                valLen = 0;
+                for (int i = 0; i < numBytes; i++)
+                {
+                    valLen = (valLen << 8) | data[pos++];
+                }
+            }
+            if (valLen < 0 || pos + valLen > limit) return false;
+            valStart = pos;
+            pos += valLen;
+            return true;
+        }
+
+        private static long DecodeSignedInteger(byte[] data, int start, int len)
+        {
+            if (len <= 0) return 0;
+            long val = (data[start] & 0x80) != 0 ? -1 : 0;
+            for (int i = 0; i < len; i++)
+            {
+                val = (val << 8) | data[start + i];
+            }
+            return val;
+        }
+
+        private static long DecodeUnsignedInteger(byte[] data, int start, int len)
+        {
+            long val = 0;
+            for (int i = 0; i < len; i++)
+            {
+                val = (val << 8) | data[start + i];
+            }
+            return val;
+        }
+
+        private static string DecodeOid(byte[] data, int start, int len)
+        {
+            if (len <= 0) return "";
+            StringBuilder sb = new StringBuilder();
+            byte first = data[start];
+            sb.Append(first / 40).Append('.').Append(first % 40);
+            int i = start + 1;
+            int end = start + len;
+            while (i < end)
+            {
+                ulong sub = 0;
+                while (i < end)
+                {
+                    byte b = data[i++];
+                    sub = (sub << 7) | (uint)(b & 0x7F);
+                    if ((b & 0x80) == 0) break;
+                }
+                sb.Append('.').Append(sub.ToString(CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
+        public static List<SnmpVarBind> ParseResponsePacket(byte[] packet, int expectedRequestId)
+        {
+            List<SnmpVarBind> results = new List<SnmpVarBind>();
+            if (packet == null || packet.Length < 10) return results;
+
+            int pos = 0;
+            byte tag; int start; int len;
+            if (!ReadTlv(packet, ref pos, packet.Length, out tag, out start, out len) || tag != 0x30)
+                return results;
+
+            int msgEnd = start + len;
+            int cur = start;
+            // version
+            if (!ReadTlv(packet, ref cur, msgEnd, out tag, out start, out len)) return results;
+            // community
+            if (!ReadTlv(packet, ref cur, msgEnd, out tag, out start, out len)) return results;
+            // GetResponse-PDU (0xA2)
+            if (!ReadTlv(packet, ref cur, msgEnd, out tag, out start, out len) || tag != 0xA2)
+                return results;
+
+            int pduEnd = start + len;
+            int pduCur = start;
+            // request-id
+            if (!ReadTlv(packet, ref pduCur, pduEnd, out tag, out start, out len)) return results;
+            long respReqId = DecodeSignedInteger(packet, start, len);
+            if (expectedRequestId > 0 && respReqId != expectedRequestId) return results;
+
+            // error-status
+            if (!ReadTlv(packet, ref pduCur, pduEnd, out tag, out start, out len)) return results;
+            long errStatus = DecodeSignedInteger(packet, start, len);
+            // error-index
+            if (!ReadTlv(packet, ref pduCur, pduEnd, out tag, out start, out len)) return results;
+
+            if (errStatus != 0) return results;
+
+            // VarBindList (SEQUENCE)
+            if (!ReadTlv(packet, ref pduCur, pduEnd, out tag, out start, out len) || tag != 0x30)
+                return results;
+
+            int vblEnd = start + len;
+            int vblCur = start;
+            while (vblCur < vblEnd)
+            {
+                if (!ReadTlv(packet, ref vblCur, vblEnd, out tag, out start, out len) || tag != 0x30)
+                    break;
+                int vbEnd = start + len;
+                int vbCur = start;
+
+                byte oidTag; int oidStart; int oidLen;
+                if (!ReadTlv(packet, ref vbCur, vbEnd, out oidTag, out oidStart, out oidLen) || oidTag != 0x06)
+                    continue;
+                string oidStr = DecodeOid(packet, oidStart, oidLen);
+
+                byte valTag; int valStart; int valLen;
+                if (!ReadTlv(packet, ref vbCur, vbEnd, out valTag, out valStart, out valLen))
+                    continue;
+
+                byte[] raw = new byte[valLen];
+                if (valLen > 0) Buffer.BlockCopy(packet, valStart, raw, 0, valLen);
+
+                SnmpVarBind vb = new SnmpVarBind();
+                vb.Oid = oidStr;
+                vb.Tag = valTag;
+                vb.RawBytes = raw;
+
+                if (valTag == 0x02) // INTEGER
+                {
+                    vb.IntValue = DecodeSignedInteger(packet, valStart, valLen);
+                    vb.StringValue = vb.IntValue.Value.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (valTag == 0x41 || valTag == 0x42 || valTag == 0x43 || valTag == 0x46) // Counter32/Gauge32/TimeTicks/Counter64
+                {
+                    vb.IntValue = DecodeUnsignedInteger(packet, valStart, valLen);
+                    vb.StringValue = vb.IntValue.Value.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (valTag == 0x04) // OCTET STRING
+                {
+                    vb.StringValue = DecodePrintableOctets(raw);
+                }
+                else if (valTag == 0x06) // OID
+                {
+                    vb.StringValue = DecodeOid(packet, valStart, valLen);
+                }
+                else if (valTag == 0x40 && valLen == 4) // IpAddress
+                {
+                    vb.StringValue = raw[0] + "." + raw[1] + "." + raw[2] + "." + raw[3];
+                }
+                else
+                {
+                    vb.StringValue = "";
+                }
+
+                results.Add(vb);
+            }
+
+            return results;
+        }
+
+        private static string DecodePrintableOctets(byte[] raw)
+        {
+            if (raw == null || raw.Length == 0) return "";
+            // Remove zeros finais comuns em Printer-MIB
+            int end = raw.Length;
+            while (end > 0 && raw[end - 1] == 0) end--;
+            if (end <= 0) return "";
+            string s = Encoding.UTF8.GetString(raw, 0, end);
+            StringBuilder clean = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (ch >= 32 || ch == '\t') clean.Append(ch);
+            }
+            return clean.ToString().Trim();
+        }
+
+        public static List<SnmpVarBind> Query(string ip, int port, string community, int version, byte pduTag, string[] oids, int timeoutMs)
+        {
+            int reqId = Interlocked.Increment(ref _reqCounter) & 0x7FFFFFF;
+            if (reqId == 0) reqId = 1;
+            byte[] packet = BuildRequestPacket(community, version, pduTag, reqId, oids);
+            using (UdpClient udp = new UdpClient())
+            {
+                udp.Client.SendTimeout = timeoutMs;
+                udp.Client.ReceiveTimeout = timeoutMs;
+                IPEndPoint ep = new IPEndPoint(IPAddress.Parse(ip), port);
+                udp.Send(packet, packet.Length, ep);
+                IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                byte[] resp = udp.Receive(ref remote);
+                return ParseResponsePacket(resp, reqId);
+            }
+        }
+
+        public static Dictionary<string, SnmpVarBind> Get(string ip, int port, string community, int preferredVersion, string[] oids, int timeoutMs)
+        {
+            Dictionary<string, SnmpVarBind> map = new Dictionary<string, SnmpVarBind>(StringComparer.Ordinal);
+            int[] versions = preferredVersion == 0 ? new int[] { 0 } : new int[] { 1, 0 };
+            foreach (int ver in versions)
+            {
+                try
+                {
+                    List<SnmpVarBind> vbs = Query(ip, port, community, ver, 0xA0, oids, timeoutMs);
+                    if (vbs.Count > 0)
+                    {
+                        foreach (SnmpVarBind vb in vbs)
+                        {
+                            if (!vb.IsEndOrError && !string.IsNullOrEmpty(vb.Oid))
+                                map[vb.Oid] = vb;
+                        }
+                        if (map.Count > 0) return map;
+                    }
+                }
+                catch { }
+            }
+            return map;
+        }
+
+        public static List<SnmpVarBind> Walk(string ip, int port, string community, int version, string baseOid, int maxRows, int timeoutMs)
+        {
+            List<SnmpVarBind> rows = new List<SnmpVarBind>();
+            string prefix = baseOid.TrimEnd('.') + ".";
+            string currentOid = baseOid;
+            int safety = Math.Min(64, Math.Max(1, maxRows));
+
+            for (int step = 0; step < safety; step++)
+            {
+                try
+                {
+                    List<SnmpVarBind> vbs = Query(ip, port, community, version, 0xA1, new string[] { currentOid }, timeoutMs);
+                    if (vbs.Count == 0) break;
+                    SnmpVarBind vb = vbs[0];
+                    if (vb.IsEndOrError || string.IsNullOrEmpty(vb.Oid)) break;
+                    if (!vb.Oid.StartsWith(prefix, StringComparison.Ordinal)) break;
+                    if (string.Equals(vb.Oid, currentOid, StringComparison.Ordinal)) break;
+                    rows.Add(vb);
+                    currentOid = vb.Oid;
+                }
+                catch
+                {
+                    break;
+                }
+            }
+            return rows;
+        }
+    }
+
+    public static class NetworkProbeEngine
+    {
+        [DllImport("iphlpapi.dll", ExactSpelling = true)]
+        private static extern int SendARP(int destIp, int srcIp, byte[] macAddr, ref uint physicalAddrLen);
+
+        private static readonly Dictionary<string, string> OuiVendors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "3C:D9:2B", "HP" }, { "00:1E:0B", "HP" }, { "D4:C9:EF", "HP" }, { "A0:1D:48", "HP" }, { "FC:15:B4", "HP" },
+            { "00:80:77", "Brother" }, { "30:05:5C", "Brother" }, { "B4:22:00", "Brother" }, { "00:1B:A9", "Brother" },
+            { "00:00:74", "Ricoh" }, { "00:26:73", "Ricoh" },
+            { "00:C0:EE", "Kyocera" }, { "00:17:C8", "Kyocera" },
+            { "00:00:48", "Epson" }, { "64:EB:8C", "Epson" }, { "44:D2:44", "Epson" },
+            { "00:21:B7", "Lexmark" }, { "00:04:00", "Lexmark" },
+            { "00:00:AA", "Xerox" }, { "9C:93:4E", "Xerox" },
+            { "00:15:99", "Samsung" }, { "84:25:DB", "Samsung" },
+            { "B0:4E:26", "TP-Link" }, { "50:C7:BF", "TP-Link" }, { "C0:25:E9", "TP-Link" }, { "14:CC:20", "TP-Link" },
+            { "E0:62:90", "Intelbras" }, { "B8:3A:9D", "Intelbras" }, { "00:1A:3F", "Intelbras" }, { "38:E1:AA", "Intelbras" },
+            { "00:1B:2F", "Cisco" }, { "00:24:14", "Cisco" }, { "F4:CF:E2", "Cisco" },
+            { "18:E8:29", "Ubiquiti" }, { "78:8A:20", "Ubiquiti" }, { "FC:EC:DA", "Ubiquiti" },
+            { "4C:5E:0C", "MikroTik" }, { "D4:CA:6D", "MikroTik" }, { "64:D1:54", "MikroTik" },
+            { "1C:7E:E5", "D-Link" }, { "B8:A3:86", "D-Link" },
+            { "00:C0:B7", "APC" }, { "00:20:85", "Eaton" },
+            { "00:14:22", "Dell" }, { "F8:BC:12", "Dell" }
+        };
+
+        public static bool IsPrivateIpv4Strict(string ip)
+        {
+            if (string.IsNullOrWhiteSpace(ip)) return false;
+            string[] parts = ip.Trim().Split('.');
+            if (parts.Length != 4) return false;
+            int a, b, c, d;
+            if (!int.TryParse(parts[0], out a) || !int.TryParse(parts[1], out b) ||
+                !int.TryParse(parts[2], out c) || !int.TryParse(parts[3], out d)) return false;
+            if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) return false;
+            if (d == 0 || d == 255) return false;
+            if (a == 10) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            if (a == 192 && b == 168) return true;
+            return false;
+        }
+
+        public static string LookupVendorByMac(string mac)
+        {
+            if (string.IsNullOrWhiteSpace(mac) || mac.Length < 8) return null;
+            string prefix = mac.Replace('-', ':').ToUpperInvariant().Substring(0, 8);
+            string vendor;
+            return OuiVendors.TryGetValue(prefix, out vendor) ? vendor : null;
+        }
+
+        public static string LookupVendorByText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string s = text.ToLowerInvariant();
+            if (s.Contains("hewlett") || s.Contains("hp ") || s.Contains("laserjet") || s.Contains("officejet") || s.Contains("aruba")) return "HP";
+            if (s.Contains("brother")) return "Brother";
+            if (s.Contains("ricoh")) return "Ricoh";
+            if (s.Contains("kyocera")) return "Kyocera";
+            if (s.Contains("epson")) return "Epson";
+            if (s.Contains("lexmark")) return "Lexmark";
+            if (s.Contains("xerox")) return "Xerox";
+            if (s.Contains("samsung")) return "Samsung";
+            if (s.Contains("tp-link") || s.Contains("tplink") || s.Contains("tl-sg") || s.Contains("omada")) return "TP-Link";
+            if (s.Contains("intelbras")) return "Intelbras";
+            if (s.Contains("cisco")) return "Cisco";
+            if (s.Contains("ubiquiti") || s.Contains("unifi") || s.Contains("edgeswitch")) return "Ubiquiti";
+            if (s.Contains("mikrotik") || s.Contains("routeros")) return "MikroTik";
+            if (s.Contains("d-link") || s.Contains("dlink")) return "D-Link";
+            if (s.Contains("apc") || s.Contains("schneider")) return "APC";
+            if (s.Contains("eaton")) return "Eaton";
+            if (s.Contains("nhs")) return "NHS";
+            if (s.Contains("bematech")) return "Bematech";
+            if (s.Contains("elgin")) return "Elgin";
+            if (s.Contains("zebra")) return "Zebra";
+            return null;
+        }
+
+        public static string ResolveMacViaArp(string ip)
+        {
+            try
+            {
+                IPAddress addr;
+                if (!IPAddress.TryParse(ip, out addr)) return null;
+                byte[] ipBytes = addr.GetAddressBytes();
+                if (ipBytes.Length != 4) return null;
+                int destIp = BitConverter.ToInt32(ipBytes, 0);
+                byte[] macBytes = new byte[6];
+                uint macLen = 6;
+                int hr = SendARP(destIp, 0, macBytes, ref macLen);
+                if (hr == 0 && macLen == 6)
+                {
+                    return string.Format("{0:X2}:{1:X2}:{2:X2}:{3:X2}:{4:X2}:{5:X2}",
+                        macBytes[0], macBytes[1], macBytes[2], macBytes[3], macBytes[4], macBytes[5]);
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool ProbeTcpPort(string ip, int port, int timeoutMs)
+        {
+            try
+            {
+                using (TcpClient client = new TcpClient())
+                {
+                    IAsyncResult ar = client.BeginConnect(ip, port, null, null);
+                    bool signaled = ar.AsyncWaitHandle.WaitOne(timeoutMs, false);
+                    if (!signaled) return false;
+                    client.EndConnect(ar);
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static List<string> DecodePrinterErrorBits(byte[] errorBytes)
+        {
+            List<string> errors = new List<string>();
+            if (errorBytes == null || errorBytes.Length == 0) return errors;
+            byte b0 = errorBytes[0];
+            if ((b0 & 0x80) != 0) errors.Add("Papel baixo");
+            if ((b0 & 0x40) != 0) errors.Add("Sem papel");
+            if ((b0 & 0x20) != 0) errors.Add("Toner baixo");
+            if ((b0 & 0x10) != 0) errors.Add("Sem toner");
+            if ((b0 & 0x08) != 0) errors.Add("Tampa aberta");
+            if ((b0 & 0x04) != 0) errors.Add("Papel preso");
+            if ((b0 & 0x02) != 0) errors.Add("Impressora offline");
+            if ((b0 & 0x01) != 0) errors.Add("Manutencao necessaria");
+            return errors;
+        }
+
+        public static int? ComputeSupplyPercent(long level, long maxCap)
+        {
+            if (level < 0) return null; // -3 = OK sem percentual exato, -2 = desconhecido
+            if (maxCap <= 0) return null;
+            int pct = (int)Math.Round((level * 100.0) / maxCap);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            return pct;
+        }
+
+        public static Dictionary<string, object> ProbeSingleDevice(Dictionary<string, object> job)
+        {
+            int deviceId = Convert.ToInt32(job["device_id"], CultureInfo.InvariantCulture);
+            string ip = Convert.ToString(job["ip_address"]).Trim();
+            string deviceType = job.ContainsKey("device_type") && job["device_type"] != null
+                ? job["device_type"].ToString().Trim().ToUpperInvariant()
+                : "OTHER";
+            string checkMode = job.ContainsKey("check_mode") && job["check_mode"] != null
+                ? job["check_mode"].ToString().Trim().ToUpperInvariant()
+                : "AUTO";
+            bool snmpEnabled = !job.ContainsKey("snmp_enabled") || Convert.ToBoolean(job["snmp_enabled"]);
+            string snmpVerStr = job.ContainsKey("snmp_version") && job["snmp_version"] != null
+                ? job["snmp_version"].ToString().Trim().ToLowerInvariant()
+                : "2c";
+            int snmpVersion = snmpVerStr == "1" ? 0 : 1;
+            int snmpPort = job.ContainsKey("snmp_port") && job["snmp_port"] != null
+                ? Convert.ToInt32(job["snmp_port"], CultureInfo.InvariantCulture)
+                : 161;
+            string community = job.ContainsKey("snmp_community") && job["snmp_community"] != null && !string.IsNullOrWhiteSpace(job["snmp_community"].ToString())
+                ? job["snmp_community"].ToString().Trim()
+                : "public";
+
+            if (!IsPrivateIpv4Strict(ip)) return null;
+
+            List<int> tcpPorts = new List<int>();
+            if (job.ContainsKey("tcp_ports") && job["tcp_ports"] is System.Collections.ArrayList)
+            {
+                foreach (object pObj in (System.Collections.ArrayList)job["tcp_ports"])
+                {
+                    int pVal;
+                    if (int.TryParse(Convert.ToString(pObj), out pVal) && pVal >= 1 && pVal <= 65535)
+                        tcpPorts.Add(pVal);
+                }
+            }
+            if (tcpPorts.Count == 0)
+            {
+                if (deviceType == "PRINTER") tcpPorts.AddRange(new int[] { 9100, 631, 515, 80 });
+                else if (deviceType == "SWITCH" || deviceType == "ROUTER" || deviceType == "ACCESS_POINT") tcpPorts.AddRange(new int[] { 80, 443, 22 });
+                else tcpPorts.AddRange(new int[] { 80, 443 });
+            }
+
+            // 1. ICMP Ping (2 amostras)
+            int sent = 2;
+            int received = 0;
+            long totalRtt = 0;
+            using (Ping ping = new Ping())
+            {
+                for (int i = 0; i < sent; i++)
+                {
+                    try
+                    {
+                        PingReply reply = ping.Send(ip, 1200);
+                        if (reply != null && reply.Status == IPStatus.Success)
+                        {
+                            received++;
+                            totalRtt += reply.RoundtripTime;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            bool icmpOk = received > 0;
+            int? latencyMs = icmpOk ? (int?)Math.Max(1, (int)(totalRtt / received)) : null;
+            int packetLossPct = ((sent - received) * 100) / sent;
+
+            // 2. TCP Port Probe
+            List<int> openPorts = new List<int>();
+            if (checkMode != "PING_ONLY")
+            {
+                foreach (int port in tcpPorts)
+                {
+                    if (ProbeTcpPort(ip, port, 1000)) openPorts.Add(port);
+                }
+            }
+
+            // 3. SNMP v2c/v1 Somente Leitura
+            bool snmpOk = false;
+            bool ippOk = false;
+            long? uptimeSeconds = null;
+            string sysName = null;
+            string sysDescr = null;
+            string detectedModel = null;
+            List<Dictionary<string, object>> toners = new List<Dictionary<string, object>>();
+            List<string> printerErrors = new List<string>();
+            long? pageCount = null;
+            string printerStatus = null;
+            List<Dictionary<string, object>> switchPorts = new List<Dictionary<string, object>>();
+            int? portsTotal = null;
+            int? portsUp = null;
+            int? batteryPct = null;
+            bool onBattery = false;
+            long? secondsOnBattery = null;
+            int? inputVoltage = null;
+            int? outputLoadPct = null;
+
+            bool shouldSnmp = snmpEnabled && checkMode != "PING_ONLY" && checkMode != "PING_TCP" && (icmpOk || openPorts.Count > 0);
+            if (shouldSnmp)
+            {
+                string[] sysOids = new string[]
+                {
+                    "1.3.6.1.2.1.1.1.0", // sysDescr
+                    "1.3.6.1.2.1.1.3.0", // sysUpTime
+                    "1.3.6.1.2.1.1.5.0"  // sysName
+                };
+                Dictionary<string, SnmpVarBind> sysMap = SnmpV2Client.Get(ip, snmpPort, community, snmpVersion, sysOids, 1400);
+                if (sysMap.Count > 0)
+                {
+                    snmpOk = true;
+                    SnmpVarBind vb;
+                    if (sysMap.TryGetValue("1.3.6.1.2.1.1.1.0", out vb)) sysDescr = vb.StringValue;
+                    if (sysMap.TryGetValue("1.3.6.1.2.1.1.5.0", out vb)) sysName = vb.StringValue;
+                    if (sysMap.TryGetValue("1.3.6.1.2.1.1.3.0", out vb) && vb.IntValue.HasValue)
+                        uptimeSeconds = vb.IntValue.Value / 100;
+
+                    if (deviceType == "PRINTER")
+                    {
+                        Dictionary<string, SnmpVarBind> pBase = SnmpV2Client.Get(ip, snmpPort, community, snmpVersion, new string[]
+                        {
+                            "1.3.6.1.2.1.43.10.2.1.4.1.1", // prtMarkerLifeCount
+                            "1.3.6.1.2.1.25.3.5.1.1.1",    // hrPrinterStatus
+                            "1.3.6.1.2.1.25.3.5.1.2.1",    // hrPrinterDetectedErrorState
+                            "1.3.6.1.2.1.25.3.2.1.3.1"     // hrDeviceDescr (modelo real)
+                        }, 1400);
+                        if (pBase.TryGetValue("1.3.6.1.2.1.43.10.2.1.4.1.1", out vb) && vb.IntValue.HasValue)
+                            pageCount = vb.IntValue.Value;
+                        if (pBase.TryGetValue("1.3.6.1.2.1.25.3.2.1.3.1", out vb) && !string.IsNullOrWhiteSpace(vb.StringValue))
+                            detectedModel = vb.StringValue;
+                        if (pBase.TryGetValue("1.3.6.1.2.1.25.3.5.1.1.1", out vb) && vb.IntValue.HasValue)
+                        {
+                            long st = vb.IntValue.Value;
+                            printerStatus = st == 3 ? "PRONTO" : (st == 4 ? "IMPRIMINDO" : (st == 5 ? "AQUECENDO" : "EM ATENCAO"));
+                        }
+                        if (pBase.TryGetValue("1.3.6.1.2.1.25.3.5.1.2.1", out vb) && vb.RawBytes != null)
+                        {
+                            printerErrors.AddRange(DecodePrinterErrorBits(vb.RawBytes));
+                        }
+
+                        // Walk de suprimentos (Printer-MIB RFC 3805)
+                        List<SnmpVarBind> sDescs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.6", 12, 1200);
+                        List<SnmpVarBind> sMaxs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.8", 12, 1200);
+                        List<SnmpVarBind> sLvls = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.9", 12, 1200);
+                        int supCount = Math.Min(sDescs.Count, Math.Min(sMaxs.Count, sLvls.Count));
+                        for (int i = 0; i < supCount; i++)
+                        {
+                            string sName = sDescs[i].StringValue;
+                            if (string.IsNullOrWhiteSpace(sName)) continue;
+                            long maxV = sMaxs[i].IntValue.HasValue ? sMaxs[i].IntValue.Value : 0;
+                            long lvlV = sLvls[i].IntValue.HasValue ? sLvls[i].IntValue.Value : -2;
+                            int? pct = ComputeSupplyPercent(lvlV, maxV);
+                            Dictionary<string, object> tItem = new Dictionary<string, object>
+                            {
+                                { "name", sName },
+                                { "level_pct", pct }
+                            };
+                            toners.Add(tItem);
+                        }
+                    }
+                    else if (deviceType == "SWITCH" || deviceType == "ROUTER" || deviceType == "ACCESS_POINT")
+                    {
+                        List<SnmpVarBind> ifDescrs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.2.2.1.2", 56, 1200);
+                        List<SnmpVarBind> ifTypes = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.2.2.1.3", 56, 1200);
+                        List<SnmpVarBind> ifSpeeds = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.2.2.1.5", 56, 1200);
+                        List<SnmpVarBind> ifOpers = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.2.2.1.8", 56, 1200);
+                        int count = Math.Min(ifDescrs.Count, ifOpers.Count);
+                        int upCnt = 0;
+                        int totCnt = 0;
+                        for (int i = 0; i < count; i++)
+                        {
+                            long ifType = (i < ifTypes.Count && ifTypes[i].IntValue.HasValue) ? ifTypes[i].IntValue.Value : 6;
+                            if (ifType == 24) continue; // ignora softwareLoopback
+                            totCnt++;
+                            bool isUp = ifOpers[i].IntValue.HasValue && ifOpers[i].IntValue.Value == 1;
+                            if (isUp) upCnt++;
+                            long bps = (i < ifSpeeds.Count && ifSpeeds[i].IntValue.HasValue) ? ifSpeeds[i].IntValue.Value : 0;
+                            int mbps = bps > 0 ? (int)(bps / 1000000L) : 0;
+                            switchPorts.Add(new Dictionary<string, object>
+                            {
+                                { "index", totCnt },
+                                { "name", string.IsNullOrWhiteSpace(ifDescrs[i].StringValue) ? ("Porta " + totCnt) : ifDescrs[i].StringValue },
+                                { "status", isUp ? "UP" : "DOWN" },
+                                { "speed_mbps", mbps }
+                            });
+                        }
+                        if (totCnt > 0)
+                        {
+                            portsTotal = totCnt;
+                            portsUp = upCnt;
+                        }
+                    }
+                    else if (deviceType == "UPS")
+                    {
+                        Dictionary<string, SnmpVarBind> upsMap = SnmpV2Client.Get(ip, snmpPort, community, snmpVersion, new string[]
+                        {
+                            "1.3.6.1.2.1.33.1.2.2.0",     // upsSecondsOnBattery
+                            "1.3.6.1.2.1.33.1.2.4.0",     // upsEstimatedChargeRemaining
+                            "1.3.6.1.2.1.33.1.3.3.1.3.1", // upsInputVoltage
+                            "1.3.6.1.2.1.33.1.4.4.1.5.1"  // upsOutputPercentLoad
+                        }, 1400);
+                        if (upsMap.TryGetValue("1.3.6.1.2.1.33.1.2.2.0", out vb) && vb.IntValue.HasValue)
+                        {
+                            secondsOnBattery = vb.IntValue.Value;
+                            onBattery = vb.IntValue.Value > 0;
+                        }
+                        if (upsMap.TryGetValue("1.3.6.1.2.1.33.1.2.4.0", out vb) && vb.IntValue.HasValue)
+                            batteryPct = (int)vb.IntValue.Value;
+                        if (upsMap.TryGetValue("1.3.6.1.2.1.33.1.3.3.1.3.1", out vb) && vb.IntValue.HasValue)
+                            inputVoltage = (int)vb.IntValue.Value;
+                        if (upsMap.TryGetValue("1.3.6.1.2.1.33.1.4.4.1.5.1", out vb) && vb.IntValue.HasValue)
+                            outputLoadPct = (int)vb.IntValue.Value;
+                    }
+                }
+            }
+
+            // 4. Fallback IPP para impressoras sem SNMP
+            if (deviceType == "PRINTER" && (icmpOk || openPorts.Count > 0) && string.IsNullOrEmpty(detectedModel))
+            {
+                try
+                {
+                    string ippName, ippModel;
+                    PrinterDiscovery.ResolveIppIdentity(ip, out ippName, out ippModel);
+                    if (!string.IsNullOrWhiteSpace(ippModel) || !string.IsNullOrWhiteSpace(ippName))
+                    {
+                        ippOk = true;
+                        if (!string.IsNullOrWhiteSpace(ippModel)) detectedModel = ippModel;
+                        else if (!string.IsNullOrWhiteSpace(ippName)) detectedModel = ippName;
+                    }
+                }
+                catch { }
+            }
+
+            bool reachable = icmpOk || openPorts.Count > 0 || snmpOk || ippOk;
+            string mac = reachable ? ResolveMacViaArp(ip) : null;
+            string vendor = LookupVendorByText(sysDescr) ?? LookupVendorByText(detectedModel) ?? LookupVendorByMac(mac);
+            if (string.IsNullOrWhiteSpace(detectedModel) && !string.IsNullOrWhiteSpace(sysDescr))
+            {
+                detectedModel = sysDescr.Length > 95 ? sysDescr.Substring(0, 95) : sysDescr;
+            }
+
+            Dictionary<string, object> metricsObj = new Dictionary<string, object>
+            {
+                { "snmp_ok", snmpOk },
+                { "ipp_ok", ippOk },
+                { "open_ports", openPorts },
+                { "toners", toners },
+                { "page_count", pageCount },
+                { "printer_status", printerStatus },
+                { "printer_errors", printerErrors },
+                { "ports_total", portsTotal },
+                { "ports_up", portsUp },
+                { "ports", switchPorts },
+                { "battery_pct", batteryPct },
+                { "on_battery", onBattery },
+                { "seconds_on_battery", secondsOnBattery },
+                { "input_voltage", inputVoltage },
+                { "output_load_pct", outputLoadPct }
+            };
+
+            return new Dictionary<string, object>
+            {
+                { "device_id", deviceId },
+                { "reachable", reachable },
+                { "latency_ms", latencyMs },
+                { "packet_loss_pct", packetLossPct },
+                { "uptime_seconds", uptimeSeconds },
+                { "sys_name", sysName },
+                { "sys_descr", sysDescr },
+                { "mac_address", mac },
+                { "vendor", vendor },
+                { "model", detectedModel },
+                { "metrics", metricsObj }
+            };
+        }
+
+        public static List<Dictionary<string, object>> DiscoverLanDevices(string subnetCidr, string snmpCommunity, string fallbackLocalIp)
+        {
+            List<Dictionary<string, object>> discovered = new List<Dictionary<string, object>>();
+            string prefix3 = null;
+
+            if (!string.IsNullOrWhiteSpace(subnetCidr))
+            {
+                Match m = Regex.Match(subnetCidr.Trim(), @"^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}/24$");
+                if (m.Success && IsPrivateIpv4Strict(m.Groups[1].Value + ".1"))
+                {
+                    prefix3 = m.Groups[1].Value;
+                }
+            }
+
+            if (string.IsNullOrEmpty(prefix3) && IsPrivateIpv4Strict(fallbackLocalIp))
+            {
+                string[] parts = fallbackLocalIp.Trim().Split('.');
+                if (parts.Length == 4) prefix3 = parts[0] + "." + parts[1] + "." + parts[2];
+            }
+            if (string.IsNullOrEmpty(prefix3)) return discovered;
+
+            string comm = string.IsNullOrWhiteSpace(snmpCommunity) ? "public" : snmpCommunity.Trim();
+            object listLock = new object();
+            SemaphoreSlim sem = new SemaphoreSlim(24);
+            CountdownEvent done = new CountdownEvent(254);
+
+            for (int host = 1; host <= 254; host++)
+            {
+                string ip = prefix3 + "." + host;
+                if (string.Equals(ip, fallbackLocalIp, StringComparison.OrdinalIgnoreCase))
+                {
+                    done.Signal();
+                    continue;
+                }
+
+                sem.Wait();
+                ThreadPool.QueueUserWorkItem(state =>
+                {
+                    string targetIp = (string)state;
+                    try
+                    {
+                        bool pingOk = false;
+                        using (Ping p = new Ping())
+                        {
+                            PingReply rep = p.Send(targetIp, 420);
+                            pingOk = (rep != null && rep.Status == IPStatus.Success);
+                        }
+
+                        List<int> openPorts = new List<int>();
+                        int[] probePorts = new int[] { 9100, 631, 515, 80, 443, 22 };
+                        if (pingOk)
+                        {
+                            foreach (int port in probePorts)
+                            {
+                                if (ProbeTcpPort(targetIp, port, 320)) openPorts.Add(port);
+                            }
+                        }
+                        else
+                        {
+                            // Mesmo sem ping, impressoras costumam responder em 9100/631
+                            if (ProbeTcpPort(targetIp, 9100, 260)) openPorts.Add(9100);
+                            if (ProbeTcpPort(targetIp, 631, 260)) openPorts.Add(631);
+                        }
+
+                        if (!pingOk && openPorts.Count == 0) return;
+
+                        // Tenta SNMP sysDescr rapido
+                        string sysDescr = null;
+                        string sysName = null;
+                        bool snmpOk = false;
+                        Dictionary<string, SnmpVarBind> sysMap = SnmpV2Client.Get(
+                            targetIp, 161, comm, 1,
+                            new string[] { "1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.5.0" }, 550);
+                        if (sysMap.Count > 0)
+                        {
+                            snmpOk = true;
+                            SnmpVarBind vb;
+                            if (sysMap.TryGetValue("1.3.6.1.2.1.1.1.0", out vb)) sysDescr = vb.StringValue;
+                            if (sysMap.TryGetValue("1.3.6.1.2.1.1.5.0", out vb)) sysName = vb.StringValue;
+                        }
+
+                        bool isPrinterPort = openPorts.Contains(9100) || openPorts.Contains(631) || openPorts.Contains(515);
+                        string ippModel = null;
+                        string ippName = null;
+                        if (isPrinterPort)
+                        {
+                            try { PrinterDiscovery.ResolveIppIdentity(targetIp, out ippName, out ippModel); } catch { }
+                        }
+
+                        // Ignora estacoes Windows comuns que nao tem impressora, SNMP nem portal web/SSH
+                        if (!isPrinterPort && !snmpOk && openPorts.Count == 0) return;
+                        if (!isPrinterPort && !string.IsNullOrEmpty(sysDescr) && sysDescr.ToLowerInvariant().Contains("windows")) return;
+
+                        string mac = ResolveMacViaArp(targetIp);
+                        string vendor = LookupVendorByText(sysDescr) ?? LookupVendorByText(ippModel) ?? LookupVendorByMac(mac);
+                        string suggestedType = "OTHER";
+                        string lowerDescr = (sysDescr ?? "").ToLowerInvariant();
+                        if (isPrinterPort || lowerDescr.Contains("printer") || lowerDescr.Contains("laserjet") || lowerDescr.Contains("brother") || lowerDescr.Contains("ricoh") || lowerDescr.Contains("kyocera") || lowerDescr.Contains("epson"))
+                        {
+                            suggestedType = "PRINTER";
+                        }
+                        else if (lowerDescr.Contains("ups") || lowerDescr.Contains("nobreak") || lowerDescr.Contains("apc") || lowerDescr.Contains("smart-ups"))
+                        {
+                            suggestedType = "UPS";
+                        }
+                        else if (lowerDescr.Contains("switch") || lowerDescr.Contains("tl-sg") || lowerDescr.Contains("sg ") || lowerDescr.Contains("catalyst") || lowerDescr.Contains("procurve") || lowerDescr.Contains("edgeswitch"))
+                        {
+                            suggestedType = "SWITCH";
+                        }
+                        else if (lowerDescr.Contains("router") || lowerDescr.Contains("mikrotik") || lowerDescr.Contains("fortigate") || targetIp.EndsWith(".1"))
+                        {
+                            suggestedType = "ROUTER";
+                        }
+                        else if (lowerDescr.Contains("unifi") || lowerDescr.Contains("access point") || lowerDescr.Contains("eap"))
+                        {
+                            suggestedType = "ACCESS_POINT";
+                        }
+
+                        string model = ippModel ?? (!string.IsNullOrWhiteSpace(sysDescr) ? (sysDescr.Length > 95 ? sysDescr.Substring(0, 95) : sysDescr) : null);
+                        string hint = !string.IsNullOrWhiteSpace(sysName) ? sysName : (!string.IsNullOrWhiteSpace(ippName) ? ippName : null);
+
+                        Dictionary<string, object> item = new Dictionary<string, object>
+                        {
+                            { "ip_address", targetIp },
+                            { "mac_address", mac },
+                            { "suggested_type", suggestedType },
+                            { "hostname_hint", hint },
+                            { "vendor", vendor },
+                            { "model", model },
+                            { "open_ports", openPorts },
+                            { "snmp_responsive", snmpOk }
+                        };
+                        lock (listLock) { discovered.Add(item); }
+                    }
+                    catch { }
+                    finally
+                    {
+                        sem.Release();
+                        done.Signal();
+                    }
+                }, ip);
+            }
+
+            done.Wait(25000);
+            sem.Dispose();
+            done.Dispose();
+            return discovered;
+        }
+
+        // Auto-teste isolado seguro (--test-probe): valida ASN.1 BER SNMP, RFC 1918, OUI e Printer-MIB sem tráfego externo
+        public static int RunIsolatedSelfTest()
+        {
+            try
+            {
+                // 1. Validacao estrita RFC 1918 anti-SSRF
+                if (!IsPrivateIpv4Strict("10.200.33.79")) return 51;
+                if (!IsPrivateIpv4Strict("172.16.10.5")) return 52;
+                if (!IsPrivateIpv4Strict("192.168.1.50")) return 53;
+                if (IsPrivateIpv4Strict("8.8.8.8")) return 54;
+                if (IsPrivateIpv4Strict("127.0.0.1")) return 55;
+                if (IsPrivateIpv4Strict("169.254.169.254")) return 56;
+                if (IsPrivateIpv4Strict("10.200.33.255")) return 57;
+
+                // 2. Encode SNMP GET + sintese e decode completo de GetResponse BER (INTEGER + OCTET STRING + TimeTicks)
+                byte[] reqPkt = SnmpV2Client.BuildRequestPacket("public", 1, 0xA0, 4242, new string[] { "1.3.6.1.2.1.1.1.0" });
+                if (reqPkt == null || reqPkt.Length < 25 || reqPkt[0] != 0x30) return 58;
+
+                byte[] vb1 = SnmpV2Client.EncodeTlv(0x30, SnmpV2Client.Concat(
+                    SnmpV2Client.EncodeOid("1.3.6.1.2.1.1.1.0"),
+                    SnmpV2Client.EncodeOctetString("HP LaserJet Pro M404dn")
+                ));
+                byte[] vb2 = SnmpV2Client.EncodeTlv(0x30, SnmpV2Client.Concat(
+                    SnmpV2Client.EncodeOid("1.3.6.1.2.1.43.10.2.1.4.1.1"),
+                    SnmpV2Client.EncodeInteger(14820)
+                ));
+                byte[] vb3 = SnmpV2Client.EncodeTlv(0x30, SnmpV2Client.Concat(
+                    SnmpV2Client.EncodeOid("1.3.6.1.2.1.1.3.0"),
+                    SnmpV2Client.EncodeTlv(0x43, new byte[] { 0x00, 0x09, 0x3A, 0x80 }) // 604800 centisec = 6048s
+                ));
+                byte[] pduResp = SnmpV2Client.EncodeTlv(0xA2, SnmpV2Client.Concat(
+                    SnmpV2Client.EncodeInteger(4242),
+                    SnmpV2Client.EncodeInteger(0),
+                    SnmpV2Client.EncodeInteger(0),
+                    SnmpV2Client.EncodeTlv(0x30, SnmpV2Client.Concat(vb1, vb2, vb3))
+                ));
+                byte[] fullResp = SnmpV2Client.EncodeTlv(0x30, SnmpV2Client.Concat(
+                    SnmpV2Client.EncodeInteger(1),
+                    SnmpV2Client.EncodeOctetString("public"),
+                    pduResp
+                ));
+
+                List<SnmpVarBind> parsed = SnmpV2Client.ParseResponsePacket(fullResp, 4242);
+                if (parsed.Count != 3) return 59;
+                if (parsed[0].Oid != "1.3.6.1.2.1.1.1.0" || parsed[0].StringValue != "HP LaserJet Pro M404dn") return 60;
+                if (parsed[1].Oid != "1.3.6.1.2.1.43.10.2.1.4.1.1" || !parsed[1].IntValue.HasValue || parsed[1].IntValue.Value != 14820) return 61;
+                if (parsed[2].Oid != "1.3.6.1.2.1.1.3.0" || !parsed[2].IntValue.HasValue || parsed[2].IntValue.Value != 604800) return 62;
+
+                // 3. Bloqueio de escrita SNMP (somente GET/GETNEXT permitidos)
+                bool writeBlocked = false;
+                try { SnmpV2Client.BuildRequestPacket("public", 1, 0xA3, 1, new string[] { "1.3.6.1.2.1.1.5.0" }); }
+                catch (InvalidOperationException) { writeBlocked = true; }
+                if (!writeBlocked) return 63;
+
+                // 4. Decodificador de erros fisicos Printer-MIB + percentual toner + OUI
+                List<string> pErrs = DecodePrinterErrorBits(new byte[] { 0x44 }); // Sem papel + Papel preso
+                if (pErrs.Count != 2 || !pErrs.Contains("Sem papel") || !pErrs.Contains("Papel preso")) return 64;
+                int? tPct = ComputeSupplyPercent(360, 3000);
+                if (!tPct.HasValue || tPct.Value != 12) return 65;
+                if (ComputeSupplyPercent(-3, 100).HasValue) return 66;
+                if (LookupVendorByMac("3C:D9:2B:11:22:33") != "HP") return 67;
+                if (LookupVendorByMac("E0:62:90:AA:BB:CC") != "Intelbras") return 68;
+
+                Console.WriteLine("PROBE_SELFTEST_OK");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("PROBE_SELFTEST_FAIL: " + ex.Message);
+                return 97;
             }
         }
     }

@@ -19,7 +19,10 @@ const {
 } = require("../middlewares/auth");
 const { TASK_CATALOG, signTaskPayload } = require("../config/taskCatalog");
 const { evaluateMachineHealth } = require("../services/healthEvaluator");
-const { triggerN8nIncidentWebhook } = require("../services/n8nWebhookService");
+const {
+  triggerN8nIncidentWebhook,
+  triggerN8nNetworkDeviceWebhook,
+} = require("../services/n8nWebhookService");
 const { getPolicyCatalog } = require("../services/endpointPolicies");
 const {
   decryptRemotePassword,
@@ -44,7 +47,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.9.4-native-exe";
+const LATEST_AGENT_VERSION = "2.10.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -196,6 +199,7 @@ router.get("/health", (req, res) => {
       "agent:revoke",
       "tasks:honest-queue",
       "alerts:inactivity-24h",
+      "network:devices-probe",
     ],
     timestamp: new Date().toISOString(),
   });
@@ -1609,6 +1613,16 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     // Nunca interrompe polling se cálculo remoto falhar
   }
 
+  let networkProbeJobs = [];
+  let networkDiscoveryJob = null;
+  try {
+    const probeBundle = await repository.getDueNetworkProbeJobsForMachine(machine);
+    networkProbeJobs = probeBundle?.due_devices || [];
+    networkDiscoveryJob = probeBundle?.discovery_job || null;
+  } catch {
+    // Nunca interrompe polling se cálculo de sonda falhar
+  }
+
   return res.json({
     refresh_requested: refreshRequested,
     update_requested: updateRequested || autoUpdateAvailable,
@@ -1619,6 +1633,8 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     remote_config_hash: remoteConfigHash,
     remote_rotate_requested: remoteRotateRequested,
     remote_notice: remoteNotice,
+    network_probe_jobs: networkProbeJobs,
+    network_discovery_job: networkDiscoveryJob,
     tasks: queuedTasks,
     messages: queuedMsgs,
     server_time: new Date().toISOString(),
@@ -2565,6 +2581,369 @@ router.post(
     return res.json({
       status: "ok",
       remote: sanitized,
+    });
+  }),
+);
+
+// =========================================================================
+// 17. Monitoramento e Controle de Ativos de Rede via Sonda Local (Ciclo #72)
+// =========================================================================
+
+// 17.1 Listar ativos monitorados de rede + KPIs + sondas ativas por unidade
+router.get(
+  "/network/devices",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const data = await repository.listNetworkDevices({
+      unitId: req.query.unitId ? Number(req.query.unitId) : null,
+      type: req.query.type || null,
+      status: req.query.status || null,
+      search: req.query.search || "",
+    });
+    return res.json(data);
+  }),
+);
+
+// 17.2 Detalhe completo de um ativo de rede (métricas, snapshots, alertas e sonda)
+router.get(
+  "/network/devices/:id",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const detail = await repository.getNetworkDeviceDetail(req.params.id);
+    if (!detail) {
+      return res.status(404).json({ error: "Ativo de rede não encontrado." });
+    }
+    return res.json(detail);
+  }),
+);
+
+// 17.3 Cadastrar ativo de rede monitorado (TECH_N1 / ADMIN_N2)
+router.post(
+  "/network/devices",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const created = await repository.createNetworkDevice(req.body || {});
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "NETWORK_DEVICE_CREATED",
+      ipAddress: req.ip,
+      details: {
+        device_id: created.id,
+        unit_id: created.unit_id,
+        sector_id: created.sector_id,
+        name: created.name,
+        device_type: created.device_type,
+        ip_address: created.ip_address,
+      },
+    });
+    socketHub.broadcastToDashboard("network:device_updated", {
+      action: "created",
+      device: created,
+    });
+    return res.status(201).json({ status: "created", device: created });
+  }),
+);
+
+// 17.4 Editar ativo de rede ou alternar modo manutenção (TECH_N1 / ADMIN_N2)
+router.patch(
+  "/network/devices/:id",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const updated = await repository.updateNetworkDevice(req.params.id, req.body || {});
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "NETWORK_DEVICE_UPDATED",
+      ipAddress: req.ip,
+      details: {
+        device_id: updated.id,
+        unit_id: updated.unit_id,
+        sector_id: updated.sector_id,
+        name: updated.name,
+        device_type: updated.device_type,
+        ip_address: updated.ip_address,
+        maintenance_mode: updated.maintenance_mode,
+        is_enabled: updated.is_enabled,
+      },
+    });
+    socketHub.broadcastToDashboard("network:device_updated", {
+      action: "updated",
+      device: updated,
+    });
+    return res.json({ status: "updated", device: updated });
+  }),
+);
+
+// 17.5 Excluir ativo de rede (ADMIN_N2)
+router.delete(
+  "/network/devices/:id",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const deleted = await repository.deleteNetworkDevice(req.params.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "NETWORK_DEVICE_DELETED",
+      ipAddress: req.ip,
+      details: {
+        device_id: deleted.id,
+        unit_id: deleted.unit_id,
+        name: deleted.name,
+        device_type: deleted.device_type,
+        ip_address: deleted.ip_address,
+      },
+    });
+    socketHub.broadcastToDashboard("network:device_updated", {
+      action: "deleted",
+      device_id: deleted.id,
+      unit_id: deleted.unit_id,
+    });
+    return res.json({ status: "deleted", device_id: deleted.id });
+  }),
+);
+
+// 17.6 Sondagem imediata sob demanda ("Testar agora") (TECH_N1 / ADMIN_N2)
+router.post(
+  "/network/devices/:id/probe-now",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const result = await repository.requestImmediateNetworkProbe(req.params.id);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: result.probe_machine?.id || null,
+      actionType: "NETWORK_DEVICE_PROBE_NOW",
+      ipAddress: req.ip,
+      details: {
+        device_id: result.device_id,
+        probe_machine: result.probe_machine?.hostname || null,
+      },
+    });
+    return res.json({ status: "queued", ...result });
+  }),
+);
+
+// 17.7 Consultar / configurar Sonda Local de uma unidade
+router.get(
+  "/network/units/:unitId/probe",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const unit = await repository.findUnitById(req.params.unitId);
+    if (!unit) return res.status(404).json({ error: "Unidade não encontrada." });
+    const info = await repository.resolveUnitProbeInfo(unit.id);
+    return res.json(info);
+  }),
+);
+
+router.put(
+  "/network/units/:unitId/probe",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const info = await repository.upsertUnitProbeSetting(
+      req.params.unitId,
+      req.body || {},
+      req.user.id,
+    );
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: info.settings?.preferred_machine_id || null,
+      actionType: "UNIT_PROBE_UPDATED",
+      ipAddress: req.ip,
+      details: {
+        unit_id: info.unit_id,
+        probe_mode: info.settings?.probe_mode,
+        preferred_machine_id: info.settings?.preferred_machine_id,
+        subnet_cidr: info.settings?.subnet_cidr,
+      },
+    });
+    socketHub.broadcastToDashboard("network:probe_updated", info);
+    return res.json(info);
+  }),
+);
+
+// 17.8 Descoberta assistida na LAN da unidade (rate limit 1/60s por unidade)
+router.get(
+  "/network/units/:unitId/discovered",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const unit = await repository.findUnitById(req.params.unitId);
+    if (!unit) return res.status(404).json({ error: "Unidade não encontrada." });
+    const [discovered, probe] = await Promise.all([
+      repository.listDiscoveredNetworkDevices(unit.id),
+      repository.resolveUnitProbeInfo(unit.id),
+    ]);
+    return res.json({ unit_id: unit.id, probe, discovered });
+  }),
+);
+
+router.post(
+  "/network/units/:unitId/discover",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const resJob = await repository.requestUnitNetworkDiscovery(req.params.unitId, {
+      subnetCidr: req.body?.subnet_cidr || null,
+    });
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: resJob.probe_machine?.id || null,
+      actionType: "NETWORK_DISCOVERY_REQUESTED",
+      ipAddress: req.ip,
+      details: {
+        unit_id: resJob.unit_id,
+        subnet_cidr: resJob.subnet_cidr,
+        probe_machine: resJob.probe_machine?.hostname || null,
+      },
+    });
+    return res.status(202).json({ status: "queued", ...resJob });
+  }),
+);
+
+// 17.9 Listar e reconhecer alertas de ativos de rede
+router.get(
+  "/network/alerts",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const alerts = await repository.listNetworkDeviceAlerts({
+      unitId: req.query.unitId ? Number(req.query.unitId) : null,
+      deviceId: req.query.deviceId ? Number(req.query.deviceId) : null,
+      status: req.query.status || "ALL",
+      limit: req.query.limit ? Number(req.query.limit) : 60,
+    });
+    return res.json({ alerts });
+  }),
+);
+
+router.post(
+  "/network/alerts/:id/ack",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const updated = await repository.acknowledgeNetworkDeviceAlert(
+      req.params.id,
+      req.user.name || req.user.email,
+    );
+    if (!updated) {
+      return res.status(404).json({ error: "Alerta de ativo de rede não encontrado." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "NETWORK_ALERT_ACKNOWLEDGED",
+      ipAddress: req.ip,
+      details: { alert_id: updated.id, device_id: updated.device_id, alert_type: updated.alert_type },
+    });
+    socketHub.broadcastToDashboard("network:alert", { action: "acknowledged", alert: updated });
+    return res.json({ status: "acknowledged", alert: updated });
+  }),
+);
+
+// 17.10 Agente Sonda reporta resultados de sondagem de ativos de rede (requireAgentAuth)
+router.post(
+  "/agent/network-probe-report",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const reports = Array.isArray(req.body?.reports)
+      ? req.body.reports
+      : req.body?.device_id
+      ? [req.body]
+      : [];
+
+    const outcome = await repository.recordNetworkProbeReports(req.machine, reports);
+
+    for (const dev of outcome.updatedDevices) {
+      socketHub.broadcastToDashboard("network:device_updated", {
+        action: "probed",
+        device: dev,
+      });
+    }
+
+    for (const { alert, device } of outcome.openedAlerts) {
+      try {
+        const unit = await repository.findUnitById(device.unit_id);
+        const webhookOutcome = await triggerN8nNetworkDeviceWebhook({
+          alert,
+          device,
+          unit,
+          sector: device.sector_id ? { id: device.sector_id, name: device.sector_name } : null,
+        });
+        await repository.markNetworkAlertNotified(alert.id, webhookOutcome.external_ticket_id);
+        alert.external_ticket_id = webhookOutcome.external_ticket_id;
+      } catch {
+        // Nunca falha relatório da sonda por erro de webhook
+      }
+      socketHub.broadcastToDashboard("network:alert", {
+        action: "opened",
+        alert: {
+          ...alert,
+          device_name: device.name,
+          device_type: device.device_type,
+          device_ip: device.ip_address,
+          unit_name: device.unit_name,
+        },
+      });
+    }
+
+    for (const { alert, device } of outcome.resolvedAlerts) {
+      socketHub.broadcastToDashboard("network:alert", {
+        action: "resolved",
+        alert: {
+          ...alert,
+          device_name: device.name,
+          device_type: device.device_type,
+          device_ip: device.ip_address,
+          unit_name: device.unit_name,
+        },
+      });
+    }
+
+    return res.json({
+      status: "ok",
+      processed: outcome.updatedDevices.length,
+      opened_alerts: outcome.openedAlerts.length,
+      resolved_alerts: outcome.resolvedAlerts.length,
+    });
+  }),
+);
+
+// 17.11 Agente Sonda reporta equipamentos descobertos na LAN da unidade (requireAgentAuth)
+router.post(
+  "/agent/network-discovery-report",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const rawDevices = Array.isArray(req.body?.devices) ? req.body.devices : [];
+    const discovered = await repository.recordUnitNetworkDiscovery(req.machine, rawDevices);
+
+    await repository.recordAuditLog({
+      userId: null,
+      machineId: req.machine.id,
+      actionType: "NETWORK_DISCOVERY_COMPLETED",
+      ipAddress: req.ip,
+      details: {
+        unit_id: req.machine.unit_id,
+        probe_hostname: req.machine.hostname,
+        discovered_count: discovered.length,
+      },
+    });
+
+    socketHub.broadcastToDashboard("network:discovery_completed", {
+      unit_id: Number(req.machine.unit_id),
+      probe_hostname: req.machine.hostname,
+      discovered,
+      completed_at: new Date().toISOString(),
+    });
+
+    return res.json({
+      status: "ok",
+      unit_id: Number(req.machine.unit_id),
+      discovered_count: discovered.length,
     });
   }),
 );

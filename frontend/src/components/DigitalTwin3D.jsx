@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Canvas, useFrame } from '@react-three/fiber';
 import styled from 'styled-components';
 import { WorkstationModel, FallbackWorkstationModel } from './models/WorkstationModel';
+import { NetworkDeviceModel } from './models/NetworkDeviceModel';
 import { TwinOperationalOverlay } from './twin/TwinOperationalOverlay';
 import { ArchitecturalShell } from './twin/ArchitecturalShell';
 import { LightingEnvironment } from './twin/LightingEnvironment';
@@ -352,10 +353,13 @@ const WorkstationStationGroup = React.memo(function WorkstationStationGroup({
 export const DigitalTwin3D = React.memo(function DigitalTwin3D({
   activeUnit,
   machines = [],
+  networkDevices = [],
   selectedMachine,
+  selectedNetworkDeviceId = null,
   selectedSector,
   activeFloor = 'ALL',
   onSelectMachine,
+  onSelectNetworkDevice,
   onOpenMachineChat,
   onSelectSector,
   onEnterSector,
@@ -673,6 +677,32 @@ export const DigitalTwin3D = React.memo(function DigitalTwin3D({
             />
           );
         })}
+
+        {/* Ativos de Rede Monitorados vinculados a setores (Impressoras, Switches, Nobreaks — Ciclo #72) */}
+        {(() => {
+          if (!Array.isArray(networkDevices) || networkDevices.length === 0) return null;
+          const sectorById = new Map(visible3DSectors.map((s) => [Number(s.id), s]));
+          const countBySector = new Map();
+          return networkDevices
+            .filter((d) => d.sector_id && sectorById.has(Number(d.sector_id)))
+            .map((device) => {
+              const sid = Number(device.sector_id);
+              const idx = countBySector.get(sid) || 0;
+              countBySector.set(sid, idx + 1);
+              return (
+                <Suspense key={`netdev-${device.id}`} fallback={null}>
+                  <NetworkDeviceModel
+                    device={device}
+                    sector={sectorById.get(sid)}
+                    indexInSector={idx}
+                    isSelected={Number(selectedNetworkDeviceId) === Number(device.id)}
+                    qualityMode={qualityMode}
+                    onSelect={onSelectNetworkDevice}
+                  />
+                </Suspense>
+              );
+            });
+        })()}
       </Canvas>
 
       {/* Camada operacional inteligente: placas de setores interativas, etiquetas adaptativas e modo 1ª Pessoa */}

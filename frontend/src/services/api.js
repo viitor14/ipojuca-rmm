@@ -381,6 +381,55 @@ export const rmmApi = {
       token,
     });
   },
+  // Ciclo #72: Monitoramento e Controle de Ativos de Rede via Sonda Local
+  getNetworkDevices(token, { unitId, type, status, search } = {}) {
+    const qs = new URLSearchParams();
+    if (unitId) qs.set('unitId', String(unitId));
+    if (type && type !== 'ALL') qs.set('type', type);
+    if (status && status !== 'ALL') qs.set('status', status);
+    if (search) qs.set('search', search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/network/devices${suffix}`, { token });
+  },
+  getNetworkDeviceDetail(token, id) {
+    return request(`/api/network/devices/${id}`, { token });
+  },
+  createNetworkDevice(token, payload) {
+    return request('/api/network/devices', { method: 'POST', token, body: payload });
+  },
+  updateNetworkDevice(token, id, payload) {
+    return request(`/api/network/devices/${id}`, { method: 'PATCH', token, body: payload });
+  },
+  deleteNetworkDevice(token, id) {
+    return request(`/api/network/devices/${id}`, { method: 'DELETE', token });
+  },
+  probeNetworkDeviceNow(token, id) {
+    return request(`/api/network/devices/${id}/probe-now`, { method: 'POST', token });
+  },
+  getUnitProbeSettings(token, unitId) {
+    return request(`/api/network/units/${unitId}/probe`, { token });
+  },
+  updateUnitProbeSettings(token, unitId, payload) {
+    return request(`/api/network/units/${unitId}/probe`, { method: 'PUT', token, body: payload });
+  },
+  getDiscoveredNetworkDevices(token, unitId) {
+    return request(`/api/network/units/${unitId}/discovered`, { token });
+  },
+  triggerUnitNetworkDiscovery(token, unitId, payload = {}) {
+    return request(`/api/network/units/${unitId}/discover`, { method: 'POST', token, body: payload });
+  },
+  getNetworkAlerts(token, { unitId, deviceId, status, limit } = {}) {
+    const qs = new URLSearchParams();
+    if (unitId) qs.set('unitId', String(unitId));
+    if (deviceId) qs.set('deviceId', String(deviceId));
+    if (status) qs.set('status', status);
+    if (limit) qs.set('limit', String(limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/network/alerts${suffix}`, { token });
+  },
+  acknowledgeNetworkAlert(token, alertId) {
+    return request(`/api/network/alerts/${alertId}/ack`, { method: 'POST', token });
+  },
   simulateAgentHeartbeat({ agentUuid, agentToken, inventory, metrics }) {
     return request('/api/heartbeat', {
       method: 'POST',
@@ -445,6 +494,18 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onRemoteMachineUpdated) {
     socket.on('remote:machine_updated', handlers.onRemoteMachineUpdated);
+  }
+  if (handlers.onNetworkDeviceUpdated) {
+    socket.on('network:device_updated', handlers.onNetworkDeviceUpdated);
+  }
+  if (handlers.onNetworkDiscoveryCompleted) {
+    socket.on('network:discovery_completed', handlers.onNetworkDiscoveryCompleted);
+  }
+  if (handlers.onNetworkAlert) {
+    socket.on('network:alert', handlers.onNetworkAlert);
+  }
+  if (handlers.onNetworkProbeUpdated) {
+    socket.on('network:probe_updated', handlers.onNetworkProbeUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);
