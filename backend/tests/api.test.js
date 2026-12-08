@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.9.3-native-exe');
+  assert.equal(verRes.data.latest_version, '2.9.4-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.3-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.9.4-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -2652,4 +2652,52 @@ test('29. Ciclo #71: Acesso Remoto Desassistido RustDesk Self-Hosted (Cofre AES-
   assert.equal(sessionsList.data.sessions.length, 3);
   assert.equal(JSON.stringify(sessionsList.data).includes(secretPass1), false);
   assert.equal(JSON.stringify(sessionsList.data).includes(secretPass2), false);
+});
+
+test('30. Hotfix v2.9.4: Detecção OFFLINE em 45s e atualização em tempo real do IPv4 no polling', async () => {
+  const machine = await enrollTestMachine();
+  assert.equal(env.offlineThresholdSeconds, 45, 'Threshold padrão de queda de rede deve ser 45s');
+
+  const agentHdr = {
+    'X-Agent-Uuid': 'agt-usf-nso-rec01',
+    'X-Agent-Token': 'tok-usf-nso-rec01-secret',
+  };
+
+  // 1. Atualização imediata do IPv4 via polling (ex.: troca de DHCP)
+  const pollNewIp = await requestJson(
+    'GET',
+    '/api/agent/pending?agent_version=2.9.4-native-exe&idle_seconds=5&ip_address=10.200.44.88',
+    { headers: { ...agentHdr, 'X-Agent-IP': '10.200.44.88' } }
+  );
+  assert.equal(pollNewIp.status, 200);
+  const updated = await repository.findMachineById(machine.id);
+  assert.equal(updated.ip_address, '10.200.44.88');
+
+  // 2. Ignora IPs inválidos, loopback (127.x) e APIPA (169.254.x) para nunca corromper o IP real
+  for (const badIp of ['127.0.0.1', '169.254.12.34', '0.0.0.0', '999.1.1.1', 'not-an-ip']) {
+    const r = await requestJson('GET', `/api/agent/pending?ip_address=${encodeURIComponent(badIp)}`, {
+      headers: { ...agentHdr, 'X-Agent-IP': badIp },
+    });
+    assert.equal(r.status, 200);
+  }
+  const afterBad = await repository.findMachineById(machine.id);
+  assert.equal(afterBad.ip_address, '10.200.44.88');
+
+  // 3. Queda abrupta de internet/energia: após 50s sem polling, markStaleMachinesOffline(45) marca OFFLINE imediatamente
+  const memRef = repository.machines.find((m) => m.id === machine.id);
+  memRef.last_seen_at = new Date(Date.now() - 50 * 1000).toISOString();
+  const wentOffline = await repository.markStaleMachinesOffline(env.offlineThresholdSeconds);
+  assert.equal(wentOffline.length, 1);
+  assert.equal(wentOffline[0].health_status, 'OFFLINE');
+
+  // 4. Assim que o PC volta à rede e faz 1 polling com novo IP, volta a ONLINE já com o IP novo
+  const pollRecovered = await requestJson(
+    'GET',
+    '/api/agent/pending?agent_version=2.9.4-native-exe&idle_seconds=0&ip_address=10.200.44.99',
+    { headers: { ...agentHdr, 'X-Agent-IP': '10.200.44.99' } }
+  );
+  assert.equal(pollRecovered.status, 200);
+  const recovered = await repository.findMachineById(machine.id);
+  assert.equal(recovered.health_status, 'NORMAL');
+  assert.equal(recovered.ip_address, '10.200.44.99');
 });

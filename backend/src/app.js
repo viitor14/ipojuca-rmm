@@ -30,6 +30,7 @@ app.use(
       'X-Enrollment-Key',
       'X-Agent-Version',
       'X-Agent-Idle-Seconds',
+      'X-Agent-IP',
     ],
   })
 );

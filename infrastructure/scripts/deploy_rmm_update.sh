@@ -49,6 +49,12 @@ fi
 echo "[1/5] Atualizando codigo (git pull)..."
 run git pull origin main
 
+# Atualiza automaticamente OFFLINE_THRESHOLD_SECONDS legado (15000s = 4h10m) para 45s (presenca real via poll 5s)
+if [ "$DRY_RUN" != "1" ] && [ -f ".env" ] && grep -q '^OFFLINE_THRESHOLD_SECONDS=15000$' ".env"; then
+  echo "[1.5/5] Ajustando OFFLINE_THRESHOLD_SECONDS=15000 -> 45 no .env (deteccao rapida de estacao sem rede)..."
+  sed -i 's/^OFFLINE_THRESHOLD_SECONDS=15000$/OFFLINE_THRESHOLD_SECONDS=45/' ".env"
+fi
+
 echo "[2/5] Rebuild sem cache e subida dos containers (mysql, backend, frontend)..."
 run docker compose up -d mysql
 run docker compose build --no-cache backend frontend

@@ -44,9 +44,9 @@ const env = {
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'ipojuca_rmm',
   },
-  // Janela de ciclo de 4h (15000s) para manter maquinas ativas ONLINE entre os envios de 4h,
-  // enquanto desconexoes explicitas (/api/agent/disconnect ou WebSocket) marcam OFFLINE na hora.
-  offlineThresholdSeconds: Number(process.env.OFFLINE_THRESHOLD_SECONDS || 15000),
+  // Presenca em tempo real: agente faz poll a cada 5s (last_seen_at atualizado a cada 15s),
+  // portanto 45s sem contato marca OFFLINE rapidamente mesmo em queda abrupta de rede/energia.
+  offlineThresholdSeconds: Number(process.env.OFFLINE_THRESHOLD_SECONDS || 45),
   // Alerta automatico de inatividade prolongada (padrao: 24h = 86400s)
   inactivityAlertSeconds: Number(process.env.INACTIVITY_ALERT_SECONDS || 86400),
   n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',

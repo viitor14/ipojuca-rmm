@@ -2763,13 +2763,25 @@ class RmmRepository {
     return transitioned;
   }
 
-  async touchAgentPresence(agentUuid, currentAgentVersion = '', idleSeconds = null) {
+  isValidRoutableIpv4(rawIp) {
+    const ip = String(rawIp || '').trim();
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) return false;
+    const parts = ip.split('.').map(Number);
+    if (parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return false;
+    if (parts[0] === 0 || parts[0] === 127) return false;
+    if (parts[0] === 169 && parts[1] === 254) return false; // APIPA sem DHCP
+    return true;
+  }
+
+  async touchAgentPresence(agentUuid, currentAgentVersion = '', idleSeconds = null, currentIpAddress = '') {
     const machine = await this.findMachineByAgentUuid(agentUuid);
     if (!machine) return null;
     const nowIso = new Date().toISOString();
     const wasOffline = machine.health_status === 'OFFLINE';
     const nextVersion = String(currentAgentVersion || '').trim();
     const versionChanged = Boolean(nextVersion) && nextVersion !== machine.agent_version;
+    const nextIp = this.isValidRoutableIpv4(currentIpAddress) ? String(currentIpAddress).trim() : '';
+    const ipChanged = Boolean(nextIp) && nextIp !== String(machine.ip_address || '').trim();
     const hasIdle = idleSeconds !== null && idleSeconds !== '' && !Number.isNaN(Number(idleSeconds));
     const parsedIdle = hasIdle ? Math.max(0, Math.round(Number(idleSeconds))) : Number(machine.idle_seconds || 0);
     const prevIdle = Number(machine.idle_seconds || 0);
@@ -2785,7 +2797,7 @@ class RmmRepository {
     const nowMs = Date.now();
     const lastWriteMs = this.lastPresenceWriteByMachine.get(machine.id) || 0;
     const needsDbWrite =
-      wasOffline || versionChanged || idleChangedSignificantly || nowMs - lastWriteMs >= 15000;
+      wasOffline || versionChanged || ipChanged || idleChangedSignificantly || nowMs - lastWriteMs >= 15000;
 
     if (idleChangedSignificantly) {
       this.lastBroadcastedIdleByMachine.set(machine.id, parsedIdle);
@@ -2795,13 +2807,23 @@ class RmmRepository {
       if (needsDbWrite) {
         const nextStatus = wasOffline ? 'NORMAL' : machine.health_status;
         const resolvedVer = versionChanged ? nextVersion : machine.agent_version;
+        const resolvedIp = ipChanged ? nextIp : machine.ip_address;
         await this.pool.execute(
-          `UPDATE machines SET health_status = ?, agent_version = ?, idle_seconds = ?, last_seen_at = NOW() WHERE id = ?`,
-          [nextStatus, resolvedVer, parsedIdle, machine.id]
+          `UPDATE machines SET health_status = ?, agent_version = ?, ip_address = ?, idle_seconds = ?, last_seen_at = NOW() WHERE id = ?`,
+          [nextStatus, resolvedVer, resolvedIp, parsedIdle, machine.id]
         );
         this.lastPresenceWriteByMachine.set(machine.id, nowMs);
+        if (ipChanged) {
+          await this.recordInventoryChanges(machine.id, [
+            {
+              field_name: 'ip_address',
+              old_value: String(machine.ip_address || ''),
+              new_value: resolvedIp,
+            },
+          ]).catch(() => {});
+        }
       }
-      return wasOffline || versionChanged || idleChangedSignificantly
+      return wasOffline || versionChanged || ipChanged || idleChangedSignificantly
         ? this.findMachineById(machine.id)
         : null;
     }
@@ -2816,10 +2838,17 @@ class RmmRepository {
     if (versionChanged) {
       memMachine.agent_version = nextVersion;
     }
+    if (ipChanged) {
+      const oldIp = String(memMachine.ip_address || '');
+      memMachine.ip_address = nextIp;
+      await this.recordInventoryChanges(memMachine.id, [
+        { field_name: 'ip_address', old_value: oldIp, new_value: nextIp },
+      ]).catch(() => {});
+    }
     if (wasOffline) {
       memMachine.health_status = 'NORMAL';
     }
-    if (wasOffline || versionChanged || idleChangedSignificantly) {
+    if (wasOffline || versionChanged || ipChanged || idleChangedSignificantly) {
       return this.findMachineById(memMachine.id);
     }
     return null;

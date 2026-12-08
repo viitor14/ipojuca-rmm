@@ -44,7 +44,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.9.3-native-exe";
+const LATEST_AGENT_VERSION = "2.9.4-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1497,13 +1497,17 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
   ).trim();
   const rawIdleSeconds =
     req.headers["x-agent-idle-seconds"] ?? req.query.idle_seconds ?? null;
+  const currentIpAddress = String(
+    req.headers["x-agent-ip"] || req.query.ip_address || "",
+  ).trim();
 
-  // Atualiza presença leve e ociosidade em tempo real do agente (com throttle no MySQL)
+  // Atualiza presença leve, IPv4 real e ociosidade em tempo real do agente (com throttle no MySQL)
   try {
     const reactivatedMachine = await repository.touchAgentPresence(
       agentUuid,
       currentAgentVersion,
       rawIdleSeconds,
+      currentIpAddress,
     );
     if (reactivatedMachine) {
       socketHub.broadcastToDashboard("machine:updated", reactivatedMachine);

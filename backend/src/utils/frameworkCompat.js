@@ -179,7 +179,7 @@ function loadExpressAndCors() {
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type,Authorization,X-Agent-Uuid,X-Agent-Token,X-Enrollment-Key,X-Agent-Version,X-Agent-Idle-Seconds'
+        'Content-Type,Authorization,X-Agent-Uuid,X-Agent-Token,X-Enrollment-Key,X-Agent-Version,X-Agent-Idle-Seconds,X-Agent-IP'
       );
       next();
     };

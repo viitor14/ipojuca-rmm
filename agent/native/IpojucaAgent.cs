@@ -28,14 +28,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Manutencao Remota, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.9.3.0")]
+[assembly: AssemblyVersion("2.9.4.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.9.3-native-exe";
-        public const string DISPLAY_VERSION = "2.9.3";
+        public const string CURRENT_VERSION = "2.9.4-native-exe";
+        public const string DISPLAY_VERSION = "2.9.4";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1347,6 +1347,10 @@ namespace IpojucaRMM
         private volatile bool _isSyncingRemote = false;
         private volatile bool _pendingTrayRestart = false;
         private volatile bool _stopped = false;
+        private volatile bool _networkIpDirty = true;
+        private string _cachedPrimaryIp = "";
+        private DateTime _lastIpCheckUtc = DateTime.MinValue;
+        private NetworkAddressChangedEventHandler _netChangedHandler;
 
         public AgentConfig Config { get { return _config; } }
         public bool IsServiceMode { get { return _isServiceMode; } }
@@ -1419,6 +1423,17 @@ namespace IpojucaRMM
                 AppendLog("[POLICY AVISO] Falha ao carregar cache offline de politicas: " + ex.Message);
             }
 
+            // Escuta mudancas de DHCP / placa de rede do Windows para atualizar IPv4 em tempo real
+            try
+            {
+                _netChangedHandler = (sender, args) =>
+                {
+                    _networkIpDirty = true;
+                };
+                NetworkChange.NetworkAddressChanged += _netChangedHandler;
+            }
+            catch { }
+
             TriggerHeartbeatAsync("BOOT_STARTUP");
 
             int hbMs = Math.Max(60000, _config.HeartbeatIntervalMs);
@@ -1441,6 +1456,15 @@ namespace IpojucaRMM
         public void Stop(bool sendDisconnect)
         {
             _stopped = true;
+            try
+            {
+                if (_netChangedHandler != null)
+                {
+                    NetworkChange.NetworkAddressChanged -= _netChangedHandler;
+                    _netChangedHandler = null;
+                }
+            }
+            catch { }
             try { if (_heartbeatTimer != null) _heartbeatTimer.Dispose(); } catch { }
             try { if (_commandPollTimer != null) _commandPollTimer.Dispose(); } catch { }
             try { if (_processGuardTimer != null) _processGuardTimer.Dispose(); } catch { }
@@ -1987,10 +2011,33 @@ namespace IpojucaRMM
                 try
                 {
                     long currentIdleSeconds = GetEffectiveIdleSeconds();
+                    if (_networkIpDirty || string.IsNullOrEmpty(_cachedPrimaryIp) || (DateTime.UtcNow - _lastIpCheckUtc).TotalSeconds >= 15.0)
+                    {
+                        _networkIpDirty = false;
+                        _lastIpCheckUtc = DateTime.UtcNow;
+                        string liveIp = HardwareCollector.GetCurrentPrimaryIpAddress(_config.BackendUrl);
+                        if (!string.IsNullOrEmpty(liveIp) && liveIp != "127.0.0.1" && !liveIp.StartsWith("169.254."))
+                        {
+                            if (!string.Equals(_cachedPrimaryIp, liveIp, StringComparison.Ordinal))
+                            {
+                                AppendLog("[REDE] IPv4 principal atualizado: " + (string.IsNullOrEmpty(_cachedPrimaryIp) ? "—" : _cachedPrimaryIp) + " -> " + liveIp);
+                                _cachedPrimaryIp = liveIp;
+                                lock (_snapshotLock)
+                                {
+                                    _snapshot.IpAddress = liveIp;
+                                }
+                            }
+                        }
+                    }
+
                     string url = _config.BackendUrl.TrimEnd('/') +
                         "/api/agent/pending?agent_uuid=" + Uri.EscapeDataString(_config.AgentUuid) +
                         "&agent_version=" + Uri.EscapeDataString(AgentConfig.CURRENT_VERSION) +
                         "&idle_seconds=" + currentIdleSeconds;
+                    if (!string.IsNullOrEmpty(_cachedPrimaryIp))
+                    {
+                        url += "&ip_address=" + Uri.EscapeDataString(_cachedPrimaryIp);
+                    }
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                     req.Method = "GET";
                     req.Timeout = 7000;
@@ -1998,6 +2045,10 @@ namespace IpojucaRMM
                     req.Headers["X-Agent-Token"] = _config.AgentToken;
                     req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
                     req.Headers["X-Agent-Idle-Seconds"] = currentIdleSeconds.ToString();
+                    if (!string.IsNullOrEmpty(_cachedPrimaryIp))
+                    {
+                        req.Headers["X-Agent-IP"] = _cachedPrimaryIp;
+                    }
 
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
@@ -4439,7 +4490,10 @@ namespace IpojucaRMM
             {
                 "vethernet", "wsl", "hyper-v", "virtualbox", "vmware", "vbox",
                 "docker", "loopback", "tunnel", "tap-", "tun", "vpn",
-                "radmin", "zerotier", "tailscale", "bluetooth", "npcap"
+                "radmin", "zerotier", "tailscale", "bluetooth", "npcap",
+                "forti", "cisco", "anyconnect", "wireguard", "warp", "cloudflare",
+                "hamachi", "openvpn", "wintun", "teredo", "isatap", "6to4",
+                "pseudo", "virtual", "bridge", "kernel debug"
             };
             foreach (string token in virtualTokens)
             {
@@ -4448,42 +4502,104 @@ namespace IpojucaRMM
             return false;
         }
 
+        private static bool HasValidIpv4Gateway(NetworkInterface ni)
+        {
+            try
+            {
+                foreach (GatewayIPAddressInformation gw in ni.GetIPProperties().GatewayAddresses)
+                {
+                    if (gw != null && gw.Address != null &&
+                        gw.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        gw.Address.ToString() != "0.0.0.0")
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static string GetCurrentPrimaryIpAddress(string backendUrl)
+        {
+            string ip;
+            string mac;
+            string targetHost = null;
+            if (!string.IsNullOrWhiteSpace(backendUrl))
+            {
+                try
+                {
+                    Uri u = new Uri(backendUrl);
+                    IPAddress parsed;
+                    if (IPAddress.TryParse(u.Host, out parsed) && parsed.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        targetHost = u.Host;
+                    }
+                }
+                catch { }
+            }
+            ResolvePrimaryNetwork(out ip, out mac, targetHost);
+            return ip;
+        }
+
         private static void ResolvePrimaryNetwork(out string ipAddress, out string macAddress)
+        {
+            ResolvePrimaryNetwork(out ipAddress, out macAddress, null);
+        }
+
+        private static void ResolvePrimaryNetwork(out string ipAddress, out string macAddress, string preferredTargetIp)
         {
             ipAddress = "127.0.0.1";
             macAddress = "00:00:00:00:00:00";
             string routedIp = null;
 
-            // 1. Consulta a tabela de roteamento do Windows via socket UDP (não envia tráfego na rede)
-            try
+            // 1. Consulta a tabela de roteamento do Windows via socket UDP (nao envia trafego na rede)
+            string[] probeTargets = !string.IsNullOrEmpty(preferredTargetIp)
+                ? new string[] { preferredTargetIp, "8.8.8.8" }
+                : new string[] { "8.8.8.8" };
+            foreach (string target in probeTargets)
             {
-                using (Socket sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0))
+                try
                 {
-                    sock.Connect("8.8.8.8", 53);
-                    IPEndPoint endPoint = sock.LocalEndPoint as IPEndPoint;
-                    if (endPoint != null && endPoint.Address != null)
+                    using (Socket sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0))
                     {
-                        routedIp = endPoint.Address.ToString();
+                        sock.Connect(target, 53);
+                        IPEndPoint endPoint = sock.LocalEndPoint as IPEndPoint;
+                        if (endPoint != null && endPoint.Address != null)
+                        {
+                            string cand = endPoint.Address.ToString();
+                            if (!string.IsNullOrEmpty(cand) && cand != "127.0.0.1" && !cand.StartsWith("169.254."))
+                            {
+                                routedIp = cand;
+                                break;
+                            }
+                        }
                     }
                 }
+                catch { }
             }
-            catch { }
 
             try
             {
                 NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
 
-                // Se descobrimos o IP da rota principal, busca o MAC exatamente dessa placa
-                if (!string.IsNullOrEmpty(routedIp) && routedIp != "127.0.0.1" && !routedIp.StartsWith("169.254."))
+                // Se descobrimos o IP da rota principal, so aceita imediatamente se pertencer a uma placa FISICA ativa (nao virtual/VPN)
+                if (!string.IsNullOrEmpty(routedIp))
                 {
-                    ipAddress = routedIp;
                     foreach (NetworkInterface ni in interfaces)
                     {
+                        if (ni.OperationalStatus != OperationalStatus.Up ||
+                            ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                            IsVirtualAdapter(ni.Name) ||
+                            IsVirtualAdapter(ni.Description))
+                            continue;
+
                         foreach (UnicastIPAddressInformation ip in ni.GetIPProperties().UnicastAddresses)
                         {
                             if (ip.Address.AddressFamily == AddressFamily.InterNetwork &&
                                 ip.Address.ToString() == routedIp)
                             {
+                                ipAddress = routedIp;
                                 byte[] macBytes = ni.GetPhysicalAddress().GetAddressBytes();
                                 if (macBytes.Length > 0)
                                 {
@@ -4497,7 +4613,7 @@ namespace IpojucaRMM
                     }
                 }
 
-                // 2. Fallback: filtra placas virtuais (vEthernet/WSL/Docker) e prioriza placas com Default Gateway
+                // 2. Fallback inteligente: prioriza placa fisica Ethernet/Wi-Fi Up com Gateway IPv4 real e filtra virtuais/VPN
                 int bestScore = -999;
                 foreach (NetworkInterface ni in interfaces)
                 {
@@ -4506,7 +4622,7 @@ namespace IpojucaRMM
                         continue;
 
                     bool isVirtual = IsVirtualAdapter(ni.Name) || IsVirtualAdapter(ni.Description);
-                    bool hasGateway = ni.GetIPProperties().GatewayAddresses.Count > 0;
+                    bool hasGateway = HasValidIpv4Gateway(ni);
 
                     foreach (UnicastIPAddressInformation ip in ni.GetIPProperties().UnicastAddresses)
                     {
@@ -4514,13 +4630,16 @@ namespace IpojucaRMM
                         string candidateIp = ip.Address.ToString();
                         if (candidateIp.StartsWith("169.254.") || candidateIp == "127.0.0.1") continue;
 
-                        int score = isVirtual ? -100 : 100;
-                        if (hasGateway) score += 80;
-                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
-                            ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                        int score = isVirtual ? -120 : 120;
+                        if (hasGateway) score += 90;
+                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
+                            score += 50;
+                        else if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
                             score += 40;
-                        if (candidateIp.StartsWith("10.") || candidateIp.StartsWith("192.168."))
+                        if (candidateIp.StartsWith("10.") || candidateIp.StartsWith("192.168.") || candidateIp.StartsWith("172."))
                             score += 25;
+                        if (!string.IsNullOrEmpty(routedIp) && candidateIp == routedIp)
+                            score += 20;
 
                         if (score > bestScore)
                         {
