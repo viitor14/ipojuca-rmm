@@ -462,6 +462,66 @@ export const rmmApi = {
   updateNetworkDeviceEnergyCalibration(token, deviceId, payload) {
     return request(`/api/energy/network-devices/${deviceId}/calibration`, { method: 'PUT', token, body: payload });
   },
+  // Ciclo #74 — Relatórios Executivos & Prestação de Contas
+  getExecutiveReport(token, { preset = '30D', startDate = null, endDate = null, unitId = null, neighborhood = null } = {}) {
+    const qs = new URLSearchParams();
+    if (preset) qs.set('preset', preset);
+    if (startDate) qs.set('start_date', startDate);
+    if (endDate) qs.set('end_date', endDate);
+    if (unitId && unitId !== 'ALL') qs.set('unit_id', String(unitId));
+    if (neighborhood && neighborhood !== 'ALL') qs.set('neighborhood', String(neighborhood));
+    return request(`/api/reports/executive?${qs.toString()}`, { token });
+  },
+  async downloadExecutiveReportXlsx(
+    token,
+    { preset = '30D', startDate = null, endDate = null, unitId = null, neighborhood = null, sections = ['SLA', 'ENERGY', 'PRINTING', 'INVENTORY'] } = {}
+  ) {
+    const qs = new URLSearchParams();
+    if (preset) qs.set('preset', preset);
+    if (startDate) qs.set('start_date', startDate);
+    if (endDate) qs.set('end_date', endDate);
+    if (unitId && unitId !== 'ALL') qs.set('unit_id', String(unitId));
+    if (neighborhood && neighborhood !== 'ALL') qs.set('neighborhood', String(neighborhood));
+    if (Array.isArray(sections) && sections.length > 0) qs.set('sections', sections.join(','));
+
+    const res = await fetch(`${API_BASE}/api/reports/executive/xlsx?${qs.toString()}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) {
+      let msg = `Falha ao gerar planilha Excel (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j?.error) msg = j.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = /filename="?([^"]+)"?/i.exec(disp);
+    const filename = match ? match[1] : `pulso-rmm-relatorio-executivo-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    return { blob, filename };
+  },
+  auditExecutiveReportExport(token, payload) {
+    return request('/api/reports/executive/audit-export', { method: 'POST', token, body: payload });
+  },
+  // Ciclo #75 — Desligamento Automático Fora do Expediente
+  getPowerSchedules(token) {
+    return request('/api/power/schedules', { token });
+  },
+  createPowerShutdownSchedule(token, payload) {
+    return request('/api/power/schedules', { method: 'POST', token, body: payload });
+  },
+  updatePowerShutdownSchedule(token, scheduleId, payload) {
+    return request(`/api/power/schedules/${scheduleId}`, { method: 'PUT', token, body: payload });
+  },
+  deletePowerShutdownSchedule(token, scheduleId) {
+    return request(`/api/power/schedules/${scheduleId}`, { method: 'DELETE', token });
+  },
   simulateAgentHeartbeat({ agentUuid, agentToken, inventory, metrics }) {
     return request('/api/heartbeat', {
       method: 'POST',
@@ -544,6 +604,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onEnergyUpdated) {
     socket.on('energy:updated', handlers.onEnergyUpdated);
+  }
+  if (handlers.onPowerSchedulesUpdated) {
+    socket.on('power:schedules_updated', handlers.onPowerSchedulesUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

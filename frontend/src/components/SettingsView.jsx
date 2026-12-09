@@ -495,8 +495,10 @@ export function SettingsView({
   onDownloadAgent,
   onRevokeMachine,
   initialSection = null,
+  energyInitialSubTab = 'TARIFF',
   policySyncNonce = 0,
   remoteSyncNonce = 0,
+  powerSyncNonce = 0,
   policyTargetMachine = null,
   onClearPolicyTarget = null,
 }) {
@@ -1248,6 +1250,9 @@ export function SettingsView({
               token={token}
               currentUser={currentUser}
               units={units}
+              allMachines={allMachines}
+              initialSubTab={energyInitialSubTab}
+              powerSyncNonce={powerSyncNonce}
             />
           )}
         </ContentPanel>

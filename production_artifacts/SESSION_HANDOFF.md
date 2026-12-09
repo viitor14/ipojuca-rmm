@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #73 — 2026-12-09)
+## 1. Status Atual do Projeto (Atualizado nos Ciclos #74 e #75 — 2026-12-09)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #73 — Monitoramento & Gestão de Consumo de Energia Elétrica (Consumo Real Ligados + Projeção por Frota Hora/Dia/Mês + Tarifa Ipojuca-PE/Neoenergia PE + Unidades 24h) + Agente `v2.11.0-native-exe` publicado em `origin/main`**, pronto para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclos #74 e #75 — Relatórios Executivos PDF A4 + Excel `.xlsx` nativo + Desligamento Automático Fora do Expediente + Agente `v2.12.0-native-exe` publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -29,9 +29,11 @@
      - Todos os endpoints de agente (`/api/agent/pending`, `/api/agent/task-result`, `/api/agent/disconnect`, `/api/agent/message`) protegidos por `requireAgentAuth` (`X-Agent-Uuid` + `X-Agent-Token` SHA-256 `timingSafeEqual` + `!is_revoked`) e validação de propriedade da tarefa (`machine_id`).
      - Fim da simulação falsa em `POST /api/command`: quando o agente não responde dentro do timeout, a tarefa permanece honestamente como `DISPATCHED` (`delivery_mode: "queued_for_agent"`) até confirmação real ou expiração automática (`EXPIRED`).
      - Chat bidirecional persistido em banco (`machine_messages`), envio restrito a `TECH_N1`/`ADMIN_N2`, alerta automático de inatividade `>24h` (`INACTIVITY_24H`) e auditoria completa em realocação/exclusão de máquinas, mensagens e desconexões.
-3. **Agente Windows Nativo Oficial (`v2.11.0-native-exe` pronto e versionado — Telemetria Energética + Resiliência DHCP Hostname/MAC + Auditoria de Impressões Hostport/WSD + IPP/SNMP + Sonda Local + OUI/HTTP/SSH + IPv4 Real + OFFLINE 45s + RustDesk + Bloqueio):**
+3. **Agente Windows Nativo Oficial (`v2.12.0-native-exe` pronto e versionado — Desligamento Automático + Telemetria Energética + Resiliência DHCP Hostname/MAC + Auditoria de Impressões Hostport/WSD + IPP/SNMP + Sonda Local + OUI/HTTP/SSH + IPv4 Real + OFFLINE 45s + RustDesk + Bloqueio):**
    - Código-fonte oficial: `agent/native/IpojucaAgent.cs` (`.NET Framework 4.x`, zero dependências externas — compila com `/r:System.ServiceProcess.dll /r:System.Core.dll /r:System.Security.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll`).
-   - Binário único versionado: `backend/public/IpojucaRMM-Setup.exe` (`241.152 B`, FileVersion `2.11.0.0`, Product `PulsoRMMService`, SHA-256 `e72f1cb8d5e0c8c9eb20742202fa452f1b5eda857e4b306f2bed44e64a41dd2b`, servido via `GET /api/agent/download` autenticado).
+   - Binário único versionado: `backend/public/IpojucaRMM-Setup.exe` (`260.096 B`, FileVersion `2.12.0.0`, Product `PulsoRMMService`, SHA-256 `1f86bf6e99551cda6f6c9a170c0202d631261f141f50055bf257e84087089c3f`, servido via `GET /api/agent/download` autenticado).
+   - Evoluções do **Ciclo #75 (`v2.12.0`):**
+     - **Desligamento Automático Fora do Expediente (`PowerShutdownManager` + `PowerShutdownWarningForm`):** sincroniza `power_schedule_hash`/`power_schedule` no polling, mantém cache offline (`power_schedule_cache.json`) e proteção anti-loop diária (`power_schedule_state.json`), exibe aviso interativo com contagem regressiva (`MM:SS`) na bandeja via Named Pipe IPC (`DEFER_SHUTDOWN`) permitindo ao usuário clicar em **"Adiar X min"** durante atendimentos, reporta execuções/adiamentos em `POST /api/agent/power-event` e invoca `shutdown.exe` com argumentos fixos anti-injeção (`/s /t 30 /f` ou `/h`).
    - Evoluções do **Ciclo #73 (`v2.11.0`):**
      - **Perfil Energético Somente Leitura:** `HardwareCollector` agora coleta `chassis_type` (SMBIOS `Win32_SystemEnclosure`), `gpu_model` (`Win32_VideoController`), `monitor_count` (`WmiMonitorBasicDisplayParams`), `power_plan` (`powercfg /getactivescheme`), telemetria real de bateria em notebooks (`BatteryStatus` `DischargeRate` em mW + `PowerOnline`) e envia `X-Agent-Cpu-Pct` no polling a cada 60s para alimentar o acumulador horário real de energia no backend (`energy_hourly_rollups`).
    - Evoluções do **Ciclo #72 + #72.1 + #72.2 (`v2.10.2`):**
@@ -58,7 +60,7 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `18` (`14_remote_access_rustdesk.sql`, `15_network_devices_monitoring.sql`, `16_print_audit_and_queue.sql`, `17_network_device_dhcp_resilience.sql` e `18_energy_monitoring.sql` com `energy_settings`, `unit_energy_settings` e `energy_hourly_rollups`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations`.
+   - Migrations `02` a `19` (`14_remote_access_rustdesk.sql`, `15_network_devices_monitoring.sql`, `16_print_audit_and_queue.sql`, `17_network_device_dhcp_resilience.sql`, `18_energy_monitoring.sql` e `19_power_shutdown_schedules.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations`.
 5. **Frontend Multimódulo, Ativos de Rede & Sonda Local, Acesso Remoto 1 Clique, Políticas & Categorias Editáveis, Digital Twin 3D ArchViz PBR Otimizado, Painel NOC e Central de Mensagens (`frontend/src/` — Ciclo #72):**
    - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
    - **Monitoramento e Controle de Ativos de Rede (`Ciclo #72` — publicado em `origin/main`):** sub-aba **`Inventário → Ativos de Rede`** (`NetworkDevicesView.jsx`) com 5 KPIs, busca/filtros, descoberta assistida `/24` na LAN com promoção 1-clique, configurador de Sonda Local (`AUTO`/`PINNED`), **Drawer de Diagnóstico** (`NetworkDeviceDrawer.jsx` com barras de toner/páginas, grade visual de portas UP/DOWN do switch, painel elétrico do nobreak, histórico, `Testar agora`, `Abrir PC Sonda` e `Modo manutenção`), renderização no **Digital Twin 3D** (`NetworkDeviceModel.jsx`), badges no **Painel NOC** (`NetworkOverviewView.jsx`) e alertas em `MonitoringAuditView.jsx` + **n8n / WhatsApp**.
@@ -71,21 +73,19 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #73 — `v2.11.0-native-exe`):**
-   - `npm --prefix backend test`: **34/34 aprovados** (`fail 0`, `6,95s`), incluindo **Suíte #34** (estimador físico de energia, acumulação horária sem inflação offline, projeção instalada hora/dia/mês, tarifa Ipojuca-PE/ANEEL, exceção 24h, calibração manual e RBAC).
-   - `IpojucaRMM-Setup.exe --test-probe`, `--test-policy` e `--test-remote`: **3/3 OK (`exit 0`)** (`v2.11.0.0`, `241.152 B`).
-   - `npm --prefix frontend run build`: **APROVADO** (`687` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless (`qa_ciclo73_energy.mjs`): **`QA_CICLO73_ALL_PASS`** (`T1`–`T7`, `0` erros JS, `0` erros HTTP ≥ 400).
+6. **Qualidade & Segurança Verificados (Ciclos #74 e #75 — `v2.12.0-native-exe`):**
+   - `npm --prefix backend test`: **36/36 aprovados** (`fail 0`, `7,19s`), incluindo **Suíte #35** (Relatórios Executivos 4 seções + `.xlsx` OOXML nativo + anti-Formula Injection + auditoria) e **Suíte #36** (Desligamento Automático hierárquico + proteção 24h/UPA e `SERVER` + sync agente + eventos + RBAC).
+   - `IpojucaRMM-Setup.exe --test-probe`, `--test-policy` e `--test-remote`: **3/3 OK (`exit 0`)** (`v2.12.0.0`, `260.096 B`).
+   - `npm --prefix frontend run build`: **APROVADO** (`689` módulos, `SECRET_SCAN_HITS = 0`).
+   - E2E Chrome Headless (`qa_ciclo74_75.mjs`): **`QA_CICLO74_75_ALL_PASS`** (`T1`–`T5`, `0` erros JS, `0` erros HTTP ≥ 400).
 
 ---
 
 ## 2. Roadmap Acordado para os Próximos Ciclos
 
-1. **Backlog Aprovado/Salvo pelo Usuário — Ciclo #74 (Relatórios Executivos & Prestação de Contas em PDF/Excel):**
-   - Geração em 1 clique por rede inteira, bairro ou unidade: auditoria de impressões (páginas por unidade, impressora e usuário — apoio a contratos de outsourcing/toner), **consumo de energia (kWh / R$ / desperdício fora do expediente)**, SLA de disponibilidade (PCs + ativos de rede) e resumo de inventário/saúde/atendimentos (sessões RustDesk, tarefas remotas e chats).
-2. **Backlog Aprovado/Salvo pelo Usuário — Desligamento Automático Fora do Expediente (Manutenção/Energia):**
-   - Agendamento por unidade/setor/máquina de desligamento automático fora do horário de funcionamento das USFs (com aviso prévio configurável na bandeja do usuário e opção de adiamento caso haja atendimento emergencial em andamento, além de compatibilidade futura com Wake-on-LAN via Sonda Local) — conectando diretamente ao indicador de economia do Ciclo #73.
-3. **Outras Evoluções Futuras (sob demanda):** Inventário de Software/Antivírus/Windows Update e Central de Chamados (Help Desk) integrada à bandeja + WhatsApp.
+1. **Próxima Prioridade Definida pelo Usuário — Rodada de Correção de Bugs & Ajustes Funcionais:**
+   - Levantar e corrigir bugs operacionais e refinamentos de funcionalidades reportados no uso em campo antes de iniciar novos módulos grandes.
+2. **Evoluções Futuras (sob demanda):** Wake-on-LAN via Sonda Local, Inventário de Software/Antivírus/Windows Update e Central de Chamados (Help Desk) integrada à bandeja + WhatsApp.
 
 ---
 

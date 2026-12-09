@@ -2,7 +2,40 @@ import React, { useCallback, useEffect, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
-import { IconPower, IconCheck } from './Icons';
+import { IconPower, IconCheck, IconMoon } from './Icons';
+import { PowerSchedulesSection } from './PowerSchedulesSection';
+
+const SubTabBar = styled.div`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 9px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  align-self: flex-start;
+`;
+
+const SubTabBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: none;
+  background: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : 'transparent'};
+  color: ${({ $active, theme }) =>
+    $active ? '#FFFFFF' : theme.colors.textSecondary};
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: ${({ $active, theme }) => ($active ? '#FFFFFF' : theme.colors.textPrimary)};
+  }
+`;
 
 const Card = styled.section`
   background: ${({ theme }) => theme.colors.bgSurface};
@@ -222,8 +255,22 @@ const WEEKDAYS = [
   { id: 7, label: 'Dom' },
 ];
 
-export function EnergySettingsSection({ token, currentUser, units = [] }) {
+export function EnergySettingsSection({
+  token,
+  currentUser,
+  units = [],
+  allMachines = [],
+  initialSubTab = 'TARIFF',
+  powerSyncNonce = 0,
+}) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
+  const [subTab, setSubTab] = useState(initialSubTab || 'TARIFF');
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
   const [form, setForm] = useState({
     city_name: 'Ipojuca - PE',
     utility_provider: 'Neoenergia Pernambuco',
@@ -337,7 +384,38 @@ export function EnergySettingsSection({ token, currentUser, units = [] }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} data-energy-settings="true">
-      <Card>
+      <SubTabBar>
+        <SubTabBtn
+          type="button"
+          data-energy-settings-tab="TARIFF"
+          $active={subTab === 'TARIFF'}
+          onClick={() => setSubTab('TARIFF')}
+        >
+          <IconPower size={13} />
+          <span>Tarifa &amp; Expediente</span>
+        </SubTabBtn>
+        <SubTabBtn
+          type="button"
+          data-energy-settings-tab="SHUTDOWN"
+          $active={subTab === 'SHUTDOWN'}
+          onClick={() => setSubTab('SHUTDOWN')}
+        >
+          <IconMoon size={13} />
+          <span>Desligamento Automático</span>
+        </SubTabBtn>
+      </SubTabBar>
+
+      {subTab === 'SHUTDOWN' ? (
+        <PowerSchedulesSection
+          token={token}
+          currentUser={currentUser}
+          units={units}
+          allMachines={allMachines}
+          powerSyncNonce={powerSyncNonce}
+        />
+      ) : (
+        <>
+          <Card>
         <CardHead>
           <div>
             <h2>
@@ -598,6 +676,8 @@ export function EnergySettingsSection({ token, currentUser, units = [] }) {
           </UnitTable>
         </div>
       </Card>
+        </>
+      )}
     </div>
   );
 }

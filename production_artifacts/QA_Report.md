@@ -1213,5 +1213,21 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 
 **Parecer do Gate de Qualidade — Ciclo #73:** **APROVADO PELO `@qa` E `@security`**.
 
+---
+
+## Ciclos #74 e #75 — Relatórios Executivos (PDF A4 + Excel `.xlsx`) & Desligamento Automático Fora do Expediente (`v2.12.0`) — 2026-12-09
+
+**Escopo Homologado:** Migration `19_power_shutdown_schedules.sql` (`power_shutdown_schedules`, `power_shutdown_events`), gerador OOXML `.xlsx` zero-dependências (`backend/src/services/xlsxBuilder.js`), consolidador de relatórios executivos (`executiveReports.js`, 4 seções: SLA, Energia, Impressões LGPD, Inventário/TI), motor hierárquico de desligamento com proteção automática 24h/UPA e `SERVER` (`powerSchedules.js`), rotas `/api/reports/executive*`, `/api/power/schedules*` e `/api/agent/power-event`, agente nativo **`v2.12.0-native-exe`** (`PowerShutdownManager` + `PowerShutdownWarningForm` via Named Pipe IPC `DEFER_SHUTDOWN` + cache offline + anti-loop), telas **`Monitoramento → Relatórios`** (`ExecutiveReportsView.jsx`) e **`Configurações → Energia e Tarifa → Desligamento Automático`** (`PowerSchedulesSection.jsx`).
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`36/36` PASS** (`fail 0`, `7,19s`), incluindo **Suíte #35** (consolidação das 4 seções, download real `.xlsx` com cabeçalho ZIP `PK\x03\x04` e `spreadsheetml.sheet`, proteção anti-Formula Injection, auditoria `EXECUTIVE_REPORT_EXPORTED` em XLSX/PDF) e **Suíte #36** (CRUD hierárquico `MACHINE > SECTOR > UNIT > GLOBAL`, proteção automática `UNIT_24H` e `SERVER`, sincronia `power_schedule_hash` em `/api/agent/pending`, registro `USER_DEFERRED`/`SCHEDULED_SHUTDOWN` e RBAC `403` para `VIEWER`/`TECH_N1`). | **APROVADO** |
+| **Agente Nativo `v2.12.0-native-exe` & Self-Tests** | `csc.exe` compilação limpa para `backend/public/IpojucaRMM-Setup.exe` (`260.096 B`, FileVersion `2.12.0.0`, SHA-256 `1F86BF6E99551CDA6F6C9A170C0202D631261F141F50055BF257E84087089C3F`); `--test-probe` → **`PROBE_SELFTEST_OK` (`exit 0`)** (incluindo mapeamento ISO de dias da semana, janela de disparo, proteção anti-loop no mesmo dia, janela pós-adiamento, argumentos fixos anti-injeção `shutdown.exe` e parser `days_of_week` CSV+Array), `--test-policy` → **`exit 0`**, `--test-remote` → **`exit 0`**. | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`689` módulos em `7,73s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo74_75.mjs`)** | **`QA_CICLO74_75_ALL_PASS`** (`T1`–`T5`) — `Monitoramento → Relatórios` exibindo todas as 4 seções, toggle de seções, download real `.xlsx` com toast auditado; atalho 1-clique `Consumo de Energia → Desligamento auto`; criação de agenda Global `18:30` exibindo `PCs Alvo: 2` (poupando automaticamente `POLI-SRV-01` chassi `SERVER`), histórico de adiamentos (`enfermeira.ana`); RBAC `VIEWER` com exportação de relatórios liberada e agendas em modo somente leitura; `1280×720` zero overflow, `jsErrors = []`, `httpErrors = []`. | **APROVADO** |
+
+**Parecer do Gate de Qualidade — Ciclos #74 e #75:** **APROVADO PELO `@qa` E `@security`**.
+
+
 
 

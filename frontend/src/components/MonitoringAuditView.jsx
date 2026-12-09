@@ -3,7 +3,8 @@ import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
 import { EnergyMonitoringView } from './EnergyMonitoringView';
-import { IconRefresh, IconSearch, IconMapPin, IconDownload, IconPower } from './Icons';
+import { ExecutiveReportsView } from './ExecutiveReportsView';
+import { IconRefresh, IconSearch, IconMapPin, IconDownload, IconPower, IconClipboardList } from './Icons';
 
 const PageContainer = styled.div`
   max-width: 1380px;
@@ -382,6 +383,12 @@ const ACTION_LABELS = {
   UNIT_ENERGY_SETTINGS_UPDATED: 'Regime 24h/expediente da unidade atualizado',
   MACHINE_ENERGY_CALIBRATED: 'Potência (W) da estação calibrada',
   NETDEV_ENERGY_CALIBRATED: 'Potência (W) do ativo calibrada',
+  EXECUTIVE_REPORT_EXPORTED: 'Relatório executivo exportado',
+  POWER_SCHEDULE_CREATED: 'Agenda de desligamento criada',
+  POWER_SCHEDULE_UPDATED: 'Agenda de desligamento atualizada',
+  POWER_SCHEDULE_DELETED: 'Agenda de desligamento removida',
+  AGENT_POWER_SCHEDULED_SHUTDOWN: 'Desligamento automático executado',
+  AGENT_POWER_USER_DEFERRED: 'Desligamento adiado pelo usuário',
 };
 
 function sanitizeCsvCell(value) {
@@ -455,6 +462,7 @@ export function MonitoringAuditView({
   energySyncNonce = 0,
   onOpenMachineInMap,
   onOpenEnergySettings,
+  onOpenPowerSchedules,
   onRefreshFleet,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
@@ -714,6 +722,15 @@ export function MonitoringAuditView({
           <IconPower size={13} />
           <span>Consumo de Energia</span>
         </TabBtn>
+        <TabBtn
+          type="button"
+          data-monitoring-tab="REPORTS"
+          $active={activeTab === 'REPORTS'}
+          onClick={() => setActiveTab('REPORTS')}
+        >
+          <IconClipboardList size={13} />
+          <span>Relatórios</span>
+        </TabBtn>
         {isAdmin && (
           <TabBtn
             type="button"
@@ -727,7 +744,9 @@ export function MonitoringAuditView({
         )}
       </TabBar>
 
-      {activeTab === 'ENERGY' ? (
+      {activeTab === 'REPORTS' ? (
+        <ExecutiveReportsView token={token} units={units} />
+      ) : activeTab === 'ENERGY' ? (
         <EnergyMonitoringView
           token={token}
           units={units}
@@ -738,6 +757,7 @@ export function MonitoringAuditView({
             if (m && onOpenMachineInMap) onOpenMachineInMap(m);
           }}
           onOpenEnergySettings={onOpenEnergySettings}
+          onOpenPowerSchedules={onOpenPowerSchedules}
         />
       ) : activeTab === 'ALERTS' ? (
         <>

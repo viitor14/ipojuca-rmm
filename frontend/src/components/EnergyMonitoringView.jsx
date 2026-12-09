@@ -16,6 +16,7 @@ import {
   IconClock,
   IconAlertTriangle,
   IconMapPin,
+  IconMoon,
 } from './Icons';
 
 const Wrap = styled.div`
@@ -538,6 +539,7 @@ export function EnergyMonitoringView({
   energySyncNonce = 0,
   onOpenMachineInMap,
   onOpenEnergySettings,
+  onOpenPowerSchedules,
 }) {
   const [viewMode, setViewMode] = useState('REAL'); // 'REAL' | 'INSTALLED'
   const [days, setDays] = useState(30);
@@ -739,6 +741,12 @@ export function EnergyMonitoringView({
           {isAdmin && onOpenEnergySettings && (
             <ActionBtn type="button" onClick={onOpenEnergySettings} data-energy-open-settings="true">
               <IconSettings size={13} /> Tarifa ({fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh)
+            </ActionBtn>
+          )}
+
+          {isAdmin && onOpenPowerSchedules && (
+            <ActionBtn type="button" onClick={onOpenPowerSchedules} data-energy-open-shutdown="true">
+              <IconMoon size={13} /> Desligamento auto
             </ActionBtn>
           )}
 

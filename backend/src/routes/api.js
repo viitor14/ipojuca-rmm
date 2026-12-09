@@ -30,6 +30,7 @@ const {
   buildTechnicianSetupScript,
   verifyRemoteSessionCallback,
 } = require("../services/remoteAccess");
+const { buildExecutiveReportWorkbook } = require("../services/executiveReports");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
 const path = require("path");
@@ -47,7 +48,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.11.0-native-exe";
+const LATEST_AGENT_VERSION = "2.12.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1626,6 +1627,16 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     // Nunca interrompe polling se cálculo de sonda falhar
   }
 
+  let powerScheduleHash = "none";
+  let powerSchedule = null;
+  try {
+    const effPower = await repository.getEffectivePowerScheduleForMachine(machine);
+    powerScheduleHash = effPower?.schedule_hash || "none";
+    powerSchedule = effPower?.active ? effPower.schedule : null;
+  } catch {
+    // Nunca interrompe polling se cálculo de agenda de desligamento falhar
+  }
+
   return res.json({
     refresh_requested: refreshRequested,
     update_requested: updateRequested || autoUpdateAvailable,
@@ -1638,6 +1649,8 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     remote_notice: remoteNotice,
     network_probe_jobs: networkProbeJobs,
     network_discovery_job: networkDiscoveryJob,
+    power_schedule_hash: powerScheduleHash,
+    power_schedule: powerSchedule,
     tasks: queuedTasks,
     messages: queuedMsgs,
     server_time: new Date().toISOString(),
@@ -3177,6 +3190,230 @@ router.put(
         device_id: Number(req.params.id),
       });
       return res.json({ status: "ok", device: updated });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
+// =============================================================================
+// 19. CICLO #74 — RELATÓRIOS EXECUTIVOS & PRESTAÇÃO DE CONTAS (PDF / EXCEL .XLSX)
+// =============================================================================
+
+// 19.1 Dados consolidados das 4 seções (SLA, Energia, Impressões LGPD, Inventário/TI)
+router.get(
+  "/reports/executive",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const report = await repository.getExecutiveReport({
+      preset: req.query.preset || "30D",
+      startDate: req.query.start_date || null,
+      endDate: req.query.end_date || null,
+      unitId: req.query.unit_id || null,
+      neighborhood: req.query.neighborhood || null,
+      generatedBy: req.user.name || req.user.email,
+    });
+    return res.json(report);
+  }),
+);
+
+// 19.2 Download nativo em Excel (.xlsx multi-abas) com auditoria obrigatória
+router.get(
+  "/reports/executive/xlsx",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const sectionsRaw = String(req.query.sections || "SLA,ENERGY,PRINTING,INVENTORY");
+    const sections = sectionsRaw
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+
+    const report = await repository.getExecutiveReport({
+      preset: req.query.preset || "30D",
+      startDate: req.query.start_date || null,
+      endDate: req.query.end_date || null,
+      unitId: req.query.unit_id || null,
+      neighborhood: req.query.neighborhood || null,
+      generatedBy: req.user.name || req.user.email,
+    });
+    const xlsxBuf = buildExecutiveReportWorkbook(report, sections);
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      actionType: "EXECUTIVE_REPORT_EXPORTED",
+      ipAddress: req.ip,
+      details: {
+        format: "XLSX",
+        preset: report.period.preset,
+        scope: report.filters.scope_label,
+        sections,
+      },
+    });
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="pulso-rmm-relatorio-executivo-${stamp}.xlsx"`,
+    );
+    return res.status(200).send(xlsxBuf);
+  }),
+);
+
+// 19.3 Registro de auditoria ao gerar PDF institucional no navegador
+router.post(
+  "/reports/executive/audit-export",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const fmt = String(req.body?.format || "PDF").toUpperCase().slice(0, 16);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      actionType: "EXECUTIVE_REPORT_EXPORTED",
+      ipAddress: req.ip,
+      details: {
+        format: fmt,
+        preset: String(req.body?.preset || "30D").slice(0, 32),
+        scope: String(req.body?.scope || "Rede completa").slice(0, 120),
+        sections: Array.isArray(req.body?.sections) ? req.body.sections.slice(0, 8) : [],
+      },
+    });
+    return res.json({ status: "ok" });
+  }),
+);
+
+// =============================================================================
+// 20. CICLO #75 — DESLIGAMENTO AUTOMÁTICO FORA DO EXPEDIENTE
+// =============================================================================
+
+// 20.1 Listar agendas de desligamento e eventos recentes (execuções/adiamentos)
+router.get(
+  "/power/schedules",
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    const [schedules, recentEvents] = await Promise.all([
+      repository.listPowerShutdownSchedules(),
+      repository.listPowerShutdownEvents({ limit: 40 }),
+    ]);
+    return res.json({ schedules, recent_events: recentEvents });
+  }),
+);
+
+// 20.2 Criar nova agenda de desligamento automático (ADMIN_N2)
+router.post(
+  "/power/schedules",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const schedule = await repository.createPowerShutdownSchedule(req.body || {}, req.user.email);
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "POWER_SCHEDULE_CREATED",
+        ipAddress: req.ip,
+        details: {
+          schedule_id: schedule.id,
+          name: schedule.name,
+          scope_type: schedule.scope_type,
+          shutdown_time: schedule.shutdown_time,
+          days_of_week: schedule.days_of_week,
+          respect_unit_24h: schedule.respect_unit_24h,
+        },
+      });
+      socketHub.broadcastToDashboard("power:schedules_updated", {
+        action: "created",
+        schedule_id: schedule.id,
+      });
+      return res.status(201).json({ status: "ok", schedule });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
+// 20.3 Editar / pausar / reativar agenda de desligamento (ADMIN_N2)
+router.put(
+  "/power/schedules/:id",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const schedule = await repository.updatePowerShutdownSchedule(
+        Number(req.params.id),
+        req.body || {},
+        req.user.email,
+      );
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "POWER_SCHEDULE_UPDATED",
+        ipAddress: req.ip,
+        details: {
+          schedule_id: schedule.id,
+          name: schedule.name,
+          is_enabled: schedule.is_enabled,
+          shutdown_time: schedule.shutdown_time,
+        },
+      });
+      socketHub.broadcastToDashboard("power:schedules_updated", {
+        action: "updated",
+        schedule_id: schedule.id,
+      });
+      return res.json({ status: "ok", schedule });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
+// 20.4 Excluir agenda de desligamento (ADMIN_N2)
+router.delete(
+  "/power/schedules/:id",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    const deleted = await repository.deletePowerShutdownSchedule(Number(req.params.id));
+    if (!deleted) {
+      return res.status(404).json({ error: "Agenda de desligamento não encontrada." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      actionType: "POWER_SCHEDULE_DELETED",
+      ipAddress: req.ip,
+      details: { schedule_id: Number(req.params.id) },
+    });
+    socketHub.broadcastToDashboard("power:schedules_updated", {
+      action: "deleted",
+      schedule_id: Number(req.params.id),
+    });
+    return res.json({ status: "ok", deleted_id: Number(req.params.id) });
+  }),
+);
+
+// 20.5 Agente Windows reporta evento de desligamento agendado / adiamento pelo usuário
+router.post(
+  "/agent/power-event",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    try {
+      const ev = await repository.recordPowerShutdownEvent(req.machine, req.body || {});
+      await repository.recordAuditLog({
+        machineId: req.machine.id,
+        actionType: `AGENT_POWER_${ev.event_type}`,
+        ipAddress: req.ip,
+        details: {
+          schedule_id: ev.schedule_id,
+          event_type: ev.event_type,
+          details: ev.details,
+        },
+      });
+      socketHub.broadcastToDashboard("power:schedules_updated", {
+        action: "event",
+        event: ev,
+      });
+      return res.json({ status: "ok", event: ev });
     } catch (err) {
       return res.status(err.statusCode || 400).json({ error: err.message });
     }

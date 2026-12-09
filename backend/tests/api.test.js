@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.11.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.12.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.11.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.12.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -414,7 +414,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const pollNewerVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.11.0-native-exe&idle_seconds=420',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.12.0-native-exe&idle_seconds=420',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -3485,4 +3485,189 @@ test('34. Ciclo #73: Monitoramento e Gestão de Consumo de Energia Elétrica (Re
     headers: adminHdr,
     body: { kwh_tariff_brl: 1.125, tariff_flag: 'GREEN' },
   });
+});
+
+test('35. Ciclo #74: Relatórios Executivos & Prestação de Contas (4 Seções, Excel .xlsx OOXML nativo, Anti-Formula Injection e Auditoria)', async () => {
+  const { sanitizeFormulaString } = require('../src/services/xlsxBuilder');
+  assert.equal(sanitizeFormulaString('=SUM(A1:A5)'), "'=SUM(A1:A5)");
+  assert.equal(sanitizeFormulaString('+cmd|calc'), "'+cmd|calc");
+  assert.equal(sanitizeFormulaString('USF Nossa Senhora do Ó'), 'USF Nossa Senhora do Ó');
+
+  const pc = await enrollTestMachine();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const agentHdr = { 'X-Agent-Uuid': 'agt-usf-nso-rec01', 'X-Agent-Token': 'tok-usf-nso-rec01-secret' };
+
+  // Simula máquina com disco crítico (91%) + energia + impressão LGPD + mensagem chat
+  await requestJson('POST', '/api/heartbeat', {
+    headers: agentHdr,
+    body: {
+      agent_uuid: 'agt-usf-nso-rec01',
+      agent_version: '2.12.0-native-exe',
+      inventory: { hostname: 'USF-REL-01', cpu_model: 'Intel Core i5-11500', ram_total_mb: 4096, disk_type: 'SSD' },
+      metrics: { cpu_usage_pct: 35, ram_usage_pct: 70, disk_usage_pct: 91, temperature_c: 52, idle_seconds: 15 },
+    },
+  });
+  await repository.sampleFleetEnergyTick(new Date(), { deltaMinutes: 60 });
+
+  const prn = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: { unit_id: 1, sector_id: 1, name: 'HP Relatório', device_type: 'PRINTER', ip_address: '10.14.8.50' },
+  });
+  assert.equal(prn.status, 201);
+  await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [{ printer_ip: '10.14.8.50', user_name: 'enfermeira.ana', event_record_id: 9101, pages: 42, status: 'COMPLETED' }],
+      queue: [],
+    },
+  });
+  await requestJson('POST', `/api/machines/${pc.id}/messages`, {
+    headers: adminHdr,
+    body: { message: 'Verificação preventiva realizada.' },
+  });
+
+  // 1. Consulta relatório consolidado (VIEWER autorizado)
+  const repRes = await requestJson('GET', '/api/reports/executive?preset=30D&unit_id=1', { headers: viewerHdr });
+  assert.equal(repRes.status, 200);
+  assert.equal(repRes.data.by_unit_consolidated.length, 1);
+  assert.ok(repRes.data.sla.total_machines >= 1);
+  assert.ok(repRes.data.energy.real_kwh > 0);
+  assert.ok(repRes.data.energy.installed_month_brl > 0);
+  assert.equal(repRes.data.printing.total_pages, 42);
+  assert.equal(repRes.data.printing.by_user[0].user_name, 'enfermeira.ana');
+  assert.ok(repRes.data.inventory_support.critical_hardware_count >= 1, 'Deve apontar disco 91% / RAM 4GB como crítico');
+  assert.ok(repRes.data.inventory_support.chat_messages_count >= 1);
+
+  // 2. Download real em Excel (.xlsx OOXML) + verificação da assinatura ZIP PK\x03\x04
+  const xlsxReq = {
+    method: 'GET',
+    url: '/api/reports/executive/xlsx?preset=30D&unit_id=1&sections=SLA,ENERGY,PRINTING,INVENTORY',
+    headers: { authorization: viewerHdr.Authorization },
+    body: {},
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  const xlsxRes = await new Promise((resolve, reject) => {
+    const headers = {};
+    const resObj = {
+      statusCode: 200,
+      headersSent: false,
+      writableEnded: false,
+      setHeader(k, v) { headers[k.toLowerCase()] = v; },
+      end(body) {
+        this.writableEnded = true;
+        this.headersSent = true;
+        resolve({ status: this.statusCode, headers, body });
+      },
+    };
+    Promise.resolve(app(xlsxReq, resObj)).catch(reject);
+  });
+  assert.equal(xlsxRes.status, 200);
+  assert.ok(String(xlsxRes.headers['content-type'] || '').includes('spreadsheetml.sheet'));
+  assert.ok(Buffer.isBuffer(xlsxRes.body) && xlsxRes.body.length > 500);
+  assert.equal(xlsxRes.body[0], 0x50); // 'P'
+  assert.equal(xlsxRes.body[1], 0x4b); // 'K'
+  assert.equal(xlsxRes.body[2], 0x03);
+  assert.equal(xlsxRes.body[3], 0x04);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'EXECUTIVE_REPORT_EXPORTED'));
+
+  // 3. Auditoria de exportação PDF
+  const pdfAudit = await requestJson('POST', '/api/reports/executive/audit-export', {
+    headers: viewerHdr,
+    body: { format: 'PDF', preset: '30D', scope: 'USF Nossa Senhora do Ó', sections: ['SLA', 'ENERGY'] },
+  });
+  assert.equal(pdfAudit.status, 200);
+});
+
+test('36. Ciclo #75: Desligamento Automático Fora do Expediente (Hierarquia, Proteção 24h/Servidor, Sync Agente, Adiamento e RBAC)', async () => {
+  const pc = await enrollTestMachine();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const agentHdr = { 'X-Agent-Uuid': 'agt-usf-nso-rec01', 'X-Agent-Token': 'tok-usf-nso-rec01-secret' };
+
+  // 1. RBAC: apenas ADMIN_N2 pode criar/editar/excluir agendas
+  assert.equal(
+    (await requestJson('POST', '/api/power/schedules', { headers: viewerHdr, body: { name: 'Teste', scope_type: 'GLOBAL', shutdown_time: '18:30' } })).status,
+    403
+  );
+  assert.equal(
+    (await requestJson('POST', '/api/power/schedules', { headers: techHdr, body: { name: 'Teste', scope_type: 'GLOBAL', shutdown_time: '18:30' } })).status,
+    403
+  );
+
+  // 2. ADMIN_N2 cria agenda GLOBAL 18:30 (aviso 5 min, adiamento 60 min, respeitando unidades 24h)
+  const cr = await requestJson('POST', '/api/power/schedules', {
+    headers: adminHdr,
+    body: {
+      name: 'Economia Noturna USFs',
+      scope_type: 'GLOBAL',
+      shutdown_time: '18:30',
+      days_of_week: '1,2,3,4,5',
+      warning_minutes: 5,
+      allow_user_defer: true,
+      defer_minutes: 60,
+      max_defers_per_day: 2,
+      respect_unit_24h: true,
+    },
+  });
+  assert.equal(cr.status, 201);
+  const schedId = cr.data.schedule.id;
+  assert.equal(cr.data.schedule.affected_machines_count, 1);
+
+  // 3. Agente recebe a agenda no GET /api/agent/pending
+  const p1 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p1.status, 200);
+  assert.ok(p1.data.power_schedule && p1.data.power_schedule.shutdown_time === '18:30');
+  assert.equal(p1.data.power_schedule.warning_minutes, 5);
+  assert.equal(p1.data.power_schedule.allow_user_defer, true);
+
+  // 4. Proteção 24h: marcando Unidade 1 como 24h, o agente deixa de receber desligamento automático!
+  await requestJson('PUT', '/api/energy/units/1/settings', { headers: adminHdr, body: { is_24h: true } });
+  const p24h = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p24h.data.power_schedule, null, 'Unidade 24h deve ser protegida contra desligamento automático');
+  await requestJson('PUT', '/api/energy/units/1/settings', { headers: adminHdr, body: { is_24h: false } });
+
+  // 5. Proteção Servidor: máquina com chassis_type = SERVER não recebe regra GLOBAL
+  repository.machines.find((m) => m.id === pc.id).chassis_type = 'SERVER';
+  const pSrv = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pSrv.data.power_schedule, null, 'Servidor deve ser protegido contra regra ampla');
+  repository.machines.find((m) => m.id === pc.id).chassis_type = 'DESKTOP';
+
+  // 6. Agente reporta adiamento do usuário (USER_DEFERRED) e desligamento executado (SCHEDULED_SHUTDOWN)
+  const ev1 = await requestJson('POST', '/api/agent/power-event', {
+    headers: agentHdr,
+    body: { schedule_id: schedId, event_type: 'USER_DEFERRED', details: 'Adiado 60 min (atendimento em andamento)' },
+  });
+  assert.equal(ev1.status, 200);
+  const ev2 = await requestJson('POST', '/api/agent/power-event', {
+    headers: agentHdr,
+    body: { schedule_id: schedId, event_type: 'SCHEDULED_SHUTDOWN', details: 'Desligamento programado iniciado' },
+  });
+  assert.equal(ev2.status, 200);
+
+  const listAfter = await requestJson('GET', '/api/power/schedules', { headers: viewerHdr });
+  assert.equal(listAfter.status, 200);
+  assert.equal(listAfter.data.schedules.length, 1);
+  assert.equal(listAfter.data.recent_events.length, 2);
+
+  // 7. Pausar agenda e excluir com auditoria
+  const paused = await requestJson('PUT', `/api/power/schedules/${schedId}`, {
+    headers: adminHdr,
+    body: { is_enabled: false, shutdown_time: '19:00' },
+  });
+  assert.equal(paused.status, 200);
+  assert.equal(paused.data.schedule.is_enabled, false);
+  const pPaused = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(pPaused.data.power_schedule, null);
+
+  const del = await requestJson('DELETE', `/api/power/schedules/${schedId}`, { headers: adminHdr });
+  assert.equal(del.status, 200);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'POWER_SCHEDULE_CREATED'));
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'POWER_SCHEDULE_DELETED'));
 });

@@ -30,14 +30,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.11.0.0")]
+[assembly: AssemblyVersion("2.12.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.11.0-native-exe";
-        public const string DISPLAY_VERSION = "2.11.0";
+        public const string CURRENT_VERSION = "2.12.0-native-exe";
+        public const string DISPLAY_VERSION = "2.12.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1325,8 +1325,10 @@ namespace IpojucaRMM
         private System.Threading.Timer _commandPollTimer;
         private System.Threading.Timer _processGuardTimer;
         private System.Threading.Timer _printAuditTimer;
+        private System.Threading.Timer _powerTimer;
         private readonly EndpointPolicyEnforcer _policyEnforcer;
         private readonly RemoteAccessManager _remoteManager;
+        private readonly PowerShutdownManager _powerManager;
         private PrintAuditCollector _printAuditCollector;
         private volatile bool _isAuditingPrints = false;
         private readonly List<ChatEntry> _chatHistory = new List<ChatEntry>();
@@ -1411,6 +1413,11 @@ namespace IpojucaRMM
                 _isServiceMode,
                 AppendLog
             );
+            _powerManager = new PowerShutdownManager(
+                Path.Combine(_configDir, "power_schedule_cache.json"),
+                Path.Combine(_configDir, "power_schedule_state.json"),
+                AppendLog
+            );
 
             _chatHistory.Add(new ChatEntry(
                 1,
@@ -1489,6 +1496,23 @@ namespace IpojucaRMM
             {
                 AppendLog("[PRINT AVISO] Falha ao iniciar auditor de impressoes: " + ex.Message);
             }
+
+            // Ciclo #75: Desligamento automatico fora do expediente (cache offline + contagem + adiamento)
+            try
+            {
+                _powerManager.LoadOfflineCache();
+                _powerTimer = new System.Threading.Timer(_ =>
+                {
+                    if (!_stopped)
+                    {
+                        _powerManager.Tick(DateTime.Now, DateTime.UtcNow, PostPowerEvent);
+                    }
+                }, null, 6000, 5000);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[POWER AVISO] Falha ao iniciar agendador de desligamento: " + ex.Message);
+            }
         }
 
         public void Stop(bool sendDisconnect)
@@ -1507,10 +1531,12 @@ namespace IpojucaRMM
             try { if (_commandPollTimer != null) _commandPollTimer.Dispose(); } catch { }
             try { if (_processGuardTimer != null) _processGuardTimer.Dispose(); } catch { }
             try { if (_printAuditTimer != null) _printAuditTimer.Dispose(); } catch { }
+            try { if (_powerTimer != null) _powerTimer.Dispose(); } catch { }
             _heartbeatTimer = null;
             _commandPollTimer = null;
             _processGuardTimer = null;
             _printAuditTimer = null;
+            _powerTimer = null;
             if (sendDisconnect)
             {
                 SendDisconnectSignal();
@@ -1533,6 +1559,73 @@ namespace IpojucaRMM
             {
                 noticeSeq = _remoteNoticeSeq;
                 noticeText = _remoteNoticeText;
+            }
+        }
+
+        public PowerWarningSnapshot GetPowerWarningSnapshot()
+        {
+            return _powerManager.GetWarningSnapshot(DateTime.UtcNow);
+        }
+
+        public bool DeferScheduledShutdown(string userName)
+        {
+            int scheduleId;
+            string scheduleName;
+            int deferMinutes;
+            int defersUsed;
+            int maxDefers;
+            string cleanUser = string.IsNullOrEmpty(userName) ? Environment.UserName : userName.Trim();
+            if (!_powerManager.TryDefer(cleanUser, out scheduleId, out scheduleName, out deferMinutes, out defersUsed, out maxDefers))
+            {
+                return false;
+            }
+            string detail = "Adiamento " + defersUsed + "/" + maxDefers + " por " + deferMinutes + " min (usuario " + cleanUser + ").";
+            ThreadPool.QueueUserWorkItem(_ => PostPowerEvent("USER_DEFERRED", scheduleId, scheduleName, "SHUTDOWN", deferMinutes, cleanUser, detail));
+            return true;
+        }
+
+        private void PostPowerEvent(string eventType, int scheduleId, string scheduleName, string actionType, int deferMinutes, string userName, string details)
+        {
+            try
+            {
+                if (!_config.Enrolled || string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken))
+                {
+                    return;
+                }
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                Dictionary<string, object> payload = new Dictionary<string, object>
+                {
+                    { "event_type", eventType },
+                    { "schedule_id", scheduleId > 0 ? (object)scheduleId : null },
+                    { "schedule_name", scheduleName ?? "" },
+                    { "action_type", string.IsNullOrEmpty(actionType) ? "SHUTDOWN" : actionType },
+                    { "defer_minutes", deferMinutes },
+                    { "user_name", string.IsNullOrEmpty(userName) ? null : userName },
+                    { "details", string.IsNullOrEmpty(details) ? null : details }
+                };
+                string json = serializer.Serialize(payload);
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(_config.BackendUrl.TrimEnd('/') + "/api/agent/power-event");
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 7000;
+                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                req.Headers["X-Agent-Token"] = _config.AgentToken;
+                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                req.ContentLength = bytes.Length;
+                using (Stream st = req.GetRequestStream())
+                {
+                    st.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    AppendLog("[POWER EVENT] Reportado " + eventType + " (" + scheduleName + ") HTTP " + (int)resp.StatusCode);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[POWER EVENT AVISO] Falha ao reportar " + eventType + ": " + ex.Message);
             }
         }
 
@@ -2385,6 +2478,18 @@ namespace IpojucaRMM
                             RunNetworkDiscoveryJobAsync((Dictionary<string, object>)result["network_discovery_job"]);
                         }
 
+                        // Ciclo #75: sincroniza agenda efetiva de desligamento fora do expediente
+                        if (result.ContainsKey("power_schedule_hash"))
+                        {
+                            string remotePowerHash = result["power_schedule_hash"] != null
+                                ? result["power_schedule_hash"].ToString().Trim()
+                                : "";
+                            Dictionary<string, object> remotePowerSched = result.ContainsKey("power_schedule")
+                                ? (result["power_schedule"] as Dictionary<string, object>)
+                                : null;
+                            _powerManager.SyncFromServer(remotePowerHash, remotePowerSched);
+                        }
+
                         if (result.ContainsKey("tasks") && result["tasks"] is System.Collections.ArrayList)
                         {
                             System.Collections.ArrayList tasks = (System.Collections.ArrayList)result["tasks"];
@@ -2981,6 +3086,7 @@ namespace IpojucaRMM
                     long remoteNoticeSeq;
                     string remoteNoticeText;
                     _engine.GetRemoteNoticeState(out remoteNoticeSeq, out remoteNoticeText);
+                    PowerWarningSnapshot pwSnap = _engine.GetPowerWarningSnapshot();
                     return serializer.Serialize(new Dictionary<string, object>
                     {
                         { "ok", true },
@@ -3002,7 +3108,15 @@ namespace IpojucaRMM
                         { "policy_notice_seq", policyNoticeSeq },
                         { "policy_notice_text", policyNoticeText },
                         { "remote_notice_seq", remoteNoticeSeq },
-                        { "remote_notice_text", remoteNoticeText }
+                        { "remote_notice_text", remoteNoticeText },
+                        { "power_warn_active", pwSnap.Active },
+                        { "power_warn_seq", pwSnap.Seq },
+                        { "power_warn_schedule_name", pwSnap.ScheduleName },
+                        { "power_warn_action_type", pwSnap.ActionType },
+                        { "power_warn_remaining_sec", pwSnap.RemainingSeconds },
+                        { "power_warn_can_defer", pwSnap.CanDefer },
+                        { "power_warn_defer_minutes", pwSnap.DeferMinutes },
+                        { "power_warn_defers_remaining", pwSnap.DefersRemaining }
                     });
 
                 case "SYNC_NOW":
@@ -3043,6 +3157,11 @@ namespace IpojucaRMM
                     }
                     long newSeq = _engine.SendClientMessageAsync(text, sender);
                     return serializer.Serialize(new Dictionary<string, object> { { "ok", true }, { "chat_seq", newSeq } });
+
+                case "DEFER_SHUTDOWN":
+                    string deferUser = req.ContainsKey("user_name") && req["user_name"] != null ? req["user_name"].ToString().Trim() : "";
+                    bool deferred = _engine.DeferScheduledShutdown(deferUser);
+                    return serializer.Serialize(new Dictionary<string, object> { { "ok", deferred } });
 
                 default:
                     return serializer.Serialize(new Dictionary<string, object>
@@ -3108,6 +3227,8 @@ namespace IpojucaRMM
         private readonly StationSnapshot _snapshot = new StationSnapshot();
         private List<ChatEntry> _chatHistory = new List<ChatEntry>();
         private SuperAgentForm _statusForm;
+        private PowerShutdownWarningForm _powerWarnForm;
+        private long _dismissedPowerWarnSeq = 0;
         private long _lastSyncedChatSeq = 0;
         private long _seenAdminMsgSeq = 0;
         private bool _initializedAdminSeq = false;
@@ -3389,6 +3510,23 @@ namespace IpojucaRMM
                             _uiDispatcher.BeginInvoke((Action)(() => ShowStatusWindow()));
                         }
                     }
+
+                    // Ciclo #75: Aviso de desligamento automatico com contagem regressiva e botao Adiar
+                    bool pwActive = res.ContainsKey("power_warn_active") && res["power_warn_active"] != null && Convert.ToBoolean(res["power_warn_active"]);
+                    long pwSeq = res.ContainsKey("power_warn_seq") && res["power_warn_seq"] != null ? Convert.ToInt64(res["power_warn_seq"], CultureInfo.InvariantCulture) : 0;
+                    string pwName = res.ContainsKey("power_warn_schedule_name") && res["power_warn_schedule_name"] != null ? res["power_warn_schedule_name"].ToString() : "Desligamento programado";
+                    string pwAction = res.ContainsKey("power_warn_action_type") && res["power_warn_action_type"] != null ? res["power_warn_action_type"].ToString() : "SHUTDOWN";
+                    int pwRemSec = res.ContainsKey("power_warn_remaining_sec") && res["power_warn_remaining_sec"] != null ? Convert.ToInt32(res["power_warn_remaining_sec"], CultureInfo.InvariantCulture) : 0;
+                    bool pwCanDefer = res.ContainsKey("power_warn_can_defer") && res["power_warn_can_defer"] != null && Convert.ToBoolean(res["power_warn_can_defer"]);
+                    int pwDeferMin = res.ContainsKey("power_warn_defer_minutes") && res["power_warn_defer_minutes"] != null ? Convert.ToInt32(res["power_warn_defer_minutes"], CultureInfo.InvariantCulture) : 60;
+                    int pwDefersRem = res.ContainsKey("power_warn_defers_remaining") && res["power_warn_defers_remaining"] != null ? Convert.ToInt32(res["power_warn_defers_remaining"], CultureInfo.InvariantCulture) : 0;
+
+                    if (_uiDispatcher != null && !_uiDispatcher.IsDisposed)
+                    {
+                        _uiDispatcher.BeginInvoke((Action)(() =>
+                            UpdatePowerWarningUi(pwActive, pwSeq, pwName, pwAction, pwRemSec, pwCanDefer, pwDeferMin, pwDefersRem)
+                        ));
+                    }
                 }
                 catch
                 {
@@ -3409,6 +3547,76 @@ namespace IpojucaRMM
                 _snapshot.IsSyncing = false;
                 _snapshot.StatusText = "Aguardando serviço PulsoRMMService...";
             }
+        }
+
+        private void UpdatePowerWarningUi(
+            bool active,
+            long seq,
+            string scheduleName,
+            string actionType,
+            int remainingSec,
+            bool canDefer,
+            int deferMin,
+            int defersRemaining)
+        {
+            if (!active)
+            {
+                if (_powerWarnForm != null && !_powerWarnForm.IsDisposed)
+                {
+                    try { _powerWarnForm.Close(); } catch { }
+                    _powerWarnForm = null;
+                }
+                return;
+            }
+            if (seq == _dismissedPowerWarnSeq && (_powerWarnForm == null || _powerWarnForm.IsDisposed || !_powerWarnForm.Visible))
+            {
+                return;
+            }
+            if (_powerWarnForm == null || _powerWarnForm.IsDisposed)
+            {
+                _powerWarnForm = new PowerShutdownWarningForm(
+                    _appIcon,
+                    () => RequestDeferShutdownIpc(),
+                    () => { _dismissedPowerWarnSeq = seq; }
+                );
+            }
+            _powerWarnForm.UpdateCountdown(scheduleName, actionType, remainingSec, canDefer, deferMin, defersRemaining);
+            if (!_powerWarnForm.Visible)
+            {
+                _powerWarnForm.Show();
+                _powerWarnForm.BringToFront();
+            }
+        }
+
+        private void RequestDeferShutdownIpc()
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Dictionary<string, object> res = _ipcClient.SendRequest(new Dictionary<string, object>
+                    {
+                        { "op", "DEFER_SHUTDOWN" },
+                        { "user_name", Environment.UserName }
+                    }, 2000);
+                    if (res != null && res.ContainsKey("ok") && Convert.ToBoolean(res["ok"]))
+                    {
+                        _trayIcon.ShowBalloonTip(4000, "Desligamento adiado — Pulso RMM", "O desligamento automático foi adiado com sucesso.", ToolTipIcon.Info);
+                        if (_uiDispatcher != null && !_uiDispatcher.IsDisposed)
+                        {
+                            _uiDispatcher.BeginInvoke((Action)(() =>
+                            {
+                                if (_powerWarnForm != null && !_powerWarnForm.IsDisposed)
+                                {
+                                    try { _powerWarnForm.Close(); } catch { }
+                                    _powerWarnForm = null;
+                                }
+                            }));
+                        }
+                    }
+                }
+                catch { }
+            });
         }
 
         private void ScheduleSilentTraySelfRestart(int delayMs)
@@ -3499,6 +3707,9 @@ namespace IpojucaRMM
         private readonly NotifyIcon _trayIcon;
         private readonly Icon _appIcon;
         private SuperAgentForm _statusForm;
+        private PowerShutdownWarningForm _powerWarnForm;
+        private long _dismissedPowerWarnSeq = 0;
+        private readonly System.Windows.Forms.Timer _powerUiTimer;
         private readonly Control _uiDispatcher;
         private bool _adminDialogOpen = false;
         private bool _suppressDisconnectOnExit = false;
@@ -3571,7 +3782,59 @@ namespace IpojucaRMM
             _trayIcon.DoubleClick += (s, e) => ShowStatusWindow();
             _trayIcon.BalloonTipClicked += (s, e) => ShowStatusWindow();
 
+            _powerUiTimer = new System.Windows.Forms.Timer();
+            _powerUiTimer.Interval = 2000;
+            _powerUiTimer.Tick += (s, e) => PollLegacyPowerWarningUi();
+            _powerUiTimer.Start();
+
             _engine.Start();
+        }
+
+        private void PollLegacyPowerWarningUi()
+        {
+            try
+            {
+                PowerWarningSnapshot pw = _engine.GetPowerWarningSnapshot();
+                if (!pw.Active)
+                {
+                    if (_powerWarnForm != null && !_powerWarnForm.IsDisposed)
+                    {
+                        try { _powerWarnForm.Close(); } catch { }
+                        _powerWarnForm = null;
+                    }
+                    return;
+                }
+                if (pw.Seq == _dismissedPowerWarnSeq && (_powerWarnForm == null || _powerWarnForm.IsDisposed || !_powerWarnForm.Visible))
+                {
+                    return;
+                }
+                if (_powerWarnForm == null || _powerWarnForm.IsDisposed)
+                {
+                    _powerWarnForm = new PowerShutdownWarningForm(
+                        _appIcon,
+                        () =>
+                        {
+                            if (_engine.DeferScheduledShutdown(Environment.UserName))
+                            {
+                                _trayIcon.ShowBalloonTip(4000, "Desligamento adiado — Pulso RMM", "O desligamento automático foi adiado.", ToolTipIcon.Info);
+                                if (_powerWarnForm != null && !_powerWarnForm.IsDisposed)
+                                {
+                                    try { _powerWarnForm.Close(); } catch { }
+                                    _powerWarnForm = null;
+                                }
+                            }
+                        },
+                        () => { _dismissedPowerWarnSeq = pw.Seq; }
+                    );
+                }
+                _powerWarnForm.UpdateCountdown(pw.ScheduleName, pw.ActionType, pw.RemainingSeconds, pw.CanDefer, pw.DeferMinutes, pw.DefersRemaining);
+                if (!_powerWarnForm.Visible)
+                {
+                    _powerWarnForm.Show();
+                    _powerWarnForm.BringToFront();
+                }
+            }
+            catch { }
         }
 
         private void OnIncomingAdminMessage(string sender, string msgText)
@@ -11176,6 +11439,45 @@ namespace IpojucaRMM
                 if (HardwareCollector.ParsePowerCfgSchemeGuid("GUID do Esquema de Energia: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c (Alto desempenho)") != "HIGH_PERFORMANCE") return 92;
                 if (HardwareCollector.ParsePowerCfgSchemeGuid("Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e (Balanced)") != "BALANCED") return 93;
 
+                // 10. Ciclo #75: Agendador de desligamento fora do expediente (anti-loop, janela, dias e argumentos seguros)
+                if (PowerShutdownManager.MapDotNetDayToIso(DayOfWeek.Monday) != 1) return 94;
+                if (PowerShutdownManager.MapDotNetDayToIso(DayOfWeek.Sunday) != 7) return 95;
+                PowerShutdownScheduleModel testSched = new PowerShutdownScheduleModel();
+                testSched.Id = 7;
+                testSched.Name = "Economia Noturna";
+                testSched.ShutdownTime = "18:30";
+                testSched.DaysOfWeek = new int[] { 1, 2, 3, 4, 5 };
+                testSched.ActionType = "SHUTDOWN";
+                testSched.WarningMinutes = 5;
+                testSched.AllowUserDefer = true;
+                testSched.DeferMinutes = 60;
+                testSched.MaxDefersPerDay = 2;
+
+                // Quarta 18:31 -> dispara; Quarta 18:20 -> nao dispara; Sabado 18:31 -> nao dispara
+                DateTime wed1831 = new DateTime(2026, 12, 9, 18, 31, 0);
+                DateTime wed1820 = new DateTime(2026, 12, 9, 18, 20, 0);
+                DateTime sat1831 = new DateTime(2026, 12, 12, 18, 31, 0);
+                if (!PowerShutdownManager.ShouldStartWarningWindow(wed1831, testSched, "", DateTime.MinValue)) return 96;
+                if (PowerShutdownManager.ShouldStartWarningWindow(wed1820, testSched, "", DateTime.MinValue)) return 98;
+                if (PowerShutdownManager.ShouldStartWarningWindow(sat1831, testSched, "", DateTime.MinValue)) return 99;
+                // Anti-loop: se ja executou hoje ("2026-12-09") ou adiado ate 19:30 -> nao dispara as 18:31
+                if (PowerShutdownManager.ShouldStartWarningWindow(wed1831, testSched, "2026-12-09", DateTime.MinValue)) return 100;
+                if (PowerShutdownManager.ShouldStartWarningWindow(wed1831, testSched, "", new DateTime(2026, 12, 9, 19, 30, 0))) return 101;
+                if (!PowerShutdownManager.ShouldStartWarningWindow(new DateTime(2026, 12, 9, 19, 31, 0), testSched, "", new DateTime(2026, 12, 9, 19, 30, 0))) return 102;
+                // Argumentos fixos anti-injecao
+                if (!PowerShutdownManager.BuildSafeShutdownArguments("SHUTDOWN").StartsWith("/s /t 30 /f")) return 103;
+                if (PowerShutdownManager.BuildSafeShutdownArguments("HIBERNATE") != "/h") return 104;
+                // ParseScheduleDict com days_of_week CSV ("1,3,5") + schedule_id do backend
+                Dictionary<string, object> csvDict = new Dictionary<string, object>
+                {
+                    { "schedule_id", 42 },
+                    { "name", "CSV Test" },
+                    { "shutdown_time", "19:00" },
+                    { "days_of_week", "1,3,5" }
+                };
+                PowerShutdownScheduleModel parsedCsv = PowerShutdownManager.ParseScheduleDict(csvDict);
+                if (parsedCsv == null || parsedCsv.Id != 42 || parsedCsv.DaysOfWeek.Length != 3 || parsedCsv.DaysOfWeek[1] != 3) return 105;
+
                 Console.WriteLine("PROBE_SELFTEST_OK");
                 return 0;
             }
@@ -11617,6 +11919,598 @@ namespace IpojucaRMM
             {
                 _lastRecordId = _pendingCursorId;
                 SaveCursor(_lastRecordId);
+            }
+        }
+    }
+
+    // =========================================================================
+    // Ciclo #75: Desligamento Automatico Fora do Expediente
+    // Cache offline resiliente + contagem regressiva na bandeja + adiamento + anti-loop
+    // =========================================================================
+    public class PowerWarningSnapshot
+    {
+        public bool Active;
+        public long Seq;
+        public int ScheduleId;
+        public string ScheduleName = "";
+        public string ActionType = "SHUTDOWN";
+        public int RemainingSeconds;
+        public bool CanDefer;
+        public int DeferMinutes = 60;
+        public int DefersRemaining;
+    }
+
+    public class PowerShutdownScheduleModel
+    {
+        public int Id;
+        public string Name = "";
+        public string ShutdownTime = "18:30";
+        public int[] DaysOfWeek = new int[] { 1, 2, 3, 4, 5 };
+        public string ActionType = "SHUTDOWN";
+        public int WarningMinutes = 5;
+        public bool AllowUserDefer = true;
+        public int DeferMinutes = 60;
+        public int MaxDefersPerDay = 2;
+    }
+
+    public class PowerShutdownManager
+    {
+        private readonly string _cacheFile;
+        private readonly string _stateFile;
+        private readonly Action<string> _log;
+        private readonly object _lock = new object();
+
+        private string _currentHash = "";
+        private PowerShutdownScheduleModel _schedule = null;
+
+        private string _lastExecutedDateKey = "";
+        private string _deferDateKey = "";
+        private int _defersUsedToday = 0;
+        private DateTime _deferredUntilLocal = DateTime.MinValue;
+
+        private bool _warningActive = false;
+        private long _warningSeq = 0;
+        private DateTime _countdownDeadlineUtc = DateTime.MinValue;
+
+        public PowerShutdownManager(string cacheFile, string stateFile, Action<string> log)
+        {
+            _cacheFile = cacheFile;
+            _stateFile = stateFile;
+            _log = log;
+        }
+
+        public static int MapDotNetDayToIso(DayOfWeek dow)
+        {
+            return dow == DayOfWeek.Sunday ? 7 : (int)dow;
+        }
+
+        public static bool ParseTimeHHMM(string raw, out int hour, out int minute)
+        {
+            hour = 18;
+            minute = 30;
+            if (string.IsNullOrEmpty(raw)) return false;
+            string[] parts = raw.Trim().Split(':');
+            if (parts.Length < 2) return false;
+            int h, m;
+            if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out h)) return false;
+            if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out m)) return false;
+            if (h < 0 || h > 23 || m < 0 || m > 59) return false;
+            hour = h;
+            minute = m;
+            return true;
+        }
+
+        public static string BuildSafeShutdownArguments(string actionType)
+        {
+            if (string.Equals(actionType, "HIBERNATE", StringComparison.OrdinalIgnoreCase))
+            {
+                return "/h";
+            }
+            return "/s /t 30 /f /c \"Pulso RMM: desligamento automatico programado fora do expediente.\"";
+        }
+
+        public static bool ShouldStartWarningWindow(
+            DateTime localNow,
+            PowerShutdownScheduleModel sched,
+            string lastExecutedDateKey,
+            DateTime deferredUntilLocal)
+        {
+            if (sched == null) return false;
+            string todayKey = localNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (string.Equals(todayKey, lastExecutedDateKey, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            int isoDay = MapDotNetDayToIso(localNow.DayOfWeek);
+            bool dayMatch = false;
+            if (sched.DaysOfWeek != null)
+            {
+                for (int i = 0; i < sched.DaysOfWeek.Length; i++)
+                {
+                    if (sched.DaysOfWeek[i] == isoDay)
+                    {
+                        dayMatch = true;
+                        break;
+                    }
+                }
+            }
+            if (!dayMatch) return false;
+
+            int h, m;
+            if (!ParseTimeHHMM(sched.ShutdownTime, out h, out m)) return false;
+
+            DateTime scheduledToday = new DateTime(localNow.Year, localNow.Month, localNow.Day, h, m, 0);
+            if (deferredUntilLocal > scheduledToday && deferredUntilLocal.Date == localNow.Date)
+            {
+                return localNow >= deferredUntilLocal && localNow <= deferredUntilLocal.AddMinutes(90);
+            }
+            return localNow >= scheduledToday && localNow <= scheduledToday.AddMinutes(180);
+        }
+
+        public void LoadOfflineCache()
+        {
+            lock (_lock)
+            {
+                LoadRuntimeStateLocked();
+                try
+                {
+                    if (!File.Exists(_cacheFile)) return;
+                    string raw = File.ReadAllText(_cacheFile, Encoding.UTF8);
+                    if (string.IsNullOrEmpty(raw)) return;
+                    JavaScriptSerializer ser = new JavaScriptSerializer();
+                    Dictionary<string, object> dict = ser.Deserialize<Dictionary<string, object>>(raw);
+                    if (dict == null) return;
+                    _currentHash = dict.ContainsKey("hash") && dict["hash"] != null ? dict["hash"].ToString().Trim() : "";
+                    if (dict.ContainsKey("schedule") && dict["schedule"] is Dictionary<string, object>)
+                    {
+                        _schedule = ParseScheduleDict((Dictionary<string, object>)dict["schedule"]);
+                        if (_schedule != null && _log != null)
+                        {
+                            _log("[POWER CACHE] Agenda offline carregada: " + _schedule.Name + " (" + _schedule.ShutdownTime + ")");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (_log != null) _log("[POWER CACHE AVISO] " + ex.Message);
+                }
+            }
+        }
+
+        public void SyncFromServer(string hash, Dictionary<string, object> schedDict)
+        {
+            string cleanHash = string.IsNullOrEmpty(hash) ? "" : hash.Trim();
+            lock (_lock)
+            {
+                if (string.Equals(cleanHash, _currentHash, StringComparison.OrdinalIgnoreCase) &&
+                    ((schedDict == null && _schedule == null) || (schedDict != null && _schedule != null)))
+                {
+                    return;
+                }
+
+                _currentHash = cleanHash;
+                if (schedDict == null)
+                {
+                    _schedule = null;
+                    _warningActive = false;
+                    SaveOfflineCacheLocked("", null);
+                    if (_log != null) _log("[POWER SYNC] Sem agenda ativa de desligamento para esta estacao.");
+                    return;
+                }
+
+                PowerShutdownScheduleModel parsed = ParseScheduleDict(schedDict);
+                _schedule = parsed;
+                SaveOfflineCacheLocked(cleanHash, schedDict);
+                if (_log != null && parsed != null)
+                {
+                    _log("[POWER SYNC] Agenda sincronizada: " + parsed.Name + " as " + parsed.ShutdownTime + " (" + parsed.ActionType + ", aviso " + parsed.WarningMinutes + "m)");
+                }
+            }
+        }
+
+        public PowerWarningSnapshot GetWarningSnapshot(DateTime utcNow)
+        {
+            lock (_lock)
+            {
+                PowerWarningSnapshot snap = new PowerWarningSnapshot();
+                if (!_warningActive || _schedule == null)
+                {
+                    snap.Active = false;
+                    return snap;
+                }
+                int rem = (int)Math.Ceiling((_countdownDeadlineUtc - utcNow).TotalSeconds);
+                if (rem < 0) rem = 0;
+                int defersRem = Math.Max(0, _schedule.MaxDefersPerDay - _defersUsedToday);
+                snap.Active = true;
+                snap.Seq = _warningSeq;
+                snap.ScheduleId = _schedule.Id;
+                snap.ScheduleName = _schedule.Name;
+                snap.ActionType = _schedule.ActionType;
+                snap.RemainingSeconds = rem;
+                snap.CanDefer = _schedule.AllowUserDefer && defersRem > 0;
+                snap.DeferMinutes = _schedule.DeferMinutes;
+                snap.DefersRemaining = defersRem;
+                return snap;
+            }
+        }
+
+        public bool TryDefer(string userName, out int scheduleId, out string scheduleName, out int deferMinutes, out int defersUsed, out int maxDefers)
+        {
+            scheduleId = 0;
+            scheduleName = "";
+            deferMinutes = 0;
+            defersUsed = 0;
+            maxDefers = 0;
+
+            lock (_lock)
+            {
+                if (!_warningActive || _schedule == null) return false;
+                string todayKey = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (!string.Equals(todayKey, _deferDateKey, StringComparison.Ordinal))
+                {
+                    _deferDateKey = todayKey;
+                    _defersUsedToday = 0;
+                }
+                if (!_schedule.AllowUserDefer || _defersUsedToday >= _schedule.MaxDefersPerDay)
+                {
+                    return false;
+                }
+
+                _warningActive = false;
+                _defersUsedToday++;
+                _deferredUntilLocal = DateTime.Now.AddMinutes(Math.Max(5, _schedule.DeferMinutes));
+                SaveRuntimeStateLocked();
+
+                scheduleId = _schedule.Id;
+                scheduleName = _schedule.Name;
+                deferMinutes = _schedule.DeferMinutes;
+                defersUsed = _defersUsedToday;
+                maxDefers = _schedule.MaxDefersPerDay;
+
+                if (_log != null)
+                {
+                    _log("[POWER DEFER] Usuario " + userName + " adiou '" + _schedule.Name + "' em " + deferMinutes + " min (" + _defersUsedToday + "/" + maxDefers + ").");
+                }
+                return true;
+            }
+        }
+
+        public void Tick(DateTime localNow, DateTime utcNow, Action<string, int, string, string, int, string, string> onReportEvent)
+        {
+            bool shouldExecuteNow = false;
+            int execScheduleId = 0;
+            string execScheduleName = "";
+            string execActionType = "SHUTDOWN";
+
+            lock (_lock)
+            {
+                string todayKey = localNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (!string.Equals(todayKey, _deferDateKey, StringComparison.Ordinal))
+                {
+                    _deferDateKey = todayKey;
+                    _defersUsedToday = 0;
+                    _deferredUntilLocal = DateTime.MinValue;
+                }
+
+                if (_schedule == null)
+                {
+                    _warningActive = false;
+                    return;
+                }
+
+                if (_warningActive)
+                {
+                    double remSec = (_countdownDeadlineUtc - utcNow).TotalSeconds;
+                    if (remSec <= 0)
+                    {
+                        _warningActive = false;
+                        _lastExecutedDateKey = todayKey;
+                        SaveRuntimeStateLocked();
+                        shouldExecuteNow = true;
+                        execScheduleId = _schedule.Id;
+                        execScheduleName = _schedule.Name;
+                        execActionType = _schedule.ActionType;
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    if (ShouldStartWarningWindow(localNow, _schedule, _lastExecutedDateKey, _deferredUntilLocal))
+                    {
+                        _warningActive = true;
+                        _warningSeq++;
+                        int warnMin = Math.Max(1, Math.Min(30, _schedule.WarningMinutes));
+                        _countdownDeadlineUtc = utcNow.AddMinutes(warnMin);
+                        if (_log != null)
+                        {
+                            _log("[POWER WARN] Agenda '" + _schedule.Name + "' iniciando aviso de " + warnMin + " min antes de " + _schedule.ActionType + ".");
+                        }
+                    }
+                }
+            }
+
+            if (shouldExecuteNow)
+            {
+                if (_log != null)
+                {
+                    _log("[POWER EXEC] Executando " + execActionType + " pela agenda '" + execScheduleName + "'.");
+                }
+                if (onReportEvent != null)
+                {
+                    try
+                    {
+                        onReportEvent(
+                            "SCHEDULED_SHUTDOWN",
+                            execScheduleId,
+                            execScheduleName,
+                            execActionType,
+                            0,
+                            null,
+                            "Execucao automatica apos contagem regressiva concluida."
+                        );
+                    }
+                    catch { }
+                }
+                try { Thread.Sleep(1200); } catch { }
+                ExecuteSafePowerAction(execActionType);
+            }
+        }
+
+        private void ExecuteSafePowerAction(string actionType)
+        {
+            try
+            {
+                string shutdownExe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+                ProcessStartInfo psi = new ProcessStartInfo(shutdownExe, BuildSafeShutdownArguments(actionType));
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                if (_log != null) _log("[POWER ERRO] Falha ao invocar shutdown.exe: " + ex.Message);
+            }
+        }
+
+        public static PowerShutdownScheduleModel ParseScheduleDict(Dictionary<string, object> d)
+        {
+            if (d == null) return null;
+            PowerShutdownScheduleModel m = new PowerShutdownScheduleModel();
+            if (d.ContainsKey("schedule_id") && d["schedule_id"] != null) m.Id = Convert.ToInt32(d["schedule_id"], CultureInfo.InvariantCulture);
+            else if (d.ContainsKey("id") && d["id"] != null) m.Id = Convert.ToInt32(d["id"], CultureInfo.InvariantCulture);
+            if (d.ContainsKey("name") && d["name"] != null) m.Name = d["name"].ToString().Trim();
+            if (d.ContainsKey("shutdown_time") && d["shutdown_time"] != null) m.ShutdownTime = d["shutdown_time"].ToString().Trim();
+            if (d.ContainsKey("action_type") && d["action_type"] != null) m.ActionType = d["action_type"].ToString().Trim().ToUpperInvariant();
+            if (d.ContainsKey("warning_minutes") && d["warning_minutes"] != null) m.WarningMinutes = Math.Max(1, Math.Min(30, Convert.ToInt32(d["warning_minutes"], CultureInfo.InvariantCulture)));
+            if (d.ContainsKey("allow_user_defer") && d["allow_user_defer"] != null) m.AllowUserDefer = Convert.ToBoolean(d["allow_user_defer"]);
+            if (d.ContainsKey("defer_minutes") && d["defer_minutes"] != null) m.DeferMinutes = Math.Max(5, Math.Min(240, Convert.ToInt32(d["defer_minutes"], CultureInfo.InvariantCulture)));
+            if (d.ContainsKey("max_defers_per_day") && d["max_defers_per_day"] != null) m.MaxDefersPerDay = Math.Max(0, Math.Min(5, Convert.ToInt32(d["max_defers_per_day"], CultureInfo.InvariantCulture)));
+
+            List<int> days = new List<int>();
+            if (d.ContainsKey("days_of_week") && d["days_of_week"] != null)
+            {
+                if (d["days_of_week"] is System.Collections.ArrayList)
+                {
+                    foreach (object item in (System.Collections.ArrayList)d["days_of_week"])
+                    {
+                        if (item == null) continue;
+                        int val = Convert.ToInt32(item, CultureInfo.InvariantCulture);
+                        if (val >= 1 && val <= 7 && !days.Contains(val)) days.Add(val);
+                    }
+                }
+                else
+                {
+                    string[] parts = d["days_of_week"].ToString().Split(',');
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        int val;
+                        if (int.TryParse(parts[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out val))
+                        {
+                            if (val >= 1 && val <= 7 && !days.Contains(val)) days.Add(val);
+                        }
+                    }
+                }
+            }
+            if (days.Count == 0) days.AddRange(new int[] { 1, 2, 3, 4, 5 });
+            m.DaysOfWeek = days.ToArray();
+            return m;
+        }
+
+        private void SaveOfflineCacheLocked(string hash, Dictionary<string, object> schedDict)
+        {
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> wrapper = new Dictionary<string, object>
+                {
+                    { "hash", hash ?? "" },
+                    { "schedule", schedDict }
+                };
+                File.WriteAllText(_cacheFile, ser.Serialize(wrapper), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private void LoadRuntimeStateLocked()
+        {
+            try
+            {
+                if (!File.Exists(_stateFile)) return;
+                string raw = File.ReadAllText(_stateFile, Encoding.UTF8);
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> d = ser.Deserialize<Dictionary<string, object>>(raw);
+                if (d == null) return;
+                if (d.ContainsKey("last_executed_date") && d["last_executed_date"] != null) _lastExecutedDateKey = d["last_executed_date"].ToString();
+                if (d.ContainsKey("defer_date") && d["defer_date"] != null) _deferDateKey = d["defer_date"].ToString();
+                if (d.ContainsKey("defers_used_today") && d["defers_used_today"] != null) _defersUsedToday = Convert.ToInt32(d["defers_used_today"], CultureInfo.InvariantCulture);
+                if (d.ContainsKey("deferred_until_ticks") && d["deferred_until_ticks"] != null)
+                {
+                    long ticks = Convert.ToInt64(d["deferred_until_ticks"], CultureInfo.InvariantCulture);
+                    if (ticks > 0) _deferredUntilLocal = new DateTime(ticks, DateTimeKind.Local);
+                }
+            }
+            catch { }
+        }
+
+        private void SaveRuntimeStateLocked()
+        {
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> d = new Dictionary<string, object>
+                {
+                    { "last_executed_date", _lastExecutedDateKey ?? "" },
+                    { "defer_date", _deferDateKey ?? "" },
+                    { "defers_used_today", _defersUsedToday },
+                    { "deferred_until_ticks", _deferredUntilLocal.Ticks }
+                };
+                File.WriteAllText(_stateFile, ser.Serialize(d), Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+
+    public class PowerShutdownWarningForm : Form
+    {
+        private readonly Label _lblSchedule;
+        private readonly Label _lblCountdown;
+        private readonly Label _lblDetail;
+        private readonly Button _btnDefer;
+        private readonly Button _btnHide;
+        private readonly Action _onDefer;
+        private readonly Action _onDismiss;
+
+        public PowerShutdownWarningForm(Icon appIcon, Action onDefer, Action onDismiss)
+        {
+            _onDefer = onDefer;
+            _onDismiss = onDismiss;
+
+            Text = "Pulso RMM — Desligamento Programado";
+            Icon = appIcon;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            TopMost = true;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(440, 260);
+            BackColor = Color.FromArgb(248, 250, 248);
+
+            Panel header = new Panel();
+            header.Dock = DockStyle.Top;
+            header.Height = 46;
+            header.BackColor = Color.FromArgb(45, 106, 79);
+
+            Label lblHead = new Label();
+            lblHead.Text = "PULSO RMM · ECONOMIA DE ENERGIA";
+            lblHead.ForeColor = Color.White;
+            lblHead.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            lblHead.AutoSize = false;
+            lblHead.Dock = DockStyle.Fill;
+            lblHead.TextAlign = ContentAlignment.MiddleLeft;
+            lblHead.Padding = new Padding(16, 0, 12, 0);
+            header.Controls.Add(lblHead);
+            Controls.Add(header);
+
+            _lblSchedule = new Label();
+            _lblSchedule.Location = new Point(18, 58);
+            _lblSchedule.Size = new Size(404, 24);
+            _lblSchedule.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            _lblSchedule.ForeColor = Color.FromArgb(24, 34, 28);
+            Controls.Add(_lblSchedule);
+
+            _lblCountdown = new Label();
+            _lblCountdown.Location = new Point(18, 86);
+            _lblCountdown.Size = new Size(404, 52);
+            _lblCountdown.Font = new Font("Consolas", 28f, FontStyle.Bold);
+            _lblCountdown.ForeColor = Color.FromArgb(180, 83, 9);
+            _lblCountdown.TextAlign = ContentAlignment.MiddleCenter;
+            _lblCountdown.Text = "05:00";
+            Controls.Add(_lblCountdown);
+
+            _lblDetail = new Label();
+            _lblDetail.Location = new Point(18, 144);
+            _lblDetail.Size = new Size(404, 48);
+            _lblDetail.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
+            _lblDetail.ForeColor = Color.FromArgb(74, 85, 78);
+            _lblDetail.Text = "Salve seus arquivos. Esta estacao sera desligada automaticamente fora do expediente.";
+            Controls.Add(_lblDetail);
+
+            _btnDefer = new Button();
+            _btnDefer.Location = new Point(18, 204);
+            _btnDefer.Size = new Size(276, 38);
+            _btnDefer.FlatStyle = FlatStyle.Flat;
+            _btnDefer.FlatAppearance.BorderSize = 0;
+            _btnDefer.BackColor = Color.FromArgb(45, 106, 79);
+            _btnDefer.ForeColor = Color.White;
+            _btnDefer.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            _btnDefer.Cursor = Cursors.Hand;
+            _btnDefer.Text = "Adiar 60 min (em atendimento)";
+            _btnDefer.Click += (s, e) =>
+            {
+                _btnDefer.Enabled = false;
+                _btnDefer.Text = "Adiando...";
+                if (_onDefer != null) _onDefer();
+            };
+            Controls.Add(_btnDefer);
+
+            _btnHide = new Button();
+            _btnHide.Location = new Point(304, 204);
+            _btnHide.Size = new Size(118, 38);
+            _btnHide.FlatStyle = FlatStyle.Flat;
+            _btnHide.FlatAppearance.BorderColor = Color.FromArgb(209, 217, 211);
+            _btnHide.BackColor = Color.White;
+            _btnHide.ForeColor = Color.FromArgb(55, 65, 58);
+            _btnHide.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
+            _btnHide.Cursor = Cursors.Hand;
+            _btnHide.Text = "Ocultar aviso";
+            _btnHide.Click += (s, e) =>
+            {
+                if (_onDismiss != null) _onDismiss();
+                Hide();
+            };
+            Controls.Add(_btnHide);
+
+            FormClosing += (s, e) =>
+            {
+                if (e.CloseReason == CloseReason.UserClosing)
+                {
+                    if (_onDismiss != null) _onDismiss();
+                }
+            };
+        }
+
+        public void UpdateCountdown(string scheduleName, string actionType, int remainingSeconds, bool canDefer, int deferMinutes, int defersRemaining)
+        {
+            string verb = string.Equals(actionType, "HIBERNATE", StringComparison.OrdinalIgnoreCase)
+                ? "hibernada"
+                : "desligada";
+            _lblSchedule.Text = string.IsNullOrEmpty(scheduleName) ? "Desligamento automático programado" : scheduleName;
+
+            int mins = Math.Max(0, remainingSeconds) / 60;
+            int secs = Math.Max(0, remainingSeconds) % 60;
+            _lblCountdown.Text = string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}", mins, secs);
+            _lblCountdown.ForeColor = remainingSeconds <= 60
+                ? Color.FromArgb(185, 28, 28)
+                : Color.FromArgb(180, 83, 9);
+
+            _lblDetail.Text = "Salve seus arquivos. Esta estação será " + verb + " automaticamente fora do expediente pela política da TI.";
+
+            if (canDefer)
+            {
+                _btnDefer.Enabled = true;
+                _btnDefer.BackColor = Color.FromArgb(45, 106, 79);
+                _btnDefer.Text = "Adiar " + deferMinutes + " min (restam " + defersRemaining + ")";
+            }
+            else
+            {
+                _btnDefer.Enabled = false;
+                _btnDefer.BackColor = Color.FromArgb(156, 163, 175);
+                _btnDefer.Text = "Adiamento indisponível";
             }
         }
     }

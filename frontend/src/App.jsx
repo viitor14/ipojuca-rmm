@@ -1442,6 +1442,8 @@ function DashboardApp() {
   const [networkAlerts, setNetworkAlerts] = useState([]);
   const [networkSyncNonce, setNetworkSyncNonce] = useState(0);
   const [energySyncNonce, setEnergySyncNonce] = useState(0);
+  const [powerSyncNonce, setPowerSyncNonce] = useState(0);
+  const [energyInitialSubTab, setEnergyInitialSubTab] = useState('TARIFF');
   const [energyByUnit, setEnergyByUnit] = useState({});
   const [latestDiscoveryEvent, setLatestDiscoveryEvent] = useState(null);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState(null);
@@ -1892,6 +1894,9 @@ function DashboardApp() {
             }
           })
           .catch(() => {});
+      },
+      onPowerSchedulesUpdated: () => {
+        setPowerSyncNonce((n) => n + 1);
       },
     });
 
@@ -3494,6 +3499,12 @@ function DashboardApp() {
                   energySyncNonce={energySyncNonce}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onOpenEnergySettings={() => {
+                    setEnergyInitialSubTab('TARIFF');
+                    setSettingsInitialSection('ENERGY');
+                    setActiveModule('SETTINGS');
+                  }}
+                  onOpenPowerSchedules={() => {
+                    setEnergyInitialSubTab('SHUTDOWN');
                     setSettingsInitialSection('ENERGY');
                     setActiveModule('SETTINGS');
                   }}
@@ -3510,8 +3521,10 @@ function DashboardApp() {
                   onDownloadAgent={handleDownloadAgent}
                   onRevokeMachine={handleRevokeMachine}
                   initialSection={settingsInitialSection}
+                  energyInitialSubTab={energyInitialSubTab}
                   policySyncNonce={policySyncNonce}
                   remoteSyncNonce={remoteSyncNonce}
+                  powerSyncNonce={powerSyncNonce}
                   policyTargetMachine={policyTargetMachine}
                   onClearPolicyTarget={() => setPolicyTargetMachine(null)}
                 />

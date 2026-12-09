@@ -57,6 +57,14 @@ const {
   validateMachineCalibrationPayload,
   validateNetworkDeviceCalibrationPayload,
 } = require('../services/energyEstimator');
+const {
+  computeScheduleHash,
+  validateShutdownSchedulePayload,
+  normalizeStoredSchedule,
+  resolveEffectiveShutdownScheduleForMachine,
+  validateAgentPowerEvent,
+} = require('../services/powerSchedules');
+const { resolveReportPeriod } = require('../services/executiveReports');
 const crypto = require('crypto');
 
 const ALLOWED_UNIT_TYPES = new Set([
@@ -312,6 +320,11 @@ class RmmRepository {
     this.unitEnergySettings = new Map();
     this.energyHourlyRollups = new Map();
     this.lastEnergyPruneMs = 0;
+    // Ciclo #75: Desligamento Automático Fora do Expediente
+    this.powerShutdownSchedules = [];
+    this.nextPowerScheduleId = 1;
+    this.powerShutdownEvents = [];
+    this.nextPowerEventId = 1;
 
     const seedUsers = [];
     if (env.seedPasswords?.admin) {
@@ -7731,6 +7744,810 @@ class RmmRepository {
           machine.battery_discharge_mw !== null && machine.battery_discharge_mw !== undefined
             ? Number(machine.battery_discharge_mw)
             : null,
+      },
+    };
+  }
+
+  // =========================================================================
+  // CICLO #75 — DESLIGAMENTO AUTOMATICO FORA DO EXPEDIENTE
+  // =========================================================================
+
+  async listPowerShutdownSchedules() {
+    let rows = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [r] = await this.pool.execute(
+          `SELECT ps.*, hu.name AS unit_name, s.name AS sector_name, m.hostname AS machine_hostname
+             FROM power_shutdown_schedules ps
+        LEFT JOIN health_units hu ON hu.id = ps.unit_id
+        LEFT JOIN sectors s ON s.id = ps.sector_id
+        LEFT JOIN machines m ON m.id = ps.machine_id
+         ORDER BY FIELD(ps.scope_type, 'GLOBAL', 'UNIT', 'SECTOR', 'MACHINE'), ps.id DESC`
+        );
+        rows = r;
+      } catch {
+        rows = [];
+      }
+    } else {
+      const unitMap = new Map(this.units.map((u) => [Number(u.id), u.name]));
+      const secMap = new Map(this.sectors.map((s) => [Number(s.id), s.name]));
+      const macMap = new Map(this.machines.map((m) => [Number(m.id), m.hostname]));
+      rows = this.powerShutdownSchedules.map((ps) => ({
+        ...ps,
+        unit_name: ps.unit_id ? unitMap.get(Number(ps.unit_id)) || null : null,
+        sector_name: ps.sector_id ? secMap.get(Number(ps.sector_id)) || null : null,
+        machine_hostname: ps.machine_id ? macMap.get(Number(ps.machine_id)) || null : null,
+      }));
+    }
+
+    const schedules = rows.map(normalizeStoredSchedule);
+    const [machines, units, { settings, unit_overrides_map: unitOvMap }] = await Promise.all([
+      this.listMachines({}),
+      this.listUnitsWithSummary(),
+      this.getEnergySettings(),
+    ]);
+    const uLookup = new Map(units.map((u) => [Number(u.id), u]));
+
+    const countsBySchedId = new Map();
+    for (const m of machines) {
+      if (Number(m.is_revoked || 0) === 1) continue;
+      const eff = resolveEffectiveShutdownScheduleForMachine(
+        m,
+        uLookup.get(Number(m.unit_id)),
+        unitOvMap.get(Number(m.unit_id)) || null,
+        schedules,
+        settings.timezone
+      );
+      if (eff.active && eff.schedule?.schedule_id) {
+        const sid = Number(eff.schedule.schedule_id);
+        countsBySchedId.set(sid, (countsBySchedId.get(sid) || 0) + 1);
+      }
+    }
+
+    return schedules.map((s) => ({
+      ...s,
+      affected_machines_count: countsBySchedId.get(s.id) || 0,
+    }));
+  }
+
+  async createPowerShutdownSchedule(payload = {}, actorEmail = 'admin') {
+    const check = validateShutdownSchedulePayload(payload, { isUpdate: false });
+    if (!check.valid) throw createNetworkError(check.error, 400);
+    const d = check.data;
+
+    if (d.scope_type === 'UNIT') {
+      const u = await this.findUnitById(d.unit_id);
+      if (!u) throw createNetworkError('Unidade não encontrada.', 404);
+    } else if (d.scope_type === 'SECTOR') {
+      const s = await this.findSectorById(d.sector_id);
+      if (!s) throw createNetworkError('Setor não encontrado.', 404);
+      d.unit_id = Number(s.unit_id);
+    } else if (d.scope_type === 'MACHINE') {
+      const m = await this.findMachineById(d.machine_id);
+      if (!m) throw createNetworkError('Estação não encontrada.', 404);
+      d.unit_id = Number(m.unit_id);
+      d.sector_id = m.sector_id ? Number(m.sector_id) : null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = String(actorEmail || 'admin').slice(0, 120);
+
+    if (this.mode === 'mysql') {
+      const tempHash = computeScheduleHash(d);
+      const [res] = await this.pool.execute(
+        `INSERT INTO power_shutdown_schedules (
+          name, scope_type, unit_id, sector_id, machine_id, is_enabled,
+          shutdown_time, days_of_week, action_type, warning_minutes,
+          allow_user_defer, defer_minutes, max_defers_per_day,
+          skip_if_active_minutes, respect_unit_24h, schedule_hash,
+          created_by, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          d.name,
+          d.scope_type,
+          d.unit_id || null,
+          d.sector_id || null,
+          d.machine_id || null,
+          d.is_enabled ? 1 : 0,
+          d.shutdown_time,
+          d.days_of_week,
+          d.action_type,
+          d.warning_minutes,
+          d.allow_user_defer ? 1 : 0,
+          d.defer_minutes,
+          d.max_defers_per_day,
+          d.skip_if_active_minutes,
+          d.respect_unit_24h ? 1 : 0,
+          tempHash,
+          actor,
+          actor,
+        ]
+      );
+      const newId = Number(res.insertId);
+      const realHash = computeScheduleHash({ ...d, id: newId });
+      await this.pool.execute('UPDATE power_shutdown_schedules SET schedule_hash = ? WHERE id = ?', [
+        realHash,
+        newId,
+      ]);
+      const list = await this.listPowerShutdownSchedules();
+      return list.find((x) => x.id === newId);
+    }
+
+    const id = this.nextPowerScheduleId++;
+    const rec = {
+      id,
+      ...d,
+      unit_id: d.unit_id || null,
+      sector_id: d.sector_id || null,
+      machine_id: d.machine_id || null,
+      is_enabled: d.is_enabled ? 1 : 0,
+      allow_user_defer: d.allow_user_defer ? 1 : 0,
+      respect_unit_24h: d.respect_unit_24h ? 1 : 0,
+      schedule_hash: computeScheduleHash({ ...d, id }),
+      created_by: actor,
+      updated_by: actor,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    this.powerShutdownSchedules.push(rec);
+    const list = await this.listPowerShutdownSchedules();
+    return list.find((x) => x.id === id);
+  }
+
+  async updatePowerShutdownSchedule(scheduleId, payload = {}, actorEmail = 'admin') {
+    const sid = Number(scheduleId);
+    const all = await this.listPowerShutdownSchedules();
+    const existing = all.find((x) => x.id === sid);
+    if (!existing) throw createNetworkError('Agenda de desligamento não encontrada.', 404);
+
+    const check = validateShutdownSchedulePayload(payload, { isUpdate: true });
+    if (!check.valid) throw createNetworkError(check.error, 400);
+
+    const merged = {
+      ...existing,
+      ...check.data,
+      id: sid,
+      updated_by: String(actorEmail || 'admin').slice(0, 120),
+      updated_at: new Date().toISOString(),
+    };
+    merged.schedule_hash = computeScheduleHash(merged);
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE power_shutdown_schedules SET
+          name = ?, is_enabled = ?, shutdown_time = ?, days_of_week = ?,
+          action_type = ?, warning_minutes = ?, allow_user_defer = ?,
+          defer_minutes = ?, max_defers_per_day = ?, skip_if_active_minutes = ?,
+          respect_unit_24h = ?, schedule_hash = ?, updated_by = ?, updated_at = NOW()
+        WHERE id = ?`,
+        [
+          merged.name,
+          merged.is_enabled ? 1 : 0,
+          merged.shutdown_time,
+          merged.days_of_week,
+          merged.action_type,
+          merged.warning_minutes,
+          merged.allow_user_defer ? 1 : 0,
+          merged.defer_minutes,
+          merged.max_defers_per_day,
+          merged.skip_if_active_minutes,
+          merged.respect_unit_24h ? 1 : 0,
+          merged.schedule_hash,
+          merged.updated_by,
+          sid,
+        ]
+      );
+    } else {
+      const target = this.powerShutdownSchedules.find((x) => Number(x.id) === sid);
+      if (target) {
+        Object.assign(target, {
+          name: merged.name,
+          is_enabled: merged.is_enabled ? 1 : 0,
+          shutdown_time: merged.shutdown_time,
+          days_of_week: merged.days_of_week,
+          action_type: merged.action_type,
+          warning_minutes: merged.warning_minutes,
+          allow_user_defer: merged.allow_user_defer ? 1 : 0,
+          defer_minutes: merged.defer_minutes,
+          max_defers_per_day: merged.max_defers_per_day,
+          skip_if_active_minutes: merged.skip_if_active_minutes,
+          respect_unit_24h: merged.respect_unit_24h ? 1 : 0,
+          schedule_hash: merged.schedule_hash,
+          updated_by: merged.updated_by,
+          updated_at: merged.updated_at,
+        });
+      }
+    }
+
+    const refreshed = await this.listPowerShutdownSchedules();
+    return refreshed.find((x) => x.id === sid);
+  }
+
+  async deletePowerShutdownSchedule(scheduleId) {
+    const sid = Number(scheduleId);
+    if (this.mode === 'mysql') {
+      const [res] = await this.pool.execute('DELETE FROM power_shutdown_schedules WHERE id = ?', [sid]);
+      return res.affectedRows > 0;
+    }
+    const prevLen = this.powerShutdownSchedules.length;
+    this.powerShutdownSchedules = this.powerShutdownSchedules.filter((x) => Number(x.id) !== sid);
+    return this.powerShutdownSchedules.length < prevLen;
+  }
+
+  async getEffectivePowerScheduleForMachine(machine) {
+    if (!machine) return { active: false, blocked_reason: null, schedule: null, schedule_hash: 'none' };
+    const [{ settings, unit_overrides_map: unitOvMap }, unit] = await Promise.all([
+      this.getEnergySettings(),
+      this.findUnitById(machine.unit_id),
+    ]);
+
+    let rawSchedules = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          'SELECT * FROM power_shutdown_schedules WHERE is_enabled = 1'
+        );
+        rawSchedules = rows.map(normalizeStoredSchedule);
+      } catch {
+        rawSchedules = [];
+      }
+    } else {
+      rawSchedules = this.powerShutdownSchedules.filter((s) => Boolean(Number(s.is_enabled ?? 1))).map(normalizeStoredSchedule);
+    }
+
+    return resolveEffectiveShutdownScheduleForMachine(
+      machine,
+      unit,
+      unitOvMap.get(Number(machine.unit_id)) || null,
+      rawSchedules,
+      settings.timezone
+    );
+  }
+
+  async recordPowerShutdownEvent(machine, body = {}) {
+    const check = validateAgentPowerEvent(body);
+    if (!check.valid) throw createNetworkError(check.error, 400);
+    const d = check.data;
+    const nowIso = new Date().toISOString();
+
+    if (this.mode === 'mysql') {
+      const [res] = await this.pool.execute(
+        `INSERT INTO power_shutdown_events (schedule_id, machine_id, unit_id, event_type, details)
+         VALUES (?, ?, ?, ?, ?)`,
+        [d.schedule_id, Number(machine.id), Number(machine.unit_id), d.event_type, d.details]
+      );
+      return {
+        id: Number(res.insertId),
+        schedule_id: d.schedule_id,
+        machine_id: Number(machine.id),
+        machine_hostname: machine.hostname,
+        unit_id: Number(machine.unit_id),
+        event_type: d.event_type,
+        details: d.details,
+        occurred_at: nowIso,
+      };
+    }
+
+    const ev = {
+      id: this.nextPowerEventId++,
+      schedule_id: d.schedule_id,
+      machine_id: Number(machine.id),
+      machine_hostname: machine.hostname,
+      unit_id: Number(machine.unit_id),
+      event_type: d.event_type,
+      details: d.details,
+      occurred_at: nowIso,
+    };
+    this.powerShutdownEvents.unshift(ev);
+    if (this.powerShutdownEvents.length > 500) this.powerShutdownEvents.length = 500;
+    return ev;
+  }
+
+  async listPowerShutdownEvents({ limit = 40, unitId = null, sinceDate = null } = {}) {
+    const lim = Math.max(1, Math.min(200, Number(limit) || 40));
+    if (this.mode === 'mysql') {
+      const clauses = [];
+      const params = [];
+      if (unitId) {
+        clauses.push('pe.unit_id = ?');
+        params.push(Number(unitId));
+      }
+      if (sinceDate) {
+        clauses.push('pe.occurred_at >= ?');
+        params.push(toMysqlDatetime(sinceDate));
+      }
+      const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      try {
+        const [rows] = await this.pool.execute(
+          `SELECT pe.*, m.hostname AS machine_hostname, hu.name AS unit_name, ps.name AS schedule_name
+             FROM power_shutdown_events pe
+        LEFT JOIN machines m ON m.id = pe.machine_id
+        LEFT JOIN health_units hu ON hu.id = pe.unit_id
+        LEFT JOIN power_shutdown_schedules ps ON ps.id = pe.schedule_id
+            ${where}
+         ORDER BY pe.occurred_at DESC
+            LIMIT ?`,
+          [...params, lim]
+        );
+        return rows;
+      } catch {
+        return [];
+      }
+    }
+
+    const unitMap = new Map(this.units.map((u) => [Number(u.id), u.name]));
+    const schedMap = new Map(this.powerShutdownSchedules.map((s) => [Number(s.id), s.name]));
+    const sinceMs = sinceDate ? sinceDate.getTime() : 0;
+    return this.powerShutdownEvents
+      .filter((e) => {
+        if (unitId && Number(e.unit_id) !== Number(unitId)) return false;
+        if (sinceMs && new Date(e.occurred_at).getTime() < sinceMs) return false;
+        return true;
+      })
+      .slice(0, lim)
+      .map((e) => ({
+        ...e,
+        unit_name: unitMap.get(Number(e.unit_id)) || `Unidade #${e.unit_id}`,
+        schedule_name: e.schedule_id ? schedMap.get(Number(e.schedule_id)) || null : null,
+      }));
+  }
+
+  // =========================================================================
+  // CICLO #74 — RELATORIO EXECUTIVO & PRESTACAO DE CONTAS (4 SECOES)
+  // =========================================================================
+
+  async getExecutiveReport({
+    preset = '30D',
+    startDate = null,
+    endDate = null,
+    unitId = null,
+    neighborhood = null,
+    generatedBy = 'Pulso RMM',
+  } = {}) {
+    const period = resolveReportPeriod({ preset, startDate, endDate });
+    const startMs = period.start_date.getTime();
+    const endMs = period.end_date.getTime();
+    const filterUnitId = unitId && unitId !== 'ALL' ? Number(unitId) : null;
+    const filterNeighborhood =
+      neighborhood && neighborhood !== 'ALL' ? String(neighborhood).trim().toLowerCase() : null;
+
+    const [units, allMachines, netRes, alerts, netAlerts, energyOverview, powerEvents] = await Promise.all([
+      this.listUnitsWithSummary(),
+      this.listMachines({}),
+      this.listNetworkDevices({}),
+      this.listAlerts(200),
+      this.listNetworkDeviceAlerts({ unitId: filterUnitId, limit: 200 }),
+      this.getEnergyOverview({
+        days: period.days <= 1 ? 1 : period.days <= 7 ? 7 : 30,
+        unitId: filterUnitId,
+        assetScope: 'ALL',
+      }),
+      this.listPowerShutdownEvents({ limit: 200, unitId: filterUnitId, sinceDate: period.start_date }),
+    ]);
+
+    const filteredUnits = units.filter((u) => {
+      if (filterUnitId && Number(u.id) !== filterUnitId) return false;
+      if (filterNeighborhood && String(u.neighborhood || 'Ipojuca').trim().toLowerCase() !== filterNeighborhood) {
+        return false;
+      }
+      return true;
+    });
+    const allowedUnitIds = new Set(filteredUnits.map((u) => Number(u.id)));
+    const unitLookup = new Map(filteredUnits.map((u) => [Number(u.id), u]));
+
+    const machines = allMachines.filter(
+      (m) => Number(m.is_revoked || 0) !== 1 && allowedUnitIds.has(Number(m.unit_id))
+    );
+    const allNetDevices = Array.isArray(netRes) ? netRes : netRes?.devices || [];
+    const netDevices = allNetDevices.filter((d) => allowedUnitIds.has(Number(d.unit_id)));
+
+    // --- SEÇÃO 1: SLA & DISPONIBILIDADE ---
+    const onlineMachines = machines.filter((m) => String(m.health_status).toUpperCase() !== 'OFFLINE').length;
+    const onlineNet = netDevices.filter((d) => !['OFFLINE', 'UNKNOWN'].includes(String(d.health_status).toUpperCase())).length;
+    const totalAssets = machines.length + netDevices.length;
+    const overallAvailabilityPct =
+      totalAssets > 0 ? Math.round(((onlineMachines + onlineNet) / totalAssets) * 1000) / 10 : 100;
+
+    const nowMs = Date.now();
+    const inactive24hMachines = machines.filter((m) => {
+      const isOff = String(m.health_status).toUpperCase() === 'OFFLINE';
+      const offSec = m.last_seen_at ? Math.max(0, (nowMs - new Date(m.last_seen_at).getTime()) / 1000) : 0;
+      const idleSec = Number(m.idle_seconds || 0);
+      return (isOff ? offSec : idleSec) >= 86400;
+    });
+
+    const machineUnitById = new Map(machines.map((m) => [Number(m.id), Number(m.unit_id)]));
+    const filteredMachineAlerts = alerts.filter((a) => {
+      const uid = Number(a.unit_id || machineUnitById.get(Number(a.machine_id)) || 0);
+      if (!allowedUnitIds.has(uid)) return false;
+      const ts = new Date(a.triggered_at || a.created_at || 0).getTime();
+      return a.status === 'OPEN' || (ts >= startMs && ts <= endMs);
+    });
+    const filteredNetAlerts = netAlerts.filter((a) => {
+      if (!allowedUnitIds.has(Number(a.unit_id))) return false;
+      const ts = new Date(a.triggered_at || a.created_at || 0).getTime();
+      return a.status === 'OPEN' || (ts >= startMs && ts <= endMs);
+    });
+
+    const combinedIncidents = [
+      ...filteredMachineAlerts.map((a) => ({
+        severity: a.severity || 'WARNING',
+        source: 'Computador',
+        asset_name: a.hostname || `Estação #${a.machine_id}`,
+        unit_id: Number(a.unit_id || machineUnitById.get(Number(a.machine_id)) || 0),
+        unit_name: a.unit_name || unitLookup.get(Number(a.unit_id))?.name || '—',
+        message: a.message || a.metric_name || 'Alerta',
+        status: a.status || 'OPEN',
+        created_at: a.created_at,
+      })),
+      ...filteredNetAlerts.map((a) => ({
+        severity: a.severity || 'WARNING',
+        source: 'Ativo de Rede',
+        asset_name: a.device_name || `Ativo #${a.device_id}`,
+        unit_id: Number(a.unit_id),
+        unit_name: a.unit_name || unitLookup.get(Number(a.unit_id))?.name || '—',
+        message: a.message || a.alert_type || 'Alerta de rede',
+        status: a.status || 'OPEN',
+        created_at: a.created_at,
+      })),
+    ].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+
+    const openAlertsCount = combinedIncidents.filter((i) => i.status === 'OPEN').length;
+    const resolvedAlertsCount = combinedIncidents.filter((i) => i.status === 'RESOLVED').length;
+
+    // --- SEÇÃO 2: CONSUMO DE ENERGIA ---
+    const energyUnits = (energyOverview.by_unit || []).filter((u) => allowedUnitIds.has(Number(u.unit_id)));
+    const energyUnitMap = new Map(energyUnits.map((u) => [Number(u.unit_id), u]));
+    const energyTopConsumers = (energyOverview.top_consumers || []).filter((c) => allowedUnitIds.has(Number(c.unit_id)));
+
+    const energyRealKwh = Math.round(energyUnits.reduce((a, u) => a + Number(u.period_kwh || 0), 0) * 100) / 100;
+    const energyRealCost = Math.round(energyUnits.reduce((a, u) => a + Number(u.period_cost_brl || 0), 0) * 100) / 100;
+    const energyAfterKwh = Math.round(energyUnits.reduce((a, u) => a + Number(u.after_hours_kwh || 0), 0) * 100) / 100;
+    const energyAfterCost = Math.round(energyUnits.reduce((a, u) => a + Number(u.after_hours_cost_brl || 0), 0) * 100) / 100;
+    const energyLiveWatts = Math.round(energyUnits.reduce((a, u) => a + Number(u.live_watts || 0), 0) * 10) / 10;
+    const energyInstHourBrl = Math.round(energyUnits.reduce((a, u) => a + Number(u.installed_hour_brl || 0), 0) * 1000) / 1000;
+    const energyInstDayBrl = Math.round(energyUnits.reduce((a, u) => a + Number(u.installed_day_brl || 0), 0) * 100) / 100;
+    const energyInstMonthBrl = Math.round(energyUnits.reduce((a, u) => a + Number(u.installed_month_brl || 0), 0) * 100) / 100;
+    const energyInstMonthKwh = Math.round(energyUnits.reduce((a, u) => a + Number(u.installed_month_kwh || 0), 0) * 100) / 100;
+    const co2Factor = Number(energyOverview.settings?.co2_kg_per_kwh ?? 0.0385);
+
+    // --- SEÇÃO 3: AUDITORIA DE IMPRESSÕES (LGPD) ---
+    let printJobs = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          `SELECT id, unit_id, device_id, machine_id, machine_hostname, printer_ip, printer_hostname,
+                  printer_name, user_name, pages, copies, status, printed_at
+             FROM network_print_jobs
+            WHERE printed_at >= ? AND printed_at <= ?
+         ORDER BY printed_at DESC
+            LIMIT 5000`,
+          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+        );
+        printJobs = rows.filter((r) => allowedUnitIds.has(Number(r.unit_id)));
+      } catch {
+        printJobs = [];
+      }
+    } else {
+      printJobs = (this.networkPrintJobs || []).filter((j) => {
+        if (!allowedUnitIds.has(Number(j.unit_id))) return false;
+        const ts = new Date(j.printed_at || 0).getTime();
+        return ts >= startMs && ts <= endMs;
+      });
+    }
+
+    const printers = netDevices.filter((d) => String(d.device_type).toUpperCase() === 'PRINTER');
+    const printerById = new Map(printers.map((p) => [Number(p.id), p]));
+    const printByUnit = new Map();
+    const printByPrinter = new Map();
+    const printByUser = new Map();
+
+    // Inicializa todas as impressoras cadastradas para aparecerem mesmo com 0 impressões no período
+    for (const p of printers) {
+      printByPrinter.set(`DEV:${p.id}`, {
+        device_id: p.id,
+        name: p.name,
+        unit_id: Number(p.unit_id),
+        unit_name: p.unit_name || unitLookup.get(Number(p.unit_id))?.name || '—',
+        address: p.ip_address || p.hostname || '—',
+        model: [p.vendor, p.model].filter(Boolean).join(' ') || '—',
+        min_toner_pct: p.metrics?.min_toner_pct ?? null,
+        lifetime_pages: p.metrics?.page_count ?? null,
+        jobs_count: 0,
+        pages_total: 0,
+        errors_count: 0,
+      });
+    }
+
+    let totalPrintedPages = 0;
+    let totalPrintJobs = 0;
+    let totalPrintErrors = 0;
+
+    for (const j of printJobs) {
+      const uid = Number(j.unit_id);
+      const isErr = String(j.status || '').toUpperCase() === 'ERROR';
+      const pages = isErr ? 0 : Math.max(1, Number(j.pages || 1)) * Math.max(1, Number(j.copies || 1));
+
+      if (isErr) totalPrintErrors += 1;
+      else {
+        totalPrintJobs += 1;
+        totalPrintedPages += pages;
+      }
+
+      // Por unidade
+      const pu = printByUnit.get(uid) || { unit_id: uid, unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`, jobs_count: 0, pages_total: 0, errors_count: 0 };
+      if (isErr) pu.errors_count += 1;
+      else {
+        pu.jobs_count += 1;
+        pu.pages_total += pages;
+      }
+      printByUnit.set(uid, pu);
+
+      // Por impressora
+      let matchedDev = j.device_id ? printerById.get(Number(j.device_id)) : null;
+      if (!matchedDev) {
+        matchedDev = printers.find(
+          (p) =>
+            Number(p.unit_id) === uid &&
+            ((p.ip_address && j.printer_ip && p.ip_address === j.printer_ip) ||
+              (j.printer_hostname && (hostnameMatches(p.hostname, j.printer_hostname) || hostnameMatches(p.sys_name, j.printer_hostname))))
+        );
+      }
+      const pKey = matchedDev ? `DEV:${matchedDev.id}` : `RAW:${uid}:${j.printer_ip || j.printer_hostname || j.printer_name || 'Impressora'}`;
+      let pe = printByPrinter.get(pKey);
+      if (!pe) {
+        pe = {
+          device_id: matchedDev?.id || null,
+          name: matchedDev?.name || j.printer_name || j.printer_hostname || j.printer_ip || 'Impressora',
+          unit_id: uid,
+          unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`,
+          address: j.printer_ip || j.printer_hostname || '—',
+          model: '—',
+          min_toner_pct: null,
+          lifetime_pages: null,
+          jobs_count: 0,
+          pages_total: 0,
+          errors_count: 0,
+        };
+        printByPrinter.set(pKey, pe);
+      }
+      if (isErr) pe.errors_count += 1;
+      else {
+        pe.jobs_count += 1;
+        pe.pages_total += pages;
+      }
+
+      // Por usuário (LGPD — sem nome de documento)
+      const uName = String(j.user_name || 'Usuário').trim();
+      const uKey = uName.toLowerCase();
+      let ue = printByUser.get(uKey);
+      if (!ue) {
+        ue = { user_name: uName, jobs_count: 0, pages_total: 0, errors_count: 0, machines: new Set() };
+        printByUser.set(uKey, ue);
+      }
+      if (isErr) ue.errors_count += 1;
+      else {
+        ue.jobs_count += 1;
+        ue.pages_total += pages;
+      }
+      if (j.machine_hostname) ue.machines.add(j.machine_hostname);
+    }
+
+    // --- SEÇÃO 4: INVENTÁRIO CRÍTICO & PRODUTIVIDADE TI ---
+    let remoteSessionsCount = 0;
+    let remoteTasksCount = 0;
+    let chatMessagesCount = 0;
+    const supportByUnit = new Map();
+
+    if (this.mode === 'mysql') {
+      try {
+        const [rs] = await this.pool.execute(
+          `SELECT m.unit_id, COUNT(*) AS cnt FROM remote_sessions r JOIN machines m ON m.id = r.machine_id WHERE r.started_at >= ? AND r.started_at <= ? GROUP BY m.unit_id`,
+          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+        );
+        for (const r of rs) {
+          if (allowedUnitIds.has(Number(r.unit_id))) {
+            const c = Number(r.cnt || 0);
+            remoteSessionsCount += c;
+            supportByUnit.set(Number(r.unit_id), (supportByUnit.get(Number(r.unit_id)) || 0) + c);
+          }
+        }
+      } catch {}
+      try {
+        const [rt] = await this.pool.execute(
+          `SELECT m.unit_id, COUNT(*) AS cnt FROM remote_tasks t JOIN machines m ON m.id = t.machine_id WHERE t.issued_at >= ? AND t.issued_at <= ? GROUP BY m.unit_id`,
+          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+        );
+        for (const r of rt) {
+          if (allowedUnitIds.has(Number(r.unit_id))) {
+            const c = Number(r.cnt || 0);
+            remoteTasksCount += c;
+            supportByUnit.set(Number(r.unit_id), (supportByUnit.get(Number(r.unit_id)) || 0) + c);
+          }
+        }
+      } catch {}
+      try {
+        const [cm] = await this.pool.execute(
+          `SELECT m.unit_id, COUNT(*) AS cnt FROM machine_messages mm JOIN machines m ON m.id = mm.machine_id WHERE mm.created_at >= ? AND mm.created_at <= ? GROUP BY m.unit_id`,
+          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+        );
+        for (const r of cm) {
+          if (allowedUnitIds.has(Number(r.unit_id))) {
+            const c = Number(r.cnt || 0);
+            chatMessagesCount += c;
+            supportByUnit.set(Number(r.unit_id), (supportByUnit.get(Number(r.unit_id)) || 0) + c);
+          }
+        }
+      } catch {}
+    } else {
+      for (const s of this.remoteSessions || []) {
+        const uid = Number(machineUnitById.get(Number(s.machine_id)) || 0);
+        const ts = new Date(s.started_at || 0).getTime();
+        if (allowedUnitIds.has(uid) && ts >= startMs && ts <= endMs) {
+          remoteSessionsCount += 1;
+          supportByUnit.set(uid, (supportByUnit.get(uid) || 0) + 1);
+        }
+      }
+      for (const t of this.remoteTasks || []) {
+        const uid = Number(machineUnitById.get(Number(t.machine_id)) || 0);
+        const ts = new Date(t.issued_at || 0).getTime();
+        if (allowedUnitIds.has(uid) && ts >= startMs && ts <= endMs) {
+          remoteTasksCount += 1;
+          supportByUnit.set(uid, (supportByUnit.get(uid) || 0) + 1);
+        }
+      }
+      for (const msg of this.machineMessages || []) {
+        const uid = Number(machineUnitById.get(Number(msg.machine_id)) || 0);
+        const ts = new Date(msg.created_at || 0).getTime();
+        if (allowedUnitIds.has(uid) && ts >= startMs && ts <= endMs) {
+          chatMessagesCount += 1;
+          supportByUnit.set(uid, (supportByUnit.get(uid) || 0) + 1);
+        }
+      }
+    }
+
+    const machinesSummary = machines.map((m) => {
+      const flags = [];
+      const ramGb = Math.round((Number(m.ram_total_mb || 0) / 1024) * 10) / 10;
+      const diskPct = Number(m.disk_usage_pct || 0);
+      const tempC = Number(m.temperature_c || 0);
+      if (diskPct >= 85) flags.push(`Disco crítico (${Math.round(diskPct)}%)`);
+      if (ramGb > 0 && ramGb <= 4.5) flags.push(`RAM baixa (${ramGb} GB)`);
+      if (tempC >= 75) flags.push(`Temperatura alta (${Math.round(tempC)}°C)`);
+      if (inactive24hMachines.some((x) => Number(x.id) === Number(m.id))) flags.push('Inativo >24h');
+      if (String(m.power_plan || '').toUpperCase() === 'HIGH_PERFORMANCE') flags.push('Alto Desempenho');
+      return {
+        id: Number(m.id),
+        hostname: m.hostname,
+        unit_id: Number(m.unit_id),
+        unit_name: m.unit_name || unitLookup.get(Number(m.unit_id))?.name || '—',
+        sector_name: m.sector_name || null,
+        health_status: m.health_status,
+        cpu_model: m.cpu_model,
+        ram_gb: ramGb,
+        disk_usage_pct: Math.round(diskPct),
+        temperature_c: tempC > 0 ? Math.round(tempC) : null,
+        agent_version: m.agent_version,
+        hardware_flags: flags,
+      };
+    });
+
+    const criticalHardwareMachines = machinesSummary.filter((m) => m.hardware_flags.length > 0);
+    const autoShutdownsCount = powerEvents.filter((e) => e.event_type === 'SCHEDULED_SHUTDOWN').length;
+    const userDefersCount = powerEvents.filter((e) => e.event_type === 'USER_DEFERRED').length;
+
+    // Tabela consolidada por unidade
+    const byUnitConsolidated = filteredUnits.map((u) => {
+      const uid = Number(u.id);
+      const uMacs = machines.filter((m) => Number(m.unit_id) === uid);
+      const uMacsOn = uMacs.filter((m) => String(m.health_status).toUpperCase() !== 'OFFLINE').length;
+      const uNets = netDevices.filter((d) => Number(d.unit_id) === uid);
+      const uNetsOn = uNets.filter((d) => !['OFFLINE', 'UNKNOWN'].includes(String(d.health_status).toUpperCase())).length;
+      const uTot = uMacs.length + uNets.length;
+      const uAvail = uTot > 0 ? Math.round(((uMacsOn + uNetsOn) / uTot) * 1000) / 10 : 100;
+      const uEn = energyUnitMap.get(uid) || {};
+      const uPr = printByUnit.get(uid) || { pages_total: 0, jobs_count: 0 };
+      const uOpenAlerts = combinedIncidents.filter((i) => i.unit_id === uid && i.status === 'OPEN').length;
+
+      return {
+        unit_id: uid,
+        unit_name: u.name,
+        neighborhood: u.neighborhood || 'Ipojuca',
+        total_machines: uMacs.length,
+        online_machines: uMacsOn,
+        total_network_devices: uNets.length,
+        online_network_devices: uNetsOn,
+        availability_pct: uAvail,
+        energy_live_watts: Number(uEn.live_watts || 0),
+        energy_real_kwh: Number(uEn.period_kwh || 0),
+        energy_real_brl: Number(uEn.period_cost_brl || 0),
+        energy_after_hours_brl: Number(uEn.after_hours_cost_brl || 0),
+        energy_installed_month_brl: Number(uEn.installed_month_brl || 0),
+        printed_pages: Number(uPr.pages_total || 0),
+        open_alerts: uOpenAlerts,
+        support_actions: supportByUnit.get(uid) || 0,
+      };
+    });
+
+    const scopeLabel = filterUnitId
+      ? unitLookup.get(filterUnitId)?.name || `Unidade #${filterUnitId}`
+      : filterNeighborhood
+      ? `Bairro: ${filteredUnits[0]?.neighborhood || neighborhood}`
+      : `Rede completa (${filteredUnits.length} unidade(s))`;
+
+    return {
+      generated_at: new Date().toISOString(),
+      generated_by: generatedBy,
+      period: {
+        preset: period.preset,
+        label: period.label,
+        days: period.days,
+        start_iso: period.start_iso,
+        end_iso: period.end_iso,
+      },
+      filters: {
+        unit_id: filterUnitId,
+        neighborhood: neighborhood || 'ALL',
+        scope_label: scopeLabel,
+        units_count: filteredUnits.length,
+      },
+      by_unit_consolidated: byUnitConsolidated,
+      sla: {
+        overall_availability_pct: overallAvailabilityPct,
+        total_machines: machines.length,
+        online_machines: onlineMachines,
+        total_network_devices: netDevices.length,
+        online_network_devices: onlineNet,
+        open_alerts: openAlertsCount,
+        resolved_alerts: resolvedAlertsCount,
+        inactive_24h_count: inactive24hMachines.length,
+        incidents: combinedIncidents.slice(0, 80),
+      },
+      energy: {
+        city_name: energyOverview.settings?.city_name || 'Ipojuca - PE',
+        utility_provider: energyOverview.settings?.utility_provider || 'Neoenergia Pernambuco',
+        effective_tariff_brl: Number(energyOverview.settings?.effective_tariff_brl ?? 1.125),
+        live_watts: energyLiveWatts,
+        real_kwh: energyRealKwh,
+        real_cost_brl: energyRealCost,
+        after_hours_kwh: energyAfterKwh,
+        after_hours_cost_brl: energyAfterCost,
+        estimated_monthly_savings_brl:
+          Math.round(energyAfterCost * (period.days >= 30 ? 1 : 30 / Math.max(1, period.days)) * 100) / 100,
+        installed_hour_brl: energyInstHourBrl,
+        installed_day_brl: energyInstDayBrl,
+        installed_month_brl: energyInstMonthBrl,
+        installed_month_kwh: energyInstMonthKwh,
+        co2_kg: Math.round(energyRealKwh * co2Factor * 100) / 100,
+        top_consumers: energyTopConsumers.slice(0, 30),
+      },
+      printing: {
+        total_pages: totalPrintedPages,
+        total_jobs: totalPrintJobs,
+        total_errors: totalPrintErrors,
+        unique_users: printByUser.size,
+        by_printer: [...printByPrinter.values()].sort((a, b) => b.pages_total - a.pages_total || a.name.localeCompare(b.name)),
+        by_user: [...printByUser.values()]
+          .map((u) => ({
+            user_name: u.user_name,
+            jobs_count: u.jobs_count,
+            pages_total: u.pages_total,
+            errors_count: u.errors_count,
+            machines: [...u.machines].slice(0, 5),
+          }))
+          .sort((a, b) => b.pages_total - a.pages_total)
+          .slice(0, 30),
+      },
+      inventory_support: {
+        total_machines: machines.length,
+        critical_hardware_count: criticalHardwareMachines.length,
+        remote_sessions_count: remoteSessionsCount,
+        remote_tasks_count: remoteTasksCount,
+        chat_messages_count: chatMessagesCount,
+        auto_shutdowns_count: autoShutdownsCount,
+        user_defers_count: userDefersCount,
+        critical_machines: criticalHardwareMachines.slice(0, 40),
+        machines_summary: machinesSummary,
       },
     };
   }
