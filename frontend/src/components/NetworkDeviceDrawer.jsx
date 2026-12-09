@@ -86,6 +86,7 @@ const Backdrop = styled.div`
 const DrawerPanel = styled.aside`
   width: min(470px, 96vw);
   height: 100vh;
+  height: 100dvh;
   background: ${({ theme }) => theme.colors.bgSurface};
   border-left: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   box-shadow: -8px 0 28px rgba(15, 23, 42, 0.14);
@@ -93,6 +94,11 @@ const DrawerPanel = styled.aside`
   flex-direction: column;
   overflow: hidden;
   color: ${({ theme }) => theme.colors.textPrimary};
+
+  @media (max-width: 639px) {
+    width: 100vw;
+    border-left: none;
+  }
 `;
 
 const DrawerHeader = styled.div`
@@ -153,6 +159,11 @@ const CloseBtn = styled.button`
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+
+  @media (max-width: 639px) {
+    width: 38px;
+    height: 38px;
+  }
 
   &:hover {
     color: ${({ theme }) => theme.colors.textPrimary};

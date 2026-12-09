@@ -77,7 +77,11 @@ const PickerRoot = styled.div`
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 160px;
+
+  @media (max-width: 767px) {
+    flex: 1 1 110px;
+  }
 `;
 
 const TriggerBtn = styled.button`
@@ -87,7 +91,7 @@ const TriggerBtn = styled.button`
   height: 32px;
   padding: 0 9px;
   max-width: min(410px, 100%);
-  min-width: 0;
+  min-width: 140px;
   overflow: hidden;
   border-radius: ${({ theme }) => theme.radius.sm};
   border: 1px solid
@@ -160,6 +164,7 @@ const TriggerBtn = styled.button`
     overflow: hidden;
     text-overflow: ellipsis;
     flex-shrink: 1;
+    min-width: 0;
   }
 
   .p-cnt {
@@ -198,16 +203,27 @@ const TriggerBtn = styled.button`
     }
   }
 
-  @media (max-width: 1380px) {
+  @media (max-width: 1540px) {
     gap: 5px;
     padding: 0 8px;
+    min-width: 150px;
     .p-bairro,
     .p-sep {
       display: none;
     }
     .p-unit {
-      max-width: 155px;
+      max-width: none;
+      flex: 1;
+      text-align: left;
     }
+  }
+
+  @media (max-width: 1023px) {
+    height: 36px;
+    padding: 0 10px;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
   }
 `;
 
@@ -219,7 +235,7 @@ const StepGroup = styled.div`
   background: ${({ theme }) => theme.colors.bgSurface};
   flex-shrink: 0;
 
-  @media (max-width: 1340px) {
+  @media (max-width: 1540px) {
     display: none;
   }
   flex-shrink: 0;
@@ -283,6 +299,7 @@ const PopoverPanel = styled.div`
   top: calc(100% + 7px);
   left: 0;
   width: min(448px, calc(100vw - 32px));
+  max-height: min(520px, calc(100dvh - 88px));
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderStrong};
   border-radius: ${({ theme }) => theme.radius.lg};
@@ -293,6 +310,15 @@ const PopoverPanel = styled.div`
   overflow: hidden;
   pointer-events: auto;
   animation: ${popoverDropIn} 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @media (max-width: 767px) {
+    position: fixed;
+    top: 58px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-height: calc(100dvh - 134px);
+  }
 
   @media (prefers-reduced-motion: reduce) {
     animation: none;

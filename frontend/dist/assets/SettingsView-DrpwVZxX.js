@@ -1,4 +1,4 @@
-import{r as c,A as R,f as j,j as e,E as Pr,J as le,a2 as Se,l as Ae,o as Ir,a1 as we,u as Lr,aa as qe,a3 as He,Q as te,m as tr,P as me,ab as de,h as i,ac as zr,ad as Mr,a0 as Ar,Z as Tr,n as Ge,I as Fr,ae as Or,af as qr,ag as lr,ah as Hr,ai as ge,B as Gr}from"./index-SNQ5XaRc.js";const Wr={GLOBAL:"Global · Toda a rede",UNIT:"Unidade",SECTOR:"Setor",MACHINE:"Estação"},dr={GLOBAL:{bg:"rgba(45, 106, 79, 0.12)",color:"#1F513B"},UNIT:{bg:"rgba(37, 99, 235, 0.10)",color:"#1D4ED8"},SECTOR:{bg:"rgba(180, 83, 9, 0.10)",color:"#B45309"},MACHINE:{bg:"rgba(107, 114, 128, 0.12)",color:"#374151"}},Vr=i.div`
+import{r as c,A as R,f as j,j as e,E as Pr,J as le,a2 as Se,l as Ae,o as Ir,a1 as we,u as Lr,aa as qe,a3 as He,Q as te,m as tr,P as me,ab as de,h as i,ac as zr,ad as Mr,a0 as Ar,Z as Tr,n as Ge,I as Fr,ae as Or,af as qr,ag as lr,ah as Hr,ai as ge,B as Gr}from"./index-Dxrf-grW.js";const Wr={GLOBAL:"Global · Toda a rede",UNIT:"Unidade",SECTOR:"Setor",MACHINE:"Estação"},dr={GLOBAL:{bg:"rgba(45, 106, 79, 0.12)",color:"#1F513B"},UNIT:{bg:"rgba(37, 99, 235, 0.10)",color:"#1D4ED8"},SECTOR:{bg:"rgba(180, 83, 9, 0.10)",color:"#B45309"},MACHINE:{bg:"rgba(107, 114, 128, 0.12)",color:"#374151"}},Vr=i.div`
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1070,6 +1070,13 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  @media (max-width: 580px) {
+    grid-template-columns: 1fr;
+    .span2 {
+      grid-column: auto;
+    }
+  }
+
   .span2 {
     grid-column: span 2;
   }
@@ -1138,6 +1145,9 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
   background: ${({theme:r})=>r.colors.bgSurface};
   border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
   align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
 `,wr=i.button`
   display: inline-flex;
   align-items: center;
@@ -1346,6 +1356,16 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
   flex-direction: column;
   gap: 20px;
   color: ${({theme:r})=>r.colors.textPrimary};
+
+  @media (max-width: 1366px) {
+    padding: 16px 20px 32px;
+    gap: 14px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 14px 12px 28px;
+    gap: 12px;
+  }
 `,Us=i.div`
   h1 {
     font-size: 1.32rem;
@@ -1364,8 +1384,14 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
   gap: 22px;
   align-items: start;
 
+  @media (max-width: 1180px) {
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 16px;
+  }
+
   @media (max-width: 900px) {
     grid-template-columns: 1fr;
+    gap: 12px;
   }
 `,Ys=i.nav`
   background: ${({theme:r})=>r.colors.bgSurface};
@@ -1375,6 +1401,19 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
   display: flex;
   flex-direction: column;
   gap: 3px;
+
+  @media (max-width: 900px) {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px;
+    gap: 4px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 `,xe=i.button`
   display: flex;
   align-items: center;
@@ -1395,6 +1434,14 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
     background: ${({$active:r,theme:a})=>r?"rgba(45, 106, 79, 0.14)":a.colors.bgSurfaceHover};
     color: ${({$active:r,theme:a})=>r?a.colors.brandPrimary:a.colors.textPrimary};
   }
+
+  @media (max-width: 900px) {
+    width: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 0.77rem;
+  }
 `,Qs=i.div`
   display: flex;
   flex-direction: column;
@@ -1414,6 +1461,10 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
   gap: 12px;
   flex-wrap: wrap;
 
+  @media (max-width: 639px) {
+    padding: 12px 14px;
+  }
+
   h2 {
     font-size: 0.94rem;
     font-weight: 700;
@@ -1427,6 +1478,10 @@ shopee.com.br, shein.com`,value:x.addInput,onChange:s=>F(t=>({...t,addInput:s.ta
   }
 `,Cr=i.div`
   padding: 20px;
+
+  @media (max-width: 639px) {
+    padding: 14px;
+  }
 `,Xs=i.div`
   display: flex;
   align-items: center;

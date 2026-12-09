@@ -49,6 +49,24 @@ const KpiCell = styled.div`
     border-right: none;
   }
 
+  @media (max-width: 900px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+      border-right: none;
+      border-bottom: none;
+    }
+
+    &:nth-last-child(2):nth-child(odd) {
+      border-bottom: none;
+    }
+  }
+
   .k-label {
     font-size: 0.71rem;
     font-weight: 600;
@@ -138,6 +156,24 @@ const Toolbar = styled.div`
     background: ${({ theme }) => theme.colors.bgSurface};
     color: ${({ theme }) => theme.colors.textPrimary};
     font-size: 0.78rem;
+  }
+
+  @media (max-width: 639px) {
+    .filters {
+      min-width: 0;
+      width: 100%;
+    }
+    .search-box {
+      min-width: 100%;
+      max-width: none;
+    }
+    select {
+      flex: 1 1 calc(50% - 4px);
+      min-width: 130px;
+    }
+    .actions {
+      width: 100%;
+    }
   }
 `;
 

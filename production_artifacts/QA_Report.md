@@ -1231,3 +1231,44 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 
 
 
+
+
+---
+
+## Ciclo #76 — Experiência Responsiva Completa (Notebook + Tablet + Celular Móvel) com `design-taste-frontend` (`@qa`)
+
+**Data:** 2026-12-09  
+**Ambiente:** Chrome Headless CDP (5 viewports reais: `1440×900`, `1280×610`, `1093×580`, `768×1024`, `390×844`), Vite Build (`689` módulos) + Suíte Backend (`36/36` testes)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-170` a `CA-176`)
+
+| ID | Critério de Aceitação | Verificação Executada (Chrome Headless Real) | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-170** | `TopBar` sem esmagamento em notebooks (`1280×610` e `1093×580`) | `NB_1280_MAP` + `NB_1093_MAP` (`qa_ciclo76_responsive.mjs`) | `headerOverflow = 0`, `truncatedBtns = []`, `UnitNeighborhoodPicker` com **`194px`** (antes `18px`) | **APROVADO** |
+| **CA-171** | `DiagnosticDrawer` em altura útil ampla + `LeftRail` inteligente no Mapa 3D | `NB_1280_MAP` + `NB_1093_MAP` + fechar/reabrir `×` | Altura útil saltou de `299px → 542px` (`1280×610`) e `269px → 512px` (`1093×580`), `+81%` a `+90%` | **APROVADO** |
+| **CA-172** | Central de Mensagens em 2 colunas limpas em notebook (`1093×580`) | `NB_1093_MESSAGES` | Coluna direita recolhida por padrão (overlay sob clique), respostas rápidas em linha única, `docOverflowX = 0` | **APROVADO** |
+| **CA-173** | Inventário sem overflow horizontal de tabela em `1280×610` | `NB_1280_INVENTORY` | `table.overflowX = 0` (antes `3px`), `docOverflowX = 0` | **APROVADO** |
+| **CA-174** | Experiência Tablet (`768×1024`) com drawer de navegação e `LeftRail` acessível | `TAB_768_MAP` + `TAB_768_REDE` | `MobileMenuBtn` + `MobileNavSheet` navegando nos 6 módulos, `Painel` abrindo `LeftRail` flutuante (`≥ 260px`), `docOverflowX = 0` | **APROVADO** |
+| **CA-175** | Experiência Celular Móvel (`390×844`) com `MobileBottomNav`, fullscreen drawer e Master-Detail | `MOB_390_MAP`, `MOB_390_MAP_DRAWER`, `MOB_390_REDE`, `MOB_390_MSG_LIST`, `MOB_390_SETTINGS`, `MOB_390_MONITORING` | `MobileBottomNav` (`5` alvos `≥ 44px`), `DiagnosticDrawer` `390×792` fullscreen com `×`, Mensagens Master-Detail com `← Conversas`, Rede filtros horizontais, Configurações abas horizontais, `docOverflowX = 0` | **APROVADO** |
+| **CA-176** | Zero regressão em Desktop Grande (`1440×900`), Segurança & Backend | `DESK_1440_MAP` + `vite build` + Secret Scan + `npm --prefix backend test` | `LeftRail` (`280px`) + Mapa 3D + `DiagnosticDrawer` (`436×824px`) intactos, `unitPickerW = 178px`, `SECRET_SCAN_HITS = 0`, `36/36` testes backend PASS, `0` erros JS | **APROVADO** |
+
+**Arquivos Modificados:**
+- `frontend/src/styles/GlobalStyles.js`
+- `frontend/src/components/Icons.jsx`
+- `frontend/src/components/UnitNeighborhoodPicker.jsx`
+- `frontend/src/App.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/NetworkDeviceDrawer.jsx`
+- `frontend/src/components/MessagesInboxView.jsx`
+- `frontend/src/components/NetworkOverviewView.jsx`
+- `frontend/src/components/InventoryView.jsx`
+- `frontend/src/components/NetworkDevicesView.jsx`
+- `frontend/src/components/MonitoringAuditView.jsx`
+- `frontend/src/components/EnergyMonitoringView.jsx`
+- `frontend/src/components/ExecutiveReportsView.jsx`
+- `frontend/src/components/SettingsView.jsx`
+- `frontend/src/components/EnergySettingsSection.jsx`
+- `frontend/src/components/PowerSchedulesSection.jsx`
+- `frontend/src/components/LoginScreen.jsx`
+
+**Parecer do Gate de Qualidade (`@qa`):** **100% APROVADO (`QA_CICLO76_5_VIEWPORTS_ALL_PASS`)**, todas as 12 capturas revisadas visualmente pixel a pixel.

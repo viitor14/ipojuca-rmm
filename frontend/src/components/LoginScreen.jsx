@@ -16,6 +16,7 @@ const pulseFlow = keyframes`
 
 const PageShell = styled.div`
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   background: ${({ theme }) => theme.colors.bgCanvas};
   display: grid;
@@ -38,8 +39,9 @@ const ShowcasePane = styled.section`
   gap: 32px;
   min-width: 0;
 
-  @media (max-width: 1180px) {
-    padding: 32px 36px;
+  @media (max-width: 1180px), (max-height: 680px) {
+    padding: 22px 32px;
+    gap: 18px;
   }
 
   @media (max-width: 960px) {

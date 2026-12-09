@@ -39,6 +39,9 @@ import {
   IconBell,
   IconSettings,
   IconDoorOpen,
+  IconMenu,
+  IconClose,
+  IconMonitor,
 } from './components/Icons';
 import {
   OPERATIONAL_FILTERS,
@@ -118,6 +121,17 @@ const TopBar = styled.header`
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+
+  @media (max-width: 1366px) {
+    height: 52px;
+    padding: 0 12px;
+    gap: 6px;
+  }
+
+  @media (max-width: 1023px) {
+    padding: 0 10px;
+    gap: 8px;
+  }
 `;
 
 const ModuleNav = styled.nav`
@@ -129,6 +143,10 @@ const ModuleNav = styled.nav`
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
   flex-shrink: 0;
+
+  @media (max-width: 1023px) {
+    display: none;
+  }
 `;
 
 const ModuleTabBtn = styled.button`
@@ -179,6 +197,16 @@ const ModuleTabBtn = styled.button`
     font-size: 0.72rem;
     gap: 4px;
   }
+
+  @media (max-width: 1180px) {
+    padding: 0 6px;
+    font-size: 0.71rem;
+    gap: 3px;
+
+    svg {
+      display: none;
+    }
+  }
 `;
 
 const ModuleStage = styled.main`
@@ -186,7 +214,12 @@ const ModuleStage = styled.main`
   flex: 1;
   min-height: 0;
   overflow-y: ${({ $lockScroll }) => ($lockScroll ? 'hidden' : 'auto')};
+  overflow-x: hidden;
   background: ${({ theme }) => theme.colors.bgCanvas};
+
+  @media (max-width: 767px) {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
 `;
 
 const ModuleLoading = styled.div`
@@ -211,12 +244,22 @@ const BrandCluster = styled.div`
     line-height: 1.15;
   }
 
+  .brand-title-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .brand-title {
     font-size: 0.9rem;
     font-weight: 700;
     color: ${({ theme }) => theme.colors.textPrimary};
     letter-spacing: -0.02em;
     white-space: nowrap;
+  }
+
+  .brand-dot-inline {
+    display: none;
   }
 
   .brand-status {
@@ -228,6 +271,30 @@ const BrandCluster = styled.div`
     color: ${({ theme }) => theme.colors.textSecondary};
     margin-top: 1px;
     white-space: nowrap;
+  }
+
+  @media (max-width: 1366px) {
+    gap: 7px;
+
+    .brand-status {
+      display: none;
+    }
+
+    .brand-dot-inline {
+      display: inline-block;
+    }
+  }
+
+  @media (max-width: 1180px) {
+    .brand-title {
+      font-size: 0.84rem;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .brand-copy[data-compact-map='true'] {
+      display: none;
+    }
   }
 `;
 
@@ -268,6 +335,10 @@ const UnitManageGroup = styled.div`
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+
+  @media (max-width: 560px) {
+    display: none;
+  }
 `;
 
 const UnitTabBtn = styled.button`
@@ -389,13 +460,274 @@ const SubtleIconBtn = styled.button`
 const TopRightCluster = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 
   @media (max-width: 1360px) {
     .hide-compact {
       display: none;
     }
+  }
+
+  @media (max-width: 1023px) {
+    display: none;
+  }
+`;
+
+const MobileMenuBtn = styled.button`
+  display: none;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceHover};
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+  }
+
+  .menu-dot {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: ${({ $dotColor }) => $dotColor || '#C81E1E'};
+    border: 1.5px solid ${({ theme }) => theme.colors.bgSurface};
+  }
+
+  @media (max-width: 1023px) {
+    display: inline-flex;
+  }
+`;
+
+const MobileNavBackdrop = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: auto;
+`;
+
+const MobileNavSheet = styled.aside`
+  width: min(320px, 88vw);
+  height: 100%;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border-left: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  box-shadow: -8px 0 32px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+
+  .m-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  }
+
+  .m-user-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  }
+
+  .m-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: rgba(45, 106, 79, 0.14);
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    font-size: 0.78rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .m-user-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25;
+  }
+
+  .m-user-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .m-user-role {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .m-nav-list {
+    padding: 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .m-nav-section-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: ${({ theme }) => theme.colors.textMuted};
+    padding: 8px 10px 4px;
+  }
+
+  .m-sheet-footer {
+    margin-top: auto;
+    padding: 12px 10px calc(14px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+`;
+
+const MobileNavItemBtn = styled.button`
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid
+    ${({ $active, $danger, theme }) =>
+      $danger
+        ? 'rgba(200, 30, 30, 0.22)'
+        : $active
+          ? 'rgba(45, 106, 79, 0.3)'
+          : 'transparent'};
+  background: ${({ $active, $danger, theme }) =>
+    $danger
+      ? 'rgba(200, 30, 30, 0.05)'
+      : $active
+        ? theme.colors.brandPrimarySubtle
+        : 'transparent'};
+  color: ${({ $active, $danger, theme }) =>
+    $danger
+      ? theme.colors.status.CRITICAL
+      : $active
+        ? theme.colors.brandPrimary
+        : theme.colors.textPrimary};
+  font-size: 0.85rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+
+  .item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .item-badge {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(200, 30, 30, 0.12);
+    color: #c81e1e;
+  }
+
+  .item-badge.msg {
+    background: rgba(15, 118, 110, 0.14);
+    color: #0f766e;
+  }
+`;
+
+const MobileBottomNav = styled.nav`
+  display: none;
+  pointer-events: auto;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  height: calc(58px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.06);
+
+  @media (max-width: 767px) {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+`;
+
+const MobileBottomBtn = styled.button`
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 48px;
+  border: none;
+  background: transparent;
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textSecondary};
+  font-size: 0.65rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 22%;
+    right: 22%;
+    height: 2px;
+    border-radius: 0 0 2px 2px;
+    background: ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : 'transparent'};
+  }
+
+  .b-badge {
+    position: absolute;
+    top: 5px;
+    right: calc(50% - 17px);
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.6rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: ${({ $badgeTone }) => ($badgeTone === 'msg' ? '#0F766E' : '#C81E1E')};
+    color: #ffffff;
   }
 `;
 
@@ -405,6 +737,10 @@ const HairlineV = styled.span`
   background: ${({ theme }) => theme.colors.borderSubtle};
   display: inline-block;
   flex-shrink: 0;
+
+  @media (max-width: 1023px) {
+    display: none;
+  }
 `;
 
 const UserMenuChip = styled.div`
@@ -452,17 +788,92 @@ const UserMenuChip = styled.div`
     font-weight: 500;
     color: ${({ theme }) => theme.colors.textSecondary};
   }
+
+  @media (max-width: 1260px) {
+    gap: 4px;
+    padding: 3px;
+
+    .u-meta {
+      display: none;
+    }
+  }
 `;
 
-const WorkspaceFrame = styled.div`
+const MapStageRow = styled.div`
   flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  padding: 8px 16px 14px;
+  gap: 12px;
+  pointer-events: none;
+
+  @media (max-width: 1366px), (max-height: 700px) {
+    padding: 6px 12px 10px;
+    gap: 10px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 6px 10px calc(66px + env(safe-area-inset-bottom, 0px));
+    gap: 0;
+  }
+`;
+
+const MapMainColumn = styled.div`
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 8px 16px 14px;
   gap: 8px;
   pointer-events: none;
+
+  @media (max-height: 700px) {
+    gap: 5px;
+  }
+`;
+
+const FloatingOverlayBackdrop = styled.div`
+  display: none;
+
+  @media (max-width: 1023px) {
+    display: block;
+    position: fixed;
+    inset: 52px 0 0 0;
+    z-index: 53;
+    background: rgba(15, 23, 42, 0.28);
+    pointer-events: auto;
+  }
+`;
+
+const DrawerReopenChip = styled.button`
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  border-radius: ${({ theme }) => theme.radius.md};
+  box-shadow: ${({ theme }) => theme.shadows.sm};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 220px;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
 `;
 
 const ViewportToolbarRow = styled.div`
@@ -488,7 +899,18 @@ const OperationalFilterBar = styled.div`
   border-radius: ${({ theme }) => theme.radius.md};
   box-shadow: 0 1px 4px rgba(30, 36, 32, 0.05);
   padding: 2px 4px;
-  max-width: min(96vw, 980px);
+  max-width: 100%;
+
+  @media (max-width: 1180px) {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 `;
 
 const FilterChipBtn = styled.button`
@@ -545,6 +967,12 @@ const FilterChipBtn = styled.button`
     outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
     outline-offset: 2px;
   }
+
+  @media (max-width: 1180px) {
+    padding: 0 5px;
+    gap: 3px;
+    font-size: 0.67rem;
+  }
 `;
 
 const UnitMetaAlertsRow = styled.div`
@@ -593,6 +1021,21 @@ const ViewportControlPill = styled.div`
   box-shadow: ${({ theme }) => theme.shadows.sm};
   padding: 4px;
   max-width: 100%;
+
+  @media (max-height: 700px) {
+    padding: 3px;
+    gap: 2px;
+  }
+
+  @media (max-width: 1180px) {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 `;
 
 const SegmentedBtn = styled.button`
@@ -613,6 +1056,7 @@ const SegmentedBtn = styled.button`
   font-weight: ${({ $active }) => ($active ? 600 : 500)};
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
     color 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
     transform 90ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -624,6 +1068,12 @@ const SegmentedBtn = styled.button`
 
   &:active {
     transform: scale(0.985);
+  }
+
+  @media (max-width: 1366px), (max-height: 700px) {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 0.71rem;
   }
 `;
 
@@ -673,10 +1123,6 @@ const LeftRailToggleChip = styled.button`
     padding: 1px 6px;
     border-radius: 999px;
   }
-
-  @media (max-width: 960px) {
-    display: none;
-  }
 `;
 
 const LeftRailPanel = styled.aside`
@@ -691,8 +1137,27 @@ const LeftRailPanel = styled.aside`
   flex-direction: column;
   overflow-y: auto;
 
-  @media (max-width: 960px) {
-    display: none;
+  @media (max-width: 1366px) {
+    width: 256px;
+  }
+
+  @media (max-width: 1023px) {
+    position: fixed;
+    top: 60px;
+    left: 10px;
+    bottom: 10px;
+    width: min(304px, calc(100vw - 20px));
+    max-height: none;
+    z-index: 60;
+    box-shadow: 8px 0 28px rgba(15, 23, 42, 0.16);
+  }
+
+  @media (max-width: 767px) {
+    top: 52px;
+    left: 0;
+    bottom: 0;
+    width: min(320px, 88vw);
+    border-radius: 0 12px 12px 0;
   }
 `;
 
@@ -1034,6 +1499,12 @@ const BottomMatrixDock = styled.footer`
     padding 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
     opacity 180ms ease,
     visibility 220ms;
+
+  @media (max-height: 700px) {
+    padding: ${({ $collapsed }) => ($collapsed ? '0 10px' : '7px 10px')};
+    max-height: ${({ $collapsed }) => ($collapsed ? '0px' : '128px')};
+    gap: 8px;
+  }
 `;
 
 const DockControlsBlock = styled.div`
@@ -1449,9 +1920,19 @@ function DashboardApp() {
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState(null);
   const [settingsInitialSection, setSettingsInitialSection] = useState(null);
   const [policyTargetMachine, setPolicyTargetMachine] = useState(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(() => {
+    try {
+      return window.innerWidth > 1023;
+    } catch {
+      return true;
+    }
+  });
   const [topControlsCollapsed, setTopControlsCollapsed] = useState(() => {
     try {
-      return window.localStorage.getItem('rmm.topControlsCollapsed') === '1';
+      const saved = window.localStorage.getItem('rmm.topControlsCollapsed');
+      if (saved === '0' || saved === '1') return saved === '1';
+      return window.innerWidth <= 767;
     } catch {
       return false;
     }
@@ -1459,14 +1940,18 @@ function DashboardApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [dockCollapsed, setDockCollapsed] = useState(() => {
     try {
-      return window.localStorage.getItem('rmm.dockCollapsed') === '1';
+      const saved = window.localStorage.getItem('rmm.dockCollapsed');
+      if (saved === '0' || saved === '1') return saved === '1';
+      return window.innerWidth <= 1023 || window.innerHeight <= 640;
     } catch {
       return false;
     }
   });
   const [leftRailCollapsed, setLeftRailCollapsed] = useState(() => {
     try {
-      return window.localStorage.getItem('rmm.leftRailCollapsed') === '1';
+      const saved = window.localStorage.getItem('rmm.leftRailCollapsed');
+      if (saved === '0' || saved === '1') return saved === '1';
+      return window.innerWidth <= 1366;
     } catch {
       return false;
     }
@@ -2098,6 +2583,26 @@ function DashboardApp() {
     return res;
   }
 
+  const openDrawerForSelection = useCallback(() => {
+    setDrawerOpen(true);
+    try {
+      if (window.innerWidth <= 1366) {
+        setLeftRailCollapsed(true);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   function handleOpenMachineInMap(machine) {
     if (!machine) return;
     const targetUnit = units.find((u) => Number(u.id) === Number(machine.unit_id));
@@ -2116,6 +2621,7 @@ function DashboardApp() {
     setSelectedSectorId(null);
     setCameraMode('FOCUS');
     setActiveModule('MAP');
+    openDrawerForSelection();
   }
 
   function handleOpenUnitFromOverview(unit) {
@@ -2144,12 +2650,13 @@ function DashboardApp() {
       if (!m) return;
       setSelectedMachineId(m.id);
       syncFloorForMachine(m);
+      openDrawerForSelection();
       if (cameraModeRef.current !== 'FIRST_PERSON') {
         setSelectedSectorId(null);
         setCameraMode('FOCUS');
       }
     },
-    [syncFloorForMachine]
+    [syncFloorForMachine, openDrawerForSelection]
   );
 
   const handleOpenMachineChat = useCallback(
@@ -2157,13 +2664,14 @@ function DashboardApp() {
       if (!m) return;
       setSelectedMachineId(m.id);
       syncFloorForMachine(m);
+      openDrawerForSelection();
       if (cameraModeRef.current !== 'FIRST_PERSON') {
         setSelectedSectorId(null);
         setCameraMode('FOCUS');
       }
       setDrawerTabRequest({ tab: 'CHAT', nonce: Date.now() });
     },
-    [syncFloorForMachine]
+    [syncFloorForMachine, openDrawerForSelection]
   );
 
   const handleSelectSector = useCallback((sec) => {
@@ -2387,8 +2895,15 @@ function DashboardApp() {
         <TopBar>
           <BrandCluster>
             <BrandMark size={26} />
-            <div className="brand-copy">
-              <span className="brand-title">Pulso RMM</span>
+            <div className="brand-copy" data-compact-map={activeModule === 'MAP' ? 'true' : 'false'}>
+              <span className="brand-title-row">
+                <span className="brand-title">Pulso RMM</span>
+                <StatusDot
+                  className="brand-dot-inline"
+                  $color={socketConnected ? theme.colors.status.NORMAL : theme.colors.status.WARNING}
+                  title={socketConnected ? 'Tempo real ativo' : 'Reconectando'}
+                />
+              </span>
               <span className="brand-status">
                 <StatusDot $color={socketConnected ? theme.colors.status.NORMAL : theme.colors.status.WARNING} />
                 <span>{socketConnected ? 'Tempo real ativo' : 'Reconectando'}</span>
@@ -2554,10 +3069,25 @@ function DashboardApp() {
               </RailIconBtn>
             </UserMenuChip>
           </TopRightCluster>
+
+          <MobileMenuBtn
+            type="button"
+            data-mobile-menu-btn="true"
+            $dotColor={globalOpenAlertsCount > 0 ? '#C81E1E' : '#0F766E'}
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Abrir menu de navegação"
+            aria-expanded={mobileMenuOpen}
+          >
+            <IconMenu size={19} />
+            {(globalOpenAlertsCount > 0 || globalPendingMessagesCount > 0) && (
+              <span className="menu-dot" aria-hidden="true" />
+            )}
+          </MobileMenuBtn>
         </TopBar>
 
         {activeModule === 'MAP' ? (
-        <WorkspaceFrame>
+        <MapStageRow>
+          <MapMainColumn>
           <ViewportToolbarRow>
             <ViewportControlPill>
               {topControlsCollapsed ? (
@@ -3183,6 +3713,7 @@ function DashboardApp() {
                             if (al.machine_id) {
                               setSelectedMachineId(Number(al.machine_id));
                               setCameraMode('FOCUS');
+                              openDrawerForSelection();
                             }
                           }}
                           title={al.machine_id ? 'Clique para focar esta estação' : undefined}
@@ -3208,35 +3739,17 @@ function DashboardApp() {
               );
             })()}
 
-            <DiagnosticDrawer
-              token={auth.token}
-              diagnostics={diagnostics}
-              units={units}
-              chatMessages={chatMessages}
-              taskCatalog={taskCatalog}
-              currentUser={auth.user || { name: 'Operador', role: 'VIEWER' }}
-              requestedTab={drawerTabRequest}
-              policySyncNonce={policySyncNonce}
-              remoteSyncNonce={remoteSyncNonce}
-              energySyncNonce={energySyncNonce}
-              onManageMachinePolicies={(targetMachine) => {
-                setSettingsInitialSection('POLICIES');
-                setPolicyTargetMachine(targetMachine || null);
-                setActiveModule('SETTINGS');
-              }}
-              onOpenRemoteSettings={() => {
-                setSettingsInitialSection('REMOTE');
-                setActiveModule('SETTINGS');
-              }}
-              onDispatchTask={handleDispatchTask}
-              onLoadPrinters={handleLoadPrinters}
-              onRefreshTelemetryNow={handleRefreshTelemetryNow}
-              onUpdateMachineAgent={handleUpdateMachineAgent}
-              onSendMessage={handleSendMessage}
-              onUpdateLocation={handleUpdateLocation}
-              onDeleteMachine={handleDeleteMachine}
-              onFocusCamera={() => setCameraMode('FOCUS')}
-            />
+            {!drawerOpen && diagnostics?.machine && (
+              <DrawerReopenChip
+                type="button"
+                data-drawer-reopen="true"
+                onClick={() => openDrawerForSelection()}
+                title={`Abrir inspetor de ${fixTextEncoding(diagnostics.machine.hostname)}`}
+              >
+                <IconMonitor size={14} />
+                <span>{fixTextEncoding(diagnostics.machine.hostname)}</span>
+              </DrawerReopenChip>
+            )}
           </MiddleWorkspace>
 
           <DockShell>
@@ -3363,6 +3876,7 @@ function DashboardApp() {
                         setSelectedMachineId(m.id);
                         syncFloorForMachine(m);
                         setCameraMode('FOCUS');
+                        openDrawerForSelection();
                       }}
                   >
                     <div className="n-top">
@@ -3430,7 +3944,51 @@ function DashboardApp() {
               })}
             </BottomMatrixDock>
           </DockShell>
-        </WorkspaceFrame>
+          </MapMainColumn>
+
+          {(!leftRailCollapsed || (drawerOpen && diagnostics)) && (
+            <FloatingOverlayBackdrop
+              onClick={() => {
+                setLeftRailCollapsed(true);
+                setDrawerOpen(false);
+              }}
+              aria-hidden="true"
+            />
+          )}
+
+          {drawerOpen && diagnostics && (
+            <DiagnosticDrawer
+              token={auth.token}
+              diagnostics={diagnostics}
+              units={units}
+              chatMessages={chatMessages}
+              taskCatalog={taskCatalog}
+              currentUser={auth.user || { name: 'Operador', role: 'VIEWER' }}
+              requestedTab={drawerTabRequest}
+              policySyncNonce={policySyncNonce}
+              remoteSyncNonce={remoteSyncNonce}
+              energySyncNonce={energySyncNonce}
+              onManageMachinePolicies={(targetMachine) => {
+                setSettingsInitialSection('POLICIES');
+                setPolicyTargetMachine(targetMachine || null);
+                setActiveModule('SETTINGS');
+              }}
+              onOpenRemoteSettings={() => {
+                setSettingsInitialSection('REMOTE');
+                setActiveModule('SETTINGS');
+              }}
+              onDispatchTask={handleDispatchTask}
+              onLoadPrinters={handleLoadPrinters}
+              onRefreshTelemetryNow={handleRefreshTelemetryNow}
+              onUpdateMachineAgent={handleUpdateMachineAgent}
+              onSendMessage={handleSendMessage}
+              onUpdateLocation={handleUpdateLocation}
+              onDeleteMachine={handleDeleteMachine}
+              onFocusCamera={() => setCameraMode('FOCUS')}
+              onClose={() => setDrawerOpen(false)}
+            />
+          )}
+        </MapStageRow>
         ) : (
           <ModuleStage $lockScroll={activeModule === 'MESSAGES'}>
             <Suspense fallback={<ModuleLoading>Carregando módulo...</ModuleLoading>}>
@@ -3531,6 +4089,276 @@ function DashboardApp() {
               )}
             </Suspense>
           </ModuleStage>
+        )}
+
+        <MobileBottomNav aria-label="Navegação rápida móvel" data-mobile-bottom-nav="true">
+          <MobileBottomBtn
+            type="button"
+            $active={activeModule === 'NETWORK'}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setActiveModule('NETWORK');
+            }}
+          >
+            <IconActivity size={18} />
+            <span>Rede</span>
+          </MobileBottomBtn>
+          <MobileBottomBtn
+            type="button"
+            $active={activeModule === 'MAP'}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setActiveModule('MAP');
+            }}
+          >
+            <IconMap size={18} />
+            <span>Mapa</span>
+          </MobileBottomBtn>
+          <MobileBottomBtn
+            type="button"
+            $active={activeModule === 'MESSAGES'}
+            $badgeTone="msg"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setActiveModule('MESSAGES');
+            }}
+          >
+            <IconMessage size={18} />
+            <span>Mensagens</span>
+            {globalPendingMessagesCount > 0 && (
+              <span className="b-badge">{globalPendingMessagesCount > 99 ? '99+' : globalPendingMessagesCount}</span>
+            )}
+          </MobileBottomBtn>
+          <MobileBottomBtn
+            type="button"
+            $active={activeModule === 'INVENTORY'}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setActiveModule('INVENTORY');
+            }}
+          >
+            <IconClipboardList size={18} />
+            <span>Inventário</span>
+          </MobileBottomBtn>
+          <MobileBottomBtn
+            type="button"
+            $active={activeModule === 'MONITORING' || activeModule === 'SETTINGS' || mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+          >
+            <IconMenu size={18} />
+            <span>Mais</span>
+            {globalOpenAlertsCount > 0 && (
+              <span className="b-badge">{globalOpenAlertsCount > 99 ? '99+' : globalOpenAlertsCount}</span>
+            )}
+          </MobileBottomBtn>
+        </MobileBottomNav>
+
+        {mobileMenuOpen && (
+          <MobileNavBackdrop
+            data-mobile-nav-backdrop="true"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <MobileNavSheet
+              role="dialog"
+              aria-modal="true"
+              aria-label="Menu de navegação Pulso RMM"
+              data-mobile-nav-sheet="true"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="m-sheet-head">
+                <BrandCluster>
+                  <BrandMark size={24} />
+                  <div className="brand-copy">
+                    <span className="brand-title">Pulso RMM</span>
+                    <span style={{ fontSize: '0.7rem', color: theme.colors.textSecondary }}>
+                      {socketConnected ? 'Tempo real ativo' : 'Reconectando'}
+                    </span>
+                  </div>
+                </BrandCluster>
+                <SubtleIconBtn
+                  type="button"
+                  $iconOnly
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Fechar menu"
+                  style={{ width: 38, height: 38 }}
+                >
+                  <IconClose size={18} />
+                </SubtleIconBtn>
+              </div>
+
+              <div className="m-user-card">
+                <span className="m-avatar">{getInitials(auth.user.name)}</span>
+                <div className="m-user-meta">
+                  <span className="m-user-name">{formatOperatorName(auth.user.name)}</span>
+                  <span className="m-user-role">
+                    {ROLE_DISPLAY[auth.user.role] || auth.user.role} · {auth.user.email}
+                  </span>
+                </div>
+              </div>
+
+              <div className="m-nav-list">
+                <span className="m-nav-section-label">Módulos</span>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'NETWORK'}
+                  onClick={() => {
+                    setActiveModule('NETWORK');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconActivity size={17} />
+                    <span>Rede (NOC)</span>
+                  </span>
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'MAP'}
+                  onClick={() => {
+                    setActiveModule('MAP');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconMap size={17} />
+                    <span>Mapa 3D</span>
+                  </span>
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'MESSAGES'}
+                  onClick={() => {
+                    setActiveModule('MESSAGES');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconMessage size={17} />
+                    <span>Mensagens</span>
+                  </span>
+                  {globalPendingMessagesCount > 0 && (
+                    <span className="item-badge msg">{globalPendingMessagesCount}</span>
+                  )}
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'INVENTORY'}
+                  onClick={() => {
+                    setActiveModule('INVENTORY');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconClipboardList size={17} />
+                    <span>Inventário</span>
+                  </span>
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'MONITORING'}
+                  onClick={() => {
+                    setActiveModule('MONITORING');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconBell size={17} />
+                    <span>Monitoramento</span>
+                  </span>
+                  {globalOpenAlertsCount > 0 && (
+                    <span className="item-badge">{globalOpenAlertsCount}</span>
+                  )}
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'SETTINGS'}
+                  onClick={() => {
+                    setActiveModule('SETTINGS');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconSettings size={17} />
+                    <span>Configurações</span>
+                  </span>
+                </MobileNavItemBtn>
+
+                {canManageStructure && activeModule === 'MAP' && (
+                  <>
+                    <span className="m-nav-section-label">Unidade atual</span>
+                    <MobileNavItemBtn
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openManagerModal('CREATE_UNIT');
+                      }}
+                    >
+                      <span className="item-left">
+                        <IconPlus size={17} />
+                        <span>Nova unidade de saúde</span>
+                      </span>
+                    </MobileNavItemBtn>
+                    {activeUnit && (
+                      <MobileNavItemBtn
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          openManagerModal('EDIT_UNIT');
+                        }}
+                      >
+                        <span className="item-left">
+                          <IconEdit size={17} />
+                          <span>Editar unidade selecionada</span>
+                        </span>
+                      </MobileNavItemBtn>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="m-sheet-footer">
+                <MobileNavItemBtn
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleDownloadAgent();
+                  }}
+                >
+                  <span className="item-left">
+                    <IconDownload size={17} />
+                    <span>Baixar Agente (.exe)</span>
+                  </span>
+                </MobileNavItemBtn>
+                {auth.user?.role === 'ADMIN_N2' && (
+                  <MobileNavItemBtn
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setUpdateAllConfirm({ open: true, busy: false, resultMsg: '' });
+                    }}
+                  >
+                    <span className="item-left">
+                      <IconUploadCloud size={17} />
+                      <span>Atualizar agentes (OTA)</span>
+                    </span>
+                  </MobileNavItemBtn>
+                )}
+                <MobileNavItemBtn
+                  type="button"
+                  $danger
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleLogout('');
+                  }}
+                >
+                  <span className="item-left">
+                    <IconLogout size={17} />
+                    <span>Encerrar sessão</span>
+                  </span>
+                </MobileNavItemBtn>
+              </div>
+            </MobileNavSheet>
+          </MobileNavBackdrop>
         )}
       </HudOverlay>
 

@@ -14,6 +14,16 @@ const PageContainer = styled.div`
   flex-direction: column;
   gap: 18px;
   color: ${({ theme }) => theme.colors.textPrimary};
+
+  @media (max-width: 1366px) {
+    padding: 16px 20px 32px;
+    gap: 14px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 14px 12px 28px;
+    gap: 12px;
+  }
 `;
 
 const PageHeader = styled.div`
@@ -60,6 +70,17 @@ const TabBar = styled.div`
   align-items: center;
   gap: 20px;
   border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (max-width: 639px) {
+    gap: 14px;
+  }
 `;
 
 const TabBtn = styled.button`
@@ -75,6 +96,8 @@ const TabBtn = styled.button`
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
 
   &::after {
     content: '';
@@ -124,6 +147,18 @@ const KpiCell = styled.div`
 
   &:last-child {
     border-right: none;
+  }
+
+  @media (max-width: 820px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:nth-last-child(-n + 2) {
+      border-bottom: none;
+    }
   }
 
   .k-label {
@@ -194,6 +229,16 @@ const FilterBar = styled.div`
     width: 100%;
     padding-left: 32px;
   }
+
+  @media (max-width: 639px) {
+    .search-box {
+      min-width: 100%;
+    }
+    select {
+      flex: 1 1 calc(50% - 4px);
+      min-width: 130px;
+    }
+  }
 `;
 
 const CategoryStrip = styled.div`
@@ -204,6 +249,9 @@ const CategoryStrip = styled.div`
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   border-radius: ${({ theme }) => theme.radius.sm};
   padding: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
 `;
 
 const CatPill = styled.button`

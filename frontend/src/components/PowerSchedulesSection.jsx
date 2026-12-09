@@ -194,6 +194,13 @@ const FormGrid = styled.div`
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  @media (max-width: 580px) {
+    grid-template-columns: 1fr;
+    .span2 {
+      grid-column: auto;
+    }
+  }
+
   .span2 {
     grid-column: span 2;
   }

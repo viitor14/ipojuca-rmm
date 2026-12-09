@@ -33,6 +33,16 @@ const PageContainer = styled.div`
   flex-direction: column;
   gap: 18px;
   color: ${({ theme }) => theme.colors.textPrimary};
+
+  @media (max-width: 1366px) {
+    padding: 16px 20px 32px;
+    gap: 14px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 14px 12px 28px;
+    gap: 12px;
+  }
 `;
 
 const PageHeader = styled.div`
@@ -126,6 +136,28 @@ const KpiCell = styled.div`
 
   &:last-child {
     border-right: none;
+  }
+
+  @media (max-width: 1366px) {
+    padding: 12px 14px;
+  }
+
+  @media (max-width: 900px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+      border-right: none;
+      border-bottom: none;
+    }
+
+    &:nth-last-child(2):nth-child(odd) {
+      border-bottom: none;
+    }
   }
 
   .k-label {
@@ -254,6 +286,10 @@ const QuantList = styled.div`
   flex-direction: column;
   max-height: 274px;
   overflow-y: auto;
+
+  @media (max-height: 700px) {
+    max-height: 192px;
+  }
 `;
 
 const QuantRow = styled.button`
@@ -380,6 +416,12 @@ const TabBar = styled.div`
     display: flex;
     align-items: center;
     gap: 20px;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
 `;
 
@@ -466,6 +508,16 @@ const FilterBar = styled.div`
     width: 100%;
     padding-left: 32px;
   }
+
+  @media (max-width: 639px) {
+    .search-box {
+      min-width: 100%;
+    }
+    select {
+      flex: 1 1 calc(50% - 4px);
+      min-width: 130px;
+    }
+  }
 `;
 
 const TableCard = styled.div`
@@ -478,6 +530,7 @@ const TableCard = styled.div`
 const TableScroller = styled.div`
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 `;
 
 const StyledTable = styled.table`
@@ -502,6 +555,17 @@ const StyledTable = styled.table`
     padding: 10px 10px;
     border-bottom: 1px solid rgba(30, 36, 32, 0.06);
     vertical-align: middle;
+  }
+
+  @media (max-width: 1366px) {
+    font-size: 0.75rem;
+    thead th {
+      padding: 8px 7px;
+      font-size: 0.65rem;
+    }
+    tbody td {
+      padding: 8px 7px;
+    }
   }
 
   tbody tr:last-child td {

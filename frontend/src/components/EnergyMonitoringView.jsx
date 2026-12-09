@@ -40,6 +40,7 @@ const ModeSwitch = styled.div`
   border-radius: 9px;
   padding: 3px;
   gap: 3px;
+  max-width: 100%;
 
   button {
     border: none;
@@ -62,6 +63,16 @@ const ModeSwitch = styled.div`
       font-weight: 700;
     }
   }
+
+  @media (max-width: 639px) {
+    width: 100%;
+    button {
+      flex: 1;
+      justify-content: center;
+      padding: 7px 8px;
+      font-size: 0.73rem;
+    }
+  }
 `;
 
 const ControlsGroup = styled.div`
@@ -78,6 +89,13 @@ const ControlsGroup = styled.div`
     background: ${({ theme }) => theme.colors.bgSurface};
     color: ${({ theme }) => theme.colors.textPrimary};
     font-size: 0.77rem;
+  }
+
+  @media (max-width: 639px) {
+    width: 100%;
+    select {
+      flex: 1 1 100%;
+    }
   }
 `;
 
@@ -153,6 +171,24 @@ const KpiCell = styled.div`
 
   &:last-child {
     border-right: none;
+  }
+
+  @media (max-width: 960px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+      border-right: none;
+      border-bottom: none;
+    }
+
+    &:nth-last-child(2):nth-child(odd) {
+      border-bottom: none;
+    }
   }
 
   .k-label {
@@ -263,6 +299,8 @@ const ChartBox = styled.div`
     height: 150px;
     padding: 8px 4px 2px;
     border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .col {

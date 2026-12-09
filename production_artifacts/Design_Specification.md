@@ -418,3 +418,20 @@ Para assegurar credibilidade visual de maquete arquitetônica premium (estética
 
 
 
+
+
+---
+
+### 20. Experiência Responsiva Completa — Notebook, Tablet e Celular Móvel (Ciclo #76 — 2026-12-09)
+
+**Responsáveis:** `@designer`, `@frontend`, `@qa` · **Skills Aplicadas:** `design-taste-frontend` (`tasteskill 2.5.1`), `designer/design_system.md`, `designer/ux_dashboard.md`, `frontend/react_dashboard.md`
+
+- **Sistema Único, 4 Faixas Progressivas sem Quebrar Desktop Grande:**
+  - **Desktop Grande (`≥ 1400px`):** preservado integralmente (`LeftRail` + `DigitalTwin3D` + `DiagnosticDrawer` full-height `824px` + `BottomMatrixDock` + `TopBar` completa com seletor de unidade legível).
+  - **Notebook (`1024px–1366px`, altura `580px–720px`):**
+    - `TopBar` adaptativa: `.brand-status` vira ponto verde inline em `≤ 1366px`, `.u-meta` oculta em `≤ 1260px` (mantendo avatar + tooltip + logout), ícones secundários de abas compactam em `≤ 1180px`, garantindo `UnitNeighborhoodPicker` com `≥ 194px` de largura útil (eliminando o esmagamento anterior de `18px`) e `headerOverflow === 0`.
+    - **Reestruturação do Mapa 3D (`MapStageRow` + `MapMainColumn`):** `DiagnosticDrawer` promovido a irmão flex direto de altura integral (`542px` em `1280×610` e `512px` em `1093×580`, ganho de **`+81%` a `+90%`** sobre os `299px`/`269px` anteriores), com botão `×` para fechar e pílula flutuante para reabrir. `LeftRail` inicia recolhido em `≤ 1366px` (e recolhe automaticamente ao selecionar uma estação) e `BottomMatrixDock` inicia recolhido em telas baixas (`≤ 640px`), desobstruindo o Gêmeo Digital 3D.
+    - **Central de Mensagens (`MessagesInboxView.jsx`):** coluna técnica direita recolhida por padrão em `≤ 1339px` (abre como overlay sob demanda), respostas rápidas em linha única com rolagem horizontal.
+    - **Inventário & Relatórios:** `PageContainer` compacto (`16px 20px`), `QuantList` reduzida (`192px` em telas curtas) e células de tabela ajustadas eliminando overflow horizontal (`0px`).
+  - **Tablet (`768×1024`):** `MobileMenuBtn` (`40×40px`) + `MobileNavSheet` lateral com identidade do operador, todos os 6 módulos + badges ao vivo, ações da unidade, download do agente e logout; `Mapa 3D` abre desobstruído com `LeftRail` e `DiagnosticDrawer` como drawers flutuantes sob demanda (removido antigo `display: none` em `≤ 960px`); KPIs em grade simétrica 2 colunas (5º card expandido em `grid-column: 1 / -1`); `SettingsView` com navegação superior horizontal deslizável.
+  - **Celular Móvel (`390×844`):** `MobileBottomNav` fixa na base (`58px + env(safe-area-inset-bottom)`, 5 alvos `≥ 44px`: `Rede`, `Mapa`, `Mensagens`, `Inventário`, `Mais`), `DiagnosticDrawer` e `NetworkDeviceDrawer` em modal fullscreen com botão `×` tátil, `MessagesInboxView` em padrão **Master-Detail** (lista ↔ thread com botão `← Conversas`), faixas de filtros em carrossel horizontal de linha única, formulários em coluna única e `100dvh` em `GlobalStyles.js`.

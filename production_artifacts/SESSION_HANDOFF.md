@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado nos Ciclos #74 e #75 — 2026-12-09)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #76 — 2026-12-09)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclos #74 e #75 — Relatórios Executivos PDF A4 + Excel `.xlsx` nativo + Desligamento Automático Fora do Expediente + Agente `v2.12.0-native-exe` publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #76 — Experiência Responsiva Completa para Notebook, Tablet e Celular Móvel + Modelo 3D Notebook + Ciclos #74/#75 + Agente `v2.12.0-native-exe` publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -73,11 +73,11 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclos #74 e #75 — `v2.12.0-native-exe`):**
-   - `npm --prefix backend test`: **36/36 aprovados** (`fail 0`, `7,19s`), incluindo **Suíte #35** (Relatórios Executivos 4 seções + `.xlsx` OOXML nativo + anti-Formula Injection + auditoria) e **Suíte #36** (Desligamento Automático hierárquico + proteção 24h/UPA e `SERVER` + sync agente + eventos + RBAC).
-   - `IpojucaRMM-Setup.exe --test-probe`, `--test-policy` e `--test-remote`: **3/3 OK (`exit 0`)** (`v2.12.0.0`, `260.096 B`).
+6. **Qualidade & Segurança Verificados (Ciclo #76 — Responsividade Notebook/Tablet/Celular + `v2.12.0-native-exe`):**
+   - `npm --prefix backend test`: **36/36 aprovados** (`fail 0`, `7,69s`).
    - `npm --prefix frontend run build`: **APROVADO** (`689` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless (`qa_ciclo74_75.mjs`): **`QA_CICLO74_75_ALL_PASS`** (`T1`–`T5`, `0` erros JS, `0` erros HTTP ≥ 400).
+   - E2E Chrome Headless 5 Viewports (`qa_ciclo76_responsive.mjs`): **`QA_CICLO76_5_VIEWPORTS_ALL_PASS`** (`1440×900`, `1280×610`, `1093×580`, `768×1024`, `390×844`; `docOverflowX = 0`, `headerOverflow = 0`, `0` erros JS; `DiagnosticDrawer` saltou de `269–299px` para `512–542px` em notebooks; `UnitNeighborhoodPicker` saltou de `18px` para `194px` em `1093px`; `MobileBottomNav`, `MobileNavSheet`, Drawer fullscreen mobile e Mensagens Master-Detail validados visualmente).
+   - `IpojucaRMM-Setup.exe --test-probe`, `--test-policy` e `--test-remote`: **3/3 OK (`exit 0`)** (`v2.12.0.0`, `260.096 B`).
 
 ---
 

@@ -38,6 +38,16 @@ const PageContainer = styled.div`
   flex-direction: column;
   gap: 20px;
   color: ${({ theme }) => theme.colors.textPrimary};
+
+  @media (max-width: 1366px) {
+    padding: 16px 20px 32px;
+    gap: 14px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 14px 12px 28px;
+    gap: 12px;
+  }
 `;
 
 const PageHeader = styled.div`
@@ -60,8 +70,14 @@ const SettingsGrid = styled.div`
   gap: 22px;
   align-items: start;
 
+  @media (max-width: 1180px) {
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 16px;
+  }
+
   @media (max-width: 900px) {
     grid-template-columns: 1fr;
+    gap: 12px;
   }
 `;
 
@@ -73,6 +89,19 @@ const SideNav = styled.nav`
   display: flex;
   flex-direction: column;
   gap: 3px;
+
+  @media (max-width: 900px) {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px;
+    gap: 4px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 `;
 
 const NavItem = styled.button`
@@ -99,6 +128,14 @@ const NavItem = styled.button`
     color: ${({ $active, theme }) =>
       $active ? theme.colors.brandPrimary : theme.colors.textPrimary};
   }
+
+  @media (max-width: 900px) {
+    width: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 0.77rem;
+  }
 `;
 
 const ContentPanel = styled.div`
@@ -124,6 +161,10 @@ const CardHead = styled.div`
   gap: 12px;
   flex-wrap: wrap;
 
+  @media (max-width: 639px) {
+    padding: 12px 14px;
+  }
+
   h2 {
     font-size: 0.94rem;
     font-weight: 700;
@@ -139,6 +180,10 @@ const CardHead = styled.div`
 
 const CardBody = styled.div`
   padding: 20px;
+
+  @media (max-width: 639px) {
+    padding: 14px;
+  }
 `;
 
 const IdentityStrip = styled.div`

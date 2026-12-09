@@ -14,6 +14,9 @@ const SubTabBar = styled.div`
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
 `;
 
 const SubTabBtn = styled.button`

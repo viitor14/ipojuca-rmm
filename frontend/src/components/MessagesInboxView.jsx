@@ -20,6 +20,7 @@ import {
   IconCheck,
   IconCheckCircle,
   IconCheckDouble,
+  IconChevronLeft,
   IconClock,
   IconClose,
   IconCopy,
@@ -161,6 +162,7 @@ function cleanAgentVersion(raw) {
 /* ======================== STYLED LAYOUT ======================== */
 
 const InboxShell = styled.div`
+  position: relative;
   height: 100%;
   width: 100%;
   display: flex;
@@ -183,7 +185,13 @@ const QueueColumn = styled.aside`
   min-height: 0;
 
   @media (max-width: 1360px) {
-    width: 308px;
+    width: 300px;
+  }
+
+  @media (max-width: 899px) {
+    width: 100%;
+    border-right: none;
+    display: ${({ $mobileHidden }) => ($mobileHidden ? 'none' : 'flex')};
   }
 `;
 
@@ -194,6 +202,11 @@ const QueueHeader = styled.div`
   flex-direction: column;
   gap: 10px;
   flex-shrink: 0;
+
+  @media (max-height: 700px) {
+    padding: 10px 12px;
+    gap: 7px;
+  }
 `;
 
 const QueueTitleRow = styled.div`
@@ -568,6 +581,31 @@ const ThreadColumn = styled.section`
   display: flex;
   flex-direction: column;
   background: ${({ theme }) => theme.colors.bgCanvas};
+
+  @media (max-width: 899px) {
+    width: 100%;
+    display: ${({ $mobileHidden }) => ($mobileHidden ? 'none' : 'flex')};
+  }
+`;
+
+const MobileBackBtn = styled.button`
+  display: none;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 9px 0 6px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  @media (max-width: 899px) {
+    display: inline-flex;
+  }
 `;
 
 const ThreadHeader = styled.header`
@@ -580,6 +618,20 @@ const ThreadHeader = styled.header`
   justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
+
+  @media (max-width: 639px) {
+    padding: 8px 12px;
+    gap: 8px;
+    min-height: 54px;
+  }
+
+  .th-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
 
   .th-id {
     display: flex;
@@ -636,6 +688,16 @@ const ThreadHeader = styled.header`
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
+  }
+
+  @media (max-width: 639px) {
+    .th-host {
+      font-size: 0.88rem;
+    }
+    .th-mono,
+    .th-hide-sm {
+      display: none;
+    }
   }
 `;
 
@@ -753,19 +815,38 @@ const ComposerSection = styled.div`
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+
+  @media (max-height: 700px) {
+    padding: 8px 14px 10px;
+    gap: 6px;
+  }
+
+  @media (max-width: 639px) {
+    padding: 8px 12px 10px;
+  }
 `;
 
 const QuickRepliesRow = styled.div`
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 
   .qr-label {
     font-size: 0.68rem;
     font-weight: 600;
     color: ${({ theme }) => theme.colors.textMuted};
     margin-right: 2px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 `;
 
@@ -779,6 +860,8 @@ const QuickReplyChip = styled.button`
   font-size: 0.71rem;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
 
   &:hover {
@@ -907,6 +990,18 @@ const EmptyThreadStage = styled.div`
 
 /* --- COLUNA 3: CONTEXTO DA ESTAÇÃO --- */
 
+const ContextOverlayBackdrop = styled.div`
+  display: none;
+
+  @media (max-width: 1339px) {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 24;
+    background: rgba(15, 23, 42, 0.22);
+  }
+`;
+
 const ContextColumn = styled.aside`
   width: 292px;
   flex-shrink: 0;
@@ -918,6 +1013,30 @@ const ContextColumn = styled.aside`
   overflow-y: auto;
   padding: 14px 16px 20px;
   gap: 14px;
+
+  .ctx-overlay-head {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+
+  @media (max-width: 1339px) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(312px, 90vw);
+    z-index: 25;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.16);
+
+    .ctx-overlay-head {
+      display: flex;
+    }
+  }
 
   &::-webkit-scrollbar {
     width: 6px;
@@ -1238,11 +1357,12 @@ export default function MessagesInboxView({
 
   const [showContext, setShowContext] = useState(() => {
     try {
-      return typeof window !== 'undefined' ? window.innerWidth >= 1180 : true;
+      return typeof window !== 'undefined' ? window.innerWidth >= 1340 : true;
     } catch {
       return true;
     }
   });
+  const [mobileShowThread, setMobileShowThread] = useState(() => Boolean(targetMachineRequest?.machineId));
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try {
       return window.localStorage.getItem('rmm.inboxSound') === '1';
@@ -1322,6 +1442,7 @@ export default function MessagesInboxView({
     if (!targetMachineRequest?.machineId) return;
     const targetId = Number(targetMachineRequest.machineId);
     setSelectedMachineId(targetId);
+    setMobileShowThread(true);
     setStatusFilter('ALL');
     setNeighborhoodFilter('ALL');
     setUnitFilter('ALL');
@@ -1767,7 +1888,7 @@ export default function MessagesInboxView({
   return (
     <InboxShell data-testid="messages-inbox-view">
       {/* COLUNA 1: FILA UNIFICADA DE CONVERSAS */}
-      <QueueColumn aria-label="Fila de conversas da rede">
+      <QueueColumn $mobileHidden={mobileShowThread} aria-label="Fila de conversas da rede">
         <QueueHeader>
           <QueueTitleRow>
             <div className="q-title-wrap">
@@ -1959,7 +2080,10 @@ export default function MessagesInboxView({
                   $selected={isSelected}
                   $pending={pending > 0}
                   $statusColor={visual.accent}
-                  onClick={() => setSelectedMachineId(Number(c.machine_id))}
+                  onClick={() => {
+                    setSelectedMachineId(Number(c.machine_id));
+                    setMobileShowThread(true);
+                  }}
                   data-testid={`inbox-conv-${c.machine_id}`}
                 >
                   <div className="c-row-top">
@@ -1994,7 +2118,7 @@ export default function MessagesInboxView({
       </QueueColumn>
 
       {/* COLUNA 2: THREAD DE ATENDIMENTO EM TEMPO REAL */}
-      <ThreadColumn aria-label="Conversa selecionada">
+      <ThreadColumn $mobileHidden={!mobileShowThread} aria-label="Conversa selecionada">
         {!selectedConversation ? (
           <EmptyThreadStage>
             <div className="et-icon">
@@ -2022,24 +2146,35 @@ export default function MessagesInboxView({
         ) : (
           <>
             <ThreadHeader>
-              <div className="th-id">
-                <div className="th-title-row">
-                  <h2 className="th-host">{fixTextEncoding(selectedConversation.hostname)}</h2>
-                  {selectedConversation.last_client_sender && (
-                    <span className="th-sender-pill">
-                      {fixTextEncoding(selectedConversation.last_client_sender)}
+              <div className="th-left">
+                <MobileBackBtn
+                  type="button"
+                  data-inbox-mobile-back="true"
+                  onClick={() => setMobileShowThread(false)}
+                  aria-label="Voltar para a fila de conversas"
+                >
+                  <IconChevronLeft size={15} />
+                  <span>Conversas</span>
+                </MobileBackBtn>
+                <div className="th-id">
+                  <div className="th-title-row">
+                    <h2 className="th-host">{fixTextEncoding(selectedConversation.hostname)}</h2>
+                    {selectedConversation.last_client_sender && (
+                      <span className="th-sender-pill">
+                        {fixTextEncoding(selectedConversation.last_client_sender)}
+                      </span>
+                    )}
+                    <span className="th-mono">{selectedConversation.ip_address}</span>
+                  </div>
+                  <div className="th-sub">
+                    <span>
+                      {selectedConversation.unit_neighborhood
+                        ? `${fixTextEncoding(selectedConversation.unit_neighborhood)} · `
+                        : ''}
+                      {fixTextEncoding(selectedConversation.unit_name)} ·{' '}
+                      {fixTextEncoding(selectedConversation.sector_name)}
                     </span>
-                  )}
-                  <span className="th-mono">{selectedConversation.ip_address}</span>
-                </div>
-                <div className="th-sub">
-                  <span>
-                    {selectedConversation.unit_neighborhood
-                      ? `${fixTextEncoding(selectedConversation.unit_neighborhood)} · `
-                      : ''}
-                    {fixTextEncoding(selectedConversation.unit_name)} ·{' '}
-                    {fixTextEncoding(selectedConversation.sector_name)}
-                  </span>
+                  </div>
                 </div>
               </div>
 
@@ -2054,7 +2189,7 @@ export default function MessagesInboxView({
                     data-testid="inbox-ack-btn"
                   >
                     <IconCheck size={13} />
-                    <span>{acking ? 'Salvando...' : 'Marcar atendida'}</span>
+                    <span className="th-hide-sm">{acking ? 'Salvando...' : 'Marcar atendida'}</span>
                   </SmallIconBtn>
                 )}
 
@@ -2066,7 +2201,7 @@ export default function MessagesInboxView({
                     data-testid="inbox-open-map-btn"
                   >
                     <IconMap size={13} />
-                    <span>Mapa 3D</span>
+                    <span className="th-hide-sm">Mapa 3D</span>
                   </SmallIconBtn>
                 )}
 
@@ -2194,7 +2329,7 @@ export default function MessagesInboxView({
                         rows={2}
                         maxLength={500}
                         aria-label={`Responder para ${selectedConversation.hostname}`}
-                        placeholder={`Escrever resposta para ${fixTextEncoding(selectedConversation.hostname)}... (Enter envia, Shift+Enter quebra linha)`}
+                        placeholder={`Responder para ${fixTextEncoding(selectedConversation.hostname)}...`}
                         value={draftText}
                         onChange={(e) => setDraftText(e.target.value)}
                         onKeyDown={(e) => {
@@ -2230,7 +2365,20 @@ export default function MessagesInboxView({
 
       {/* COLUNA 3: CONTEXTO OPERACIONAL & AÇÕES RÁPIDAS */}
       {showContext && selectedConversation && selectedOpState && (
-        <ContextColumn aria-label="Contexto técnico da estação">
+        <>
+          <ContextOverlayBackdrop onClick={() => setShowContext(false)} aria-hidden="true" />
+          <ContextColumn aria-label="Contexto técnico da estação">
+            <div className="ctx-overlay-head">
+              <span>Detalhes da estação</span>
+              <SmallIconBtn
+                type="button"
+                $iconOnly
+                onClick={() => setShowContext(false)}
+                aria-label="Fechar detalhes da estação"
+              >
+                <IconClose size={14} />
+              </SmallIconBtn>
+            </div>
           <ContextBlock>
             <span className="cb-title">Estado operacional</span>
             <StatusPill
@@ -2412,6 +2560,7 @@ export default function MessagesInboxView({
             </ContextBlock>
           )}
         </ContextColumn>
+        </>
       )}
 
       {/* MODAL: INICIAR NOVA CONVERSA */}
@@ -2458,6 +2607,7 @@ export default function MessagesInboxView({
                     type="button"
                     onClick={() => {
                       setSelectedMachineId(Number(m.id));
+                      setMobileShowThread(true);
                       setNewChatOpen(false);
                       setTimeout(() => composerRef.current?.focus(), 60);
                     }}

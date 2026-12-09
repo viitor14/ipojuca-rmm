@@ -156,8 +156,10 @@ function metricBarColor(value, warnAt = 80, critAt = 92, normalColor = theme.col
 
 const BladeContainer = styled.aside`
   width: ${({ $collapsed }) => ($collapsed ? "296px" : "436px")};
+  height: 100%;
   max-height: 100%;
   min-height: 0;
+  flex-shrink: 0;
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   border-radius: ${({ theme }) => theme.radius.lg};
@@ -168,8 +170,35 @@ const BladeContainer = styled.aside`
   pointer-events: auto;
   transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  @media (max-width: 1120px) {
-    width: ${({ $collapsed }) => ($collapsed ? "268px" : "384px")};
+  @media (max-width: 1366px) {
+    width: ${({ $collapsed }) => ($collapsed ? "276px" : "396px")};
+  }
+
+  @media (max-width: 1180px) {
+    width: ${({ $collapsed }) => ($collapsed ? "260px" : "372px")};
+  }
+
+  @media (max-width: 1023px) {
+    position: fixed;
+    top: 60px;
+    right: 10px;
+    bottom: 10px;
+    width: min(410px, calc(100vw - 20px));
+    height: auto;
+    max-height: none;
+    z-index: 62;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.18);
+  }
+
+  @media (max-width: 639px) {
+    position: fixed;
+    inset: 52px 0 0 0;
+    width: 100%;
+    height: auto;
+    border-radius: 0;
+    border: none;
+    z-index: 65;
+    box-shadow: none;
   }
 `;
 
@@ -180,6 +209,11 @@ const DrawerHeader = styled.header`
   flex-direction: column;
   gap: 6px;
   border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+  @media (max-height: 700px) {
+    padding: 8px 14px 8px;
+    gap: 4px;
+  }
 `;
 
 const HeaderTopRow = styled.div`
@@ -262,6 +296,14 @@ const IconToolBtn = styled.button`
   &:active {
     transform: scale(0.95);
   }
+
+  @media (max-width: 639px) {
+    width: 36px;
+    height: 36px;
+    &[data-desktop-only-tool="true"] {
+      display: none;
+    }
+  }
 `;
 
 const HostHeading = styled.h2`
@@ -271,6 +313,10 @@ const HostHeading = styled.h2`
   color: ${({ theme }) => theme.colors.textPrimary};
   line-height: 1.18;
   word-break: break-word;
+
+  @media (max-height: 700px) {
+    font-size: 1.06rem;
+  }
 `;
 
 const LocationRow = styled.div`
@@ -2135,6 +2181,7 @@ export function DiagnosticDrawer({
   onUpdateLocation,
   onDeleteMachine,
   onFocusCamera,
+  onClose = null,
 }) {
   const [busyTask, setBusyTask] = useState(null);
   const [effectivePolicy, setEffectivePolicy] = useState(null);
@@ -2849,6 +2896,7 @@ export function DiagnosticDrawer({
               </IconToolBtn>
               <IconToolBtn
                 type="button"
+                data-desktop-only-tool="true"
                 onClick={() => setCollapsed((prev) => !prev)}
                 title={collapsed ? "Expandir painel" : "Recolher painel"}
                 aria-label={collapsed ? "Expandir painel" : "Recolher painel"}
@@ -2864,6 +2912,17 @@ export function DiagnosticDrawer({
                   aria-label="Remover equipamento do painel"
                 >
                   <IconTrash size={15} />
+                </IconToolBtn>
+              )}
+              {onClose && (
+                <IconToolBtn
+                  type="button"
+                  data-drawer-close="true"
+                  onClick={onClose}
+                  title="Fechar painel inspetor"
+                  aria-label="Fechar painel inspetor"
+                >
+                  <IconClose size={16} />
                 </IconToolBtn>
               )}
             </HeaderTools>

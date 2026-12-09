@@ -28,6 +28,10 @@ const ToolbarCard = styled.section`
   display: flex;
   flex-direction: column;
   gap: 14px;
+
+  @media (max-width: 639px) {
+    padding: 12px;
+  }
 `;
 
 const ToolbarRow = styled.div`
@@ -66,6 +70,19 @@ const FilterGroup = styled.div`
     padding: 0 10px;
     min-width: 148px;
   }
+
+  @media (max-width: 639px) {
+    width: 100%;
+    label {
+      flex: 1 1 calc(50% - 5px);
+      min-width: 130px;
+    }
+    select,
+    input[type='date'] {
+      min-width: 0;
+      width: 100%;
+    }
+  }
 `;
 
 const ExportGroup = styled.div`
@@ -73,6 +90,14 @@ const ExportGroup = styled.div`
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+
+  @media (max-width: 639px) {
+    width: 100%;
+    button {
+      flex: 1;
+      justify-content: center;
+    }
+  }
 `;
 
 const PrimaryBtn = styled.button`
@@ -219,6 +244,18 @@ const KpiCell = styled.div`
 
   &:last-child {
     border-right: none;
+  }
+
+  @media (max-width: 900px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:nth-last-child(-n + 2) {
+      border-bottom: none;
+    }
   }
 
   .k-label {

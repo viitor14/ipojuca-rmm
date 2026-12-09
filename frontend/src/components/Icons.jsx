@@ -584,3 +584,11 @@ export function IconPanelRight(props) {
     </Svg>
   );
 }
+
+export function IconMenu(props) {
+  return (
+    <Svg {...props}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </Svg>
+  );
+}

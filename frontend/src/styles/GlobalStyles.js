@@ -8,8 +8,9 @@ export const GlobalStyles = createGlobalStyle`
   }
 
   html, body, #root {
-    width: 100vw;
+    width: 100%;
     height: 100vh;
+    height: 100dvh;
     background-color: ${({ theme }) => theme.colors.bgCanvas};
     color: ${({ theme }) => theme.colors.textPrimary};
     font-family: ${({ theme }) => theme.fonts.sans};

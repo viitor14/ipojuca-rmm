@@ -105,8 +105,14 @@ const PageContainer = styled.div`
   gap: 18px;
   color: ${({ theme }) => theme.colors.textPrimary};
 
-  @media (max-width: 900px) {
-    padding: 18px 16px 36px;
+  @media (max-width: 1366px) {
+    padding: 16px 20px 34px;
+    gap: 14px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 14px 12px 28px;
+    gap: 12px;
   }
 `;
 
@@ -219,6 +225,28 @@ const KpiCell = styled.button`
     border-right: none;
   }
 
+  @media (max-width: 1366px) {
+    padding: 12px 14px;
+  }
+
+  @media (max-width: 960px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+      border-right: none;
+      border-bottom: none;
+    }
+
+    &:nth-last-child(2):nth-child(odd) {
+      border-bottom: none;
+    }
+  }
+
   &:hover {
     background: ${({ $clickable, $active, theme }) =>
       !$clickable
@@ -277,6 +305,12 @@ const ControlsBar = styled.div`
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   border-radius: ${({ theme }) => theme.radius.md};
   padding: 8px 10px;
+
+  @media (max-width: 900px) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
 `;
 
 const ControlsLeft = styled.div`
@@ -286,6 +320,12 @@ const ControlsLeft = styled.div`
   flex-wrap: wrap;
   flex: 1;
   min-width: 0;
+
+  @media (max-width: 900px) {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
 `;
 
 const SearchWrap = styled.div`
@@ -301,6 +341,13 @@ const SearchWrap = styled.div`
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
   color: ${({ theme }) => theme.colors.textSecondary};
+
+  @media (max-width: 900px) {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    height: 36px;
+  }
 
   &:focus-within {
     border-color: ${({ theme }) => theme.colors.brandPrimary};
@@ -328,6 +375,20 @@ const FilterGroup = styled.div`
   align-items: center;
   gap: 3px;
   flex-wrap: wrap;
+
+  @media (max-width: 900px) {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+    padding-bottom: 2px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 `;
 
 const FilterBtn = styled.button`
@@ -451,9 +512,13 @@ const NeighborhoodHead = styled.div`
 
 const UnitsGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 12px;
   align-items: stretch;
+
+  @media (max-width: 639px) {
+    grid-template-columns: 1fr;
+  }
 `;
 
 const UnitCard = styled.article`
