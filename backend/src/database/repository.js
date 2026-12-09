@@ -40,6 +40,23 @@ const {
   sanitizePrintQueueEntry,
   parseJsonSafe,
 } = require('../services/networkMonitoring');
+const {
+  DEFAULT_ENERGY_SETTINGS,
+  normalizeChassisType,
+  normalizePowerPlan,
+  estimateMachinePower,
+  estimateNetworkDevicePower,
+  isNetworkDeviceAlwaysOn24h,
+  computeEffectiveTariffBrl,
+  getUnitSchedule,
+  isAfterHours,
+  computeInstalledAssetProjection,
+  truncateToUtcHour,
+  validateEnergySettingsPayload,
+  validateUnitEnergySettingsPayload,
+  validateMachineCalibrationPayload,
+  validateNetworkDeviceCalibrationPayload,
+} = require('../services/energyEstimator');
 const crypto = require('crypto');
 
 const ALLOWED_UNIT_TYPES = new Set([
@@ -290,6 +307,11 @@ class RmmRepository {
     this.lastDiscoveryRequestByUnit = new Map();
     this.lastBroadcastedIdleByMachine = new Map();
     this.lastPresenceWriteByMachine = new Map();
+    // Ciclo #73: Monitoramento e Gestão de Consumo de Energia Elétrica
+    this.energySettings = { ...DEFAULT_ENERGY_SETTINGS };
+    this.unitEnergySettings = new Map();
+    this.energyHourlyRollups = new Map();
+    this.lastEnergyPruneMs = 0;
 
     const seedUsers = [];
     if (env.seedPasswords?.admin) {
@@ -1725,6 +1747,40 @@ class RmmRepository {
       identity_confidence: identity.identity_confidence,
       cpu_cores: toSmallInt(inventory.cpu_cores, 255) ?? machine.cpu_cores ?? null,
       cpu_threads: toSmallInt(inventory.cpu_threads, 65535) ?? machine.cpu_threads ?? null,
+      chassis_type: normalizeChassisType(inventory.chassis_type) ?? machine.chassis_type ?? null,
+      gpu_model: inventory.gpu_model
+        ? String(inventory.gpu_model).trim().slice(0, 120)
+        : machine.gpu_model ?? null,
+      monitor_count:
+        inventory.monitor_count !== undefined && inventory.monitor_count !== null && !Number.isNaN(Number(inventory.monitor_count))
+          ? Math.max(0, Math.min(8, Math.round(Number(inventory.monitor_count))))
+          : machine.monitor_count ?? null,
+      power_plan:
+        normalizePowerPlan(inventory.power_plan || metrics.power_plan) ?? machine.power_plan ?? null,
+      battery_present:
+        inventory.battery_present !== undefined
+          ? inventory.battery_present
+            ? 1
+            : 0
+          : metrics.battery_present !== undefined
+            ? metrics.battery_present
+              ? 1
+              : 0
+            : Number(machine.battery_present || 0),
+      battery_on_ac:
+        metrics.battery_on_ac !== undefined
+          ? metrics.battery_on_ac
+            ? 1
+            : 0
+          : machine.battery_on_ac !== undefined && machine.battery_on_ac !== null
+            ? Number(machine.battery_on_ac)
+            : 1,
+      battery_discharge_mw:
+        metrics.battery_discharge_mw !== undefined &&
+        metrics.battery_discharge_mw !== null &&
+        !Number.isNaN(Number(metrics.battery_discharge_mw))
+          ? Math.max(0, Math.min(500000, Math.round(Number(metrics.battery_discharge_mw))))
+          : machine.battery_discharge_mw ?? null,
       inventory_collected_at:
         toMysqlDatetime(inventory.inventory_collected_at) ?? machine.inventory_collected_at ?? null,
       ip_address: inventory.ip_address || machine.ip_address,
@@ -1760,6 +1816,7 @@ class RmmRepository {
       await this.pool.execute(
         `UPDATE machines SET
           smbios_uuid=?, hardware_key=?, identity_confidence=?, cpu_cores=?, cpu_threads=?,
+          chassis_type=?, gpu_model=?, monitor_count=?, power_plan=?, battery_present=?, battery_on_ac=?, battery_discharge_mw=?,
           inventory_collected_at=?,
           hostname=?, manufacturer=?, model=?, serial_number=?, mac_address=?, ip_address=?,
           cpu_model=?, ram_total_mb=?, disk_type=?, disk_total_gb=?, os_version=?, agent_version=?,
@@ -1772,6 +1829,13 @@ class RmmRepository {
           updatedFields.identity_confidence,
           updatedFields.cpu_cores,
           updatedFields.cpu_threads,
+          updatedFields.chassis_type,
+          updatedFields.gpu_model,
+          updatedFields.monitor_count,
+          updatedFields.power_plan,
+          updatedFields.battery_present,
+          updatedFields.battery_on_ac,
+          updatedFields.battery_discharge_mw,
           updatedFields.inventory_collected_at,
           updatedFields.hostname,
           updatedFields.manufacturer,
@@ -2806,7 +2870,13 @@ class RmmRepository {
     return true;
   }
 
-  async touchAgentPresence(agentUuid, currentAgentVersion = '', idleSeconds = null, currentIpAddress = '') {
+  async touchAgentPresence(
+    agentUuid,
+    currentAgentVersion = '',
+    idleSeconds = null,
+    currentIpAddress = '',
+    cpuUsagePct = null
+  ) {
     const machine = await this.findMachineByAgentUuid(agentUuid);
     if (!machine) return null;
     const nowIso = new Date().toISOString();
@@ -2817,6 +2887,10 @@ class RmmRepository {
     const ipChanged = Boolean(nextIp) && nextIp !== String(machine.ip_address || '').trim();
     const hasIdle = idleSeconds !== null && idleSeconds !== '' && !Number.isNaN(Number(idleSeconds));
     const parsedIdle = hasIdle ? Math.max(0, Math.round(Number(idleSeconds))) : Number(machine.idle_seconds || 0);
+    const hasCpu = cpuUsagePct !== null && cpuUsagePct !== '' && !Number.isNaN(Number(cpuUsagePct));
+    const parsedCpu = hasCpu
+      ? Math.max(0, Math.min(100, Math.round(Number(cpuUsagePct) * 10) / 10))
+      : Number(machine.cpu_usage_pct || 0);
     const prevIdle = Number(machine.idle_seconds || 0);
     const lastBroadcastIdle = this.lastBroadcastedIdleByMachine.get(machine.id);
     const idleChangedSignificantly =
@@ -2842,8 +2916,8 @@ class RmmRepository {
         const resolvedVer = versionChanged ? nextVersion : machine.agent_version;
         const resolvedIp = ipChanged ? nextIp : machine.ip_address;
         await this.pool.execute(
-          `UPDATE machines SET health_status = ?, agent_version = ?, ip_address = ?, idle_seconds = ?, last_seen_at = NOW() WHERE id = ?`,
-          [nextStatus, resolvedVer, resolvedIp, parsedIdle, machine.id]
+          `UPDATE machines SET health_status = ?, agent_version = ?, ip_address = ?, idle_seconds = ?, cpu_usage_pct = ?, last_seen_at = NOW() WHERE id = ?`,
+          [nextStatus, resolvedVer, resolvedIp, parsedIdle, parsedCpu, machine.id]
         );
         this.lastPresenceWriteByMachine.set(machine.id, nowMs);
         if (ipChanged) {
@@ -2867,6 +2941,9 @@ class RmmRepository {
     memMachine.updated_at = nowIso;
     if (hasIdle) {
       memMachine.idle_seconds = parsedIdle;
+    }
+    if (hasCpu) {
+      memMachine.cpu_usage_pct = parsedCpu;
     }
     if (versionChanged) {
       memMachine.agent_version = nextVersion;
@@ -6615,6 +6692,1046 @@ class RmmRepository {
         device.metrics?.queued_jobs_count !== undefined && device.metrics?.queued_jobs_count !== null
           ? Number(device.metrics.queued_jobs_count)
           : null,
+    };
+  }
+
+  // =========================================================================
+  // CICLO #73 — MONITORAMENTO & GESTAO DE CONSUMO DE ENERGIA ELETRICA
+  // =========================================================================
+
+  normalizeEnergySettingsRow(row = null) {
+    if (!row) return { ...DEFAULT_ENERGY_SETTINGS };
+    return {
+      id: 1,
+      city_name: String(row.city_name || DEFAULT_ENERGY_SETTINGS.city_name),
+      utility_provider: String(row.utility_provider || DEFAULT_ENERGY_SETTINGS.utility_provider),
+      kwh_tariff_brl: Number(row.kwh_tariff_brl ?? DEFAULT_ENERGY_SETTINGS.kwh_tariff_brl),
+      tariff_flag: String(row.tariff_flag || 'GREEN').toUpperCase(),
+      flag_surcharge_brl: Number(row.flag_surcharge_brl ?? 0),
+      timezone: String(row.timezone || DEFAULT_ENERGY_SETTINGS.timezone),
+      work_start_hour: Number(row.work_start_hour ?? 7),
+      work_end_hour: Number(row.work_end_hour ?? 17),
+      work_days: String(row.work_days || '1,2,3,4,5'),
+      include_network_devices:
+        row.include_network_devices === undefined
+          ? true
+          : Boolean(Number(row.include_network_devices)),
+      co2_kg_per_kwh: Number(row.co2_kg_per_kwh ?? DEFAULT_ENERGY_SETTINGS.co2_kg_per_kwh),
+      updated_by: row.updated_by || null,
+      updated_at: row.updated_at || null,
+    };
+  }
+
+  async getEnergySettings() {
+    let settings = { ...DEFAULT_ENERGY_SETTINGS };
+    const unitOverridesMap = new Map();
+
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute('SELECT * FROM energy_settings WHERE id = 1 LIMIT 1');
+        if (rows[0]) settings = this.normalizeEnergySettingsRow(rows[0]);
+      } catch {}
+      try {
+        const [uRows] = await this.pool.execute('SELECT * FROM unit_energy_settings');
+        for (const r of uRows) {
+          unitOverridesMap.set(Number(r.unit_id), {
+            unit_id: Number(r.unit_id),
+            is_24h: Boolean(Number(r.is_24h || 0)),
+            work_start_hour: r.work_start_hour !== null ? Number(r.work_start_hour) : null,
+            work_end_hour: r.work_end_hour !== null ? Number(r.work_end_hour) : null,
+            work_days: r.work_days || null,
+            kwh_tariff_override_brl:
+              r.kwh_tariff_override_brl !== null ? Number(r.kwh_tariff_override_brl) : null,
+            updated_by: r.updated_by || null,
+            updated_at: r.updated_at || null,
+          });
+        }
+      } catch {}
+    } else {
+      settings = this.normalizeEnergySettingsRow(this.energySettings);
+      for (const [uid, ov] of this.unitEnergySettings.entries()) {
+        unitOverridesMap.set(Number(uid), { ...ov });
+      }
+    }
+
+    settings.effective_tariff_brl = computeEffectiveTariffBrl(settings, null);
+    return {
+      settings,
+      unit_overrides: Object.fromEntries(unitOverridesMap.entries()),
+      unit_overrides_map: unitOverridesMap,
+    };
+  }
+
+  async updateEnergySettings(payload = {}, actorEmail = 'admin') {
+    const check = validateEnergySettingsPayload(payload);
+    if (!check.valid) throw createNetworkError(check.error, 400);
+
+    const { settings: current } = await this.getEnergySettings();
+    const merged = {
+      ...current,
+      ...check.data,
+      updated_by: String(actorEmail || 'admin').slice(0, 120),
+      updated_at: new Date().toISOString(),
+    };
+    if (merged.work_start_hour === merged.work_end_hour) {
+      throw createNetworkError('Horário de início e fim do expediente não podem ser iguais.', 400);
+    }
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO energy_settings (
+          id, city_name, utility_provider, kwh_tariff_brl, tariff_flag, flag_surcharge_brl,
+          timezone, work_start_hour, work_end_hour, work_days, include_network_devices,
+          co2_kg_per_kwh, updated_by
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+          city_name = VALUES(city_name),
+          utility_provider = VALUES(utility_provider),
+          kwh_tariff_brl = VALUES(kwh_tariff_brl),
+          tariff_flag = VALUES(tariff_flag),
+          flag_surcharge_brl = VALUES(flag_surcharge_brl),
+          timezone = VALUES(timezone),
+          work_start_hour = VALUES(work_start_hour),
+          work_end_hour = VALUES(work_end_hour),
+          work_days = VALUES(work_days),
+          include_network_devices = VALUES(include_network_devices),
+          co2_kg_per_kwh = VALUES(co2_kg_per_kwh),
+          updated_by = VALUES(updated_by),
+          updated_at = NOW()`,
+        [
+          merged.city_name,
+          merged.utility_provider,
+          merged.kwh_tariff_brl,
+          merged.tariff_flag,
+          merged.flag_surcharge_brl,
+          merged.timezone,
+          merged.work_start_hour,
+          merged.work_end_hour,
+          merged.work_days,
+          merged.include_network_devices ? 1 : 0,
+          merged.co2_kg_per_kwh,
+          merged.updated_by,
+        ]
+      );
+    } else {
+      this.energySettings = { ...merged };
+    }
+
+    return this.getEnergySettings();
+  }
+
+  async updateUnitEnergySettings(unitId, payload = {}, actorEmail = 'admin') {
+    const uid = Number(unitId);
+    const unit = await this.findUnitById(uid);
+    if (!unit) throw createNetworkError('Unidade de saúde não encontrada.', 404);
+
+    const check = validateUnitEnergySettingsPayload(payload);
+    if (!check.valid) throw createNetworkError(check.error, 400);
+
+    const { unit_overrides_map: map } = await this.getEnergySettings();
+    const prev = map.get(uid) || {
+      unit_id: uid,
+      is_24h: false,
+      work_start_hour: null,
+      work_end_hour: null,
+      work_days: null,
+      kwh_tariff_override_brl: null,
+    };
+    const next = {
+      ...prev,
+      ...check.data,
+      unit_id: uid,
+      updated_by: String(actorEmail || 'admin').slice(0, 120),
+      updated_at: new Date().toISOString(),
+    };
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO unit_energy_settings (
+          unit_id, is_24h, work_start_hour, work_end_hour, work_days, kwh_tariff_override_brl, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+          is_24h = VALUES(is_24h),
+          work_start_hour = VALUES(work_start_hour),
+          work_end_hour = VALUES(work_end_hour),
+          work_days = VALUES(work_days),
+          kwh_tariff_override_brl = VALUES(kwh_tariff_override_brl),
+          updated_by = VALUES(updated_by),
+          updated_at = NOW()`,
+        [
+          uid,
+          next.is_24h ? 1 : 0,
+          next.work_start_hour,
+          next.work_end_hour,
+          next.work_days,
+          next.kwh_tariff_override_brl,
+          next.updated_by,
+        ]
+      );
+    } else {
+      this.unitEnergySettings.set(uid, next);
+    }
+
+    return next;
+  }
+
+  async updateMachineEnergyCalibration(machineId, payload = {}) {
+    const mid = Number(machineId);
+    const machine = await this.findMachineById(mid);
+    if (!machine) throw createNetworkError('Estação não encontrada.', 404);
+
+    const check = validateMachineCalibrationPayload(payload);
+    if (!check.valid) throw createNetworkError(check.error, 400);
+
+    const nextIdle =
+      check.data.custom_idle_watts !== undefined
+        ? check.data.custom_idle_watts
+        : machine.custom_idle_watts ?? null;
+    const nextActive =
+      check.data.custom_active_watts !== undefined
+        ? check.data.custom_active_watts
+        : machine.custom_active_watts ?? null;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        'UPDATE machines SET custom_idle_watts = ?, custom_active_watts = ? WHERE id = ?',
+        [nextIdle, nextActive, mid]
+      );
+    } else {
+      const target = this.machines.find((m) => Number(m.id) === mid);
+      if (target) {
+        target.custom_idle_watts = nextIdle;
+        target.custom_active_watts = nextActive;
+      }
+    }
+    return this.findMachineById(mid);
+  }
+
+  async updateNetworkDeviceEnergyCalibration(deviceId, payload = {}) {
+    const did = Number(deviceId);
+    const dev = await this.findNetworkDeviceById(did);
+    if (!dev) throw createNetworkError('Ativo de rede não encontrado.', 404);
+
+    const check = validateNetworkDeviceCalibrationPayload(payload);
+    if (!check.valid) throw createNetworkError(check.error, 400);
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute('UPDATE network_devices SET custom_watts = ? WHERE id = ?', [
+        check.data.custom_watts,
+        did,
+      ]);
+    } else {
+      const target = this.networkDevices.find((d) => Number(d.id) === did);
+      if (target) target.custom_watts = check.data.custom_watts;
+    }
+    return this.findNetworkDeviceById(did);
+  }
+
+  async sampleFleetEnergyTick(nowInput = new Date(), { deltaMinutes = 1 } = {}) {
+    const now = nowInput instanceof Date ? nowInput : new Date(nowInput);
+    const safeMinutes = Math.max(1, Math.min(60, Math.round(Number(deltaMinutes) || 1)));
+    const hourDate = truncateToUtcHour(now);
+    const hourIso = hourDate.toISOString();
+    const hourMysql = toMysqlDatetime(hourDate);
+
+    const { settings, unit_overrides_map: unitMap } = await this.getEnergySettings();
+    const [machines, netDevicesRes] = await Promise.all([
+      this.listMachines({}),
+      settings.include_network_devices ? this.listNetworkDevices({}) : Promise.resolve({ devices: [] }),
+    ]);
+    const networkDevices = Array.isArray(netDevicesRes) ? netDevicesRes : netDevicesRes?.devices || [];
+
+    const rowsToUpsert = [];
+
+    // 1. Computadores ONLINE (0 Wh para OFFLINE — zero inflação)
+    for (const m of machines) {
+      if (String(m.health_status || '').toUpperCase() === 'OFFLINE') continue;
+      if (Number(m.is_revoked || 0) === 1) continue;
+      const est = estimateMachinePower(m, { assumeOnline: false });
+      if (est.total_watts <= 0) continue;
+
+      const unitOv = unitMap.get(Number(m.unit_id)) || null;
+      const tariff = computeEffectiveTariffBrl(settings, unitOv);
+      const afterHours = isAfterHours(now, settings, unitOv);
+      const isIdle = Number(m.idle_seconds || 0) >= 600;
+
+      const kwh = (est.total_watts * safeMinutes) / 60000;
+      const cost = kwh * tariff;
+      rowsToUpsert.push({
+        asset_type: 'MACHINE',
+        asset_id: Number(m.id),
+        unit_id: Number(m.unit_id),
+        sector_id: m.sector_id ? Number(m.sector_id) : null,
+        hour_bucket_utc: hourIso,
+        hour_mysql: hourMysql,
+        is_after_hours: afterHours ? 1 : 0,
+        online_minutes: safeMinutes,
+        idle_minutes: isIdle ? safeMinutes : 0,
+        watts: est.total_watts,
+        kwh,
+        cost_brl: cost,
+        after_hours_kwh: afterHours ? kwh : 0,
+        after_hours_cost_brl: afterHours ? cost : 0,
+      });
+    }
+
+    // 2. Ativos de rede ONLINE / WARNING / CRITICAL
+    for (const d of networkDevices) {
+      const st = String(d.health_status || '').toUpperCase();
+      if (st === 'OFFLINE' || st === 'UNKNOWN') continue;
+      const est = estimateNetworkDevicePower(d, { assumeOnline: false });
+      if (est.total_watts <= 0) continue;
+
+      const unitOv = unitMap.get(Number(d.unit_id)) || null;
+      const tariff = computeEffectiveTariffBrl(settings, unitOv);
+      // Infraestrutura 24h (switches, roteadores, APs, nobreaks) não é classificada como desperdício noturno
+      const afterHours = est.always_on_24h ? false : isAfterHours(now, settings, unitOv);
+
+      const kwh = (est.total_watts * safeMinutes) / 60000;
+      const cost = kwh * tariff;
+      rowsToUpsert.push({
+        asset_type: 'NETWORK_DEVICE',
+        asset_id: Number(d.id),
+        unit_id: Number(d.unit_id),
+        sector_id: d.sector_id ? Number(d.sector_id) : null,
+        hour_bucket_utc: hourIso,
+        hour_mysql: hourMysql,
+        is_after_hours: afterHours ? 1 : 0,
+        online_minutes: safeMinutes,
+        idle_minutes: 0,
+        watts: est.total_watts,
+        kwh,
+        cost_brl: cost,
+        after_hours_kwh: afterHours ? kwh : 0,
+        after_hours_cost_brl: afterHours ? cost : 0,
+      });
+    }
+
+    if (this.mode === 'mysql') {
+      for (const r of rowsToUpsert) {
+        await this.pool.execute(
+          `INSERT INTO energy_hourly_rollups (
+            asset_type, asset_id, unit_id, sector_id, hour_bucket_utc, is_after_hours,
+            samples_count, online_minutes, idle_minutes, watts_sum, watts_peak,
+            kwh, cost_brl, after_hours_kwh, after_hours_cost_brl
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            unit_id = VALUES(unit_id),
+            sector_id = VALUES(sector_id),
+            is_after_hours = GREATEST(is_after_hours, VALUES(is_after_hours)),
+            samples_count = samples_count + 1,
+            online_minutes = LEAST(60, online_minutes + VALUES(online_minutes)),
+            idle_minutes = LEAST(60, idle_minutes + VALUES(idle_minutes)),
+            watts_sum = watts_sum + VALUES(watts_sum),
+            watts_peak = GREATEST(watts_peak, VALUES(watts_peak)),
+            kwh = kwh + VALUES(kwh),
+            cost_brl = cost_brl + VALUES(cost_brl),
+            after_hours_kwh = after_hours_kwh + VALUES(after_hours_kwh),
+            after_hours_cost_brl = after_hours_cost_brl + VALUES(after_hours_cost_brl),
+            updated_at = NOW()`,
+          [
+            r.asset_type,
+            r.asset_id,
+            r.unit_id,
+            r.sector_id,
+            r.hour_mysql,
+            r.is_after_hours,
+            r.online_minutes,
+            r.idle_minutes,
+            r.watts,
+            r.watts,
+            r.kwh,
+            r.cost_brl,
+            r.after_hours_kwh,
+            r.after_hours_cost_brl,
+          ]
+        );
+      }
+
+      // Retenção 180 dias (a cada 6h)
+      if (Date.now() - this.lastEnergyPruneMs > 6 * 3600 * 1000) {
+        this.lastEnergyPruneMs = Date.now();
+        await this.pool
+          .execute('DELETE FROM energy_hourly_rollups WHERE hour_bucket_utc < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 180 DAY)')
+          .catch(() => {});
+      }
+    } else {
+      for (const r of rowsToUpsert) {
+        const key = `${r.asset_type}:${r.asset_id}:${r.hour_bucket_utc}`;
+        const existing = this.energyHourlyRollups.get(key);
+        if (existing) {
+          existing.unit_id = r.unit_id;
+          existing.sector_id = r.sector_id;
+          existing.is_after_hours = Math.max(existing.is_after_hours, r.is_after_hours);
+          existing.samples_count += 1;
+          existing.online_minutes = Math.min(60, existing.online_minutes + r.online_minutes);
+          existing.idle_minutes = Math.min(60, existing.idle_minutes + r.idle_minutes);
+          existing.watts_sum += r.watts;
+          existing.watts_peak = Math.max(existing.watts_peak, r.watts);
+          existing.kwh += r.kwh;
+          existing.cost_brl += r.cost_brl;
+          existing.after_hours_kwh += r.after_hours_kwh;
+          existing.after_hours_cost_brl += r.after_hours_cost_brl;
+        } else {
+          this.energyHourlyRollups.set(key, {
+            asset_type: r.asset_type,
+            asset_id: r.asset_id,
+            unit_id: r.unit_id,
+            sector_id: r.sector_id,
+            hour_bucket_utc: r.hour_bucket_utc,
+            is_after_hours: r.is_after_hours,
+            samples_count: 1,
+            online_minutes: Math.min(60, r.online_minutes),
+            idle_minutes: Math.min(60, r.idle_minutes),
+            watts_sum: r.watts,
+            watts_peak: r.watts,
+            kwh: r.kwh,
+            cost_brl: r.cost_brl,
+            after_hours_kwh: r.after_hours_kwh,
+            after_hours_cost_brl: r.after_hours_cost_brl,
+          });
+        }
+      }
+    }
+
+    return { sampled_assets: rowsToUpsert.length, hour_bucket_utc: hourIso };
+  }
+
+  async listEnergyRollupsSince(sinceDate, { unitId = null, assetType = null, assetId = null } = {}) {
+    const sinceIso = sinceDate.toISOString();
+    if (this.mode === 'mysql') {
+      const clauses = ['hour_bucket_utc >= ?'];
+      const params = [toMysqlDatetime(sinceDate)];
+      if (unitId) {
+        clauses.push('unit_id = ?');
+        params.push(Number(unitId));
+      }
+      if (assetType) {
+        clauses.push('asset_type = ?');
+        params.push(assetType);
+      }
+      if (assetId) {
+        clauses.push('asset_id = ?');
+        params.push(Number(assetId));
+      }
+      try {
+        const [rows] = await this.pool.execute(
+          `SELECT * FROM energy_hourly_rollups WHERE ${clauses.join(' AND ')} ORDER BY hour_bucket_utc ASC`,
+          params
+        );
+        return rows.map((r) => ({
+          ...r,
+          hour_bucket_utc:
+            r.hour_bucket_utc instanceof Date
+              ? r.hour_bucket_utc.toISOString()
+              : new Date(String(r.hour_bucket_utc).replace(' ', 'T') + (String(r.hour_bucket_utc).endsWith('Z') ? '' : 'Z')).toISOString(),
+          online_minutes: Number(r.online_minutes || 0),
+          idle_minutes: Number(r.idle_minutes || 0),
+          samples_count: Number(r.samples_count || 0),
+          watts_sum: Number(r.watts_sum || 0),
+          watts_peak: Number(r.watts_peak || 0),
+          kwh: Number(r.kwh || 0),
+          cost_brl: Number(r.cost_brl || 0),
+          after_hours_kwh: Number(r.after_hours_kwh || 0),
+          after_hours_cost_brl: Number(r.after_hours_cost_brl || 0),
+        }));
+      } catch {
+        return [];
+      }
+    }
+
+    const sinceMs = new Date(sinceIso).getTime();
+    const out = [];
+    for (const r of this.energyHourlyRollups.values()) {
+      if (new Date(r.hour_bucket_utc).getTime() < sinceMs) continue;
+      if (unitId && Number(r.unit_id) !== Number(unitId)) continue;
+      if (assetType && r.asset_type !== assetType) continue;
+      if (assetId && Number(r.asset_id) !== Number(assetId)) continue;
+      out.push({ ...r });
+    }
+    out.sort((a, b) => new Date(a.hour_bucket_utc) - new Date(b.hour_bucket_utc));
+    return out;
+  }
+
+  async getEnergyOverview({ days = 30, unitId = null, assetScope = 'ALL' } = {}) {
+    const safeDays = [1, 7, 30].includes(Number(days)) ? Number(days) : 30;
+    const scope = ['ALL', 'MACHINES', 'NETWORK'].includes(String(assetScope || 'ALL').toUpperCase())
+      ? String(assetScope || 'ALL').toUpperCase()
+      : 'ALL';
+    const filterUnitId = unitId ? Number(unitId) : null;
+    const now = new Date();
+    const sinceDate = new Date(now.getTime() - safeDays * 24 * 3600 * 1000);
+
+    const [{ settings, unit_overrides: unitOverridesObj, unit_overrides_map: unitMap }, units, machines, netDevicesRes, rollups] =
+      await Promise.all([
+        this.getEnergySettings(),
+        this.listUnitsWithSummary(),
+        this.listMachines(filterUnitId ? { unitId: filterUnitId } : {}),
+        this.listNetworkDevices(filterUnitId ? { unitId: filterUnitId } : {}),
+        this.listEnergyRollupsSince(sinceDate, {
+          unitId: filterUnitId,
+          assetType: scope === 'MACHINES' ? 'MACHINE' : scope === 'NETWORK' ? 'NETWORK_DEVICE' : null,
+        }),
+      ]);
+    const networkDevices = Array.isArray(netDevicesRes) ? netDevicesRes : netDevicesRes?.devices || [];
+
+    const activeMachines =
+      scope === 'NETWORK' ? [] : machines.filter((m) => Number(m.is_revoked || 0) !== 1);
+    const activeNetDevices =
+      scope === 'MACHINES' || (!settings.include_network_devices && scope === 'ALL')
+        ? []
+        : networkDevices;
+
+    const unitLookup = new Map(units.map((u) => [Number(u.id), u]));
+
+    // Indexa rollups por ativo e monta série temporal
+    const rollupByAsset = new Map();
+    const seriesBuckets = new Map();
+    const tz = settings.timezone || 'America/Recife';
+
+    for (const r of rollups) {
+      if (r.asset_type === 'NETWORK_DEVICE' && !settings.include_network_devices && scope === 'ALL') {
+        continue;
+      }
+      const key = `${r.asset_type}:${r.asset_id}`;
+      let agg = rollupByAsset.get(key);
+      if (!agg) {
+        agg = {
+          kwh: 0,
+          cost_brl: 0,
+          after_hours_kwh: 0,
+          after_hours_cost_brl: 0,
+          online_minutes: 0,
+          idle_minutes: 0,
+          after_hours_minutes: 0,
+        };
+        rollupByAsset.set(key, agg);
+      }
+      agg.kwh += r.kwh;
+      agg.cost_brl += r.cost_brl;
+      agg.after_hours_kwh += r.after_hours_kwh;
+      agg.after_hours_cost_brl += r.after_hours_cost_brl;
+      agg.online_minutes += r.online_minutes;
+      agg.idle_minutes += r.idle_minutes;
+      if (r.after_hours_kwh > 0) agg.after_hours_minutes += r.online_minutes;
+
+      // Chave de série temporal (hora local p/ 24h ou dia local p/ 7d/30d)
+      const d = new Date(r.hour_bucket_utc);
+      let bucketKey;
+      let bucketLabel;
+      try {
+        if (safeDays === 1) {
+          bucketKey = r.hour_bucket_utc.slice(0, 13);
+          bucketLabel = new Intl.DateTimeFormat('pt-BR', {
+            timeZone: tz,
+            hour: '2-digit',
+            minute: '2-digit',
+          }).format(d);
+        } else {
+          const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(d);
+          bucketKey = parts;
+          bucketLabel = new Intl.DateTimeFormat('pt-BR', {
+            timeZone: tz,
+            day: '2-digit',
+            month: '2-digit',
+          }).format(d);
+        }
+      } catch {
+        bucketKey = safeDays === 1 ? r.hour_bucket_utc.slice(0, 13) : r.hour_bucket_utc.slice(0, 10);
+        bucketLabel = bucketKey.slice(-5);
+      }
+      let sb = seriesBuckets.get(bucketKey);
+      if (!sb) {
+        sb = { key: bucketKey, label: bucketLabel, work_kwh: 0, after_hours_kwh: 0, cost_brl: 0 };
+        seriesBuckets.set(bucketKey, sb);
+      }
+      const workKwh = Math.max(0, r.kwh - r.after_hours_kwh);
+      sb.work_kwh += workKwh;
+      sb.after_hours_kwh += r.after_hours_kwh;
+      sb.cost_brl += r.cost_brl;
+    }
+
+    // Agrega por unidade (BOTH: Consumo Real + Capacidade Instalada da Frota!)
+    const filteredUnits = filterUnitId
+      ? units.filter((u) => Number(u.id) === filterUnitId)
+      : units;
+    const unitAggMap = new Map();
+    for (const u of filteredUnits) {
+      const uid = Number(u.id);
+      const unitOv = unitMap.get(uid) || null;
+      const schedule = getUnitSchedule(settings, unitOv);
+      const effTariff = computeEffectiveTariffBrl(settings, unitOv);
+      unitAggMap.set(uid, {
+        unit_id: uid,
+        unit_code: u.code,
+        unit_name: u.name,
+        neighborhood: u.neighborhood || 'Ipojuca',
+        is_24h: schedule.is_24h,
+        schedule,
+        effective_tariff_brl: effTariff,
+        total_machines: 0,
+        online_machines: 0,
+        total_network_devices: 0,
+        online_network_devices: 0,
+        // Modo 1: Real (ligados + histórico medido)
+        live_watts: 0,
+        period_kwh: 0,
+        period_cost_brl: 0,
+        after_hours_kwh: 0,
+        after_hours_cost_brl: 0,
+        // Modo 2: Projeção por Frota Cadastrada (independente de estarem ligados!)
+        installed_watts: 0,
+        installed_hour_kwh: 0,
+        installed_hour_brl: 0,
+        installed_day_kwh: 0,
+        installed_day_brl: 0,
+        installed_month_kwh: 0,
+        installed_month_brl: 0,
+        top_consumer: null,
+        top_installed_consumer: null,
+      });
+    }
+
+    const consumers = [];
+    let liveMachinesWatts = 0;
+    let liveNetworkWatts = 0;
+    let highPerfCount = 0;
+    let afterHoursActiveNow = 0;
+    let totalOnlineAssets = 0;
+
+    // Processa todos os PCs
+    for (const m of activeMachines) {
+      const uid = Number(m.unit_id);
+      const unitOv = unitMap.get(uid) || null;
+      const schedule = getUnitSchedule(settings, unitOv);
+      const effTariff = computeEffectiveTariffBrl(settings, unitOv);
+      const isOnline = String(m.health_status || '').toUpperCase() !== 'OFFLINE';
+
+      const liveEst = estimateMachinePower(m, { assumeOnline: false });
+      const installedEst = estimateMachinePower(m, { assumeOnline: true, assumedCpuPct: 25 });
+      const proj = computeInstalledAssetProjection(installedEst.total_watts, {
+        isAlwaysOn24h: schedule.is_24h,
+        schedule,
+        tariffBrl: effTariff,
+      });
+
+      const rAgg = rollupByAsset.get(`MACHINE:${m.id}`) || {
+        kwh: 0,
+        cost_brl: 0,
+        after_hours_kwh: 0,
+        after_hours_cost_brl: 0,
+        online_minutes: 0,
+        idle_minutes: 0,
+        after_hours_minutes: 0,
+      };
+
+      if (isOnline) {
+        totalOnlineAssets += 1;
+        liveMachinesWatts += liveEst.total_watts;
+        if (isAfterHours(now, settings, unitOv)) afterHoursActiveNow += 1;
+      }
+      if (liveEst.power_plan === 'HIGH_PERFORMANCE' || liveEst.power_plan === 'ULTIMATE') {
+        highPerfCount += 1;
+      }
+
+      const unitMeta = unitLookup.get(uid);
+      const item = {
+        asset_type: 'MACHINE',
+        asset_id: Number(m.id),
+        name: m.hostname,
+        subtitle: [m.cpu_model, m.model].filter(Boolean).join(' · '),
+        unit_id: uid,
+        unit_name: m.unit_name || unitMeta?.name || `Unidade #${uid}`,
+        sector_name: m.sector_name || null,
+        status: m.health_status,
+        is_online: isOnline,
+        cpu_model: m.cpu_model || null,
+        cpu_tdp_watts: installedEst.cpu_tdp_watts,
+        inferred_chassis: installedEst.inferred_chassis,
+        power_plan: liveEst.power_plan,
+        estimation_source: isOnline ? liveEst.estimation_source : installedEst.estimation_source,
+        warnings: liveEst.warnings,
+        live_watts: liveEst.total_watts,
+        installed_watts: installedEst.total_watts,
+        installed_hour_kwh: proj.kwh_per_hour,
+        installed_hour_brl: proj.cost_per_hour_brl,
+        installed_day_kwh: proj.kwh_per_day,
+        installed_day_brl: proj.cost_per_day_brl,
+        installed_month_kwh: proj.kwh_per_month,
+        installed_month_brl: proj.cost_per_month_brl,
+        period_kwh: Math.round(rAgg.kwh * 1000) / 1000,
+        period_cost_brl: Math.round(rAgg.cost_brl * 100) / 100,
+        after_hours_kwh: Math.round(rAgg.after_hours_kwh * 1000) / 1000,
+        after_hours_cost_brl: Math.round(rAgg.after_hours_cost_brl * 100) / 100,
+        online_hours: Math.round((rAgg.online_minutes / 60) * 10) / 10,
+        idle_hours: Math.round((rAgg.idle_minutes / 60) * 10) / 10,
+        custom_idle_watts: m.custom_idle_watts !== null && m.custom_idle_watts !== undefined ? Number(m.custom_idle_watts) : null,
+        custom_active_watts: m.custom_active_watts !== null && m.custom_active_watts !== undefined ? Number(m.custom_active_watts) : null,
+      };
+      consumers.push(item);
+
+      const uAgg = unitAggMap.get(uid);
+      if (uAgg) {
+        uAgg.total_machines += 1;
+        if (isOnline) uAgg.online_machines += 1;
+        uAgg.live_watts += liveEst.total_watts;
+        uAgg.period_kwh += rAgg.kwh;
+        uAgg.period_cost_brl += rAgg.cost_brl;
+        uAgg.after_hours_kwh += rAgg.after_hours_kwh;
+        uAgg.after_hours_cost_brl += rAgg.after_hours_cost_brl;
+        uAgg.installed_watts += installedEst.total_watts;
+        uAgg.installed_hour_kwh += proj.kwh_per_hour;
+        uAgg.installed_hour_brl += proj.cost_per_hour_brl;
+        uAgg.installed_day_kwh += proj.kwh_per_day;
+        uAgg.installed_day_brl += proj.cost_per_day_brl;
+        uAgg.installed_month_kwh += proj.kwh_per_month;
+        uAgg.installed_month_brl += proj.cost_per_month_brl;
+        if (
+          !uAgg.top_consumer ||
+          item.period_cost_brl > uAgg.top_consumer.period_cost_brl ||
+          (item.period_cost_brl === uAgg.top_consumer.period_cost_brl && item.live_watts > uAgg.top_consumer.live_watts)
+        ) {
+          uAgg.top_consumer = {
+            asset_type: item.asset_type,
+            asset_id: item.asset_id,
+            name: item.name,
+            live_watts: item.live_watts,
+            period_cost_brl: item.period_cost_brl,
+          };
+        }
+        if (
+          !uAgg.top_installed_consumer ||
+          item.installed_month_brl > uAgg.top_installed_consumer.installed_month_brl
+        ) {
+          uAgg.top_installed_consumer = {
+            asset_type: item.asset_type,
+            asset_id: item.asset_id,
+            name: item.name,
+            installed_watts: item.installed_watts,
+            installed_month_brl: item.installed_month_brl,
+          };
+        }
+      }
+    }
+
+    // Processa Ativos de Rede (impressoras, switches, roteadores, APs, nobreaks)
+    for (const d of activeNetDevices) {
+      const uid = Number(d.unit_id);
+      const unitOv = unitMap.get(uid) || null;
+      const schedule = getUnitSchedule(settings, unitOv);
+      const effTariff = computeEffectiveTariffBrl(settings, unitOv);
+      const st = String(d.health_status || '').toUpperCase();
+      const isOnline = st !== 'OFFLINE' && st !== 'UNKNOWN';
+
+      const liveEst = estimateNetworkDevicePower(d, { assumeOnline: false });
+      const installedEst = estimateNetworkDevicePower(d, { assumeOnline: true });
+      const proj = computeInstalledAssetProjection(installedEst.total_watts, {
+        isAlwaysOn24h: installedEst.always_on_24h || schedule.is_24h,
+        schedule,
+        tariffBrl: effTariff,
+      });
+
+      const rAgg = rollupByAsset.get(`NETWORK_DEVICE:${d.id}`) || {
+        kwh: 0,
+        cost_brl: 0,
+        after_hours_kwh: 0,
+        after_hours_cost_brl: 0,
+        online_minutes: 0,
+        idle_minutes: 0,
+        after_hours_minutes: 0,
+      };
+
+      if (isOnline) {
+        totalOnlineAssets += 1;
+        liveNetworkWatts += liveEst.total_watts;
+      }
+
+      const unitMeta = unitLookup.get(uid);
+      const item = {
+        asset_type: 'NETWORK_DEVICE',
+        asset_id: Number(d.id),
+        device_type: d.device_type,
+        name: d.name,
+        subtitle: [d.vendor, d.model, installedEst.note].filter(Boolean).join(' · '),
+        unit_id: uid,
+        unit_name: d.unit_name || unitMeta?.name || `Unidade #${uid}`,
+        sector_name: d.sector_name || null,
+        status: d.health_status,
+        is_online: isOnline,
+        cpu_model: null,
+        cpu_tdp_watts: null,
+        inferred_chassis: d.device_type,
+        power_plan: null,
+        estimation_source: isOnline ? liveEst.estimation_source : installedEst.estimation_source,
+        warnings: [],
+        live_watts: liveEst.total_watts,
+        installed_watts: installedEst.total_watts,
+        installed_hour_kwh: proj.kwh_per_hour,
+        installed_hour_brl: proj.cost_per_hour_brl,
+        installed_day_kwh: proj.kwh_per_day,
+        installed_day_brl: proj.cost_per_day_brl,
+        installed_month_kwh: proj.kwh_per_month,
+        installed_month_brl: proj.cost_per_month_brl,
+        period_kwh: Math.round(rAgg.kwh * 1000) / 1000,
+        period_cost_brl: Math.round(rAgg.cost_brl * 100) / 100,
+        after_hours_kwh: Math.round(rAgg.after_hours_kwh * 1000) / 1000,
+        after_hours_cost_brl: Math.round(rAgg.after_hours_cost_brl * 100) / 100,
+        online_hours: Math.round((rAgg.online_minutes / 60) * 10) / 10,
+        idle_hours: 0,
+        custom_watts: d.custom_watts !== null && d.custom_watts !== undefined ? Number(d.custom_watts) : null,
+      };
+      consumers.push(item);
+
+      const uAgg = unitAggMap.get(uid);
+      if (uAgg) {
+        uAgg.total_network_devices += 1;
+        if (isOnline) uAgg.online_network_devices += 1;
+        uAgg.live_watts += liveEst.total_watts;
+        uAgg.period_kwh += rAgg.kwh;
+        uAgg.period_cost_brl += rAgg.cost_brl;
+        uAgg.after_hours_kwh += rAgg.after_hours_kwh;
+        uAgg.after_hours_cost_brl += rAgg.after_hours_cost_brl;
+        uAgg.installed_watts += installedEst.total_watts;
+        uAgg.installed_hour_kwh += proj.kwh_per_hour;
+        uAgg.installed_hour_brl += proj.cost_per_hour_brl;
+        uAgg.installed_day_kwh += proj.kwh_per_day;
+        uAgg.installed_day_brl += proj.cost_per_day_brl;
+        uAgg.installed_month_kwh += proj.kwh_per_month;
+        uAgg.installed_month_brl += proj.cost_per_month_brl;
+        if (
+          !uAgg.top_consumer ||
+          item.period_cost_brl > uAgg.top_consumer.period_cost_brl ||
+          (item.period_cost_brl === uAgg.top_consumer.period_cost_brl && item.live_watts > uAgg.top_consumer.live_watts)
+        ) {
+          uAgg.top_consumer = {
+            asset_type: item.asset_type,
+            asset_id: item.asset_id,
+            name: item.name,
+            live_watts: item.live_watts,
+            period_cost_brl: item.period_cost_brl,
+          };
+        }
+        if (
+          !uAgg.top_installed_consumer ||
+          item.installed_month_brl > uAgg.top_installed_consumer.installed_month_brl
+        ) {
+          uAgg.top_installed_consumer = {
+            asset_type: item.asset_type,
+            asset_id: item.asset_id,
+            name: item.name,
+            installed_watts: item.installed_watts,
+            installed_month_brl: item.installed_month_brl,
+          };
+        }
+      }
+    }
+
+    const byUnit = [...unitAggMap.values()]
+      .map((u) => ({
+        ...u,
+        live_watts: Math.round(u.live_watts * 10) / 10,
+        period_kwh: Math.round(u.period_kwh * 1000) / 1000,
+        period_cost_brl: Math.round(u.period_cost_brl * 100) / 100,
+        after_hours_kwh: Math.round(u.after_hours_kwh * 1000) / 1000,
+        after_hours_cost_brl: Math.round(u.after_hours_cost_brl * 100) / 100,
+        after_hours_pct:
+          u.period_kwh > 0 ? Math.round((u.after_hours_kwh / u.period_kwh) * 1000) / 10 : 0,
+        installed_watts: Math.round(u.installed_watts * 10) / 10,
+        installed_hour_kwh: Math.round(u.installed_hour_kwh * 10000) / 10000,
+        installed_hour_brl: Math.round(u.installed_hour_brl * 1000) / 1000,
+        installed_day_kwh: Math.round(u.installed_day_kwh * 1000) / 1000,
+        installed_day_brl: Math.round(u.installed_day_brl * 100) / 100,
+        installed_month_kwh: Math.round(u.installed_month_kwh * 100) / 100,
+        installed_month_brl: Math.round(u.installed_month_brl * 100) / 100,
+      }))
+      .sort(
+        (a, b) =>
+          b.period_cost_brl - a.period_cost_brl ||
+          b.live_watts - a.live_watts ||
+          b.installed_month_brl - a.installed_month_brl
+      );
+
+    // Totais consolidados (Real + Capacidade Instalada)
+    const periodKwh = byUnit.reduce((acc, u) => acc + u.period_kwh, 0);
+    const periodCostBrl = byUnit.reduce((acc, u) => acc + u.period_cost_brl, 0);
+    const afterHoursKwh = byUnit.reduce((acc, u) => acc + u.after_hours_kwh, 0);
+    const afterHoursCostBrl = byUnit.reduce((acc, u) => acc + u.after_hours_cost_brl, 0);
+    const liveWatts = Math.round((liveMachinesWatts + liveNetworkWatts) * 10) / 10;
+
+    // Projeção mensal baseada na taxa observada no período (ou no live atual se acabou de implantar)
+    const monthlyFactor = safeDays === 30 ? 1 : 30 / safeDays;
+    const projectedMonthKwh =
+      periodKwh > 0
+        ? Math.round(periodKwh * monthlyFactor * 100) / 100
+        : Math.round(byUnit.reduce((a, u) => a + u.installed_month_kwh, 0) * 100) / 100;
+    const projectedMonthCostBrl =
+      periodCostBrl > 0
+        ? Math.round(periodCostBrl * monthlyFactor * 100) / 100
+        : Math.round(byUnit.reduce((a, u) => a + u.installed_month_brl, 0) * 100) / 100;
+    const estimatedMonthlySavingsBrl = Math.round(afterHoursCostBrl * monthlyFactor * 100) / 100;
+
+    const installedTotalWatts = Math.round(byUnit.reduce((a, u) => a + u.installed_watts, 0) * 10) / 10;
+    const installedHourKwh = Math.round(byUnit.reduce((a, u) => a + u.installed_hour_kwh, 0) * 10000) / 10000;
+    const installedHourBrl = Math.round(byUnit.reduce((a, u) => a + u.installed_hour_brl, 0) * 1000) / 1000;
+    const installedDayKwh = Math.round(byUnit.reduce((a, u) => a + u.installed_day_kwh, 0) * 1000) / 1000;
+    const installedDayBrl = Math.round(byUnit.reduce((a, u) => a + u.installed_day_brl, 0) * 100) / 100;
+    const installedMonthKwh = Math.round(byUnit.reduce((a, u) => a + u.installed_month_kwh, 0) * 100) / 100;
+    const installedMonthBrl = Math.round(byUnit.reduce((a, u) => a + u.installed_month_brl, 0) * 100) / 100;
+
+    const timeSeries = [...seriesBuckets.values()]
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((b) => ({
+        key: b.key,
+        label: b.label,
+        work_kwh: Math.round(b.work_kwh * 1000) / 1000,
+        after_hours_kwh: Math.round(b.after_hours_kwh * 1000) / 1000,
+        total_kwh: Math.round((b.work_kwh + b.after_hours_kwh) * 1000) / 1000,
+        cost_brl: Math.round(b.cost_brl * 100) / 100,
+      }));
+
+    const topConsumers = consumers
+      .sort(
+        (a, b) =>
+          b.period_cost_brl - a.period_cost_brl ||
+          b.live_watts - a.live_watts ||
+          b.installed_month_brl - a.installed_month_brl
+      )
+      .slice(0, 60);
+
+    return {
+      days: safeDays,
+      asset_scope: scope,
+      generated_at: now.toISOString(),
+      settings,
+      unit_overrides: unitOverridesObj,
+      real_consumption: {
+        live_watts: liveWatts,
+        live_machines_watts: Math.round(liveMachinesWatts * 10) / 10,
+        live_network_watts: Math.round(liveNetworkWatts * 10) / 10,
+        online_assets_count: totalOnlineAssets,
+        period_kwh: Math.round(periodKwh * 1000) / 1000,
+        period_cost_brl: Math.round(periodCostBrl * 100) / 100,
+        projected_month_kwh: projectedMonthKwh,
+        projected_month_cost_brl: projectedMonthCostBrl,
+        after_hours_kwh: Math.round(afterHoursKwh * 1000) / 1000,
+        after_hours_cost_brl: Math.round(afterHoursCostBrl * 100) / 100,
+        after_hours_pct: periodKwh > 0 ? Math.round((afterHoursKwh / periodKwh) * 1000) / 10 : 0,
+        estimated_monthly_savings_brl: estimatedMonthlySavingsBrl,
+        co2_kg: Math.round(periodKwh * settings.co2_kg_per_kwh * 100) / 100,
+        high_performance_count: highPerfCount,
+        after_hours_active_now_count: afterHoursActiveNow,
+        has_measured_history: rollups.length > 0,
+      },
+      installed_capacity: {
+        total_assets: activeMachines.length + activeNetDevices.length,
+        machines_count: activeMachines.length,
+        network_devices_count: activeNetDevices.length,
+        total_installed_watts: installedTotalWatts,
+        per_hour: { kwh: installedHourKwh, cost_brl: installedHourBrl },
+        per_day: { kwh: installedDayKwh, cost_brl: installedDayBrl },
+        per_month: {
+          kwh: installedMonthKwh,
+          cost_brl: installedMonthBrl,
+          co2_kg: Math.round(installedMonthKwh * settings.co2_kg_per_kwh * 100) / 100,
+        },
+      },
+      by_unit: byUnit,
+      top_consumers: topConsumers,
+      time_series: timeSeries,
+    };
+  }
+
+  async getMachineEnergyDetail(machineId, days = 30) {
+    const mid = Number(machineId);
+    const machine = await this.findMachineById(mid);
+    if (!machine) return null;
+
+    const safeDays = [1, 7, 30].includes(Number(days)) ? Number(days) : 30;
+    const sinceDate = new Date(Date.now() - safeDays * 24 * 3600 * 1000);
+    const [{ settings, unit_overrides_map: unitMap }, rollups] = await Promise.all([
+      this.getEnergySettings(),
+      this.listEnergyRollupsSince(sinceDate, { assetType: 'MACHINE', assetId: mid }),
+    ]);
+
+    const unitOv = unitMap.get(Number(machine.unit_id)) || null;
+    const schedule = getUnitSchedule(settings, unitOv);
+    const effectiveTariff = computeEffectiveTariffBrl(settings, unitOv);
+    const liveEstimate = estimateMachinePower(machine, { assumeOnline: false });
+    const installedEstimate = estimateMachinePower(machine, { assumeOnline: true, assumedCpuPct: 25 });
+    const installedProjection = computeInstalledAssetProjection(installedEstimate.total_watts, {
+      isAlwaysOn24h: schedule.is_24h,
+      schedule,
+      tariffBrl: effectiveTariff,
+    });
+
+    let kwh = 0;
+    let costBrl = 0;
+    let afterHoursKwh = 0;
+    let afterHoursCostBrl = 0;
+    let onlineMin = 0;
+    let idleMin = 0;
+    let afterHoursMin = 0;
+    for (const r of rollups) {
+      kwh += r.kwh;
+      costBrl += r.cost_brl;
+      afterHoursKwh += r.after_hours_kwh;
+      afterHoursCostBrl += r.after_hours_cost_brl;
+      onlineMin += r.online_minutes;
+      idleMin += r.idle_minutes;
+      if (r.after_hours_kwh > 0) afterHoursMin += r.online_minutes;
+    }
+
+    return {
+      machine_id: mid,
+      hostname: machine.hostname,
+      days: safeDays,
+      effective_tariff_brl: effectiveTariff,
+      city_name: settings.city_name,
+      utility_provider: settings.utility_provider,
+      schedule,
+      live_estimate: liveEstimate,
+      installed_projection: installedProjection,
+      period_summary: {
+        kwh: Math.round(kwh * 1000) / 1000,
+        cost_brl: Math.round(costBrl * 100) / 100,
+        after_hours_kwh: Math.round(afterHoursKwh * 1000) / 1000,
+        after_hours_cost_brl: Math.round(afterHoursCostBrl * 100) / 100,
+        online_hours: Math.round((onlineMin / 60) * 10) / 10,
+        idle_hours: Math.round((idleMin / 60) * 10) / 10,
+        after_hours_hours: Math.round((afterHoursMin / 60) * 10) / 10,
+        co2_kg: Math.round(kwh * settings.co2_kg_per_kwh * 100) / 100,
+      },
+      calibration: {
+        custom_idle_watts:
+          machine.custom_idle_watts !== null && machine.custom_idle_watts !== undefined
+            ? Number(machine.custom_idle_watts)
+            : null,
+        custom_active_watts:
+          machine.custom_active_watts !== null && machine.custom_active_watts !== undefined
+            ? Number(machine.custom_active_watts)
+            : null,
+      },
+      hardware_profile: {
+        cpu_model: machine.cpu_model,
+        chassis_type: machine.chassis_type || installedEstimate.inferred_chassis,
+        gpu_model: machine.gpu_model || null,
+        monitor_count:
+          machine.monitor_count !== null && machine.monitor_count !== undefined
+            ? Number(machine.monitor_count)
+            : null,
+        power_plan: liveEstimate.power_plan,
+        battery_present: Boolean(Number(machine.battery_present || 0)),
+        battery_on_ac: machine.battery_on_ac === undefined ? true : Boolean(Number(machine.battery_on_ac)),
+        battery_discharge_mw:
+          machine.battery_discharge_mw !== null && machine.battery_discharge_mw !== undefined
+            ? Number(machine.battery_discharge_mw)
+            : null,
+      },
     };
   }
 }

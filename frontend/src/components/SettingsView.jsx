@@ -4,6 +4,7 @@ import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
 import { EndpointPoliciesSection } from './EndpointPoliciesSection';
 import { RemoteAccessSettingsSection } from './RemoteAccessSettingsSection';
+import { EnergySettingsSection } from './EnergySettingsSection';
 import {
   IconKey,
   IconUsers,
@@ -20,6 +21,7 @@ import {
   IconBan,
   IconSearch,
   IconTv,
+  IconPower,
 } from './Icons';
 
 const ROLE_LABELS = {
@@ -760,6 +762,15 @@ export function SettingsView({
             <IconTv size={15} />
             <span>Acesso Remoto</span>
           </NavItem>
+          <NavItem
+            type="button"
+            data-settings-nav="ENERGY"
+            $active={section === 'ENERGY'}
+            onClick={() => setSection('ENERGY')}
+          >
+            <IconPower size={15} />
+            <span>Energia e Tarifa</span>
+          </NavItem>
         </SideNav>
 
         <ContentPanel>
@@ -1229,6 +1240,14 @@ export function SettingsView({
               token={token}
               currentUser={currentUser}
               remoteSyncNonce={remoteSyncNonce}
+            />
+          )}
+
+          {section === 'ENERGY' && (
+            <EnergySettingsSection
+              token={token}
+              currentUser={currentUser}
+              units={units}
             />
           )}
         </ContentPanel>

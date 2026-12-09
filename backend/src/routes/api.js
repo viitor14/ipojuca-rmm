@@ -47,7 +47,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.10.2-native-exe";
+const LATEST_AGENT_VERSION = "2.11.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1504,14 +1504,17 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
   const currentIpAddress = String(
     req.headers["x-agent-ip"] || req.query.ip_address || "",
   ).trim();
+  const rawCpuPct =
+    req.headers["x-agent-cpu-pct"] ?? req.query.cpu_usage_pct ?? null;
 
-  // Atualiza presença leve, IPv4 real e ociosidade em tempo real do agente (com throttle no MySQL)
+  // Atualiza presença leve, IPv4 real, CPU ao vivo e ociosidade em tempo real do agente (com throttle no MySQL)
   try {
     const reactivatedMachine = await repository.touchAgentPresence(
       agentUuid,
       currentAgentVersion,
       rawIdleSeconds,
       currentIpAddress,
+      rawCpuPct,
     );
     if (reactivatedMachine) {
       socketHub.broadcastToDashboard("machine:updated", reactivatedMachine);
@@ -2997,6 +3000,186 @@ router.post(
       });
     }
     return res.json({ status: "ok", ...outcome });
+  }),
+);
+
+// =============================================================================
+// 18. CICLO #73 — MONITORAMENTO E GESTÃO DE CONSUMO DE ENERGIA ELÉTRICA
+// =============================================================================
+
+// 18.1 Visão consolidada de consumo real (máquinas ligadas) + projeção por frota instalada (hora/dia/mês)
+router.get(
+  "/energy/overview",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const days = Number(req.query.days || 30);
+    const unitId = req.query.unit_id ? Number(req.query.unit_id) : null;
+    const assetScope = String(req.query.asset_scope || "ALL").toUpperCase();
+    const overview = await repository.getEnergyOverview({ days, unitId, assetScope });
+    return res.json(overview);
+  }),
+);
+
+// 18.2 Detalhe energético individual de uma estação (para o DiagnosticDrawer)
+router.get(
+  "/energy/machines/:id",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const days = Number(req.query.days || 30);
+    const detail = await repository.getMachineEnergyDetail(Number(req.params.id), days);
+    if (!detail) {
+      return res.status(404).json({ error: "Estação não encontrada." });
+    }
+    return res.json(detail);
+  }),
+);
+
+// 18.3 Configurações globais de tarifa/expediente e exceções por unidade
+router.get(
+  "/energy/settings",
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    const data = await repository.getEnergySettings();
+    return res.json({
+      settings: data.settings,
+      unit_overrides: data.unit_overrides,
+    });
+  }),
+);
+
+// 18.4 Atualizar tarifa municipal, bandeira ANEEL e expediente padrão (ADMIN_N2)
+router.put(
+  "/energy/settings",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const updated = await repository.updateEnergySettings(req.body || {}, req.user.email);
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "ENERGY_SETTINGS_UPDATED",
+        ipAddress: req.ip,
+        details: {
+          city_name: updated.settings.city_name,
+          kwh_tariff_brl: updated.settings.kwh_tariff_brl,
+          tariff_flag: updated.settings.tariff_flag,
+          effective_tariff_brl: updated.settings.effective_tariff_brl,
+          work_start_hour: updated.settings.work_start_hour,
+          work_end_hour: updated.settings.work_end_hour,
+          include_network_devices: updated.settings.include_network_devices,
+        },
+      });
+      socketHub.broadcastToDashboard("energy:updated", {
+        reason: "settings_updated",
+        updated_at: new Date().toISOString(),
+      });
+      return res.json({
+        status: "ok",
+        settings: updated.settings,
+        unit_overrides: updated.unit_overrides,
+      });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
+// 18.5 Configurar expediente / modo 24h / tarifa específica de uma unidade (ADMIN_N2)
+router.put(
+  "/energy/units/:unitId/settings",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const unitSetting = await repository.updateUnitEnergySettings(
+        Number(req.params.unitId),
+        req.body || {},
+        req.user.email,
+      );
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "UNIT_ENERGY_SETTINGS_UPDATED",
+        ipAddress: req.ip,
+        details: {
+          unit_id: Number(req.params.unitId),
+          is_24h: unitSetting.is_24h,
+          work_start_hour: unitSetting.work_start_hour,
+          work_end_hour: unitSetting.work_end_hour,
+          kwh_tariff_override_brl: unitSetting.kwh_tariff_override_brl,
+        },
+      });
+      socketHub.broadcastToDashboard("energy:updated", {
+        reason: "unit_settings_updated",
+        unit_id: Number(req.params.unitId),
+      });
+      return res.json({ status: "ok", unit_setting: unitSetting });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
+// 18.6 Calibração manual de potência (W) de uma estação (ADMIN_N2)
+router.put(
+  "/energy/machines/:id/calibration",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const updated = await repository.updateMachineEnergyCalibration(
+        Number(req.params.id),
+        req.body || {},
+      );
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        machineId: Number(req.params.id),
+        actionType: "MACHINE_ENERGY_CALIBRATED",
+        ipAddress: req.ip,
+        details: {
+          custom_idle_watts: updated.custom_idle_watts ?? null,
+          custom_active_watts: updated.custom_active_watts ?? null,
+        },
+      });
+      socketHub.broadcastToDashboard("energy:updated", {
+        reason: "machine_calibrated",
+        machine_id: Number(req.params.id),
+      });
+      const detail = await repository.getMachineEnergyDetail(Number(req.params.id), 30);
+      return res.json({ status: "ok", detail });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
+// 18.7 Calibração manual de potência (W) de um ativo de rede (ADMIN_N2)
+router.put(
+  "/energy/network-devices/:id/calibration",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const updated = await repository.updateNetworkDeviceEnergyCalibration(
+        Number(req.params.id),
+        req.body || {},
+      );
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        actionType: "NETDEV_ENERGY_CALIBRATED",
+        ipAddress: req.ip,
+        details: {
+          device_id: Number(req.params.id),
+          custom_watts: updated.custom_watts ?? null,
+        },
+      });
+      socketHub.broadcastToDashboard("energy:updated", {
+        reason: "netdev_calibrated",
+        device_id: Number(req.params.id),
+      });
+      return res.json({ status: "ok", device: updated });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
   }),
 );
 

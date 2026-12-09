@@ -436,6 +436,32 @@ export const rmmApi = {
   acknowledgeNetworkAlert(token, alertId) {
     return request(`/api/network/alerts/${alertId}/ack`, { method: 'POST', token });
   },
+  // Ciclo #73: Monitoramento e Gestão de Consumo de Energia Elétrica
+  getEnergyOverview(token, { days = 30, unitId = null, assetScope = 'ALL' } = {}) {
+    const qs = new URLSearchParams();
+    qs.set('days', String(days));
+    if (unitId && unitId !== 'ALL') qs.set('unit_id', String(unitId));
+    if (assetScope) qs.set('asset_scope', String(assetScope));
+    return request(`/api/energy/overview?${qs.toString()}`, { token });
+  },
+  getMachineEnergyDetail(token, machineId, days = 30) {
+    return request(`/api/energy/machines/${machineId}?days=${Number(days) || 30}`, { token });
+  },
+  getEnergySettings(token) {
+    return request('/api/energy/settings', { token });
+  },
+  updateEnergySettings(token, payload) {
+    return request('/api/energy/settings', { method: 'PUT', token, body: payload });
+  },
+  updateUnitEnergySettings(token, unitId, payload) {
+    return request(`/api/energy/units/${unitId}/settings`, { method: 'PUT', token, body: payload });
+  },
+  updateMachineEnergyCalibration(token, machineId, payload) {
+    return request(`/api/energy/machines/${machineId}/calibration`, { method: 'PUT', token, body: payload });
+  },
+  updateNetworkDeviceEnergyCalibration(token, deviceId, payload) {
+    return request(`/api/energy/network-devices/${deviceId}/calibration`, { method: 'PUT', token, body: payload });
+  },
   simulateAgentHeartbeat({ agentUuid, agentToken, inventory, metrics }) {
     return request('/api/heartbeat', {
       method: 'POST',
@@ -515,6 +541,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onNetworkPrintUpdated) {
     socket.on('network:print_updated', handlers.onNetworkPrintUpdated);
+  }
+  if (handlers.onEnergyUpdated) {
+    socket.on('energy:updated', handlers.onEnergyUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

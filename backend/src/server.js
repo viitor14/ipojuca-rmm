@@ -90,6 +90,23 @@ async function startServer() {
   }, 10000);
   offlineTimer.unref();
 
+  // Worker periódico de acumulação horária real de energia elétrica (Ciclo #73 — a cada 60s)
+  const energyTimer = setInterval(async () => {
+    try {
+      const sampleRes = await repository.sampleFleetEnergyTick(new Date(), { deltaMinutes: 1 });
+      if (sampleRes.sampled_assets > 0) {
+        socketHub.broadcastToDashboard('energy:updated', {
+          reason: 'tick',
+          sampled_assets: sampleRes.sampled_assets,
+          hour_bucket_utc: sampleRes.hour_bucket_utc,
+        });
+      }
+    } catch {
+      // Falha silenciosa para não interromper o loop
+    }
+  }, 60000);
+  energyTimer.unref();
+
   return new Promise((resolve) => {
     server.listen(env.port, () => {
       console.log(

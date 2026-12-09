@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.10.2-native-exe');
+  assert.equal(verRes.data.latest_version, '2.11.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.2-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.11.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -3275,4 +3275,214 @@ test('33. Ciclo #72.2: Resiliência DHCP (Cadastro por Hostname/Hostport, Troca 
   assert.equal(afterDisc.data.device.ip_address, '10.14.1.92');
   const discList = await requestJson('GET', '/api/network/units/1/discovered', { headers: viewerHdr });
   assert.equal(discList.data.discovered[0].already_monitored, true);
+});
+
+test('34. Ciclo #73: Monitoramento e Gestão de Consumo de Energia Elétrica (Real Ligados + Projeção Frota Hora/Dia/Mês + Tarifa Ipojuca-PE + 24h + RBAC)', async () => {
+  const { estimateMachinePower, estimateNetworkDevicePower } = require('../src/services/energyEstimator');
+
+  // 1. Testa precisão do estimador físico (Desktop vs Mini PC vs Notebook sensor mW vs Offline)
+  const estDesk = estimateMachinePower({
+    health_status: 'NORMAL',
+    cpu_model: 'Intel(R) Core(TM) i5-11500 CPU @ 2.70GHz',
+    ram_total_mb: 16384,
+    disk_type: 'NVMe SSD',
+    chassis_type: 'DESKTOP',
+    monitor_count: 1,
+    power_plan: 'BALANCED',
+    cpu_usage_pct: 35,
+    idle_seconds: 10,
+  });
+  const estDeskHighPerf = estimateMachinePower({
+    health_status: 'NORMAL',
+    cpu_model: 'Intel(R) Core(TM) i5-11500 CPU @ 2.70GHz',
+    ram_total_mb: 16384,
+    disk_type: 'NVMe SSD',
+    chassis_type: 'DESKTOP',
+    monitor_count: 1,
+    power_plan: 'HIGH_PERFORMANCE',
+    cpu_usage_pct: 35,
+    idle_seconds: 10,
+  });
+  assert.ok(estDesk.total_watts >= 45 && estDesk.total_watts <= 110, `Desktop watts razoável: ${estDesk.total_watts}`);
+  assert.ok(estDeskHighPerf.total_watts > estDesk.total_watts, 'Alto Desempenho deve consumir mais em ociosidade/baixa carga');
+  assert.ok(estDeskHighPerf.warnings.length > 0);
+
+  const estLaptopSensor = estimateMachinePower({
+    health_status: 'NORMAL',
+    cpu_model: 'Intel Core i5-1235U',
+    chassis_type: 'LAPTOP',
+    battery_present: 1,
+    battery_on_ac: 0,
+    battery_discharge_mw: 18500,
+  });
+  assert.equal(estLaptopSensor.total_watts, 18.5);
+  assert.equal(estLaptopSensor.estimation_source, 'SENSOR_BATTERY');
+
+  const estOfflineReal = estimateMachinePower({
+    health_status: 'OFFLINE',
+    cpu_model: 'Intel Core i5-11500',
+  });
+  assert.equal(estOfflineReal.total_watts, 0);
+  const estOfflineInstalled = estimateMachinePower(
+    { health_status: 'OFFLINE', cpu_model: 'Intel Core i5-11500' },
+    { assumeOnline: true }
+  );
+  assert.ok(estOfflineInstalled.total_watts > 40, 'Modo Projeção Frota deve estimar mesmo com PC desligado');
+
+  // Nobreak (UPS) conta apenas perda interna (sem dupla contagem dos PCs)
+  const estUps = estimateNetworkDevicePower({
+    device_type: 'UPS',
+    health_status: 'ONLINE',
+    metrics: { output_load_pct: 80 },
+  });
+  assert.equal(estUps.total_watts, 12);
+
+  // 2. Prepara 2 PCs (1 ONLINE, 1 OFFLINE) + 1 Switch ONLINE na Unidade 1
+  const pcOn = await enrollTestMachine();
+  const pcOff = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-usf-energia-off',
+    agentToken: 'tok-usf-energia-off',
+    unitId: 1,
+    sectorId: 1,
+    inventory: {
+      hostname: 'USF-ENERGIA-OFF',
+      ip_address: '10.14.1.12',
+      cpu_model: 'Intel(R) Core(TM) i5-11500 CPU @ 2.70GHz',
+    },
+  });
+
+  await requestJson('POST', '/api/heartbeat', {
+    headers: { 'X-Agent-Uuid': 'agt-usf-nso-rec01', 'X-Agent-Token': 'tok-usf-nso-rec01-secret' },
+    body: {
+      agent_uuid: 'agt-usf-nso-rec01',
+      agent_version: '2.11.0-native-exe',
+      inventory: {
+        hostname: 'USF-ENERGIA-ON',
+        cpu_model: 'Intel(R) Core(TM) i7-11700 CPU',
+        chassis_type: 'DESKTOP',
+        gpu_model: 'Intel UHD Graphics 750',
+        monitor_count: 2,
+        power_plan: 'HIGH_PERFORMANCE',
+        ram_total_mb: 16384,
+        disk_type: 'NVMe SSD',
+      },
+      metrics: { cpu_usage_pct: 40, ram_usage_pct: 50, disk_usage_pct: 30, temperature_c: 48, idle_seconds: 5 },
+    },
+  });
+
+  // Atualiza CPU ao vivo via header X-Agent-Cpu-Pct no polling
+  const pollCpu = await requestJson('GET', '/api/agent/pending', {
+    headers: {
+      'X-Agent-Uuid': 'agt-usf-nso-rec01',
+      'X-Agent-Token': 'tok-usf-nso-rec01-secret',
+      'X-Agent-Cpu-Pct': '55',
+    },
+  });
+  assert.equal(pollCpu.status, 200);
+  const pcOnRefreshed = repository.machines.find((m) => m.id === pcOn.id);
+  assert.equal(Number(pcOnRefreshed.cpu_usage_pct), 55);
+
+  await repository.markMachineOfflineById(pcOff.id);
+
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  // Cria impressora e switch ONLINE na unidade 1
+  const devSw = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'Switch Core Energia 24P',
+      device_type: 'SWITCH',
+      ip_address: '10.14.9.2',
+      model: 'TL-SG1024DE',
+    },
+  });
+  assert.equal(devSw.status, 201);
+  const swObj = repository.networkDevices.find((d) => d.id === devSw.data.device.id);
+  swObj.health_status = 'ONLINE';
+
+  // 3. Verifica tarifa padrão de Ipojuca-PE (Neoenergia Pernambuco)
+  const cfg0 = await requestJson('GET', '/api/energy/settings', { headers: viewerHdr });
+  assert.equal(cfg0.status, 200);
+  assert.equal(cfg0.data.settings.city_name, 'Ipojuca - PE');
+  assert.equal(cfg0.data.settings.utility_provider, 'Neoenergia Pernambuco');
+  assert.equal(cfg0.data.settings.kwh_tariff_brl, 1.125);
+
+  // 4. Simula 60 min no expediente (11:00 Recife = 14:00 UTC quarta) + 60 min fora do expediente (20:00 Recife = 23:00 UTC)
+  repository.energyHourlyRollups.clear();
+  await repository.sampleFleetEnergyTick(new Date('2026-12-09T14:00:00Z'), { deltaMinutes: 60 });
+  await repository.sampleFleetEnergyTick(new Date('2026-12-09T23:00:00Z'), { deltaMinutes: 60 });
+
+  const ovAll = await requestJson('GET', '/api/energy/overview?days=30&unit_id=1&asset_scope=ALL', { headers: viewerHdr });
+  assert.equal(ovAll.status, 200);
+  assert.ok(ovAll.data.real_consumption.live_watts > 0);
+  assert.ok(ovAll.data.real_consumption.period_kwh > 0);
+  assert.ok(ovAll.data.real_consumption.after_hours_kwh > 0, 'Deve contabilizar desperdício fora do expediente às 20h');
+  assert.ok(ovAll.data.real_consumption.high_performance_count >= 1);
+
+  // Modo Projeção por Frota Instalada inclui PC desligado (hora / dia / mês)!
+  assert.ok(ovAll.data.installed_capacity.total_assets >= 3);
+  assert.ok(ovAll.data.installed_capacity.per_hour.kwh > 0);
+  assert.ok(ovAll.data.installed_capacity.per_day.cost_brl > ovAll.data.installed_capacity.per_hour.cost_brl);
+  assert.ok(ovAll.data.installed_capacity.per_month.cost_brl > ovAll.data.installed_capacity.per_day.cost_brl);
+
+  // PC desligado acumulou 0 kWh real, mas tem projeção instalada > 0!
+  const pcOffRow = ovAll.data.top_consumers.find((c) => c.asset_type === 'MACHINE' && c.asset_id === pcOff.id);
+  assert.ok(pcOffRow);
+  assert.equal(pcOffRow.live_watts, 0);
+  assert.equal(pcOffRow.period_kwh, 0);
+  assert.ok(pcOffRow.installed_month_brl > 0, 'PC desligado deve constar na projeção instalada (hora/dia/mês)');
+
+  // Filtro de escopo (Só PCs vs Só Rede)
+  const ovNet = await requestJson('GET', '/api/energy/overview?days=30&unit_id=1&asset_scope=NETWORK', { headers: viewerHdr });
+  assert.equal(ovNet.status, 200);
+  assert.ok(ovNet.data.top_consumers.every((c) => c.asset_type === 'NETWORK_DEVICE'));
+
+  // 5. RBAC + Alteração de tarifa (bandeira amarela) + Unidade 24h + Calibração manual
+  assert.equal((await requestJson('PUT', '/api/energy/settings', { headers: viewerHdr, body: { kwh_tariff_brl: 1.0 } })).status, 403);
+  assert.equal((await requestJson('PUT', '/api/energy/settings', { headers: techHdr, body: { kwh_tariff_brl: 1.0 } })).status, 403);
+
+  const updSet = await requestJson('PUT', '/api/energy/settings', {
+    headers: adminHdr,
+    body: { kwh_tariff_brl: 0.95, tariff_flag: 'YELLOW' },
+  });
+  assert.equal(updSet.status, 200);
+  assert.equal(updSet.data.settings.effective_tariff_brl, 0.96885);
+
+  const upd24h = await requestJson('PUT', '/api/energy/units/1/settings', {
+    headers: adminHdr,
+    body: { is_24h: true },
+  });
+  assert.equal(upd24h.status, 200);
+  assert.equal(upd24h.data.unit_setting.is_24h, true);
+
+  // Novo tick às 20h na unidade marcada 24h NÃO conta como desperdício fora do expediente
+  repository.energyHourlyRollups.clear();
+  await repository.sampleFleetEnergyTick(new Date('2026-12-09T23:00:00Z'), { deltaMinutes: 60 });
+  const ov24h = await requestJson('GET', '/api/energy/overview?days=30&unit_id=1', { headers: viewerHdr });
+  assert.equal(ov24h.data.real_consumption.after_hours_kwh, 0, 'Unidade 24h não deve marcar plantão noturno como desperdício');
+
+  // Calibração manual de Watts em máquina (ADMIN_N2) + Detalhe individual da estação
+  const calRes = await requestJson('PUT', `/api/energy/machines/${pcOn.id}/calibration`, {
+    headers: adminHdr,
+    body: { custom_idle_watts: 40, custom_active_watts: 90 },
+  });
+  assert.equal(calRes.status, 200);
+  assert.equal(calRes.data.detail.live_estimate.estimation_source, 'CALIBRATED');
+  assert.ok(calRes.data.detail.live_estimate.total_watts >= 40 && calRes.data.detail.live_estimate.total_watts <= 90);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'ENERGY_SETTINGS_UPDATED'));
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'MACHINE_ENERGY_CALIBRATED'));
+
+  // Restaura configuração padrão de Ipojuca-PE para não impactar testes futuros
+  await requestJson('PUT', '/api/energy/units/1/settings', { headers: adminHdr, body: { is_24h: false } });
+  await requestJson('PUT', '/api/energy/settings', {
+    headers: adminHdr,
+    body: { kwh_tariff_brl: 1.125, tariff_flag: 'GREEN' },
+  });
 });

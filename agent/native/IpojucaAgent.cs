@@ -30,14 +30,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.10.2.0")]
+[assembly: AssemblyVersion("2.11.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.10.2-native-exe";
-        public const string DISPLAY_VERSION = "2.10.2";
+        public const string CURRENT_VERSION = "2.11.0-native-exe";
+        public const string DISPLAY_VERSION = "2.11.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1368,6 +1368,8 @@ namespace IpojucaRMM
         private volatile bool _networkIpDirty = true;
         private string _cachedPrimaryIp = "";
         private DateTime _lastIpCheckUtc = DateTime.MinValue;
+        private DateTime _lastCpuPollSampleUtc = DateTime.MinValue;
+        private double? _cachedPollCpuPct = null;
         private NetworkAddressChangedEventHandler _netChangedHandler;
 
         public AgentConfig Config { get { return _config; } }
@@ -2259,6 +2261,16 @@ namespace IpojucaRMM
                         }
                     }
 
+                    if (!_cachedPollCpuPct.HasValue || (DateTime.UtcNow - _lastCpuPollSampleUtc).TotalSeconds >= 60.0)
+                    {
+                        _lastCpuPollSampleUtc = DateTime.UtcNow;
+                        try
+                        {
+                            _cachedPollCpuPct = HardwareCollector.MeasureLiveCpuPercent();
+                        }
+                        catch { }
+                    }
+
                     string url = _config.BackendUrl.TrimEnd('/') +
                         "/api/agent/pending?agent_uuid=" + Uri.EscapeDataString(_config.AgentUuid) +
                         "&agent_version=" + Uri.EscapeDataString(AgentConfig.CURRENT_VERSION) +
@@ -2277,6 +2289,10 @@ namespace IpojucaRMM
                     if (!string.IsNullOrEmpty(_cachedPrimaryIp))
                     {
                         req.Headers["X-Agent-IP"] = _cachedPrimaryIp;
+                    }
+                    if (_cachedPollCpuPct.HasValue)
+                    {
+                        req.Headers["X-Agent-Cpu-Pct"] = _cachedPollCpuPct.Value.ToString("0.0", CultureInfo.InvariantCulture);
                     }
 
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
@@ -4903,7 +4919,7 @@ namespace IpojucaRMM
             catch { }
         }
 
-        private static double MeasureLiveCpuPercent()
+        public static double MeasureLiveCpuPercent()
         {
             try
             {
@@ -5265,17 +5281,32 @@ namespace IpojucaRMM
             }
             catch { }
 
+            // 5. Ciclo #73: Perfil energetico somente leitura (Chassi, GPU, Monitores, Plano de Energia e Bateria)
+            string chassisType = CollectChassisType();
+            string gpuModel = CollectGpuModel();
+            int? monitorCount = CollectMonitorCount();
+            string powerPlan = CollectActivePowerPlan();
+            bool batteryPresent;
+            bool batteryOnAc;
+            int? batteryDischargeMw;
+            CollectBatteryTelemetry(out batteryPresent, out batteryOnAc, out batteryDischargeMw);
+
             return new Dictionary<string, object>
             {
                 { "hostname", hostname },
                 { "manufacturer", manufacturer },
                 { "model", model },
+                { "chassis_type", chassisType },
                 { "serial_number", serialNumber },
                 { "smbios_uuid", smbiosUuid },
                 { "cpu_model", cpuModel },
                 { "processor", cpuModel },
                 { "cpu_cores", cpuCores },
                 { "cpu_threads", cpuThreads },
+                { "gpu_model", gpuModel },
+                { "monitor_count", monitorCount.HasValue ? (object)monitorCount.Value : null },
+                { "power_plan", powerPlan },
+                { "battery_present", batteryPresent },
                 { "ram_total_mb", ramTotalMb > 0 ? (object)ramTotalMb : null },
                 { "ram_total_gb", ramTotalMb > 0 ? (object)Math.Round(ramTotalMb / 1024.0, 1) : null },
                 { "disk_type", diskType },
@@ -5286,6 +5317,180 @@ namespace IpojucaRMM
                 { "mac_address", macAddress },
                 { "inventory_collected_at", DateTime.UtcNow.ToString("o") }
             };
+        }
+
+        public static string MapSmbiosChassisType(int code)
+        {
+            if (code == 8 || code == 9 || code == 10 || code == 14 || code == 30 || code == 31 || code == 32)
+                return "LAPTOP";
+            if (code == 13)
+                return "ALL_IN_ONE";
+            if (code == 34 || code == 35 || code == 36)
+                return "MINI_PC";
+            if (code == 17 || code == 23 || code == 28 || code == 29)
+                return "SERVER";
+            if (code == 3 || code == 4 || code == 5 || code == 6 || code == 7 || code == 15 || code == 16)
+                return "DESKTOP";
+            return "UNKNOWN";
+        }
+
+        public static string CollectChassisType()
+        {
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT ChassisTypes FROM Win32_SystemEnclosure"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        ushort[] arr = obj["ChassisTypes"] as ushort[];
+                        if (arr != null && arr.Length > 0)
+                        {
+                            string mapped = MapSmbiosChassisType((int)arr[0]);
+                            if (mapped != "UNKNOWN") return mapped;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "UNKNOWN";
+        }
+
+        public static string CollectGpuModel()
+        {
+            string primary = null;
+            string dedicated = null;
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        string name = obj["Name"] != null ? obj["Name"].ToString().Trim() : "";
+                        if (string.IsNullOrEmpty(name)) continue;
+                        if (primary == null) primary = name;
+                        string low = name.ToLowerInvariant();
+                        if (low.Contains("nvidia") || low.Contains("geforce") || low.Contains("quadro") ||
+                            low.Contains("rtx") || low.Contains("gtx") || low.Contains("radeon rx") || low.Contains("radeon pro"))
+                        {
+                            dedicated = name;
+                        }
+                    }
+                }
+            }
+            catch { }
+            string picked = dedicated ?? primary;
+            if (!string.IsNullOrEmpty(picked) && picked.Length > 120) picked = picked.Substring(0, 120);
+            return picked;
+        }
+
+        public static int? CollectMonitorCount()
+        {
+            try
+            {
+                int activeCnt = 0;
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher(@"root\WMI", "SELECT Active FROM WmiMonitorBasicDisplayParams WHERE Active = True"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        activeCnt++;
+                    }
+                }
+                if (activeCnt > 0) return Math.Min(8, activeCnt);
+            }
+            catch { }
+
+            try
+            {
+                int cnt = 0;
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT DeviceID FROM Win32_DesktopMonitor"))
+                {
+                    foreach (ManagementObject obj in s.Get()) { cnt++; }
+                }
+                if (cnt > 0) return Math.Min(8, cnt);
+            }
+            catch { }
+            return null;
+        }
+
+        public static string ParsePowerCfgSchemeGuid(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output)) return "UNKNOWN";
+            string low = output.ToLowerInvariant();
+            if (low.Contains("381b4222-f694-41f0-9685-ff5bb260df2e")) return "BALANCED";
+            if (low.Contains("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")) return "HIGH_PERFORMANCE";
+            if (low.Contains("a1841308-3541-4fab-bc81-f71556f20b4a")) return "POWER_SAVER";
+            if (low.Contains("e9a42b02-d5df-448d-aa00-03f14749eb61")) return "ULTIMATE";
+            if (low.Contains("alto desempenho") || low.Contains("high performance")) return "HIGH_PERFORMANCE";
+            if (low.Contains("economia de energia") || low.Contains("power saver")) return "POWER_SAVER";
+            if (low.Contains("desempenho maximo") || low.Contains("desempenho máximo") || low.Contains("ultimate")) return "ULTIMATE";
+            if (low.Contains("equilibrado") || low.Contains("balanced")) return "BALANCED";
+            return "UNKNOWN";
+        }
+
+        public static string CollectActivePowerPlan()
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("powercfg.exe", "/getactivescheme");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null)
+                    {
+                        string stdout = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit(2500);
+                        return ParsePowerCfgSchemeGuid(stdout);
+                    }
+                }
+            }
+            catch { }
+            return "UNKNOWN";
+        }
+
+        public static void CollectBatteryTelemetry(out bool batteryPresent, out bool batteryOnAc, out int? dischargeMw)
+        {
+            batteryPresent = false;
+            batteryOnAc = true;
+            dischargeMw = null;
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT BatteryStatus FROM Win32_Battery"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        batteryPresent = true;
+                        int st = obj["BatteryStatus"] != null ? Convert.ToInt32(obj["BatteryStatus"]) : 2;
+                        batteryOnAc = (st == 2 || st == 6 || st == 7 || st == 8 || st == 9);
+                        break;
+                    }
+                }
+            }
+            catch { }
+
+            if (!batteryPresent) return;
+
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher(@"root\WMI", "SELECT PowerOnline, DischargeRate FROM BatteryStatus"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        if (obj["PowerOnline"] != null)
+                            batteryOnAc = Convert.ToBoolean(obj["PowerOnline"]);
+                        if (obj["DischargeRate"] != null)
+                        {
+                            long rate = Convert.ToInt64(obj["DischargeRate"]);
+                            if (rate > 0 && rate < 500000)
+                                dischargeMw = (int)rate;
+                        }
+                        break;
+                    }
+                }
+            }
+            catch { }
         }
 
         public static Dictionary<string, object> CollectMetrics()
@@ -5336,6 +5541,11 @@ namespace IpojucaRMM
 
             double? temperatureC = ReadRealTemperatureC();
             long idleSeconds = GetIdleSeconds();
+            string powerPlan = CollectActivePowerPlan();
+            bool batteryPresent;
+            bool batteryOnAc;
+            int? batteryDischargeMw;
+            CollectBatteryTelemetry(out batteryPresent, out batteryOnAc, out batteryDischargeMw);
 
             return new Dictionary<string, object>
             {
@@ -5345,7 +5555,11 @@ namespace IpojucaRMM
                 { "temperature_c", temperatureC.HasValue ? (object)temperatureC.Value : null },
                 { "uptime_seconds", uptimeSeconds },
                 { "idle_seconds", idleSeconds },
-                { "spooler_running", spoolerRunning }
+                { "spooler_running", spoolerRunning },
+                { "power_plan", powerPlan },
+                { "battery_present", batteryPresent },
+                { "battery_on_ac", batteryOnAc },
+                { "battery_discharge_mw", batteryDischargeMw.HasValue ? (object)batteryDischargeMw.Value : null }
             };
         }
     }
@@ -10953,6 +11167,14 @@ namespace IpojucaRMM
                 if (evHostJob == null || Convert.ToString(evHostJob["printer_hostname"]) != "NPI112250") return 85;
                 if (Convert.ToString(evHostJob["user_name"]) != "joao.triagem" || Convert.ToInt32(evHostJob["pages"]) != 3) return 86;
                 if (evHostJob.ContainsKey("document_name")) return 87;
+
+                // 9. Ciclo #73: Mapeamento SMBIOS de Chassi e Parser de Plano de Energia (somente leitura)
+                if (HardwareCollector.MapSmbiosChassisType(10) != "LAPTOP") return 88;
+                if (HardwareCollector.MapSmbiosChassisType(35) != "MINI_PC") return 89;
+                if (HardwareCollector.MapSmbiosChassisType(13) != "ALL_IN_ONE") return 90;
+                if (HardwareCollector.MapSmbiosChassisType(3) != "DESKTOP") return 91;
+                if (HardwareCollector.ParsePowerCfgSchemeGuid("GUID do Esquema de Energia: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c (Alto desempenho)") != "HIGH_PERFORMANCE") return 92;
+                if (HardwareCollector.ParsePowerCfgSchemeGuid("Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e (Balanced)") != "BALANCED") return 93;
 
                 Console.WriteLine("PROBE_SELFTEST_OK");
                 return 0;

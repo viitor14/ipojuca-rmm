@@ -1441,6 +1441,8 @@ function DashboardApp() {
   const [networkDevices, setNetworkDevices] = useState([]);
   const [networkAlerts, setNetworkAlerts] = useState([]);
   const [networkSyncNonce, setNetworkSyncNonce] = useState(0);
+  const [energySyncNonce, setEnergySyncNonce] = useState(0);
+  const [energyByUnit, setEnergyByUnit] = useState({});
   const [latestDiscoveryEvent, setLatestDiscoveryEvent] = useState(null);
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState(null);
   const [settingsInitialSection, setSettingsInitialSection] = useState(null);
@@ -1617,12 +1619,13 @@ function DashboardApp() {
 
   const loadAllData = useCallback(async (token, unitId, machineId) => {
     try {
-      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes] = await Promise.all([
+      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes, energyRes] = await Promise.all([
         rmmApi.getUnits(token),
         rmmApi.getMachines(token),
         rmmApi.getTaskCatalog(token),
         rmmApi.getAlerts(token),
         rmmApi.getNetworkDevices(token).catch(() => ({ devices: [], open_alerts: [] })),
+        rmmApi.getEnergyOverview(token, { days: 30 }).catch(() => null),
       ]);
       const loadedAll = machinesRes.machines || [];
       const loadedUnitMachines = loadedAll.filter(
@@ -1634,6 +1637,11 @@ function DashboardApp() {
       setAlerts(alertsRes.alerts || []);
       setNetworkDevices(netDevRes.devices || []);
       setNetworkAlerts(netDevRes.open_alerts || []);
+      if (energyRes?.by_unit) {
+        const eMap = {};
+        for (const u of energyRes.by_unit) eMap[Number(u.unit_id)] = u;
+        setEnergyByUnit(eMap);
+      }
 
       const targetId =
         machineId && loadedUnitMachines.some((m) => m.id === Number(machineId))
@@ -1871,6 +1879,19 @@ function DashboardApp() {
       },
       onNetworkPrintUpdated: () => {
         setNetworkSyncNonce((n) => n + 1);
+      },
+      onEnergyUpdated: () => {
+        setEnergySyncNonce((n) => n + 1);
+        rmmApi
+          .getEnergyOverview(token, { days: 30 })
+          .then((res) => {
+            if (res?.by_unit) {
+              const eMap = {};
+              for (const u of res.by_unit) eMap[Number(u.unit_id)] = u;
+              setEnergyByUnit(eMap);
+            }
+          })
+          .catch(() => {});
       },
     });
 
@@ -3192,6 +3213,7 @@ function DashboardApp() {
               requestedTab={drawerTabRequest}
               policySyncNonce={policySyncNonce}
               remoteSyncNonce={remoteSyncNonce}
+              energySyncNonce={energySyncNonce}
               onManageMachinePolicies={(targetMachine) => {
                 setSettingsInitialSection('POLICIES');
                 setPolicyTargetMachine(targetMachine || null);
@@ -3412,6 +3434,7 @@ function DashboardApp() {
                   units={units}
                   allMachines={allMachines}
                   networkDevices={networkDevices}
+                  energyByUnit={energyByUnit}
                   nowTimestamp={nowTimestamp}
                   socketConnected={socketConnected}
                   onOpenUnitInMap={handleOpenUnitFromOverview}
@@ -3468,7 +3491,12 @@ function DashboardApp() {
                   networkAlerts={networkAlerts}
                   currentUser={auth.user}
                   latestAuditEvent={latestAuditEvent}
+                  energySyncNonce={energySyncNonce}
                   onOpenMachineInMap={handleOpenMachineInMap}
+                  onOpenEnergySettings={() => {
+                    setSettingsInitialSection('ENERGY');
+                    setActiveModule('SETTINGS');
+                  }}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
               )}

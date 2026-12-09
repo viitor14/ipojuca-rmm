@@ -886,6 +886,7 @@ export function NetworkOverviewView({
   units = [],
   allMachines = [],
   networkDevices = [],
+  energyByUnit = {},
   nowTimestamp,
   socketConnected = false,
   onOpenUnitInMap,
@@ -1886,6 +1887,19 @@ export function NetworkOverviewView({
                             {card.netSummary.issues > 0 ? ` (${card.netSummary.issues} alerta)` : ''}
                           </span>
                         )}
+                        {energyByUnit[card.id] &&
+                          (energyByUnit[card.id].live_watts > 0 || energyByUnit[card.id].installed_month_brl > 0) && (
+                            <span
+                              title={`Potência agora: ${Math.round(energyByUnit[card.id].live_watts || 0)} W · Projeção frota: R$ ${Number(energyByUnit[card.id].installed_month_brl || 0).toFixed(2)}/mês`}
+                              style={{ color: '#2D6A4F', fontWeight: 600 }}
+                            >
+                              {Math.round(energyByUnit[card.id].live_watts || 0)}W · R${' '}
+                              {Number(energyByUnit[card.id].installed_month_brl || 0).toLocaleString('pt-BR', {
+                                maximumFractionDigits: 0,
+                              })}
+                              /mês
+                            </span>
+                          )}
                       </div>
                       <span>
                         {card.availabilityPct === null ? '—' : `${card.availabilityPct}%`}

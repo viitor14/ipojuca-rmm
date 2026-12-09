@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
-import { IconRefresh, IconSearch, IconMapPin, IconDownload } from './Icons';
+import { EnergyMonitoringView } from './EnergyMonitoringView';
+import { IconRefresh, IconSearch, IconMapPin, IconDownload, IconPower } from './Icons';
 
 const PageContainer = styled.div`
   max-width: 1380px;
@@ -376,6 +377,11 @@ const ACTION_LABELS = {
   SECURITY_BLOCKED_TASK_RESULT_SPOOF: 'Spoof de tarefa bloqueado',
   SECURITY_BLOCKED_ACTIVE_AGENT_REBIND: 'Rebind ativo bloqueado',
   HARDWARE_KEY_CONFLICT: 'Conflito de hardware',
+  NETWORK_DEVICE_IP_CHANGED: 'IP DHCP atualizado automaticamente',
+  ENERGY_SETTINGS_UPDATED: 'Tarifa de energia atualizada',
+  UNIT_ENERGY_SETTINGS_UPDATED: 'Regime 24h/expediente da unidade atualizado',
+  MACHINE_ENERGY_CALIBRATED: 'Potência (W) da estação calibrada',
+  NETDEV_ENERGY_CALIBRATED: 'Potência (W) do ativo calibrada',
 };
 
 function sanitizeCsvCell(value) {
@@ -446,7 +452,9 @@ export function MonitoringAuditView({
   networkAlerts = [],
   currentUser,
   latestAuditEvent = null,
+  energySyncNonce = 0,
   onOpenMachineInMap,
+  onOpenEnergySettings,
   onRefreshFleet,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
@@ -690,15 +698,26 @@ export function MonitoringAuditView({
       <TabBar>
         <TabBtn
           type="button"
+          data-monitoring-tab="ALERTS"
           $active={activeTab === 'ALERTS'}
           onClick={() => setActiveTab('ALERTS')}
         >
           <span>Alertas da frota</span>
           <span className="t-badge">{alertKpis.open}</span>
         </TabBtn>
+        <TabBtn
+          type="button"
+          data-monitoring-tab="ENERGY"
+          $active={activeTab === 'ENERGY'}
+          onClick={() => setActiveTab('ENERGY')}
+        >
+          <IconPower size={13} />
+          <span>Consumo de Energia</span>
+        </TabBtn>
         {isAdmin && (
           <TabBtn
             type="button"
+            data-monitoring-tab="AUDIT"
             $active={activeTab === 'AUDIT'}
             onClick={() => setActiveTab('AUDIT')}
           >
@@ -708,7 +727,19 @@ export function MonitoringAuditView({
         )}
       </TabBar>
 
-      {activeTab === 'ALERTS' ? (
+      {activeTab === 'ENERGY' ? (
+        <EnergyMonitoringView
+          token={token}
+          units={units}
+          currentUser={currentUser}
+          energySyncNonce={energySyncNonce}
+          onOpenMachineInMap={(machineId) => {
+            const m = allMachines.find((x) => Number(x.id) === Number(machineId));
+            if (m && onOpenMachineInMap) onOpenMachineInMap(m);
+          }}
+          onOpenEnergySettings={onOpenEnergySettings}
+        />
+      ) : activeTab === 'ALERTS' ? (
         <>
           <KpiBand>
             <KpiCell $color="#B45309">

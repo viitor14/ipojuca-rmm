@@ -1198,4 +1198,20 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 
 **Parecer do Gate de Qualidade — Ciclo #72.2:** **APROVADO PELO `@qa` E `@security`**.
 
+---
+
+## Ciclo #73 — Monitoramento & Gestão de Consumo de Energia Elétrica (`v2.11.0`) — 2026-12-09
+
+**Escopo Homologado:** Migration `18_energy_monitoring.sql` (`energy_settings` com tarifa real de **Ipojuca - PE / Neoenergia Pernambuco Grupo B3** `R$ 1,125/kWh`, `unit_energy_settings` com regime 24h por unidade, `energy_hourly_rollups` com retenção 180d e colunas de perfil energético em `machines`/`network_devices`), motor físico `backend/src/services/energyEstimator.js` (catálogo TDP de CPUs Intel/AMD, inferência de chassi, leitura real `mW` em notebooks e perfil de ativos de rede sem dupla contagem em nobreaks), worker acumulador 60s em `server.js` (`0 Wh` offline), rotas `/api/energy/*` com RBAC e auditoria, agente nativo **`v2.11.0-native-exe`** (telemetria energética somente leitura sem otimização remota, conforme aprovado), telas **`Monitoramento → Consumo de Energia`** (modos *Consumo Real* + *Projeção por Frota Hora/Dia/Mês*), **`Configurações → Energia e Tarifa`**, cartão compacto no **`DiagnosticDrawer`** e indicador nos cards do **`Rede (NOC)`**.
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`34/34` PASS** (`fail 0`, `7,01s`), incluindo **Suíte #34** (precisão do estimador físico desktop/mini-PC/notebook `SENSOR_BATTERY` mW/offline `0 W`, nobreak sem dupla contagem, acumulação horária separando expediente vs fora do expediente em `America/Recife`, exceção unidade `24h`, projeção instalada `hora/dia/mês` incluindo PC desligado, filtro de escopo PCs/Rede, atualização `X-Agent-Cpu-Pct` no polling, tarifa/bandeira ANEEL, calibração manual e RBAC `403` em `VIEWER`/`TECH_N1`). | **APROVADO** |
+| **Agente Nativo `v2.11.0-native-exe` & Self-Tests** | `csc.exe` compilação limpa para `backend/public/IpojucaRMM-Setup.exe` (`241.152 B`, FileVersion `2.11.0.0`, SHA-256 `e72f1cb8d5e0c8c9eb20742202fa452f1b5eda857e4b306f2bed44e64a41dd2b`); `--test-probe` → **`PROBE_SELFTEST_OK` (`exit 0`)** (incluindo `MapSmbiosChassisType` e `ParsePowerCfgSchemeGuid`), `--test-policy` → **`exit 0`**, `--test-remote` → **`exit 0`**. | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`687` módulos em `7,35s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo73_energy.mjs`)** | **`QA_CICLO73_ALL_PASS`** (`T1`–`T7`) — `Monitoramento → Consumo de Energia` nos modos *Consumo Real* (`208 W`, curva expediente × noturno, simulador economia) e *Projeção por Frota* (`R$/hora`, `R$/dia`, `R$/mês` incluindo PC desligado `USF-NSO-FARM03`), ausência confirmada de botões de otimização remota, filtro de escopo PCs/Rede, `Configurações → Energia e Tarifa` (tarifa + bandeira Amarela `R$ 1,06885/kWh` + unidade 24h), drill-down para `DiagnosticDrawer` (`113 W agora`, `Real 30d`, `Projeção/mês`, `Calibrar (W)`), resumo no Painel NOC, RBAC `VIEWER` somente leitura, `1280×720` zero overflow, `jsErrors = []`, `httpErrors = []`. | **APROVADO** |
+
+**Parecer do Gate de Qualidade — Ciclo #73:** **APROVADO PELO `@qa` E `@security`**.
+
+
 

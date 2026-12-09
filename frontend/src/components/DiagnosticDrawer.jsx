@@ -2123,6 +2123,7 @@ export function DiagnosticDrawer({
   requestedTab = null,
   policySyncNonce = 0,
   remoteSyncNonce = 0,
+  energySyncNonce = 0,
   onManageMachinePolicies = null,
   onOpenRemoteSettings = null,
   onDispatchTask,
@@ -2137,6 +2138,10 @@ export function DiagnosticDrawer({
   const [busyTask, setBusyTask] = useState(null);
   const [effectivePolicy, setEffectivePolicy] = useState(null);
   const [remoteStatus, setRemoteStatus] = useState(null);
+  const [energyDetail, setEnergyDetail] = useState(null);
+  const [energyCalOpen, setEnergyCalOpen] = useState(false);
+  const [energyCalForm, setEnergyCalForm] = useState({ idle: "", active: "" });
+  const [energyCalBusy, setEnergyCalBusy] = useState(false);
   const [remoteModal, setRemoteModal] = useState({
     open: false,
     step: "CONFIRM", // 'CONFIRM' | 'ACTIVE'
@@ -2198,6 +2203,32 @@ export function DiagnosticDrawer({
       cancelled = true;
     };
   }, [token, currentMachineId, policySyncNonce]);
+
+  useEffect(() => {
+    if (!token || !currentMachineId) {
+      setEnergyDetail(null);
+      setEnergyCalOpen(false);
+      return undefined;
+    }
+    let cancelled = false;
+    rmmApi
+      .getMachineEnergyDetail(token, currentMachineId, 30)
+      .then((res) => {
+        if (!cancelled) {
+          setEnergyDetail(res || null);
+          setEnergyCalForm({
+            idle: res?.calibration?.custom_idle_watts != null ? String(res.calibration.custom_idle_watts) : "",
+            active: res?.calibration?.custom_active_watts != null ? String(res.calibration.custom_active_watts) : "",
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEnergyDetail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentMachineId, energySyncNonce]);
 
   useEffect(() => {
     if (!token || !currentMachineId) {
@@ -3101,6 +3132,179 @@ export function DiagnosticDrawer({
                       <dd>{fixTextEncoding(machine.os_version || "Windows")}</dd>
                     </SpecRow>
                   </SpecRowsList>
+
+                  {energyDetail && (() => {
+                    const live = energyDetail.live_estimate || {};
+                    const proj = energyDetail.installed_projection || {};
+                    const per = energyDetail.period_summary || {};
+                    const hw = energyDetail.hardware_profile || {};
+                    const isAdminRole = currentUser?.role === "ADMIN_N2";
+                    const planTxt =
+                      hw.power_plan === "HIGH_PERFORMANCE"
+                        ? "Alto Desempenho"
+                        : hw.power_plan === "POWER_SAVER"
+                          ? "Economia"
+                          : hw.power_plan === "BALANCED"
+                            ? "Equilibrado"
+                            : "Padrão";
+
+                    async function handleSaveCalibration(clear = false) {
+                      if (!token || !currentMachineId) return;
+                      setEnergyCalBusy(true);
+                      try {
+                        const res = await rmmApi.updateMachineEnergyCalibration(
+                          token,
+                          currentMachineId,
+                          clear
+                            ? { custom_idle_watts: null, custom_active_watts: null }
+                            : {
+                                custom_idle_watts: energyCalForm.idle !== "" ? Number(energyCalForm.idle) : null,
+                                custom_active_watts: energyCalForm.active !== "" ? Number(energyCalForm.active) : null,
+                              }
+                        );
+                        if (res?.detail) setEnergyDetail(res.detail);
+                        setEnergyCalOpen(false);
+                        setFeedback({
+                          type: "ok",
+                          text: clear
+                            ? "Calibração manual removida — cálculo automático por hardware restaurado."
+                            : "Potência (W) calibrada com sucesso para esta estação.",
+                        });
+                      } catch (err) {
+                        setFeedback({ type: "err", text: err.message });
+                      } finally {
+                        setEnergyCalBusy(false);
+                      }
+                    }
+
+                    return (
+                      <PolicySummaryCard data-machine-energy-card="true" style={{ marginTop: 10 }}>
+                        <div className="ps-top">
+                          <span className="ps-title">
+                            <IconPower size={13} />
+                            <span>Consumo de energia</span>
+                          </span>
+                          <span
+                            className="ps-pill"
+                            style={{
+                              background: live.total_watts > 0 ? "rgba(45,106,79,0.12)" : "rgba(100,116,139,0.12)",
+                              color: live.total_watts > 0 ? "#166534" : "#475569",
+                              fontFamily: "monospace",
+                            }}
+                          >
+                            {live.total_watts > 0 ? `${Math.round(live.total_watts)} W agora` : "0 W (offline)"}
+                          </span>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ background: "#fff", border: "1px solid rgba(30,36,32,0.08)", borderRadius: 6, padding: "6px 7px" }}>
+                            <div style={{ fontSize: "0.62rem", color: "#64748B", fontWeight: 600 }}>Real (30d)</div>
+                            <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "0.78rem" }}>
+                              R$ {Number(per.cost_brl || 0).toFixed(2).replace(".", ",")}
+                            </div>
+                            <div style={{ fontSize: "0.62rem", color: "#64748B" }}>
+                              {Number(per.kwh || 0).toFixed(2).replace(".", ",")} kWh
+                            </div>
+                          </div>
+                          <div style={{ background: "#fff", border: "1px solid rgba(30,36,32,0.08)", borderRadius: 6, padding: "6px 7px" }}>
+                            <div style={{ fontSize: "0.62rem", color: "#64748B", fontWeight: 600 }}>Projeção/mês</div>
+                            <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "0.78rem", color: "#166534" }}>
+                              R$ {Number(proj.cost_per_month_brl || 0).toFixed(2).replace(".", ",")}
+                            </div>
+                            <div style={{ fontSize: "0.62rem", color: "#64748B" }}>
+                              R$ {Number(proj.cost_per_day_brl || 0).toFixed(2).replace(".", ",")}/dia
+                            </div>
+                          </div>
+                          <div style={{ background: "#fff", border: "1px solid rgba(30,36,32,0.08)", borderRadius: 6, padding: "6px 7px" }}>
+                            <div style={{ fontSize: "0.62rem", color: "#64748B", fontWeight: 600 }}>Fora exped.</div>
+                            <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "0.78rem", color: per.after_hours_cost_brl > 0 ? "#B45309" : "#334155" }}>
+                              R$ {Number(per.after_hours_cost_brl || 0).toFixed(2).replace(".", ",")}
+                            </div>
+                            <div style={{ fontSize: "0.62rem", color: "#64748B" }}>
+                              {Number(per.after_hours_hours || 0).toFixed(1).replace(".", ",")}h
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="ps-counts">
+                          CPU {Math.round(live.breakdown?.cpu_watts || 0)}W · Plataforma{" "}
+                          {Math.round((live.breakdown?.platform_watts || 0) + (live.breakdown?.psu_loss_watts || 0))}W · Monitor{" "}
+                          {Math.round(live.breakdown?.monitors_watts || 0)}W · Plano: <strong>{planTxt}</strong>
+                        </div>
+
+                        {Array.isArray(live.warnings) && live.warnings.length > 0 && (
+                          <div className="ps-event">{live.warnings[0]}</div>
+                        )}
+
+                        {energyCalOpen && isAdminRole ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6, background: "#fff", padding: 8, borderRadius: 6, border: "1px solid rgba(30,36,32,0.1)" }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                              <label style={{ fontSize: "0.66rem", color: "#475569", display: "flex", flexDirection: "column", gap: 2 }}>
+                                Ocioso (W)
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="2500"
+                                  step="0.5"
+                                  placeholder="Ex.: 45"
+                                  value={energyCalForm.idle}
+                                  onChange={(e) => setEnergyCalForm((p) => ({ ...p, idle: e.target.value }))}
+                                  style={{ height: 28, padding: "0 6px", border: "1px solid #CBD5E1", borderRadius: 5, fontSize: "0.74rem" }}
+                                />
+                              </label>
+                              <label style={{ fontSize: "0.66rem", color: "#475569", display: "flex", flexDirection: "column", gap: 2 }}>
+                                Em uso (W)
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="2500"
+                                  step="0.5"
+                                  placeholder="Ex.: 85"
+                                  value={energyCalForm.active}
+                                  onChange={(e) => setEnergyCalForm((p) => ({ ...p, active: e.target.value }))}
+                                  style={{ height: 28, padding: "0 6px", border: "1px solid #CBD5E1", borderRadius: 5, fontSize: "0.74rem" }}
+                                />
+                              </label>
+                            </div>
+                            <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                              <button type="button" className="ps-link" disabled={energyCalBusy} onClick={() => handleSaveCalibration(true)}>
+                                Restaurar auto
+                              </button>
+                              <button type="button" className="ps-link" disabled={energyCalBusy} onClick={() => setEnergyCalOpen(false)}>
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                className="ps-link"
+                                disabled={energyCalBusy}
+                                style={{ background: "#2D6A4F", color: "#fff", borderColor: "#2D6A4F" }}
+                                onClick={() => handleSaveCalibration(false)}
+                              >
+                                {energyCalBusy ? "Salvando..." : "Salvar"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="ps-foot">
+                            <span>
+                              {energyDetail.city_name || "Ipojuca - PE"} · R$ {Number(energyDetail.effective_tariff_brl || 1.125).toFixed(3).replace(".", ",")}/kWh
+                            </span>
+                            {isAdminRole && (
+                              <button type="button" className="ps-link" onClick={() => setEnergyCalOpen(true)}>
+                                Calibrar (W)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </PolicySummaryCard>
+                    );
+                  })()}
                 </>
               )}
             </>
