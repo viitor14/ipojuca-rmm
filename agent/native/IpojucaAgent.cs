@@ -30,14 +30,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.10.1.0")]
+[assembly: AssemblyVersion("2.10.2.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.10.1-native-exe";
-        public const string DISPLAY_VERSION = "2.10.1";
+        public const string CURRENT_VERSION = "2.10.2-native-exe";
+        public const string DISPLAY_VERSION = "2.10.2";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1642,12 +1642,20 @@ namespace IpojucaRMM
             foreach (object item in rawJobs)
             {
                 Dictionary<string, object> dict = item as Dictionary<string, object>;
-                if (dict != null && dict.ContainsKey("device_id") && dict.ContainsKey("ip_address"))
+                if (dict == null || !dict.ContainsKey("device_id")) continue;
+                bool hasIp = dict.ContainsKey("ip_address") && dict["ip_address"] != null && !string.IsNullOrWhiteSpace(dict["ip_address"].ToString());
+                bool hasHost = dict.ContainsKey("hostname") && dict["hostname"] != null && !string.IsNullOrWhiteSpace(dict["hostname"].ToString());
+                bool hasMac = dict.ContainsKey("mac_address") && dict["mac_address"] != null && !string.IsNullOrWhiteSpace(dict["mac_address"].ToString());
+                if (hasIp || hasHost || hasMac)
                 {
                     jobs.Add(dict);
                 }
             }
             if (jobs.Count == 0) return;
+
+            string localIp = !string.IsNullOrEmpty(_cachedPrimaryIp)
+                ? _cachedPrimaryIp
+                : HardwareCollector.GetCurrentPrimaryIpAddress(_config.BackendUrl);
 
             _isProbingNetwork = true;
             ThreadPool.QueueUserWorkItem(_ =>
@@ -1658,7 +1666,7 @@ namespace IpojucaRMM
                     foreach (Dictionary<string, object> job in jobs)
                     {
                         if (_stopped) break;
-                        Dictionary<string, object> rep = NetworkProbeEngine.ProbeSingleDevice(job);
+                        Dictionary<string, object> rep = NetworkProbeEngine.ProbeSingleDevice(job, localIp);
                         if (rep != null) reports.Add(rep);
                     }
                     if (reports.Count > 0)
@@ -9630,6 +9638,168 @@ namespace IpojucaRMM
             return false;
         }
 
+        private static readonly object _macRelocateLock = new object();
+        private static readonly Dictionary<string, DateTime> _lastMacRelocateUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        public static string NormalizeMacStrict(string mac)
+        {
+            if (string.IsNullOrWhiteSpace(mac)) return null;
+            string cleaned = mac.Trim().Replace('-', ':').ToUpperInvariant();
+            if (!Regex.IsMatch(cleaned, @"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")) return null;
+            if (cleaned == "00:00:00:00:00:00" || cleaned == "FF:FF:FF:FF:FF:FF") return null;
+            return cleaned;
+        }
+
+        public static string NormalizeHostnameStrict(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim().TrimEnd('.');
+            if (s.Length == 0 || s.Length > 120) return null;
+            // Rejeita IPv4 puro e nomes reservados locais (@security anti-SSRF)
+            if (Regex.IsMatch(s, @"^\d{1,3}(\.\d{1,3}){3}$")) return null;
+            string low = s.ToLowerInvariant();
+            if (low == "localhost" || low == "localhost.localdomain" || low == "ip6-localhost" || low == "metadata.google.internal") return null;
+            if (!Regex.IsMatch(s, @"^[a-zA-Z0-9]([a-zA-Z0-9._-]{0,118}[a-zA-Z0-9])?$")) return null;
+            if (s.Contains("..")) return null;
+            return s;
+        }
+
+        public static string ResolvePrivateIpv4ByHostname(string hostname)
+        {
+            string norm = NormalizeHostnameStrict(hostname);
+            if (string.IsNullOrEmpty(norm)) return null;
+
+            List<string> candidates = new List<string>();
+            candidates.Add(norm);
+            if (norm.IndexOf('.') < 0) candidates.Add(norm + ".local");
+
+            foreach (string candidate in candidates)
+            {
+                try
+                {
+                    IPAddress[] addrs = Dns.GetHostAddresses(candidate);
+                    foreach (IPAddress a in addrs)
+                    {
+                        if (a != null && a.AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            string ipStr = a.ToString();
+                            if (IsPrivateIpv4Strict(ipStr)) return ipStr;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        public static string RelocateIpByMac(string expectedMac, string lastIp, string localIp)
+        {
+            string normMac = NormalizeMacStrict(expectedMac);
+            if (string.IsNullOrEmpty(normMac)) return null;
+
+            // Cooldown de 5 minutos por MAC para evitar varredura repetida de equipamentos realmente desligados
+            lock (_macRelocateLock)
+            {
+                DateTime lastRun;
+                if (_lastMacRelocateUtc.TryGetValue(normMac, out lastRun) && (DateTime.UtcNow - lastRun).TotalSeconds < 300)
+                    return null;
+                _lastMacRelocateUtc[normMac] = DateTime.UtcNow;
+            }
+
+            string refIp = IsPrivateIpv4Strict(lastIp) ? lastIp : (IsPrivateIpv4Strict(localIp) ? localIp : null);
+            if (string.IsNullOrEmpty(refIp)) return null;
+            string[] parts = refIp.Trim().Split('.');
+            if (parts.Length != 4) return null;
+            string prefix3 = parts[0] + "." + parts[1] + "." + parts[2];
+
+            string foundIp = null;
+            object foundLock = new object();
+            SemaphoreSlim sem = new SemaphoreSlim(24);
+            CountdownEvent done = new CountdownEvent(254);
+
+            for (int host = 1; host <= 254; host++)
+            {
+                string cand = prefix3 + "." + host;
+                if (string.Equals(cand, lastIp, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cand, localIp, StringComparison.OrdinalIgnoreCase))
+                {
+                    done.Signal();
+                    continue;
+                }
+
+                sem.Wait();
+                ThreadPool.QueueUserWorkItem(state =>
+                {
+                    string targetIp = (string)state;
+                    try
+                    {
+                        if (foundIp != null) return;
+                        string mac = ResolveMacViaArp(targetIp);
+                        if (!string.IsNullOrEmpty(mac) && string.Equals(mac, normMac, StringComparison.OrdinalIgnoreCase))
+                        {
+                            lock (foundLock)
+                            {
+                                if (foundIp == null) foundIp = targetIp;
+                            }
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        sem.Release();
+                        done.Signal();
+                    }
+                }, cand);
+            }
+
+            done.Wait(12000);
+            sem.Dispose();
+            done.Dispose();
+            return foundIp;
+        }
+
+        private static void ProbeConnectivity(
+            string targetIp,
+            string checkMode,
+            List<int> tcpPorts,
+            out bool icmpOk,
+            out int? latencyMs,
+            out int packetLossPct,
+            out List<int> openPorts)
+        {
+            int sent = 2;
+            int received = 0;
+            long totalRtt = 0;
+            using (Ping ping = new Ping())
+            {
+                for (int i = 0; i < sent; i++)
+                {
+                    try
+                    {
+                        PingReply reply = ping.Send(targetIp, 1200);
+                        if (reply != null && reply.Status == IPStatus.Success)
+                        {
+                            received++;
+                            totalRtt += reply.RoundtripTime;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            icmpOk = received > 0;
+            latencyMs = icmpOk ? (int?)Math.Max(1, (int)(totalRtt / received)) : null;
+            packetLossPct = ((sent - received) * 100) / sent;
+
+            openPorts = new List<int>();
+            if (checkMode != "PING_ONLY")
+            {
+                foreach (int port in tcpPorts)
+                {
+                    if (ProbeTcpPort(targetIp, port, 1000)) openPorts.Add(port);
+                }
+            }
+        }
+
         public static string LookupVendorByMac(string mac)
         {
             if (string.IsNullOrWhiteSpace(mac) || mac.Length < 8) return null;
@@ -10091,10 +10261,19 @@ namespace IpojucaRMM
             return pct;
         }
 
-        public static Dictionary<string, object> ProbeSingleDevice(Dictionary<string, object> job)
+        public static Dictionary<string, object> ProbeSingleDevice(Dictionary<string, object> job, string localProbeIp = null)
         {
             int deviceId = Convert.ToInt32(job["device_id"], CultureInfo.InvariantCulture);
-            string ip = Convert.ToString(job["ip_address"]).Trim();
+            string origIp = (job.ContainsKey("ip_address") && job["ip_address"] != null)
+                ? job["ip_address"].ToString().Trim()
+                : "";
+            string hostname = (job.ContainsKey("hostname") && job["hostname"] != null)
+                ? NormalizeHostnameStrict(job["hostname"].ToString())
+                : null;
+            string expectedMac = (job.ContainsKey("mac_address") && job["mac_address"] != null)
+                ? NormalizeMacStrict(job["mac_address"].ToString())
+                : null;
+
             string deviceType = job.ContainsKey("device_type") && job["device_type"] != null
                 ? job["device_type"].ToString().Trim().ToUpperInvariant()
                 : "OTHER";
@@ -10113,7 +10292,55 @@ namespace IpojucaRMM
                 ? job["snmp_community"].ToString().Trim()
                 : "public";
 
-            if (!IsPrivateIpv4Strict(ip)) return null;
+            // Ciclo #72.2: Resolucao DHCP-resiliente (Hostname/DNS -> MAC/ARP -> IP cadastrado)
+            string ip = IsPrivateIpv4Strict(origIp) ? origIp : "";
+            string resolvedIp = null;
+            string ipRelocatedVia = null;
+
+            if (!string.IsNullOrEmpty(hostname))
+            {
+                string dnsIp = ResolvePrivateIpv4ByHostname(hostname);
+                if (IsPrivateIpv4Strict(dnsIp))
+                {
+                    if (!string.Equals(dnsIp, ip, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ip = dnsIp;
+                        resolvedIp = dnsIp;
+                        ipRelocatedVia = "HOSTNAME_DNS";
+                    }
+                }
+            }
+
+            if (!IsPrivateIpv4Strict(ip) && !string.IsNullOrEmpty(expectedMac))
+            {
+                string arpIp = RelocateIpByMac(expectedMac, null, localProbeIp);
+                if (IsPrivateIpv4Strict(arpIp))
+                {
+                    ip = arpIp;
+                    resolvedIp = arpIp;
+                    ipRelocatedVia = "MAC_ARP";
+                }
+            }
+
+            if (!IsPrivateIpv4Strict(ip))
+            {
+                return new Dictionary<string, object>
+                {
+                    { "device_id", deviceId },
+                    { "reachable", false },
+                    { "latency_ms", null },
+                    { "packet_loss_pct", 100 },
+                    { "uptime_seconds", null },
+                    { "sys_name", null },
+                    { "sys_descr", null },
+                    { "mac_address", expectedMac },
+                    { "vendor", null },
+                    { "model", null },
+                    { "resolved_ip", null },
+                    { "ip_relocated_via", null },
+                    { "metrics", new Dictionary<string, object> { { "snmp_ok", false }, { "ipp_ok", false }, { "open_ports", new List<int>() }, { "toners", new List<Dictionary<string, object>>() }, { "printer_errors", new List<string>() } } }
+                };
+            }
 
             List<int> tcpPorts = new List<int>();
             if (job.ContainsKey("tcp_ports") && job["tcp_ports"] is System.Collections.ArrayList)
@@ -10132,37 +10359,62 @@ namespace IpojucaRMM
                 else tcpPorts.AddRange(new int[] { 80, 443 });
             }
 
-            // 1. ICMP Ping (2 amostras)
-            int sent = 2;
-            int received = 0;
-            long totalRtt = 0;
-            using (Ping ping = new Ping())
-            {
-                for (int i = 0; i < sent; i++)
-                {
-                    try
-                    {
-                        PingReply reply = ping.Send(ip, 1200);
-                        if (reply != null && reply.Status == IPStatus.Success)
-                        {
-                            received++;
-                            totalRtt += reply.RoundtripTime;
-                        }
-                    }
-                    catch { }
-                }
-            }
-            bool icmpOk = received > 0;
-            int? latencyMs = icmpOk ? (int?)Math.Max(1, (int)(totalRtt / received)) : null;
-            int packetLossPct = ((sent - received) * 100) / sent;
+            // 1 e 2. ICMP Ping + TCP Port Probe (com auto-relocacao por Hostname/MAC se o DHCP mudou o IP)
+            bool icmpOk;
+            int? latencyMs;
+            int packetLossPct;
+            List<int> openPorts;
+            ProbeConnectivity(ip, checkMode, tcpPorts, out icmpOk, out latencyMs, out packetLossPct, out openPorts);
 
-            // 2. TCP Port Probe
-            List<int> openPorts = new List<int>();
-            if (checkMode != "PING_ONLY")
+            string currentMac = (icmpOk || openPorts.Count > 0) ? ResolveMacViaArp(ip) : null;
+            bool macMismatch = !string.IsNullOrEmpty(expectedMac) &&
+                               !string.IsNullOrEmpty(currentMac) &&
+                               !string.Equals(currentMac, expectedMac, StringComparison.OrdinalIgnoreCase);
+
+            if ((!icmpOk && openPorts.Count == 0) || macMismatch)
             {
-                foreach (int port in tcpPorts)
+                string newIp = null;
+                string newVia = null;
+
+                if (!string.IsNullOrEmpty(hostname))
                 {
-                    if (ProbeTcpPort(ip, port, 1000)) openPorts.Add(port);
+                    string dnsRetry = ResolvePrivateIpv4ByHostname(hostname);
+                    if (IsPrivateIpv4Strict(dnsRetry) && !string.Equals(dnsRetry, ip, StringComparison.OrdinalIgnoreCase))
+                    {
+                        newIp = dnsRetry;
+                        newVia = "HOSTNAME_DNS";
+                    }
+                }
+                if (string.IsNullOrEmpty(newIp) && !string.IsNullOrEmpty(expectedMac))
+                {
+                    string macRetry = RelocateIpByMac(expectedMac, origIp, localProbeIp);
+                    if (IsPrivateIpv4Strict(macRetry) && !string.Equals(macRetry, ip, StringComparison.OrdinalIgnoreCase))
+                    {
+                        newIp = macRetry;
+                        newVia = "MAC_ARP";
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(newIp))
+                {
+                    ip = newIp;
+                    resolvedIp = newIp;
+                    ipRelocatedVia = newVia;
+                    ProbeConnectivity(ip, checkMode, tcpPorts, out icmpOk, out latencyMs, out packetLossPct, out openPorts);
+                    currentMac = (icmpOk || openPorts.Count > 0) ? ResolveMacViaArp(ip) : null;
+                    macMismatch = !string.IsNullOrEmpty(expectedMac) &&
+                                  !string.IsNullOrEmpty(currentMac) &&
+                                  !string.Equals(currentMac, expectedMac, StringComparison.OrdinalIgnoreCase);
+                }
+
+                // Se outro dispositivo assumiu o IP antigo via DHCP e o ativo original nao foi achado, evita poluir o inventario
+                if (macMismatch)
+                {
+                    icmpOk = false;
+                    openPorts.Clear();
+                    latencyMs = null;
+                    packetLossPct = 100;
+                    currentMac = null;
                 }
             }
 
@@ -10385,7 +10637,7 @@ namespace IpojucaRMM
             }
 
             bool reachable = icmpOk || openPorts.Count > 0 || snmpOk || ippOk;
-            string mac = reachable ? ResolveMacViaArp(ip) : null;
+            string mac = reachable ? (!string.IsNullOrEmpty(currentMac) ? currentMac : ResolveMacViaArp(ip)) : null;
             string vendor = LookupVendorByText(sysDescr) ?? LookupVendorByText(detectedModel) ?? LookupVendorByText(httpServer) ?? LookupVendorByMac(mac);
             if (string.IsNullOrWhiteSpace(detectedModel) && !string.IsNullOrWhiteSpace(sysDescr))
             {
@@ -10412,6 +10664,10 @@ namespace IpojucaRMM
                 { "output_load_pct", outputLoadPct }
             };
 
+            string reportedResolvedIp = !string.IsNullOrEmpty(resolvedIp)
+                ? resolvedIp
+                : (reachable && IsPrivateIpv4Strict(ip) && !string.Equals(ip, origIp, StringComparison.OrdinalIgnoreCase) ? ip : null);
+
             return new Dictionary<string, object>
             {
                 { "device_id", deviceId },
@@ -10424,6 +10680,8 @@ namespace IpojucaRMM
                 { "mac_address", mac },
                 { "vendor", vendor },
                 { "model", detectedModel },
+                { "resolved_ip", reportedResolvedIp },
+                { "ip_relocated_via", ipRelocatedVia },
                 { "metrics", metricsObj }
             };
         }
@@ -10677,10 +10935,24 @@ namespace IpojucaRMM
 
                 // 7. Parser XML Event ID 307 (PrintAuditCollector — garante LGPD sem document_name)
                 string sample307 = "<Event><System><EventID>307</EventID><EventRecordID>5512</EventRecordID></System><UserData><DocumentPrinted><Param1>12</Param1><Param2>PRONTUARIO_SECRETO.pdf</Param2><Param3>maria.usf</Param3><Param4>\\\\PC-REC01</Param4><Param5>HP Recepção</Param5><Param6>IP_10.200.33.50</Param6><Param7>24500</Param7><Param8>7</Param8></DocumentPrinted></UserData></Event>";
-                Dictionary<string, object> evJob = PrintAuditCollector.ParsePrintEventXml(sample307, 307, 5512, DateTime.UtcNow, new Dictionary<string, string>());
+                Dictionary<string, object> evJob = PrintAuditCollector.ParsePrintEventXml(sample307, 307, 5512, DateTime.UtcNow, new Dictionary<string, string>(), null);
                 if (evJob == null || Convert.ToString(evJob["printer_ip"]) != "10.200.33.50") return 76;
                 if (Convert.ToString(evJob["user_name"]) != "maria.usf" || Convert.ToInt32(evJob["pages"]) != 7) return 77;
                 if (evJob.ContainsKey("document_name")) return 78;
+
+                // 8. Ciclo #72.2: Validacao de Hostname DHCP-resiliente + Event ID 307 via Hostport (sem IP fixo)
+                if (NormalizeHostnameStrict("NPI112250") != "NPI112250") return 79;
+                if (NormalizeHostnameStrict("epson-recepcao.local") != "epson-recepcao.local") return 80;
+                if (NormalizeHostnameStrict("localhost") != null) return 81;
+                if (NormalizeHostnameStrict("10.200.33.50") != null) return 82;
+                if (NormalizeHostnameStrict("bad;rm -rf") != null) return 83;
+                if (NormalizeMacStrict("74-fe-ce-be-b2-12") != "74:FE:CE:BE:B2:12") return 84;
+
+                string sampleHost307 = "<Event><System><EventID>307</EventID><EventRecordID>5513</EventRecordID></System><UserData><DocumentPrinted><Param1>13</Param1><Param2>ATESTADO_CONFIDENCIAL.docx</Param2><Param3>joao.triagem</Param3><Param4>\\\\PC-TRI02</Param4><Param5>HP LaserJet Triagem</Param5><Param6>NPI112250</Param6><Param7>19200</Param7><Param8>3</Param8></DocumentPrinted></UserData></Event>";
+                Dictionary<string, object> evHostJob = PrintAuditCollector.ParsePrintEventXml(sampleHost307, 307, 5513, DateTime.UtcNow, new Dictionary<string, string>(), null);
+                if (evHostJob == null || Convert.ToString(evHostJob["printer_hostname"]) != "NPI112250") return 85;
+                if (Convert.ToString(evHostJob["user_name"]) != "joao.triagem" || Convert.ToInt32(evHostJob["pages"]) != 3) return 86;
+                if (evHostJob.ContainsKey("document_name")) return 87;
 
                 Console.WriteLine("PROBE_SELFTEST_OK");
                 return 0;
@@ -10694,9 +10966,9 @@ namespace IpojucaRMM
     }
 
     // =========================================================================
-    // Ciclo #72.1: Auditoria de Impressoes (Event ID 307/372) & Fila ao Vivo
+    // Ciclo #72.1 / #72.2: Auditoria de Impressoes (Event ID 307/372) & Fila ao Vivo
     // Coleta quantas paginas foram impressas, por qual usuario e a fila atual
-    // do Spooler Windows — LGPD: nunca coleta nome do documento/arquivo.
+    // do Spooler Windows (IP, Hostport/Hostname DHCP ou WSD) — LGPD: nunca coleta nome do documento.
     // =========================================================================
     public class PrintAuditCollector
     {
@@ -10707,6 +10979,7 @@ namespace IpojucaRMM
         private string _lastQueueSignature = "";
         private DateTime _lastQueueHeartbeatUtc = DateTime.MinValue;
         private Dictionary<string, string> _printerIpCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, string> _printerHostCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private DateTime _lastPortMapUtc = DateTime.MinValue;
 
         public PrintAuditCollector(string configDir, Action<string> log)
@@ -10769,13 +11042,53 @@ namespace IpojucaRMM
             return NetworkProbeEngine.IsPrivateIpv4Strict(ip) ? ip : null;
         }
 
-        private Dictionary<string, string> GetPrinterNameToIpMap()
+        public static bool IsLocalNonNetworkPort(string portName)
         {
-            if ((DateTime.UtcNow - _lastPortMapUtc).TotalSeconds < 60 && _printerIpCache.Count > 0)
-                return _printerIpCache;
+            if (string.IsNullOrWhiteSpace(portName)) return true;
+            string u = portName.Trim().ToUpperInvariant();
+            if (u.StartsWith("USB") || u.StartsWith("LPT") || u.StartsWith("COM") || u.StartsWith("FILE:") ||
+                u.StartsWith("PORTPROMPT:") || u.StartsWith("SHRFAX:") || u.StartsWith("NUL:") ||
+                u.StartsWith("DOT4") || u.StartsWith("TS0") || u.StartsWith("WSD-") ||
+                u.Contains("XPS") || u.Contains("PDF") || u.Contains("ONENOTE") || u.Contains("FAX"))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static void TryReadWsdPortAddress(string portName, out string ip, out string host)
+        {
+            ip = null;
+            host = null;
+            if (string.IsNullOrWhiteSpace(portName) || !portName.StartsWith("WSD-", StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\" + portName, false))
+                {
+                    if (k == null) return;
+                    string rawIp = Convert.ToString(k.GetValue("PrinterIPAddress") ?? k.GetValue("IPAddress") ?? "").Trim();
+                    string rawHost = Convert.ToString(k.GetValue("HostName") ?? k.GetValue("PrinterHostName") ?? "").Trim();
+                    ip = ExtractPrivateIpFromText(rawIp);
+                    host = NetworkProbeEngine.NormalizeHostnameStrict(rawHost);
+                }
+            }
+            catch { }
+        }
+
+        private void RefreshPrinterAddressCaches(out Dictionary<string, string> ipMap, out Dictionary<string, string> hostMap)
+        {
+            if ((DateTime.UtcNow - _lastPortMapUtc).TotalSeconds < 60 && (_printerIpCache.Count > 0 || _printerHostCache.Count > 0))
+            {
+                ipMap = _printerIpCache;
+                hostMap = _printerHostCache;
+                return;
+            }
 
             Dictionary<string, string> portToIp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> portToHost = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> newIpMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> newHostMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
             try
             {
                 using (ManagementObjectSearcher sPorts = new ManagementObjectSearcher("SELECT Name, HostAddress FROM Win32_TCPIPPrinterPort"))
@@ -10783,10 +11096,28 @@ namespace IpojucaRMM
                     foreach (ManagementObject obj in sPorts.Get())
                     {
                         string pName = Convert.ToString(obj["Name"] ?? "").Trim();
-                        string host = Convert.ToString(obj["HostAddress"] ?? "").Trim();
-                        string ip = ExtractPrivateIpFromText(host) ?? ExtractPrivateIpFromText(pName);
-                        if (!string.IsNullOrEmpty(pName) && !string.IsNullOrEmpty(ip))
+                        string hostAddr = Convert.ToString(obj["HostAddress"] ?? "").Trim();
+                        if (string.IsNullOrEmpty(pName)) continue;
+
+                        string ip = ExtractPrivateIpFromText(hostAddr) ?? ExtractPrivateIpFromText(pName);
+                        string normHost = NetworkProbeEngine.NormalizeHostnameStrict(hostAddr);
+                        if (string.IsNullOrEmpty(normHost) && !IsLocalNonNetworkPort(pName))
+                        {
+                            normHost = NetworkProbeEngine.NormalizeHostnameStrict(pName);
+                        }
+
+                        if (!string.IsNullOrEmpty(normHost))
+                        {
+                            portToHost[pName] = normHost;
+                            if (string.IsNullOrEmpty(ip))
+                            {
+                                ip = NetworkProbeEngine.ResolvePrivateIpv4ByHostname(normHost);
+                            }
+                        }
+                        if (!string.IsNullOrEmpty(ip))
+                        {
                             portToIp[pName] = ip;
+                        }
                     }
                 }
             }
@@ -10801,25 +11132,44 @@ namespace IpojucaRMM
                         string name = Convert.ToString(obj["Name"] ?? "").Trim();
                         string port = Convert.ToString(obj["PortName"] ?? "").Trim();
                         if (string.IsNullOrEmpty(name)) continue;
+
                         string ip = null;
+                        string host = null;
                         if (!string.IsNullOrEmpty(port))
                         {
                             if (!portToIp.TryGetValue(port, out ip))
                                 ip = ExtractPrivateIpFromText(port);
+                            if (!portToHost.TryGetValue(port, out host) && !IsLocalNonNetworkPort(port))
+                                host = NetworkProbeEngine.NormalizeHostnameStrict(port);
+
+                            if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(host) && port.StartsWith("WSD-", StringComparison.OrdinalIgnoreCase))
+                            {
+                                TryReadWsdPortAddress(port, out ip, out host);
+                                if (string.IsNullOrEmpty(ip) && !string.IsNullOrEmpty(host))
+                                    ip = NetworkProbeEngine.ResolvePrivateIpv4ByHostname(host);
+                            }
                         }
+
                         if (!string.IsNullOrEmpty(ip))
                         {
-                            map[name] = ip;
-                            if (!string.IsNullOrEmpty(port)) map[port] = ip;
+                            newIpMap[name] = ip;
+                            if (!string.IsNullOrEmpty(port)) newIpMap[port] = ip;
+                        }
+                        if (!string.IsNullOrEmpty(host))
+                        {
+                            newHostMap[name] = host;
+                            if (!string.IsNullOrEmpty(port)) newHostMap[port] = host;
                         }
                     }
                 }
             }
             catch { }
 
-            _printerIpCache = map;
+            _printerIpCache = newIpMap;
+            _printerHostCache = newHostMap;
             _lastPortMapUtc = DateTime.UtcNow;
-            return map;
+            ipMap = newIpMap;
+            hostMap = newHostMap;
         }
 
         public static Dictionary<string, object> ParsePrintEventXml(
@@ -10827,7 +11177,8 @@ namespace IpojucaRMM
             int eventId,
             long recordId,
             DateTime timeCreatedUtc,
-            Dictionary<string, string> printerIpMap)
+            Dictionary<string, string> printerIpMap,
+            Dictionary<string, string> printerHostMap = null)
         {
             if (string.IsNullOrWhiteSpace(xmlText)) return null;
             try
@@ -10868,7 +11219,21 @@ namespace IpojucaRMM
                     else if (!string.IsNullOrEmpty(printerName) && printerIpMap.ContainsKey(printerName))
                         ip = printerIpMap[printerName];
                 }
-                if (string.IsNullOrEmpty(ip)) return null;
+
+                string printerHost = null;
+                if (printerHostMap != null)
+                {
+                    if (!string.IsNullOrEmpty(portName) && printerHostMap.ContainsKey(portName))
+                        printerHost = printerHostMap[portName];
+                    else if (!string.IsNullOrEmpty(printerName) && printerHostMap.ContainsKey(printerName))
+                        printerHost = printerHostMap[printerName];
+                }
+                if (string.IsNullOrEmpty(printerHost) && !string.IsNullOrEmpty(portName) && !IsLocalNonNetworkPort(portName) && string.IsNullOrEmpty(ExtractPrivateIpFromText(portName)))
+                {
+                    printerHost = NetworkProbeEngine.NormalizeHostnameStrict(portName);
+                }
+
+                if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(printerHost)) return null;
 
                 if (string.IsNullOrWhiteSpace(userName)) userName = "Usuario";
                 if (pages < 1) pages = 1;
@@ -10876,6 +11241,7 @@ namespace IpojucaRMM
                 return new Dictionary<string, object>
                 {
                     { "printer_ip", ip },
+                    { "printer_hostname", printerHost },
                     { "printer_name", printerName },
                     { "user_name", userName },
                     { "event_record_id", recordId },
@@ -10893,7 +11259,7 @@ namespace IpojucaRMM
             }
         }
 
-        private List<Dictionary<string, object>> ReadNewPrintEvents(Dictionary<string, string> ipMap, out long maxSeenRecordId)
+        private List<Dictionary<string, object>> ReadNewPrintEvents(Dictionary<string, string> ipMap, Dictionary<string, string> hostMap, out long maxSeenRecordId)
         {
             List<Dictionary<string, object>> jobs = new List<Dictionary<string, object>>();
             maxSeenRecordId = _lastRecordId;
@@ -10917,7 +11283,7 @@ namespace IpojucaRMM
                             if (recId > maxSeenRecordId) maxSeenRecordId = recId;
                             DateTime ts = rec.TimeCreated.HasValue ? rec.TimeCreated.Value.ToUniversalTime() : DateTime.UtcNow;
                             string xml = rec.ToXml();
-                            Dictionary<string, object> job = ParsePrintEventXml(xml, rec.Id, recId, ts, ipMap);
+                            Dictionary<string, object> job = ParsePrintEventXml(xml, rec.Id, recId, ts, ipMap, hostMap);
                             if (job != null) jobs.Add(job);
                         }
                     }
@@ -10930,7 +11296,7 @@ namespace IpojucaRMM
             return jobs;
         }
 
-        private List<Dictionary<string, object>> ReadLiveSpoolerQueue(Dictionary<string, string> ipMap)
+        private List<Dictionary<string, object>> ReadLiveSpoolerQueue(Dictionary<string, string> ipMap, Dictionary<string, string> hostMap)
         {
             List<Dictionary<string, object>> queue = new List<Dictionary<string, object>>();
             try
@@ -10946,7 +11312,12 @@ namespace IpojucaRMM
                         if (ipMap != null && !string.IsNullOrEmpty(prnName) && ipMap.ContainsKey(prnName))
                             ip = ipMap[prnName];
                         if (string.IsNullOrEmpty(ip)) ip = ExtractPrivateIpFromText(prnName);
-                        if (string.IsNullOrEmpty(ip)) continue;
+
+                        string printerHost = null;
+                        if (hostMap != null && !string.IsNullOrEmpty(prnName) && hostMap.ContainsKey(prnName))
+                            printerHost = hostMap[prnName];
+
+                        if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(printerHost)) continue;
 
                         int jobId = 0;
                         int.TryParse(Convert.ToString(obj["JobId"] ?? "0"), out jobId);
@@ -10966,6 +11337,7 @@ namespace IpojucaRMM
                         queue.Add(new Dictionary<string, object>
                         {
                             { "printer_ip", ip },
+                            { "printer_hostname", printerHost },
                             { "printer_name", prnName },
                             { "spooler_job_id", jobId },
                             { "user_name", string.IsNullOrEmpty(owner) ? "Usuario" : owner },
@@ -10984,16 +11356,19 @@ namespace IpojucaRMM
 
         public bool CollectDelta(out List<Dictionary<string, object>> newJobs, out List<Dictionary<string, object>> liveQueue)
         {
-            Dictionary<string, string> ipMap = GetPrinterNameToIpMap();
+            Dictionary<string, string> ipMap;
+            Dictionary<string, string> hostMap;
+            RefreshPrinterAddressCaches(out ipMap, out hostMap);
             long maxRecId;
-            newJobs = ReadNewPrintEvents(ipMap, out maxRecId);
+            newJobs = ReadNewPrintEvents(ipMap, hostMap, out maxRecId);
             _pendingCursorId = maxRecId;
-            liveQueue = ReadLiveSpoolerQueue(ipMap);
+            liveQueue = ReadLiveSpoolerQueue(ipMap, hostMap);
 
             StringBuilder sig = new StringBuilder();
             foreach (Dictionary<string, object> q in liveQueue)
             {
-                sig.Append(q["printer_ip"]).Append('#').Append(q["spooler_job_id"]).Append(':').Append(q["job_status"]).Append(':').Append(q["pages_printed"]).Append(';');
+                object addrKey = q["printer_ip"] ?? q["printer_hostname"] ?? "";
+                sig.Append(addrKey).Append('#').Append(q["spooler_job_id"]).Append(':').Append(q["job_status"]).Append(':').Append(q["pages_printed"]).Append(';');
             }
             string qSig = sig.ToString();
             bool queueChanged = !string.Equals(qSig, _lastQueueSignature, StringComparison.Ordinal);

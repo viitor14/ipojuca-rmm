@@ -28,6 +28,7 @@ const {
 const {
   createNetworkError,
   decryptSnmpCommunity,
+  hostnameMatches,
   validateDevicePayload,
   validateUnitProbeSettings,
   resolveUnitProbeMachine,
@@ -5210,7 +5211,7 @@ class RmmRepository {
         let pagesToday = 0;
         if (d.device_type === 'PRINTER') {
           try {
-            const pSum = await this.getPrinterQuickStats(d.unit_id, d.ip_address);
+            const pSum = await this.getPrinterQuickStats(d);
             queueCount = pSum.queue_count;
             pagesToday = pSum.pages_today;
           } catch {}
@@ -5355,25 +5356,32 @@ class RmmRepository {
     if (existingList.devices.length >= 60) {
       throw createNetworkError('Limite de 60 ativos monitorados por unidade atingido.', 400);
     }
-    if (existingList.devices.some((d) => d.ip_address === data.ip_address)) {
+    if (data.ip_address && existingList.devices.some((d) => d.ip_address === data.ip_address)) {
       throw createNetworkError(`O IP ${data.ip_address} já está cadastrado nesta unidade.`, 409);
+    }
+    if (
+      data.hostname &&
+      existingList.devices.some((d) => hostnameMatches(d.hostname, data.hostname))
+    ) {
+      throw createNetworkError(`O hostname ${data.hostname} já está cadastrado nesta unidade.`, 409);
     }
 
     let createdId = null;
     if (this.mode === 'mysql') {
       const [res] = await this.pool.execute(
         `INSERT INTO network_devices
-           (unit_id, sector_id, name, device_type, ip_address, mac_address, vendor, model, serial_number,
+           (unit_id, sector_id, name, device_type, ip_address, hostname, mac_address, vendor, model, serial_number,
             management_url, notes, check_mode, tcp_ports_json, snmp_enabled, snmp_version, snmp_port,
             snmp_community_enc, poll_interval_sec, toner_warn_pct, toner_crit_pct, maintenance_mode,
             is_enabled, sync_approved_printer)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           data.unit_id,
           data.sector_id ?? null,
           data.name,
           data.device_type,
-          data.ip_address,
+          data.ip_address ?? null,
+          data.hostname ?? null,
           data.mac_address ?? null,
           data.vendor ?? null,
           data.model ?? null,
@@ -5402,7 +5410,9 @@ class RmmRepository {
         id: createdId,
         ...data,
         health_status: 'UNKNOWN',
-        status_reason: 'Aguardando 1ª sondagem da unidade',
+        status_reason: data.ip_address
+          ? 'Aguardando 1ª sondagem da unidade'
+          : `Aguardando resolução DHCP de ${data.hostname}`,
         latency_ms: null,
         packet_loss_pct: null,
         consecutive_failures: 0,
@@ -5418,7 +5428,7 @@ class RmmRepository {
       });
     }
 
-    if (data.device_type === 'PRINTER' && data.sync_approved_printer) {
+    if (data.device_type === 'PRINTER' && data.sync_approved_printer && data.ip_address) {
       try {
         await this.upsertApprovedPrinterFromDevice({
           unit_id: data.unit_id,
@@ -5645,7 +5655,9 @@ class RmmRepository {
         device_id: devId,
         name: dev.name,
         device_type: dev.device_type,
-        ip_address: dev.ip_address,
+        ip_address: dev.ip_address || '',
+        hostname: dev.hostname || dev.sys_name || '',
+        mac_address: dev.mac_address || '',
         check_mode: dev.check_mode || 'AUTO',
         tcp_ports: parseJsonSafe(dev.tcp_ports_json, []),
         snmp_enabled: Boolean(Number(dev.snmp_enabled ?? 1)),
@@ -5781,6 +5793,7 @@ class RmmRepository {
     const updatedDevices = [];
     const openedAlerts = [];
     const resolvedAlerts = [];
+    const ipChanges = [];
 
     for (const rep of items) {
       const devId = Number(rep?.device_id);
@@ -5800,10 +5813,48 @@ class RmmRepository {
       const nextSysName = evalRes.sys_name || rawDev.sys_name || null;
       const nextSysDescr = evalRes.sys_descr || rawDev.sys_descr || null;
 
+      // Resiliência DHCP (Ciclo #72.2): atualiza ip_address automaticamente se mudou via DNS ou MAC
+      let nextIp = rawDev.ip_address || null;
+      let nextMgmtUrl = rawDev.management_url || null;
+      if (evalRes.resolved_ip && evalRes.resolved_ip !== rawDev.ip_address) {
+        let ipTakenByOther = false;
+        if (this.mode === 'mysql') {
+          const [clash] = await this.pool.execute(
+            'SELECT id FROM network_devices WHERE unit_id = ? AND ip_address = ? AND id != ? LIMIT 1',
+            [rawDev.unit_id, evalRes.resolved_ip, devId]
+          );
+          ipTakenByOther = clash.length > 0;
+        } else {
+          ipTakenByOther = this.networkDevices.some(
+            (d) =>
+              Number(d.unit_id) === Number(rawDev.unit_id) &&
+              d.ip_address === evalRes.resolved_ip &&
+              Number(d.id) !== devId
+          );
+        }
+        if (!ipTakenByOther) {
+          const oldIp = rawDev.ip_address || null;
+          nextIp = evalRes.resolved_ip;
+          if (!nextMgmtUrl || (oldIp && nextMgmtUrl === `http://${oldIp}`) || (rawDev.hostname && nextMgmtUrl === `http://${rawDev.hostname}`)) {
+            nextMgmtUrl = `http://${nextIp}`;
+          }
+          ipChanges.push({
+            device_id: devId,
+            unit_id: Number(rawDev.unit_id),
+            name: rawDev.name,
+            old_ip: oldIp,
+            new_ip: nextIp,
+            via: evalRes.ip_relocated_via || 'DNS_OR_MAC',
+          });
+        }
+      }
+
       if (this.mode === 'mysql') {
         await this.pool.execute(
           `UPDATE network_devices
-              SET health_status = ?,
+              SET ip_address = ?,
+                  management_url = ?,
+                  health_status = ?,
                   status_reason = ?,
                   latency_ms = ?,
                   packet_loss_pct = ?,
@@ -5821,6 +5872,8 @@ class RmmRepository {
                   updated_at = NOW()
             WHERE id = ?`,
           [
+            nextIp,
+            nextMgmtUrl,
             evalRes.health_status,
             evalRes.status_reason,
             evalRes.latency_ms,
@@ -5867,6 +5920,8 @@ class RmmRepository {
         if (idx >= 0) {
           this.networkDevices[idx] = {
             ...this.networkDevices[idx],
+            ip_address: nextIp,
+            management_url: nextMgmtUrl,
             health_status: evalRes.health_status,
             status_reason: evalRes.status_reason,
             latency_ms: evalRes.latency_ms,
@@ -5902,6 +5957,17 @@ class RmmRepository {
         }
       }
 
+      if (nextIp && nextIp !== rawDev.ip_address && rawDev.device_type === 'PRINTER' && Number(rawDev.sync_approved_printer)) {
+        try {
+          await this.upsertApprovedPrinterFromDevice({
+            unit_id: rawDev.unit_id,
+            name: String(rawDev.name).slice(0, 64),
+            ip_address: nextIp,
+            model: nextModel ? String(nextModel).slice(0, 80) : null,
+          });
+        } catch {}
+      }
+
       const freshDev = sanitizeNetworkDevice(await this.findNetworkDeviceByIdRaw(devId));
       updatedDevices.push(freshDev);
 
@@ -5924,7 +5990,7 @@ class RmmRepository {
       }
     }
 
-    return { updatedDevices, openedAlerts, resolvedAlerts };
+    return { updatedDevices, openedAlerts, resolvedAlerts, ipChanges };
   }
 
   async recordUnitNetworkDiscovery(probeMachine, rawDevices = []) {
@@ -6004,13 +6070,41 @@ class RmmRepository {
       }
     }
 
+    // Se algum ativo monitorado mudou de IP no DHCP (mesmo MAC ou hostname), atualiza automaticamente!
+    try {
+      const existingMon = await this.listNetworkDevices({ unitId: uid });
+      for (const d of sanitized) {
+        const matched = existingMon.devices.find(
+          (m) =>
+            (d.mac_address && m.mac_address && m.mac_address.toUpperCase() === d.mac_address.toUpperCase()) ||
+            (d.hostname_hint && m.hostname && hostnameMatches(d.hostname_hint, m.hostname))
+        );
+        if (matched && d.ip_address && matched.ip_address !== d.ip_address) {
+          const ipInUse = existingMon.devices.some(
+            (other) => other.id !== matched.id && other.ip_address === d.ip_address
+          );
+          if (!ipInUse) {
+            await this.updateNetworkDevice(matched.id, { ip_address: d.ip_address });
+            matched.ip_address = d.ip_address;
+          }
+        }
+      }
+    } catch {}
+
     return this.listDiscoveredNetworkDevices(uid);
   }
 
   async listDiscoveredNetworkDevices(unitId) {
     const uid = Number(unitId);
     const monitored = await this.listNetworkDevices({ unitId: uid });
-    const monitoredByIp = new Map(monitored.devices.map((d) => [d.ip_address, d]));
+    const monitoredByIp = new Map(
+      monitored.devices.filter((d) => d.ip_address).map((d) => [d.ip_address, d])
+    );
+    const monitoredByMac = new Map(
+      monitored.devices
+        .filter((d) => d.mac_address)
+        .map((d) => [d.mac_address.toUpperCase(), d])
+    );
 
     let rows = [];
     if (this.mode === 'mysql') {
@@ -6041,7 +6135,13 @@ class RmmRepository {
     }
 
     return rows.map((row) => {
-      const mon = monitoredByIp.get(row.ip_address) || null;
+      const mon =
+        monitoredByIp.get(row.ip_address) ||
+        (row.mac_address ? monitoredByMac.get(String(row.mac_address).toUpperCase()) : null) ||
+        (row.hostname_hint
+          ? monitored.devices.find((m) => hostnameMatches(m.hostname, row.hostname_hint))
+          : null) ||
+        null;
       return {
         id: Number(row.id),
         unit_id: Number(row.unit_id),
@@ -6169,24 +6269,31 @@ class RmmRepository {
   // Ciclo #72.1: Auditoria de Impressões (Por Quem / Páginas) & Fila ao Vivo
   // =========================================================================
 
-  async getPrinterQuickStats(unitId, printerIp) {
-    const uid = Number(unitId);
-    const ip = String(printerIp || '').trim();
-    if (!uid || !ip) return { queue_count: 0, pages_today: 0 };
+  async getPrinterQuickStats(device) {
+    const devId = Number(device?.id || 0);
+    const uid = Number(device?.unit_id || 0);
+    const ip = String(device?.ip_address || '').trim();
+    const host = String(device?.hostname || device?.sys_name || '').trim();
+    if (!uid || (!devId && !ip && !host)) return { queue_count: 0, pages_today: 0 };
 
     if (this.mode === 'mysql') {
       try {
         const [[qRow]] = await this.pool.execute(
           `SELECT COUNT(*) AS cnt
              FROM network_print_queue
-            WHERE unit_id = ? AND printer_ip = ? AND updated_at >= (NOW() - INTERVAL 5 MINUTE)`,
-          [uid, ip]
+            WHERE unit_id = ?
+              AND updated_at >= (NOW() - INTERVAL 5 MINUTE)
+              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))`,
+          [uid, devId, ip, ip, host, host]
         );
         const [[pRow]] = await this.pool.execute(
           `SELECT COALESCE(SUM(pages), 0) AS pages
              FROM network_print_jobs
-            WHERE unit_id = ? AND printer_ip = ? AND status = 'COMPLETED' AND DATE(printed_at) = CURDATE()`,
-          [uid, ip]
+            WHERE unit_id = ?
+              AND status = 'COMPLETED'
+              AND DATE(printed_at) = CURDATE()
+              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))`,
+          [uid, devId, ip, ip, host, host]
         );
         return {
           queue_count: Number(qRow?.cnt || 0),
@@ -6198,19 +6305,21 @@ class RmmRepository {
       }
     }
 
+    const matchesDev = (row) =>
+      Number(row.unit_id) === uid &&
+      ((devId && Number(row.device_id) === devId) ||
+        (ip && row.printer_ip === ip) ||
+        (host && hostnameMatches(row.printer_hostname, host)));
+
     const cutoffQueueMs = Date.now() - 5 * 60 * 1000;
     const todayStr = new Date().toISOString().slice(0, 10);
     const queueCount = this.networkPrintQueue.filter(
-      (q) =>
-        Number(q.unit_id) === uid &&
-        q.printer_ip === ip &&
-        new Date(q.updated_at).getTime() >= cutoffQueueMs
+      (q) => matchesDev(q) && new Date(q.updated_at).getTime() >= cutoffQueueMs
     ).length;
     const pagesToday = this.networkPrintJobs
       .filter(
         (j) =>
-          Number(j.unit_id) === uid &&
-          j.printer_ip === ip &&
+          matchesDev(j) &&
           j.status === 'COMPLETED' &&
           String(j.printed_at || '').slice(0, 10) === todayStr
       )
@@ -6230,23 +6339,35 @@ class RmmRepository {
     const jobs = rawJobs.map(sanitizePrintJobEntry).filter(Boolean);
     const queue = rawQueue.map(sanitizePrintQueueEntry).filter(Boolean);
 
-    // Mapeia IPs -> device_id na unidade para vínculo imediato
-    let deviceIdByIp = new Map();
+    // Mapeia IPs e Hostnames -> device_id na unidade (compatível com DHCP + hostport)
+    let unitDevices = [];
     if (this.mode === 'mysql') {
       try {
         const [dRows] = await this.pool.execute(
-          'SELECT id, ip_address FROM network_devices WHERE unit_id = ?',
+          'SELECT id, ip_address, hostname, sys_name FROM network_devices WHERE unit_id = ?',
           [uid]
         );
-        for (const r of dRows) deviceIdByIp.set(r.ip_address, Number(r.id));
+        unitDevices = dRows;
       } catch (err) {
         if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
       }
     } else {
-      for (const d of this.networkDevices) {
-        if (Number(d.unit_id) === uid) deviceIdByIp.set(d.ip_address, Number(d.id));
-      }
+      unitDevices = this.networkDevices.filter((d) => Number(d.unit_id) === uid);
     }
+
+    const resolveDeviceId = (ipAddr, prnHost) => {
+      if (ipAddr) {
+        const byIp = unitDevices.find((d) => d.ip_address === ipAddr);
+        if (byIp) return Number(byIp.id);
+      }
+      if (prnHost) {
+        const byHost = unitDevices.find(
+          (d) => hostnameMatches(d.hostname, prnHost) || hostnameMatches(d.sys_name, prnHost)
+        );
+        if (byHost) return Number(byHost.id);
+      }
+      return null;
+    };
 
     let insertedJobs = 0;
     const touchedDeviceIds = new Set();
@@ -6254,18 +6375,19 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       try {
         for (const j of jobs) {
-          const devId = deviceIdByIp.get(j.printer_ip) || null;
+          const devId = resolveDeviceId(j.printer_ip, j.printer_hostname);
           if (devId) touchedDeviceIds.add(devId);
           const [res] = await this.pool.execute(
             `INSERT IGNORE INTO network_print_jobs
-               (unit_id, device_id, machine_id, printer_ip, printer_name, user_name, machine_hostname,
+               (unit_id, device_id, machine_id, printer_ip, printer_hostname, printer_name, user_name, machine_hostname,
                 event_record_id, pages, copies, size_bytes, status, error_message, printed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               uid,
               devId,
               mid,
               j.printer_ip,
+              j.printer_hostname,
               j.printer_name,
               j.user_name,
               hostname,
@@ -6284,18 +6406,19 @@ class RmmRepository {
         // Atualiza fila ao vivo desta estação (substituição limpa para refletir conclusão/remoção)
         await this.pool.execute('DELETE FROM network_print_queue WHERE machine_id = ?', [mid]);
         for (const q of queue) {
-          const devId = deviceIdByIp.get(q.printer_ip) || null;
+          const devId = resolveDeviceId(q.printer_ip, q.printer_hostname);
           if (devId) touchedDeviceIds.add(devId);
           await this.pool.execute(
             `INSERT INTO network_print_queue
-               (unit_id, device_id, machine_id, printer_ip, printer_name, spooler_job_id,
+               (unit_id, device_id, machine_id, printer_ip, printer_hostname, printer_name, spooler_job_id,
                 user_name, machine_hostname, pages_total, pages_printed, job_status, is_error, submitted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               uid,
               devId,
               mid,
               q.printer_ip,
+              q.printer_hostname,
               q.printer_name,
               q.spooler_job_id,
               q.user_name,
@@ -6313,7 +6436,7 @@ class RmmRepository {
       }
     } else {
       for (const j of jobs) {
-        const devId = deviceIdByIp.get(j.printer_ip) || null;
+        const devId = resolveDeviceId(j.printer_ip, j.printer_hostname);
         if (devId) touchedDeviceIds.add(devId);
         const dup =
           j.event_record_id > 0 &&
@@ -6339,7 +6462,7 @@ class RmmRepository {
       const nowIso = new Date().toISOString();
       this.networkPrintQueue = this.networkPrintQueue.filter((q) => Number(q.machine_id) !== mid);
       for (const q of queue) {
-        const devId = deviceIdByIp.get(q.printer_ip) || null;
+        const devId = resolveDeviceId(q.printer_ip, q.printer_hostname);
         if (devId) touchedDeviceIds.add(devId);
         this.networkPrintQueue.push({
           id: this.nextPrintQueueId++,
@@ -6362,8 +6485,10 @@ class RmmRepository {
 
   async getPrinterAuditSummary(device, { days = 30 } = {}) {
     const safeDays = Math.min(365, Math.max(1, Number(days) || 30));
+    const devId = Number(device.id);
     const uid = Number(device.unit_id);
     const ip = String(device.ip_address || '').trim();
+    const host = String(device.hostname || device.sys_name || '').trim();
     const cutoffMs = Date.now() - safeDays * 86400 * 1000;
     const todayStr = new Date().toISOString().slice(0, 10);
     const queueCutoffMs = Date.now() - 5 * 60 * 1000;
@@ -6377,11 +6502,12 @@ class RmmRepository {
           `SELECT id, user_name, machine_id, machine_hostname, printer_name, pages, copies,
                   size_bytes, status, error_message, printed_at
              FROM network_print_jobs
-            WHERE unit_id = ? AND printer_ip = ?
+            WHERE unit_id = ?
               AND printed_at >= (NOW() - INTERVAL ? DAY)
+              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))
             ORDER BY printed_at DESC, id DESC
             LIMIT 500`,
-          [uid, ip, safeDays]
+          [uid, safeDays, devId, ip, ip, host, host]
         );
         periodJobs = jRows;
 
@@ -6389,29 +6515,27 @@ class RmmRepository {
           `SELECT id, machine_id, machine_hostname, spooler_job_id, user_name,
                   pages_total, pages_printed, job_status, is_error, submitted_at, updated_at
              FROM network_print_queue
-            WHERE unit_id = ? AND printer_ip = ?
+            WHERE unit_id = ?
               AND updated_at >= (NOW() - INTERVAL 5 MINUTE)
+              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))
             ORDER BY is_error DESC, submitted_at ASC`,
-          [uid, ip]
+          [uid, devId, ip, ip, host, host]
         );
         liveQueue = qRows;
       } catch (err) {
         if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
       }
     } else {
+      const matchesDev = (row) =>
+        Number(row.unit_id) === uid &&
+        (Number(row.device_id) === devId ||
+          (ip && row.printer_ip === ip) ||
+          (host && hostnameMatches(row.printer_hostname, host)));
       periodJobs = this.networkPrintJobs
-        .filter(
-          (j) =>
-            Number(j.unit_id) === uid &&
-            j.printer_ip === ip &&
-            new Date(j.printed_at).getTime() >= cutoffMs
-        )
+        .filter((j) => matchesDev(j) && new Date(j.printed_at).getTime() >= cutoffMs)
         .slice(0, 500);
       liveQueue = this.networkPrintQueue.filter(
-        (q) =>
-          Number(q.unit_id) === uid &&
-          q.printer_ip === ip &&
-          new Date(q.updated_at).getTime() >= queueCutoffMs
+        (q) => matchesDev(q) && new Date(q.updated_at).getTime() >= queueCutoffMs
       );
     }
 

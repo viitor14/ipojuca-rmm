@@ -1185,3 +1185,17 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 
 **Parecer do Gate de Qualidade — Ciclo #72.1:** **APROVADO PELO `@qa` E `@security`**.
 
+---
+
+## Ciclo #72.2 — Resiliência a DHCP: Hostname/Hostport, Auto-Rastreamento por MAC e Auditoria Hostport/WSD (`v2.10.2`) — 2026-12-09
+
+| Critério / Verificação | Evidência Coletada | Status |
+| :--- | :--- | :--- |
+| **Backend Automatizado (`api.test.js`)** | `npm --prefix backend test`: **`33/33` PASS** (`fail 0`, `10,19s`), incluindo **Suíte #33** (cadastro por `hostname` sem `ip_address`, bloqueio `400` sem IP nem hostname / `localhost` anti-SSRF, despacho de `hostname`+`mac_address` na sonda, atualização automática de IP DHCP com sincronia em `management_url`/`approved_printers` + registro `NETWORK_DEVICE_IP_CHANGED` em `audit_logs`, atualização por descoberta MAC, deduplicação `already_monitored` por MAC/hostname e continuidade do histórico de impressões antes e depois da troca de IP). | **APROVADO** |
+| **Agente Nativo `v2.10.2-native-exe` & Self-Tests** | `csc.exe` compilação limpa para `backend/public/IpojucaRMM-Setup.exe` (`236.032 B`, FileVersion `2.10.2.0`, SHA-256 `3507af6051794236ab636ebd9157b82913e549ceb5d47f0a0e31e292b6a5d421`); `--test-probe` → **`PROBE_SELFTEST_OK` (`exit 0`)** (incluindo `NormalizeHostnameStrict` anti-SSRF/anti-injeção, `NormalizeMacStrict` e Event ID `307` via Hostport `NPI112250` sem IP nem `document_name`), `--test-policy` → **`exit 0`**, `--test-remote` → **`exit 0`**. | **APROVADO** |
+| **Build de Produção & Segredos** | `npm --prefix frontend run build`: **`685` módulos em `7,69s`**, `SECRET_SCAN_HITS = 0`. | **APROVADO** |
+| **E2E Visual Chrome Headless (`qa_ciclo72_network_devices.mjs`)** | **`QA_CICLO72_ALL_PASS`** (`T1`–`T7` + `T4.5`) — tabela `Ativos de Rede` exibindo tag `DHCP` + `NPI112250` somente em ativos com hostname, Drawer da Impressora validando `Hostname (DHCP)` e `Rastreio DHCP: Automático (Hostname/DNS + MAC)`, teste `T4.5` cadastrando `Epson Vacina DHCP` (`EPSON-VACINA01`) apenas por Hostname sem IP (`5 → 6` ativos), `1280×720` zero overflow, `jsErrors = []`, `httpErrors = []`. | **APROVADO** |
+
+**Parecer do Gate de Qualidade — Ciclo #72.2:** **APROVADO PELO `@qa` E `@security`**.
+
+

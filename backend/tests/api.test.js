@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.10.1-native-exe');
+  assert.equal(verRes.data.latest_version, '2.10.2-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.1-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.10.2-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -3125,4 +3125,154 @@ test('32. Ciclo #72.1: Auditoria de Impressões por Usuário (LGPD), Deduplicaç
   assert.equal(afterClear.status, 200);
   assert.equal(afterClear.data.print_audit.live_queue.length, 1);
   assert.equal(afterClear.data.print_audit.live_queue[0].user_name, 'dr.joao');
+});
+
+test('33. Ciclo #72.2: Resiliência DHCP (Cadastro por Hostname/Hostport, Troca Automática de IP por DNS/MAC e Continuidade da Auditoria)', async () => {
+  const probe = await enrollTestMachine();
+  repository.machines.find((m) => m.id === probe.id).agent_version = '2.10.2-native-exe';
+
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const agentHdr = { 'X-Agent-Uuid': 'agt-usf-nso-rec01', 'X-Agent-Token': 'tok-usf-nso-rec01-secret' };
+
+  // 1. Rejeita cadastro sem IP e sem hostname (400) e rejeita localhost (400)
+  const noAddr = await requestJson('POST', '/api/network/devices', {
+    headers: techHdr,
+    body: { unit_id: 1, name: 'Sem Endereço', device_type: 'PRINTER' },
+  });
+  assert.equal(noAddr.status, 400);
+
+  const badLocal = await requestJson('POST', '/api/network/devices', {
+    headers: techHdr,
+    body: { unit_id: 1, name: 'Proibida', device_type: 'PRINTER', hostname: 'localhost' },
+  });
+  assert.equal(badLocal.status, 400);
+
+  // 2. Cadastro SOMENTE por hostname/hostport (sem IP fixo!) -> 201 OK
+  const cByHost = await requestJson('POST', '/api/network/devices', {
+    headers: techHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'HP Recepção DHCP',
+      device_type: 'PRINTER',
+      hostname: 'NPI112250',
+      sync_approved_printer: true,
+    },
+  });
+  assert.equal(cByHost.status, 201);
+  const devId = cByHost.data.device.id;
+  assert.equal(cByHost.data.device.hostname, 'NPI112250');
+  assert.equal(cByHost.data.device.ip_address, null);
+
+  // 3. Sonda recebe job com hostname e resolve 1º IP DHCP (10.14.1.50) + MAC
+  const p1 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  const job1 = p1.data.network_probe_jobs.find((j) => j.device_id === devId);
+  assert.ok(job1 && job1.hostname === 'NPI112250');
+
+  const r1 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: agentHdr,
+    body: {
+      reports: [
+        {
+          device_id: devId,
+          reachable: true,
+          resolved_ip: '10.14.1.50',
+          ip_relocated_via: 'HOSTNAME_DNS',
+          latency_ms: 4,
+          mac_address: '3C:D9:2B:AA:BB:50',
+          vendor: 'HP',
+          model: 'LaserJet Pro M404dn',
+        },
+      ],
+    },
+  });
+  assert.equal(r1.status, 200);
+  const afterR1 = await requestJson('GET', `/api/network/devices/${devId}`, { headers: viewerHdr });
+  assert.equal(afterR1.data.device.ip_address, '10.14.1.50');
+  assert.equal(afterR1.data.device.mac_address, '3C:D9:2B:AA:BB:50');
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'NETWORK_DEVICE_IP_CHANGED'));
+
+  // 4. Estação imprime via hostport (só printer_hostname='NPI112250.ipojuca.local', sem IP!) -> vincula no device_id
+  const pr1 = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_hostname: 'NPI112250.ipojuca.local',
+          user_name: 'ana.triagem',
+          event_record_id: 7001,
+          pages: 10,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(pr1.data.inserted_jobs, 1);
+
+  // 5. DHCP TROCA o IP da impressora de 10.14.1.50 para 10.14.1.88! Sonda localiza via MAC/DNS e atualiza sem OFFLINE
+  const r2 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: agentHdr,
+    body: {
+      reports: [
+        {
+          device_id: devId,
+          reachable: true,
+          resolved_ip: '10.14.1.88',
+          ip_relocated_via: 'MAC_ARP',
+          latency_ms: 5,
+          mac_address: '3C:D9:2B:AA:BB:50',
+        },
+      ],
+    },
+  });
+  assert.equal(r2.status, 200);
+  assert.equal(r2.data.opened_alerts, 0, 'Troca de IP DHCP rastreada por MAC/DNS não deve gerar falso alerta OFFLINE');
+
+  // Nova impressão já no IP novo (10.14.1.88) soma com a impressão antiga (total = 25 páginas!)
+  await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: '10.14.1.88',
+          printer_hostname: 'NPI112250',
+          user_name: 'ana.triagem',
+          event_record_id: 7002,
+          pages: 15,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+
+  const afterDhcp = await requestJson('GET', `/api/network/devices/${devId}`, { headers: viewerHdr });
+  assert.equal(afterDhcp.data.device.ip_address, '10.14.1.88');
+  assert.equal(afterDhcp.data.device.health_status, 'ONLINE');
+  assert.equal(afterDhcp.data.print_audit.totals.pages_period, 25, 'Histórico de páginas deve permanecer unificado após troca de IP DHCP');
+
+  // 6. Discovery encontrando o mesmo MAC em 10.14.1.92 atualiza o ativo automaticamente e marca already_monitored=true
+  await requestJson('POST', '/api/agent/network-discovery-report', {
+    headers: agentHdr,
+    body: {
+      devices: [
+        {
+          ip_address: '10.14.1.92',
+          mac_address: '3C:D9:2B:AA:BB:50',
+          suggested_type: 'PRINTER',
+          hostname_hint: 'NPI112250',
+          vendor: 'HP',
+          open_ports: [9100, 631],
+        },
+      ],
+    },
+  });
+  const afterDisc = await requestJson('GET', `/api/network/devices/${devId}`, { headers: viewerHdr });
+  assert.equal(afterDisc.data.device.ip_address, '10.14.1.92');
+  const discList = await requestJson('GET', '/api/network/units/1/discovered', { headers: viewerHdr });
+  assert.equal(discList.data.discovered[0].already_monitored, true);
 });

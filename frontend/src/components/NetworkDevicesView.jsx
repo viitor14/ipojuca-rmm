@@ -431,6 +431,7 @@ const DEFAULT_FORM = {
   name: '',
   device_type: 'PRINTER',
   ip_address: '',
+  hostname: '',
   vendor: '',
   model: '',
   mac_address: '',
@@ -548,6 +549,8 @@ export function NetworkDevicesView({
       return (
         String(d.name || '').toLowerCase().includes(q) ||
         String(d.ip_address || '').toLowerCase().includes(q) ||
+        String(d.hostname || '').toLowerCase().includes(q) ||
+        String(d.mac_address || '').toLowerCase().includes(q) ||
         String(d.vendor || '').toLowerCase().includes(q) ||
         String(d.model || '').toLowerCase().includes(q) ||
         String(d.unit_name || '').toLowerCase().includes(q) ||
@@ -569,6 +572,7 @@ export function NetworkDevicesView({
       name: prefill?.name || '',
       device_type: prefill?.device_type || 'PRINTER',
       ip_address: prefill?.ip_address || '',
+      hostname: prefill?.hostname || '',
       vendor: prefill?.vendor || '',
       model: prefill?.model || '',
       mac_address: prefill?.mac_address || '',
@@ -586,6 +590,7 @@ export function NetworkDevicesView({
       name: dev.name || '',
       device_type: dev.device_type || 'PRINTER',
       ip_address: dev.ip_address || '',
+      hostname: dev.hostname || '',
       vendor: dev.vendor || '',
       model: dev.model || '',
       mac_address: dev.mac_address || '',
@@ -603,6 +608,12 @@ export function NetworkDevicesView({
 
   const handleSaveDevice = async (e) => {
     e.preventDefault();
+    const trimmedIp = form.ip_address.trim();
+    const trimmedHost = form.hostname.trim();
+    if (!trimmedIp && !trimmedHost) {
+      setFormErr('Informe o Hostname/Hostport ou um endereço IP privado da rede local.');
+      return;
+    }
     setSaving(true);
     setFormErr('');
     try {
@@ -611,7 +622,8 @@ export function NetworkDevicesView({
         sector_id: form.sector_id ? Number(form.sector_id) : null,
         name: form.name.trim(),
         device_type: form.device_type,
-        ip_address: form.ip_address.trim(),
+        ip_address: trimmedIp || null,
+        hostname: trimmedHost || null,
         vendor: form.vendor.trim() || null,
         model: form.model.trim() || null,
         mac_address: form.mac_address.trim() || null,
@@ -900,8 +912,8 @@ export function NetworkDevicesView({
             </span>
             <input
               type="text"
-              aria-label="Buscar ativo de rede por nome, IP, modelo ou unidade"
-              placeholder="Buscar nome, IP, fabricante, modelo ou setor..."
+              aria-label="Buscar ativo de rede por nome, IP, hostname, modelo ou unidade"
+              placeholder="Buscar nome, IP, hostname, MAC, modelo ou setor..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -979,7 +991,7 @@ export function NetworkDevicesView({
             <p>
               Use <strong>Descobrir na LAN</strong> para varrer automaticamente impressoras, switches,
               roteadores e nobreaks através de qualquer estação com PulsoRMMService na unidade — ou
-              cadastre manualmente pelo IP privado.
+              cadastre pelo Hostname/Hostport (ideal para DHCP) ou IP privado.
             </p>
             {canOperate && (
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
@@ -998,7 +1010,7 @@ export function NetworkDevicesView({
               <tr>
                 <th>Equipamento</th>
                 <th>Unidade & Setor</th>
-                <th>IP / MAC</th>
+                <th>Endereço (IP / Hostname)</th>
                 <th>Saúde & Métricas</th>
                 <th>Latência / Sonda</th>
                 <th>Status</th>
@@ -1041,9 +1053,31 @@ export function NetworkDevicesView({
                       </div>
                     </td>
                     <td>
-                      <div style={{ fontFamily: 'monospace', fontWeight: 700 }}>{d.ip_address}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                          {d.ip_address || d.hostname || 'Aguardando DHCP'}
+                        </span>
+                        {d.hostname && (
+                          <span
+                            title="A sonda acompanha trocas de IP DHCP automaticamente via Hostname/DNS e MAC Address"
+                            style={{
+                              fontSize: '0.62rem',
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: 'rgba(31, 122, 84, 0.1)',
+                              color: '#166534',
+                              letterSpacing: '0.02em',
+                            }}
+                          >
+                            DHCP
+                          </span>
+                        )}
+                      </div>
                       <div style={{ fontFamily: 'monospace', fontSize: '0.69rem', color: '#64748B' }}>
-                        {d.mac_address || '—'}
+                        {d.hostname && d.ip_address
+                          ? `${d.hostname}${d.mac_address ? ` · ${d.mac_address}` : ''}`
+                          : d.mac_address || (d.hostname ? 'Resolvendo IP via DNS/DHCP' : '—')}
                       </div>
                     </td>
                     <td>{renderMetricSummary(d)}</td>
@@ -1174,14 +1208,40 @@ export function NetworkDevicesView({
                   </label>
 
                   <label>
-                    Endereço IP privado (RFC 1918) *
+                    Hostname / Hostport (recomendado p/ DHCP)
                     <input
-                      required
+                      data-netdev-field="hostname"
+                      placeholder="Ex.: NPI112250 ou BRN30055C"
+                      value={form.hostname}
+                      onChange={(e) => setForm({ ...form, hostname: e.target.value })}
+                    />
+                  </label>
+
+                  <label>
+                    Endereço IP privado {form.hostname.trim() ? '(opcional)' : '*'}
+                    <input
+                      data-netdev-field="ip_address"
+                      required={!form.hostname.trim()}
                       placeholder="Ex.: 10.200.33.50"
                       value={form.ip_address}
                       onChange={(e) => setForm({ ...form, ip_address: e.target.value })}
                     />
                   </label>
+
+                  <div
+                    className="full"
+                    style={{
+                      fontSize: '0.71rem',
+                      color: '#475569',
+                      background: 'rgba(31, 122, 84, 0.06)',
+                      border: '1px solid rgba(31, 122, 84, 0.16)',
+                      borderRadius: 6,
+                      padding: '7px 10px',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <strong>Resiliência a DHCP:</strong> informe o <strong>Hostname/Hostport</strong> usado na instalação Windows (ou cadastre via Descoberta LAN). Se o roteador trocar o IP, a sonda local resolve o novo IP automaticamente via DNS/mDNS e MAC Address sem perder o histórico.
+                  </div>
 
                   <label>
                     Modo de monitoramento
@@ -1194,6 +1254,15 @@ export function NetworkDevicesView({
                       <option value="PING_TCP">Ping + Portas TCP</option>
                       <option value="PING_ONLY">Somente Ping ICMP</option>
                     </select>
+                  </label>
+
+                  <label>
+                    MAC Address (auto-detectado / rastreamento DHCP)
+                    <input
+                      placeholder="Ex.: 3C:D9:2B:11:22:33 (preenchido pela sonda)"
+                      value={form.mac_address}
+                      onChange={(e) => setForm({ ...form, mac_address: e.target.value })}
+                    />
                   </label>
 
                   <label>
@@ -1400,10 +1469,17 @@ export function NetworkDevicesView({
                                   style={{ height: 28, padding: '0 9px', fontSize: '0.72rem' }}
                                   onClick={() => {
                                     setDiscoveryOpen(false);
+                                    const rawHint = String(item.hostname_hint || '').trim();
+                                    const validHost =
+                                      /^[a-zA-Z0-9]([a-zA-Z0-9._-]{0,118}[a-zA-Z0-9])?$/.test(rawHint) &&
+                                      !/^\d{1,3}(\.\d{1,3}){3}$/.test(rawHint)
+                                        ? rawHint
+                                        : '';
                                     openCreateModal({
                                       unit_id: Number(discUnitId),
                                       device_type: item.suggested_type,
                                       ip_address: item.ip_address,
+                                      hostname: validHost,
                                       mac_address: item.mac_address || '',
                                       vendor: item.vendor || '',
                                       model: item.model || '',

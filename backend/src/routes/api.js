@@ -47,7 +47,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.10.1-native-exe";
+const LATEST_AGENT_VERSION = "2.10.2-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -2876,6 +2876,18 @@ router.post(
       : [];
 
     const outcome = await repository.recordNetworkProbeReports(req.machine, reports);
+
+    for (const ch of outcome.ipChanges || []) {
+      try {
+        await repository.recordAuditLog({
+          userId: null,
+          machineId: req.machine.id,
+          actionType: "NETWORK_DEVICE_IP_CHANGED",
+          ipAddress: req.ip,
+          details: ch,
+        });
+      } catch {}
+    }
 
     for (const dev of outcome.updatedDevices) {
       socketHub.broadcastToDashboard("network:device_updated", {

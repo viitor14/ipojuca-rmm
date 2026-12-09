@@ -667,8 +667,9 @@ export function NetworkDeviceDrawer({
     : DEVICE_STATUS_META[device?.health_status] || DEVICE_STATUS_META.UNKNOWN;
 
   const handleCopyIp = () => {
-    if (!device?.ip_address) return;
-    navigator.clipboard?.writeText(device.ip_address).catch(() => {});
+    const addr = device?.ip_address || device?.hostname;
+    if (!addr) return;
+    navigator.clipboard?.writeText(addr).catch(() => {});
     setCopiedIp(true);
     setTimeout(() => setCopiedIp(false), 1800);
   };
@@ -747,7 +748,7 @@ export function NetworkDeviceDrawer({
 
   const handleDelete = async () => {
     if (!device || !isAdmin || busy) return;
-    if (!window.confirm(`Remover "${device.name}" (${device.ip_address}) do monitoramento?`)) return;
+    if (!window.confirm(`Remover "${device.name}" (${device.ip_address || device.hostname || 'sem IP'}) do monitoramento?`)) return;
     setBusy(true);
     try {
       await rmmApi.deleteNetworkDevice(token, device.id);
@@ -781,10 +782,19 @@ export function NetworkDeviceDrawer({
                   <span className="dot" />
                   {statusMeta.label}
                 </StatusPill>
-                <MonoChip type="button" onClick={handleCopyIp} title="Copiar endereço IP">
-                  {device.ip_address}
+                <MonoChip
+                  type="button"
+                  onClick={handleCopyIp}
+                  title={device.ip_address ? 'Copiar endereço IP' : 'Copiar hostname'}
+                >
+                  {device.ip_address || device.hostname || 'Aguardando DHCP'}
                   {copiedIp ? <IconCheck size={12} /> : <IconCopy size={12} />}
                 </MonoChip>
+                {device.hostname && device.ip_address && (
+                  <span style={{ fontFamily: 'monospace', fontSize: '0.71rem' }}>
+                    {device.hostname}
+                  </span>
+                )}
                 {device.sector_name && <span>{device.sector_name}</span>}
               </div>
             )}
@@ -1327,8 +1337,20 @@ export function NetworkDeviceDrawer({
                   <span className="v">{device.vendor || '—'}</span>
                   <span className="k">Modelo</span>
                   <span className="v">{device.model || '—'}</span>
+                  <span className="k">Hostname (DHCP)</span>
+                  <span className="v mono">{device.hostname || device.sys_name || '—'}</span>
                   <span className="k">MAC Address</span>
                   <span className="v mono">{device.mac_address || '—'}</span>
+                  <span className="k">Rastreio DHCP</span>
+                  <span className="v">
+                    {device.hostname && device.mac_address
+                      ? 'Automático (Hostname/DNS + MAC)'
+                      : device.hostname
+                      ? 'Automático (Hostname/DNS)'
+                      : device.mac_address
+                      ? 'Automático (MAC Address)'
+                      : 'IP fixo (MAC será capturado na 1ª sonda)'}
+                  </span>
                   <span className="k">Portas abertas</span>
                   <span className="v mono">
                     {Array.isArray(metrics.open_ports) && metrics.open_ports.length > 0

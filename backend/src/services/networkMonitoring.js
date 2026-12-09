@@ -6,6 +6,7 @@ const CHECK_MODES = ['AUTO', 'PING_SNMP', 'PING_TCP', 'PING_ONLY'];
 const SNMP_VERSIONS = ['2c', '1'];
 const PROBE_MODES = ['AUTO', 'PINNED'];
 const MAC_REGEX = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
+const HOSTNAME_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9._-]{0,118}[a-zA-Z0-9])?$/;
 const MIN_PROBE_AGENT_VERSION = [2, 10, 0];
 
 const DEFAULT_PORTS_BY_TYPE = {
@@ -153,6 +154,43 @@ function normalizeMacAddress(value) {
   return raw.replace(/-/g, ':').toUpperCase();
 }
 
+function normalizeDeviceHostname(value, { strict = false } = {}) {
+  const raw = String(value || '')
+    .trim()
+    .replace(/^\\\\+/, '')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .trim();
+  if (!raw) return null;
+  if (!HOSTNAME_REGEX.test(raw) || /^\d+\.\d+\.\d+\.\d+$/.test(raw)) {
+    if (strict) {
+      throw createNetworkError(
+        'Hostname inválido. Use apenas letras, números, hífen ou ponto (ex.: NPI112250 ou impressora.local).',
+        400
+      );
+    }
+    return null;
+  }
+  const low = raw.toLowerCase();
+  if (low === 'localhost' || low.endsWith('.localhost') || low === 'ip6-localhost') {
+    if (strict) {
+      throw createNetworkError('Hostname localhost não é permitido.', 400);
+    }
+    return null;
+  }
+  return raw.slice(0, 120);
+}
+
+function hostnameMatches(a, b) {
+  if (!a || !b) return false;
+  const la = String(a).trim().toLowerCase();
+  const lb = String(b).trim().toLowerCase();
+  if (la === lb) return true;
+  const sa = la.split('.')[0];
+  const sb = lb.split('.')[0];
+  return sa.length >= 3 && sa === sb;
+}
+
 function parseJsonSafe(value, fallback = null) {
   if (value === null || value === undefined || value === '') return fallback;
   if (typeof value === 'object') return value;
@@ -206,14 +244,33 @@ function validateDevicePayload(input = {}, { partial = false, existing = null } 
     input.ip_address !== undefined
       ? String(input.ip_address || '').trim()
       : existing?.ip_address || '';
+  const effectiveHostname =
+    input.hostname !== undefined
+      ? normalizeDeviceHostname(input.hostname, { strict: Boolean(String(input.hostname || '').trim()) })
+      : existing?.hostname || null;
+
   if (!partial || input.ip_address !== undefined) {
-    if (!isPrivateIpv4Strict(effectiveIp)) {
-      throw createNetworkError(
-        'IP inválido ou fora da rede privada RFC 1918 (somente 10.x.x.x, 172.16-31.x.x ou 192.168.x.x).',
-        400
-      );
+    if (effectiveIp) {
+      if (!isPrivateIpv4Strict(effectiveIp)) {
+        throw createNetworkError(
+          'IP inválido ou fora da rede privada RFC 1918 (somente 10.x.x.x, 172.16-31.x.x ou 192.168.x.x).',
+          400
+        );
+      }
+      out.ip_address = effectiveIp;
+    } else {
+      out.ip_address = null;
     }
-    out.ip_address = effectiveIp;
+  }
+  if (!partial || input.hostname !== undefined) {
+    out.hostname = effectiveHostname;
+  }
+
+  if (!effectiveIp && !effectiveHostname) {
+    throw createNetworkError(
+      'Informe o endereço IP privado ou o Hostname (hostport) do equipamento.',
+      400
+    );
   }
 
   if (input.mac_address !== undefined) {
@@ -229,7 +286,7 @@ function validateDevicePayload(input = {}, { partial = false, existing = null } 
     out.serial_number = String(input.serial_number || '').trim().slice(0, 80) || null;
   }
   if (!partial || input.management_url !== undefined) {
-    out.management_url = normalizeManagementUrl(input.management_url, effectiveIp);
+    out.management_url = normalizeManagementUrl(input.management_url, effectiveIp || effectiveHostname);
   }
   if (input.notes !== undefined) {
     out.notes = String(input.notes || '').trim().slice(0, 255) || null;
@@ -540,7 +597,10 @@ function inferTonerColor(name) {
  * Sanitiza um trabalho de impressão concluído/com erro (LGPD: nunca aceita/persiste nome de documento).
  */
 function sanitizePrintJobEntry(raw) {
-  if (!raw || !isPrivateIpv4Strict(raw.printer_ip)) return null;
+  if (!raw) return null;
+  const ip = isPrivateIpv4Strict(raw.printer_ip) ? String(raw.printer_ip).trim() : null;
+  const host = normalizeDeviceHostname(raw.printer_hostname, { strict: false });
+  if (!ip && !host) return null;
   const userName = String(raw.user_name || 'Usuário').trim().slice(0, 80) || 'Usuário';
   const pages = Math.max(1, Math.min(50000, Math.round(Number(raw.pages || 1))));
   const copies = Math.max(1, Math.min(1000, Math.round(Number(raw.copies || 1))));
@@ -554,7 +614,8 @@ function sanitizePrintJobEntry(raw) {
     ? new Date(raw.printed_at).toISOString()
     : new Date().toISOString();
   return {
-    printer_ip: String(raw.printer_ip).trim(),
+    printer_ip: ip,
+    printer_hostname: host,
     printer_name: raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null,
     user_name: userName,
     event_record_id: recId,
@@ -571,9 +632,13 @@ function sanitizePrintJobEntry(raw) {
  * Sanitiza um item da fila de impressão ao vivo (LGPD: sem nome do arquivo/prontuário).
  */
 function sanitizePrintQueueEntry(raw) {
-  if (!raw || !isPrivateIpv4Strict(raw.printer_ip)) return null;
+  if (!raw) return null;
+  const ip = isPrivateIpv4Strict(raw.printer_ip) ? String(raw.printer_ip).trim() : null;
+  const host = normalizeDeviceHostname(raw.printer_hostname, { strict: false });
+  if (!ip && !host) return null;
   return {
-    printer_ip: String(raw.printer_ip).trim(),
+    printer_ip: ip,
+    printer_hostname: host,
     printer_name: raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null,
     spooler_job_id: Math.max(0, Math.round(Number(raw.spooler_job_id || 0))),
     user_name: String(raw.user_name || 'Usuário').trim().slice(0, 80) || 'Usuário',
@@ -720,6 +785,8 @@ function evaluateNetworkDeviceProbe(device, report = {}) {
 
   return {
     reachable,
+    resolved_ip: isPrivateIpv4Strict(report.resolved_ip) ? String(report.resolved_ip).trim() : null,
+    ip_relocated_via: report.ip_relocated_via ? String(report.ip_relocated_via).trim().slice(0, 32) : null,
     health_status: healthStatus,
     status_reason: reasons.length > 0 ? reasons.join(' · ').slice(0, 255) : 'Operacional',
     latency_ms: latencyMs,
@@ -822,6 +889,8 @@ module.exports = {
   encryptSnmpCommunity,
   decryptSnmpCommunity,
   isPrivateIpv4Strict,
+  normalizeDeviceHostname,
+  hostnameMatches,
   validatePrivateSubnetCidr,
   validateDevicePayload,
   validateUnitProbeSettings,
