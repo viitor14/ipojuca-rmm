@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
+import { formatChassisLabel, resolveMachineChassis } from '../utils/machineState';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import {
@@ -775,6 +776,7 @@ export function InventoryView({
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [chassisFilter, setChassisFilter] = useState('ALL');
   const [versionFilter, setVersionFilter] = useState('ALL');
   const [copiedKey, setCopiedKey] = useState('');
   const [changes, setChanges] = useState([]);
@@ -944,7 +946,12 @@ export function InventoryView({
     let attention = 0;
     let offline = 0;
     let outdated = 0;
+    let desktops = 0;
+    let laptops = 0;
     for (const m of allMachines) {
+      const ch = resolveMachineChassis(m);
+      if (ch === 'LAPTOP') laptops += 1;
+      else if (ch === 'DESKTOP') desktops += 1;
       if (m.health_status === 'OFFLINE') offline += 1;
       else {
         online += 1;
@@ -956,7 +963,7 @@ export function InventoryView({
         outdated += 1;
       }
     }
-    return { total: allMachines.length, online, attention, offline, outdated };
+    return { total: allMachines.length, online, attention, offline, outdated, desktops, laptops };
   }, [allMachines, latestAgentVersion]);
 
   const availableSectorsForDropdown = useMemo(() => {
@@ -986,6 +993,9 @@ export function InventoryView({
       } else if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
         return false;
       }
+      if (chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) {
+        return false;
+      }
       if (versionFilter === 'OUTDATED') {
         if (!isAgentOutdated(m.agent_version, latestAgentVersion)) return false;
       } else if (versionFilter === 'CURRENT') {
@@ -994,6 +1004,7 @@ export function InventoryView({
       if (q) {
         const hay = [
           m.hostname,
+          formatChassisLabel(m),
           m.ip_address,
           m.mac_address,
           m.serial_number,
@@ -1019,6 +1030,7 @@ export function InventoryView({
     unitFilter,
     sectorFilter,
     statusFilter,
+    chassisFilter,
     versionFilter,
     search,
     latestAgentVersion,
@@ -1040,6 +1052,7 @@ export function InventoryView({
     unitFilter !== 'ALL' ||
     sectorFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
+    chassisFilter !== 'ALL' ||
     versionFilter !== 'ALL' ||
     search.trim().length > 0;
 
@@ -1058,6 +1071,7 @@ export function InventoryView({
   function handleExportCsv() {
     const headers = [
       'Hostname',
+      'Tipo',
       'Unidade',
       'Setor',
       'Codigo Setor',
@@ -1079,6 +1093,7 @@ export function InventoryView({
     ];
     const rows = filteredMachines.map((m) => [
       m.hostname,
+      formatChassisLabel(m),
       fixTextEncoding(m.unit_name || ''),
       fixTextEncoding(m.sector_name || ''),
       m.sector_code || '',
@@ -1238,7 +1253,10 @@ export function InventoryView({
             Total de estações
           </span>
           <span className="k-val">{kpis.total}</span>
-          <span className="k-sub">{units.length} {units.length === 1 ? 'unidade' : 'unidades'}</span>
+          <span className="k-sub">
+            {kpis.desktops} Desk · {kpis.laptops} Note · {units.length}{' '}
+            {units.length === 1 ? 'unidade' : 'unidades'}
+          </span>
         </KpiCell>
         <KpiCell $color="#2D6A4F">
           <span className="k-label">
@@ -1569,6 +1587,20 @@ export function InventoryView({
             </select>
 
             <select
+              aria-label="Filtrar por tipo de equipamento"
+              data-inventory-filter="chassis"
+              value={chassisFilter}
+              onChange={(e) => setChassisFilter(e.target.value)}
+            >
+              <option value="ALL">Todos os tipos</option>
+              <option value="DESKTOP">Desktop</option>
+              <option value="LAPTOP">Notebook</option>
+              <option value="MINI_PC">Mini PC</option>
+              <option value="ALL_IN_ONE">All-in-One</option>
+              <option value="SERVER">Servidor</option>
+            </select>
+
+            <select
               aria-label="Filtrar por versão do agente"
               value={versionFilter}
               onChange={(e) => setVersionFilter(e.target.value)}
@@ -1587,6 +1619,7 @@ export function InventoryView({
                   setUnitFilter('ALL');
                   setSectorFilter('ALL');
                   setStatusFilter('ALL');
+                  setChassisFilter('ALL');
                   setVersionFilter('ALL');
                 }}
               >
@@ -1620,6 +1653,8 @@ export function InventoryView({
                       const outdated =
                         m.agent_version && isAgentOutdated(m.agent_version, latestAgentVersion);
                       const revoked = Boolean(Number(m.is_revoked));
+                      const chassisKey = resolveMachineChassis(m);
+                      const chassisLabel = formatChassisLabel(chassisKey);
                       const ipCopyId = `ip-${m.id}`;
                       return (
                         <tr key={m.id}>
@@ -1631,6 +1666,24 @@ export function InventoryView({
                               title="Abrir esta estação no mapa"
                             >
                               <span>{m.hostname}</span>
+                              <StatusBadge
+                                $bg={
+                                  chassisKey === 'LAPTOP'
+                                    ? 'rgba(37, 99, 235, 0.11)'
+                                    : chassisKey === 'SERVER'
+                                      ? 'rgba(124, 58, 237, 0.11)'
+                                      : 'rgba(100, 116, 139, 0.11)'
+                                }
+                                $color={
+                                  chassisKey === 'LAPTOP'
+                                    ? '#1D4ED8'
+                                    : chassisKey === 'SERVER'
+                                      ? '#6D28D9'
+                                      : '#475569'
+                                }
+                              >
+                                {chassisLabel}
+                              </StatusBadge>
                               {revoked && (
                                 <StatusBadge $bg="rgba(200,30,30,0.10)" $color="#C81E1E">
                                   Revogado

@@ -55,6 +55,25 @@ function resolveReportPeriod({ preset = '30D', startDate = null, endDate = null 
   };
 }
 
+const ASSET_CLASS_PT = {
+  DESKTOP: 'Desktop',
+  LAPTOP: 'Notebook',
+  MINI_PC: 'Mini PC',
+  ALL_IN_ONE: 'All-in-One',
+  SERVER: 'Servidor',
+  PRINTER: 'Impressora',
+  SWITCH: 'Switch',
+  ROUTER: 'Roteador',
+  ACCESS_POINT: 'Access Point',
+  UPS: 'Nobreak',
+  OTHER: 'Rede',
+};
+
+function formatAssetClassPt(raw, fallback = 'Desktop') {
+  const key = String(raw || '').trim().toUpperCase();
+  return ASSET_CLASS_PT[key] || fallback;
+}
+
 function buildExecutiveReportWorkbook(report, selectedSections = null) {
   const secSet = new Set(
     Array.isArray(selectedSections) && selectedSections.length > 0
@@ -62,7 +81,8 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
       : ['SLA', 'ENERGY', 'PRINTING', 'INVENTORY']
   );
 
-  const metaSub = `Período: ${report.period.label} · Escopo: ${report.filters.scope_label} · Gerado em: ${new Date(
+  const cb = report.inventory_support?.chassis_breakdown || {};
+  const metaSub = `Período: ${report.period.label} · Escopo: ${report.filters.scope_label} · Frota: ${cb.desktops || 0} Desktop(s), ${cb.laptops || 0} Notebook(s) · Gerado em: ${new Date(
     report.generated_at
   ).toLocaleString('pt-BR')} · Emissor: ${report.generated_by || 'Pulso RMM'}`;
 
@@ -77,6 +97,8 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
       'Unidade',
       'Bairro',
       'PCs Online/Total',
+      'Desktops',
+      'Notebooks',
       'Disponibilidade (%)',
       'Ativos Rede Online/Total',
       'Energia Real (kWh)',
@@ -91,6 +113,8 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
       u.unit_name,
       u.neighborhood,
       `${u.online_machines}/${u.total_machines}`,
+      u.desktops_count || 0,
+      u.laptops_count || 0,
       u.availability_pct,
       `${u.online_network_devices}/${u.total_network_devices}`,
       u.energy_real_kwh,
@@ -144,7 +168,9 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
       ],
       rows: (report.energy.top_consumers || []).map((c) => [
         c.name,
-        c.asset_type === 'MACHINE' ? c.inferred_chassis || 'PC' : c.device_type || 'REDE',
+        c.asset_type === 'MACHINE'
+          ? formatAssetClassPt(c.inferred_chassis || c.chassis_type, 'Desktop')
+          : formatAssetClassPt(c.device_type, 'Rede'),
         c.unit_name,
         c.is_online ? 'Ligado' : 'Desligado',
         c.live_watts,
@@ -199,9 +225,10 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
     sheets.push({
       name: 'Inventario e Atendimentos',
       title: 'SEÇÃO 4 — INVENTÁRIO CRÍTICO DE HARDWARE E PRODUTIVIDADE DA EQUIPE DE TI',
-      subtitle: `Sessões RustDesk: ${report.inventory_support.remote_sessions_count} · Ações Remotas: ${report.inventory_support.remote_tasks_count} · Mensagens Chat TI: ${report.inventory_support.chat_messages_count} · Desligamentos Automáticos: ${report.inventory_support.auto_shutdowns_count}`,
+      subtitle: `Desktops: ${cb.desktops || 0} · Notebooks: ${cb.laptops || 0} · Mini PCs/AIO/Servidores: ${(cb.mini_pcs || 0) + (cb.all_in_ones || 0) + (cb.servers || 0)} · Sessões RustDesk: ${report.inventory_support.remote_sessions_count} · Ações Remotas: ${report.inventory_support.remote_tasks_count} · Chat TI: ${report.inventory_support.chat_messages_count} · Desligamentos Auto: ${report.inventory_support.auto_shutdowns_count}`,
       headers: [
         'Estação',
+        'Tipo',
         'Unidade',
         'Setor',
         'Status',
@@ -214,6 +241,7 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
       ],
       rows: (report.inventory_support.machines_summary || []).map((m) => [
         m.hostname,
+        m.chassis_label || formatAssetClassPt(m.chassis_type, 'Desktop'),
         m.unit_name,
         m.sector_name || '—',
         m.health_status,

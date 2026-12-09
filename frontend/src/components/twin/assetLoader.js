@@ -11,10 +11,11 @@ import { useGLTF } from '@react-three/drei';
  */
 
 export const DRACO_DECODER_PATH = '/draco/';
-export const ARCHVIZ_ASSET_VERSION = '67a';
+export const ARCHVIZ_ASSET_VERSION = '74a';
 
 export const ARCHVIZ_ASSETS = {
   workstation_pc: `/models/archviz/workstation_pc_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
+  workstation_laptop: `/models/archviz/workstation_laptop_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
   office_desk: `/models/archviz/office_desk_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
   ergonomic_chair: `/models/archviz/ergonomic_chair_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
   reception_counter: `/models/archviz/reception_counter_v2.glb?v=${ARCHVIZ_ASSET_VERSION}`,
@@ -95,6 +96,7 @@ export function preloadCoreArchVizAssets() {
   _preloaded = true;
   const coreKeys = [
     'workstation_pc',
+    'workstation_laptop',
     'office_desk',
     'ergonomic_chair',
     'reception_counter',

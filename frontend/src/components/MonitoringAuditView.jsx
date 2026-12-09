@@ -382,6 +382,7 @@ const ACTION_LABELS = {
   ENERGY_SETTINGS_UPDATED: 'Tarifa de energia atualizada',
   UNIT_ENERGY_SETTINGS_UPDATED: 'Regime 24h/expediente da unidade atualizado',
   MACHINE_ENERGY_CALIBRATED: 'Potência (W) da estação calibrada',
+  MACHINE_CHASSIS_UPDATED: 'Tipo de equipamento atualizado (Desktop/Notebook)',
   NETDEV_ENERGY_CALIBRATED: 'Potência (W) do ativo calibrada',
   EXECUTIVE_REPORT_EXPORTED: 'Relatório executivo exportado',
   POWER_SCHEDULE_CREATED: 'Agenda de desligamento criada',

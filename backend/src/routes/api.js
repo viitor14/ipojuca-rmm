@@ -3196,6 +3196,40 @@ router.put(
   }),
 );
 
+// 18.8 Ajuste manual do tipo de chassi (Desktop / Notebook / Mini PC / All-in-One / Servidor) (ADMIN_N2)
+router.put(
+  "/machines/:id/chassis",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  asyncHandler(async (req, res) => {
+    try {
+      const updated = await repository.updateMachineChassisType(
+        Number(req.params.id),
+        req.body?.chassis_type,
+      );
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        machineId: Number(req.params.id),
+        actionType: "MACHINE_CHASSIS_UPDATED",
+        ipAddress: req.ip,
+        details: {
+          hostname: updated.hostname,
+          chassis_type: updated.chassis_type || "AUTO",
+          inferred_chassis: updated.inferred_chassis,
+        },
+      });
+      socketHub.broadcastToDashboard("machine:updated", updated);
+      socketHub.broadcastToDashboard("energy:updated", {
+        reason: "machine_chassis_updated",
+        machine_id: Number(req.params.id),
+      });
+      return res.json({ status: "ok", machine: updated });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({ error: err.message });
+    }
+  }),
+);
+
 // =============================================================================
 // 19. CICLO #74 — RELATÓRIOS EXECUTIVOS & PRESTAÇÃO DE CONTAS (PDF / EXCEL .XLSX)
 // =============================================================================

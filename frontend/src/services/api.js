@@ -459,6 +459,13 @@ export const rmmApi = {
   updateMachineEnergyCalibration(token, machineId, payload) {
     return request(`/api/energy/machines/${machineId}/calibration`, { method: 'PUT', token, body: payload });
   },
+  updateMachineChassisType(token, machineId, chassisType) {
+    return request(`/api/machines/${machineId}/chassis`, {
+      method: 'PUT',
+      token,
+      body: { chassis_type: chassisType },
+    });
+  },
   updateNetworkDeviceEnergyCalibration(token, deviceId, payload) {
     return request(`/api/energy/network-devices/${deviceId}/calibration`, { method: 'PUT', token, body: payload });
   },

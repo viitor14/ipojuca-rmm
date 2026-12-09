@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import styled, { keyframes } from "styled-components";
 import { RISK_LABELS, fixTextEncoding, isAgentOutdated, theme } from "../styles/theme";
+import { CHASSIS_OPTIONS, formatChassisLabel, resolveMachineChassis } from "../utils/machineState";
 import { rmmApi } from "../services/api";
 import {
   IconCrosshair,
@@ -2142,6 +2143,7 @@ export function DiagnosticDrawer({
   const [energyCalOpen, setEnergyCalOpen] = useState(false);
   const [energyCalForm, setEnergyCalForm] = useState({ idle: "", active: "" });
   const [energyCalBusy, setEnergyCalBusy] = useState(false);
+  const [chassisBusy, setChassisBusy] = useState(false);
   const [remoteModal, setRemoteModal] = useState({
     open: false,
     step: "CONFIRM", // 'CONFIRM' | 'ACTIVE'
@@ -3110,6 +3112,54 @@ export function DiagnosticDrawer({
                           </CopyableValueBtn>
                         ) : (
                           <span style={{ color: theme.colors.textMuted }}>Não informado</span>
+                        )}
+                      </dd>
+                    </SpecRow>
+
+                    <SpecRow>
+                      <dt>Tipo</dt>
+                      <dd>
+                        {currentUser?.role === "ADMIN_N2" ? (
+                          <select
+                            data-drawer-chassis-select="true"
+                            disabled={chassisBusy}
+                            value={resolveMachineChassis(machine)}
+                            onChange={async (e) => {
+                              const nextVal = e.target.value;
+                              if (!token || !currentMachineId) return;
+                              setChassisBusy(true);
+                              try {
+                                await rmmApi.updateMachineChassisType(token, currentMachineId, nextVal);
+                                setFeedback({
+                                  type: "ok",
+                                  text: `Tipo atualizado para ${formatChassisLabel(nextVal)} (mapa 3D e energia sincronizados).`,
+                                });
+                              } catch (err) {
+                                setFeedback({ type: "err", text: err.message });
+                              } finally {
+                                setChassisBusy(false);
+                              }
+                            }}
+                            style={{
+                              height: 26,
+                              padding: "0 8px",
+                              borderRadius: 5,
+                              border: `1px solid ${theme.colors.borderStrong}`,
+                              background: theme.colors.bgSurface,
+                              color: theme.colors.textPrimary,
+                              fontSize: "0.75rem",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {CHASSIS_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span>{formatChassisLabel(machine)}</span>
                         )}
                       </dd>
                     </SpecRow>

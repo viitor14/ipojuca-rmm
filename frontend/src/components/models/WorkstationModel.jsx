@@ -4,6 +4,7 @@ import {
   MESSAGE_ACCENT,
   SELECTION_ACCENT,
   deriveMachineOperationalState,
+  resolveMachineChassis,
 } from '../../utils/machineState';
 import { useArchVizModel } from '../twin/assetLoader';
 
@@ -188,7 +189,9 @@ export const WorkstationModel = React.memo(function WorkstationModel({
   rotation = [0, 0, 0],
 }) {
   const anisotropy = qualityMode === 'HIGH' ? 8 : qualityMode === 'BALANCED' ? 4 : 2;
-  const modelInstance = useArchVizModel('workstation_pc', {
+  const chassisType = resolveMachineChassis(machine);
+  const isLaptop = chassisType === 'LAPTOP';
+  const modelInstance = useArchVizModel(isLaptop ? 'workstation_laptop' : 'workstation_pc', {
     cloneMaterialNames: WORKSTATION_DYNAMIC_MESHES,
     anisotropy,
     castShadow: qualityMode !== 'FAST',
@@ -294,6 +297,7 @@ export function FallbackWorkstationModel({
     () => deriveMachineOperationalState(machine, nowTimestamp),
     [machine, nowTimestamp]
   );
+  const isLaptop = resolveMachineChassis(machine) === 'LAPTOP';
 
   return (
     <group position={position} rotation={rotation}>
@@ -316,14 +320,29 @@ export function FallbackWorkstationModel({
           if (onHoverChange) onHoverChange(null);
         }}
       >
-        <mesh position={[-0.06, 0.24, -0.05]} castShadow>
-          <boxGeometry args={[0.54, 0.32, 0.022]} />
-          <meshStandardMaterial color="#1E232A" roughness={0.5} />
-        </mesh>
-        <mesh position={[0.35, 0.18, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.16, 0.35, 0.36]} />
-          <meshStandardMaterial color="#1E232A" roughness={0.48} />
-        </mesh>
+        {isLaptop ? (
+          <>
+            <mesh position={[-0.05, 0.014, -0.095]} castShadow receiveShadow>
+              <boxGeometry args={[0.4, 0.016, 0.265]} />
+              <meshStandardMaterial color="#B8C0C8" roughness={0.35} metalness={0.6} />
+            </mesh>
+            <mesh position={[-0.05, 0.14, 0.072]} rotation={[-0.31, 0, 0]} castShadow>
+              <boxGeometry args={[0.4, 0.255, 0.01]} />
+              <meshStandardMaterial color="#94A3B8" roughness={0.35} metalness={0.6} />
+            </mesh>
+          </>
+        ) : (
+          <>
+            <mesh position={[-0.06, 0.24, -0.05]} castShadow>
+              <boxGeometry args={[0.54, 0.32, 0.022]} />
+              <meshStandardMaterial color="#1E232A" roughness={0.5} />
+            </mesh>
+            <mesh position={[0.35, 0.18, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.16, 0.35, 0.36]} />
+              <meshStandardMaterial color="#1E232A" roughness={0.48} />
+            </mesh>
+          </>
+        )}
       </group>
     </group>
   );

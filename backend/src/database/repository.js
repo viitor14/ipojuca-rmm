@@ -43,6 +43,7 @@ const {
 const {
   DEFAULT_ENERGY_SETTINGS,
   normalizeChassisType,
+  inferChassisType,
   normalizePowerPlan,
   estimateMachinePower,
   estimateNetworkDevicePower,
@@ -1567,7 +1568,9 @@ class RmmRepository {
          WHERE m.id = ? LIMIT 1`,
         [id]
       );
-      return rows[0] ? { ...rows[0], ...pendingMeta } : null;
+      return rows[0]
+        ? { ...rows[0], ...pendingMeta, inferred_chassis: inferChassisType(rows[0]) }
+        : null;
     }
     const machine = this.machines.find((m) => m.id === id);
     if (!machine) return null;
@@ -1576,6 +1579,7 @@ class RmmRepository {
     return {
       ...machine,
       ...pendingMeta,
+      inferred_chassis: inferChassisType(machine),
       unit_name: unit?.name || 'Unidade',
       unit_code: unit?.code || 'UNI',
       unit_type: unit?.unit_type || 'USF',
@@ -1659,7 +1663,7 @@ class RmmRepository {
         last_client_message_at: null,
         last_client_message_id: null,
       };
-      return { ...row, ...meta };
+      return { ...row, ...meta, inferred_chassis: inferChassisType(row) };
     };
     if (this.mode === 'mysql') {
       let sql = `
@@ -1760,7 +1764,13 @@ class RmmRepository {
       identity_confidence: identity.identity_confidence,
       cpu_cores: toSmallInt(inventory.cpu_cores, 255) ?? machine.cpu_cores ?? null,
       cpu_threads: toSmallInt(inventory.cpu_threads, 65535) ?? machine.cpu_threads ?? null,
-      chassis_type: normalizeChassisType(inventory.chassis_type) ?? machine.chassis_type ?? null,
+      chassis_type:
+        (normalizeChassisType(inventory.chassis_type) &&
+        normalizeChassisType(inventory.chassis_type) !== 'UNKNOWN'
+          ? normalizeChassisType(inventory.chassis_type)
+          : null) ??
+        machine.chassis_type ??
+        null,
       gpu_model: inventory.gpu_model
         ? String(inventory.gpu_model).trim().slice(0, 120)
         : machine.gpu_model ?? null,
@@ -6920,6 +6930,29 @@ class RmmRepository {
     return this.findMachineById(mid);
   }
 
+  async updateMachineChassisType(machineId, rawChassis) {
+    const mid = Number(machineId);
+    const machine = await this.findMachineById(mid);
+    if (!machine) throw createNetworkError('Estação não encontrada.', 404);
+
+    let nextChassis = null;
+    if (rawChassis !== null && rawChassis !== undefined && String(rawChassis).trim() !== '' && String(rawChassis).trim().toUpperCase() !== 'AUTO') {
+      const norm = normalizeChassisType(rawChassis);
+      if (!norm || norm === 'UNKNOWN') {
+        throw createNetworkError('Tipo de equipamento inválido (use DESKTOP, LAPTOP, MINI_PC, ALL_IN_ONE, SERVER ou AUTO).', 400);
+      }
+      nextChassis = norm;
+    }
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute('UPDATE machines SET chassis_type = ? WHERE id = ?', [nextChassis, mid]);
+    } else {
+      const target = this.machines.find((m) => Number(m.id) === mid);
+      if (target) target.chassis_type = nextChassis;
+    }
+    return this.findMachineById(mid);
+  }
+
   async updateNetworkDeviceEnergyCalibration(deviceId, payload = {}) {
     const did = Number(deviceId);
     const dev = await this.findNetworkDeviceById(did);
@@ -8406,7 +8439,24 @@ class RmmRepository {
       }
     }
 
+    const CHASSIS_PT = {
+      DESKTOP: 'Desktop',
+      LAPTOP: 'Notebook',
+      MINI_PC: 'Mini PC',
+      ALL_IN_ONE: 'All-in-One',
+      SERVER: 'Servidor',
+      UNKNOWN: 'Desktop',
+    };
+    const chassisBreakdown = { desktops: 0, laptops: 0, mini_pcs: 0, all_in_ones: 0, servers: 0 };
+
     const machinesSummary = machines.map((m) => {
+      const resolvedChassis = inferChassisType(m);
+      if (resolvedChassis === 'LAPTOP') chassisBreakdown.laptops += 1;
+      else if (resolvedChassis === 'MINI_PC') chassisBreakdown.mini_pcs += 1;
+      else if (resolvedChassis === 'ALL_IN_ONE') chassisBreakdown.all_in_ones += 1;
+      else if (resolvedChassis === 'SERVER') chassisBreakdown.servers += 1;
+      else chassisBreakdown.desktops += 1;
+
       const flags = [];
       const ramGb = Math.round((Number(m.ram_total_mb || 0) / 1024) * 10) / 10;
       const diskPct = Number(m.disk_usage_pct || 0);
@@ -8422,6 +8472,8 @@ class RmmRepository {
         unit_id: Number(m.unit_id),
         unit_name: m.unit_name || unitLookup.get(Number(m.unit_id))?.name || '—',
         sector_name: m.sector_name || null,
+        chassis_type: resolvedChassis,
+        chassis_label: CHASSIS_PT[resolvedChassis] || 'Desktop',
         health_status: m.health_status,
         cpu_model: m.cpu_model,
         ram_gb: ramGb,
@@ -8441,6 +8493,15 @@ class RmmRepository {
       const uid = Number(u.id);
       const uMacs = machines.filter((m) => Number(m.unit_id) === uid);
       const uMacsOn = uMacs.filter((m) => String(m.health_status).toUpperCase() !== 'OFFLINE').length;
+      let uDesktops = 0;
+      let uLaptops = 0;
+      let uOthers = 0;
+      for (const m of uMacs) {
+        const ch = inferChassisType(m);
+        if (ch === 'LAPTOP') uLaptops += 1;
+        else if (ch === 'DESKTOP') uDesktops += 1;
+        else uOthers += 1;
+      }
       const uNets = netDevices.filter((d) => Number(d.unit_id) === uid);
       const uNetsOn = uNets.filter((d) => !['OFFLINE', 'UNKNOWN'].includes(String(d.health_status).toUpperCase())).length;
       const uTot = uMacs.length + uNets.length;
@@ -8455,6 +8516,9 @@ class RmmRepository {
         neighborhood: u.neighborhood || 'Ipojuca',
         total_machines: uMacs.length,
         online_machines: uMacsOn,
+        desktops_count: uDesktops,
+        laptops_count: uLaptops,
+        other_chassis_count: uOthers,
         total_network_devices: uNets.length,
         online_network_devices: uNetsOn,
         availability_pct: uAvail,
@@ -8540,6 +8604,7 @@ class RmmRepository {
       },
       inventory_support: {
         total_machines: machines.length,
+        chassis_breakdown: chassisBreakdown,
         critical_hardware_count: criticalHardwareMachines.length,
         remote_sessions_count: remoteSessionsCount,
         remote_tasks_count: remoteTasksCount,

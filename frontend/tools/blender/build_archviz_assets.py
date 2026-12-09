@@ -451,6 +451,103 @@ def build_workstation_pc_v2(M):
 
 
 # ===========================================================================
+# 1B. WORKSTATION LAPTOP v2 (Notebook Corporativo PBR + Draco, contrato ScreenDisplay/StatusLed/ActivityLed)
+# ===========================================================================
+def build_workstation_laptop_v2(M):
+    # Deskmat discreto sob o notebook e mouse sem fio
+    box("DeskMat", (0.64, 0.31, 0.004), (0.0, 0.105, 0.002), M["fabric_charcoal"], bevel=0.0015, segments=2)
+
+    # Pes de borracha discretos sob a base unibody
+    for rx in (-0.21, 0.11):
+        for ry in (-0.01, 0.20):
+            box(f"Foot_{rx}_{ry}", (0.028, 0.014, 0.003), (rx, ry, 0.0055), M["chassis_dark"], bevel=0.001, segments=1)
+
+    # Base unibody fina em aluminio escovado (estilo corporativo Dell Latitude / ThinkPad)
+    cx = -0.05
+    box("LaptopBase", (0.40, 0.268, 0.015), (cx, 0.098, 0.0145), M["metal_aluminum"], bevel=0.0045, segments=3)
+    # Rebaixo do teclado + 5 fileiras chiclet escuras
+    box("KeyboardWell", (0.348, 0.116, 0.003), (cx, 0.068, 0.0222), M["chassis_dark"], bevel=0.001, segments=1)
+    for r in range(5):
+        row_w = 0.332 if r < 4 else 0.21
+        box(
+            f"LaptopKeyRow_{r}",
+            (row_w, 0.017, 0.0035),
+            (cx, 0.026 + r * 0.021, 0.0242),
+            M["matte_graphite"],
+            bevel=0.001,
+            segments=1,
+        )
+    # Trackpad central em vidro grafite + vinco frontal de abertura
+    box("LaptopTrackpad", (0.120, 0.072, 0.0022), (cx, 0.178, 0.0222), M["metal_anthracite"], bevel=0.001, segments=1)
+    box("ThumbNotch", (0.064, 0.008, 0.004), (cx, 0.231, 0.019), M["matte_graphite"], bevel=0.001, segments=1)
+
+    # Dobradica cilindrica traseira
+    hy = -0.032
+    hz = 0.021
+    cyl("LaptopHinge", 0.0085, 0.28, (cx, hy, hz), M["chassis_dark"], rot=(0, math.pi / 2, 0), verts=16, bevel=0.001)
+
+    # Tampa aberta a 108 graus (18 graus para tras a partir da vertical)
+    tilt_rad = math.radians(18)
+    sin_t = math.sin(tilt_rad)
+    cos_t = math.cos(tilt_rad)
+    lid_h = 0.258
+    half_h = lid_h * 0.5
+    lid_y = hy - half_h * sin_t
+    lid_z = hz + half_h * cos_t
+
+    # Tampa externa em aluminio + emblema sutil traseiro
+    box("LaptopLidBack", (0.40, 0.007, lid_h), (cx, lid_y, lid_z), M["metal_aluminum"], bevel=0.0035, segments=3, rot=(tilt_rad, 0, 0))
+    box(
+        "LaptopBackEmblem",
+        (0.056, 0.002, 0.014),
+        (cx, lid_y - 0.004 * cos_t, lid_z - 0.004 * sin_t),
+        M["metal_anthracite"],
+        bevel=0.0005,
+        segments=1,
+        rot=(tilt_rad, 0, 0),
+    )
+
+    # Moldura frontal escura ultrafina da tela
+    box(
+        "LaptopScreenBezel",
+        (0.390, 0.004, 0.248),
+        (cx, lid_y + 0.0035 * cos_t, lid_z + 0.0035 * sin_t),
+        M["chassis_dark"],
+        bevel=0.0015,
+        segments=2,
+        rot=(tilt_rad, 0, 0),
+    )
+
+    # TELA INDEPENDENTE (ScreenDisplay — contrato RMM com UV 0..1 voltado para o operador)
+    scr_off_n = 0.0064
+    scr_off_u = 0.005
+    bpy.ops.mesh.primitive_plane_add(
+        size=1.0,
+        location=(
+            cx,
+            lid_y + scr_off_n * cos_t - scr_off_u * sin_t,
+            lid_z + scr_off_n * sin_t + scr_off_u * cos_t,
+        ),
+        rotation=(math.pi / 2 - tilt_rad, 0, math.pi),
+    )
+    screen = bpy.context.object
+    screen.name = "ScreenDisplay"
+    screen.scale = (0.368, 0.214, 1.0)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    screen.data.materials.append(M["screen"])
+
+    # Micro-LEDs fisicos de telemetria (contrato RMM)
+    box("StatusLed", (0.042, 0.006, 0.0045), (cx, 0.233, 0.013), M["led_green"], bevel=0.001, segments=1)
+    box("ActivityLed", (0.005, 0.014, 0.0045), (cx + 0.201, 0.048, 0.0145), M["led_green"], bevel=0.001, segments=1)
+
+    # Mouse sem fio compacto ao lado do notebook
+    sphere("WirelessMouse", 0.045, (0.225, 0.135, 0.013), M["chassis_dark"], scale=(0.64, 1.08, 0.40), segs=18, rings=10)
+    cyl("WirelessMouseWheel", 0.0055, 0.0055, (0.225, 0.108, 0.027), M["metal_aluminum"], rot=(0, math.pi / 2, 0), verts=12, bevel=0)
+
+    return export_archviz_glb("workstation_laptop_v2", keep_separate=("ScreenDisplay", "StatusLed", "ActivityLed"))
+
+
+# ===========================================================================
 # 2. OFFICE DESK v2 (Carvalho PBR + estrutura aco antracite + gaveteiro moderno)
 # ===========================================================================
 def build_office_desk_v2(M):
@@ -993,6 +1090,7 @@ def build_multifunction_printer_v2(M):
 
 BUILDERS = [
     ("workstation_pc", "workstation_pc_v2", build_workstation_pc_v2),
+    ("workstation_laptop", "workstation_laptop_v2", build_workstation_laptop_v2),
     ("office_desk", "office_desk_v2", build_office_desk_v2),
     ("ergonomic_chair", "ergonomic_chair_v2", build_ergonomic_chair_v2),
     ("reception_counter", "reception_counter_v2", build_reception_counter_v2),
@@ -1017,19 +1115,38 @@ BUILDERS = [
 
 
 def main():
+    import sys
+    only_slots = None
+    if "--only" in sys.argv:
+        idx = sys.argv.index("--only")
+        if idx + 1 < len(sys.argv):
+            only_slots = set(x.strip() for x in sys.argv[idx + 1].split(",") if x.strip())
+
     os.makedirs(OUT_DIR, exist_ok=True)
+    manifest_path = os.path.join(OUT_DIR, "manifest.json")
     manifest = {
         "schemaVersion": 1,
         "generatedBy": "frontend/tools/blender/build_archviz_assets.py (Blender 5.3 + Draco + CC0 PBR)",
         "dracoPath": "/draco/",
         "assets": {},
     }
+    if only_slots and os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+        except Exception:
+            pass
+
     total_kb = 0.0
+    built_count = 0
     for slot_key, file_base, fn in BUILDERS:
+        if only_slots and slot_key not in only_slots:
+            continue
         reset_scene()
         M = make_material_library()
         stats = fn(M)
         total_kb += stats["size_kb"]
+        built_count += 1
         manifest["assets"][slot_key] = {
             "path": f"/models/archviz/{stats['file']}",
             "version": ASSET_VERSION,
@@ -1042,10 +1159,9 @@ def main():
             "dimsMeters": stats["dims_m"],
         }
 
-    manifest_path = os.path.join(OUT_DIR, "manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
-    print(f"ARCHVIZ_BUILD_DONE: {len(BUILDERS)} GLBs | total {round(total_kb, 1)} KB | manifest -> {manifest_path}")
+    print(f"ARCHVIZ_BUILD_DONE: {built_count} GLBs | total {round(total_kb, 1)} KB | manifest -> {manifest_path}")
 
 
 if __name__ == "__main__":

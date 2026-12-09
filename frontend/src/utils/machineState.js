@@ -71,6 +71,56 @@ export const SELECTION_ACCENT = '#2563EB';
 export const MESSAGE_ACCENT = '#0F766E';
 export const IDLE_ACCENT = '#475569';
 
+export const CHASSIS_LABELS = {
+  DESKTOP: 'Desktop',
+  LAPTOP: 'Notebook',
+  MINI_PC: 'Mini PC',
+  ALL_IN_ONE: 'All-in-One',
+  SERVER: 'Servidor',
+  UNKNOWN: 'Desktop',
+};
+
+export const CHASSIS_OPTIONS = [
+  { value: 'DESKTOP', label: 'Desktop' },
+  { value: 'LAPTOP', label: 'Notebook' },
+  { value: 'MINI_PC', label: 'Mini PC' },
+  { value: 'ALL_IN_ONE', label: 'All-in-One' },
+  { value: 'SERVER', label: 'Servidor' },
+];
+
+/**
+ * Classificação única do tipo físico de estação (Desktop × Notebook × Mini PC × All-in-One × Servidor).
+ * Prioriza chassis_type/inferred_chassis do backend/agente, com fallback inteligente por modelo/bateria/CPU.
+ */
+export function resolveMachineChassis(machine = {}) {
+  const raw = String(machine?.inferred_chassis || machine?.chassis_type || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (raw && raw !== 'UNKNOWN' && CHASSIS_LABELS[raw]) return raw;
+  if (Number(machine?.battery_present) === 1 || machine?.battery_present === true) return 'LAPTOP';
+
+  const text = `${machine?.manufacturer || ''} ${machine?.model || ''} ${machine?.cpu_model || ''}`.toLowerCase();
+  if (/\b(poweredge|proliant|thinksystem|primergy|server|xeon)\b/.test(text)) return 'SERVER';
+  if (/\b(all[- ]?in[- ]?one|aio|optiplex\s*\d{3,4}\s*aio|proone|thinkcentre\s*neo\s*\d+a)\b/.test(text)) return 'ALL_IN_ONE';
+  if (/\b(micro|tiny|mini\b|mff|dm\b|nuc|elitedesk\s*\d+\s*mini|prodesk\s*\d+\s*mini|optiplex\s*\d+\s*micro|thinkcentre\s*m\d+q)\b/.test(text)) return 'MINI_PC';
+  if (/\b(latitude|thinkpad|ideapad|inspiron\s*1[34567]|vostro\s*3[45]|probook|elitebook|pavilion\s*1|book|notebook|laptop|vivobook|zenbook|aspire\s*[357]|galaxy\s*book)\b/.test(text)) {
+    return 'LAPTOP';
+  }
+  if (/\bi[3579]-\d{4,5}[upy]\b|\bryzen\s*[3579]\s*\d{4}[uh]\b/i.test(String(machine?.cpu_model || ''))) {
+    return 'LAPTOP';
+  }
+  return 'DESKTOP';
+}
+
+export function formatChassisLabel(chassisOrMachine) {
+  const key =
+    typeof chassisOrMachine === 'string'
+      ? String(chassisOrMachine).trim().toUpperCase().replace(/[\s-]+/g, '_')
+      : resolveMachineChassis(chassisOrMachine);
+  return CHASSIS_LABELS[key] || 'Desktop';
+}
+
 /**
  * Formata tempo offline curto para etiquetas (ex.: 45M, 2H, 26H, 2D).
  * Mantém horas até 47h (ex.: 26H) e dias a partir de 48h (ex.: 2D).

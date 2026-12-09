@@ -317,6 +317,21 @@
         1.105,
         0.728
       ]
+    },
+    "workstation_laptop": {
+      "path": "/models/archviz/workstation_laptop_v2.glb",
+      "version": "21c",
+      "source": "blender-pbr",
+      "license": "Project Original + CC0 1.0 PBR Textures (Poly Haven)",
+      "draco": true,
+      "meshes": 4,
+      "triangles": 1810,
+      "sizeKb": 297.9,
+      "dimsMeters": [
+        0.64,
+        0.271,
+        0.374
+      ]
     }
   }
 }

@@ -3573,12 +3573,31 @@ test('35. Ciclo #74: Relatórios Executivos & Prestação de Contas (4 Seções,
   assert.equal(xlsxRes.body[3], 0x04);
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'EXECUTIVE_REPORT_EXPORTED'));
 
-  // 3. Auditoria de exportação PDF
+  // 3. Auditoria de exportação PDF + classificação Desktop/Notebook (PUT /api/machines/:id/chassis)
   const pdfAudit = await requestJson('POST', '/api/reports/executive/audit-export', {
     headers: viewerHdr,
     body: { format: 'PDF', preset: '30D', scope: 'USF Nossa Senhora do Ó', sections: ['SLA', 'ENERGY'] },
   });
   assert.equal(pdfAudit.status, 200);
+
+  // RBAC: VIEWER bloqueado; ADMIN_N2 altera chassi para LAPTOP (Notebook) e relatório reflete imediatamente
+  const chDeny = await requestJson('PUT', `/api/machines/${pc.id}/chassis`, {
+    headers: viewerHdr,
+    body: { chassis_type: 'LAPTOP' },
+  });
+  assert.equal(chDeny.status, 403);
+  const chOk = await requestJson('PUT', `/api/machines/${pc.id}/chassis`, {
+    headers: adminHdr,
+    body: { chassis_type: 'LAPTOP' },
+  });
+  assert.equal(chOk.status, 200);
+  assert.equal(chOk.data.machine.inferred_chassis, 'LAPTOP');
+  const repNb = await requestJson('GET', '/api/reports/executive?preset=30D&unit_id=1', { headers: viewerHdr });
+  assert.equal(repNb.status, 200);
+  assert.equal(repNb.data.inventory_support.chassis_breakdown.laptops, 1);
+  assert.equal(repNb.data.by_unit_consolidated[0].laptops_count, 1);
+  assert.equal(repNb.data.inventory_support.machines_summary[0].chassis_label, 'Notebook');
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'MACHINE_CHASSIS_UPDATED'));
 });
 
 test('36. Ciclo #75: Desligamento Automático Fora do Expediente (Hierarquia, Proteção 24h/Servidor, Sync Agente, Adiamento e RBAC)', async () => {

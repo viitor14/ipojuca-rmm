@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import { formatChassisLabel } from '../utils/machineState';
 import { rmmApi } from '../services/api';
 import {
   IconDownload,
@@ -449,12 +450,29 @@ function escHtml(v) {
     .replace(/'/g, '&#39;');
 }
 
+const NET_TYPE_PT = {
+  PRINTER: 'Impressora',
+  SWITCH: 'Switch',
+  ROUTER: 'Roteador',
+  ACCESS_POINT: 'Access Point',
+  UPS: 'Nobreak',
+  OTHER: 'Rede',
+};
+
+function fmtAssetType(c) {
+  if (c.asset_type === 'MACHINE') {
+    return formatChassisLabel(c.inferred_chassis || c.chassis_type || 'DESKTOP');
+  }
+  return NET_TYPE_PT[String(c.device_type || '').toUpperCase()] || 'Rede';
+}
+
 function buildInstitutionalPdfHtml(report, selectedSections) {
   const secSet = new Set(selectedSections);
   const sla = report.sla || {};
   const energy = report.energy || {};
   const printing = report.printing || {};
   const inv = report.inventory_support || {};
+  const cb = inv.chassis_breakdown || {};
   const units = report.by_unit_consolidated || [];
 
   const unitRows = units
@@ -463,6 +481,7 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
         <td><strong>${escHtml(fixTextEncoding(u.unit_name))}</strong></td>
         <td>${escHtml(fixTextEncoding(u.neighborhood))}</td>
         <td class="num">${u.online_machines}/${u.total_machines}</td>
+        <td class="num">${u.desktops_count || 0}D · ${u.laptops_count || 0}NB${u.other_chassis_count ? ` · ${u.other_chassis_count}O` : ''}</td>
         <td class="num">${u.online_network_devices}/${u.total_network_devices}</td>
         <td class="num">${fmtNum(u.availability_pct, 1)}%</td>
         <td class="num">${escHtml(fmtBrl(u.energy_real_brl))}</td>
@@ -478,18 +497,18 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
         <h2>1. SLA, Disponibilidade e Consolidado por Unidade</h2>
         <div class="kpi-row">
           <div class="kpi"><span>Disponibilidade Geral</span><strong>${fmtNum(sla.overall_availability_pct, 1)}%</strong></div>
-          <div class="kpi"><span>PCs Online / Total</span><strong>${sla.online_machines || 0} / ${sla.total_machines || 0}</strong></div>
+          <div class="kpi"><span>Frota (Desktop × Notebook)</span><strong>${cb.desktops || 0} Desk · ${cb.laptops || 0} Note</strong></div>
           <div class="kpi"><span>Ativos de Rede Online</span><strong>${sla.online_network_devices || 0} / ${sla.total_network_devices || 0}</strong></div>
           <div class="kpi"><span>Alertas Abertos / Inativos &gt;24h</span><strong>${sla.open_alerts || 0} / ${sla.inactive_24h_count || 0}</strong></div>
         </div>
         <table>
           <thead>
             <tr>
-              <th>Unidade</th><th>Bairro</th><th class="num">PCs</th><th class="num">Rede</th><th class="num">Disp.</th>
+              <th>Unidade</th><th>Bairro</th><th class="num">PCs</th><th class="num">Desk/Note</th><th class="num">Rede</th><th class="num">Disp.</th>
               <th class="num">Energia Real</th><th class="num">Frota / Mês</th><th class="num">Páginas</th><th class="num">Alertas</th>
             </tr>
           </thead>
-          <tbody>${unitRows || '<tr><td colspan="9">Sem unidades no filtro.</td></tr>'}</tbody>
+          <tbody>${unitRows || '<tr><td colspan="10">Sem unidades no filtro.</td></tr>'}</tbody>
         </table>
       </section>`
     : '';
@@ -500,7 +519,7 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
       (c) => `<tr>
         <td><strong>${escHtml(fixTextEncoding(c.name))}</strong></td>
         <td>${escHtml(fixTextEncoding(c.unit_name))}</td>
-        <td>${escHtml(c.asset_type === 'MACHINE' ? c.chassis_type || 'PC' : c.device_type || 'Rede')}</td>
+        <td>${escHtml(fmtAssetType(c))}</td>
         <td class="num">${Math.round(Number(c.live_watts || 0))} W</td>
         <td class="num">${fmtNum(c.period_kwh, 2)} kWh</td>
         <td class="num">${escHtml(fmtBrl(c.period_cost_brl))}</td>
@@ -577,6 +596,7 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
     .map(
       (m) => `<tr>
         <td><strong>${escHtml(m.hostname)}</strong></td>
+        <td>${escHtml(m.chassis_label || formatChassisLabel(m.chassis_type))}</td>
         <td>${escHtml(fixTextEncoding(m.unit_name))}</td>
         <td class="num">${m.ram_gb} GB</td>
         <td class="num">${m.disk_usage_pct}%</td>
@@ -589,14 +609,14 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
     ? `<section class="block">
         <h2>4. Inventário Crítico &amp; Produtividade da Equipe de TI</h2>
         <div class="kpi-row">
-          <div class="kpi"><span>Acessos Remotos RustDesk</span><strong>${inv.remote_sessions_count || 0}</strong></div>
-          <div class="kpi"><span>Tarefas Remotas / Chat TI</span><strong>${inv.remote_tasks_count || 0} / ${inv.chat_messages_count || 0}</strong></div>
+          <div class="kpi"><span>Composição da Frota</span><strong>${cb.desktops || 0} Desktops · ${cb.laptops || 0} Notebooks</strong></div>
+          <div class="kpi"><span>Acessos Remotos / Tarefas / Chat</span><strong>${inv.remote_sessions_count || 0} / ${inv.remote_tasks_count || 0} / ${inv.chat_messages_count || 0}</strong></div>
           <div class="kpi"><span>Desligamentos Auto / Adiamentos</span><strong>${inv.auto_shutdowns_count || 0} / ${inv.user_defers_count || 0}</strong></div>
           <div class="kpi"><span>Estações com Alerta Hardware</span><strong>${inv.critical_hardware_count || 0}</strong></div>
         </div>
         <table>
-          <thead><tr><th>Estação</th><th>Unidade</th><th class="num">RAM</th><th class="num">Disco</th><th>Pontos de Atenção</th></tr></thead>
-          <tbody>${critRows || '<tr><td colspan="5">Nenhuma estação com hardware crítico detectado.</td></tr>'}</tbody>
+          <thead><tr><th>Estação</th><th>Tipo</th><th>Unidade</th><th class="num">RAM</th><th class="num">Disco</th><th>Pontos de Atenção</th></tr></thead>
+          <tbody>${critRows || '<tr><td colspan="6">Nenhuma estação com hardware crítico detectado.</td></tr>'}</tbody>
         </table>
       </section>`
     : '';
@@ -784,6 +804,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
   const energy = report?.energy || {};
   const printing = report?.printing || {};
   const inv = report?.inventory_support || {};
+  const chassisBreakdown = inv.chassis_breakdown || {};
   const byUnit = report?.by_unit_consolidated || [];
 
   return (
@@ -944,7 +965,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
               </span>
               <span className="k-val">{fmtNum(sla.overall_availability_pct, 1)}%</span>
               <span className="k-sub">
-                {sla.online_machines || 0}/{sla.total_machines || 0} PCs · {sla.online_network_devices || 0}/
+                {chassisBreakdown.desktops || 0} Desk · {chassisBreakdown.laptops || 0} Note · {sla.online_network_devices || 0}/
                 {sla.total_network_devices || 0} Rede
               </span>
             </KpiCell>
@@ -997,6 +1018,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                         <th>Unidade de saúde</th>
                         <th>Bairro</th>
                         <th className="num">PCs Online</th>
+                        <th className="num">Desk / Note</th>
                         <th className="num">Rede Online</th>
                         <th className="num">Disp.</th>
                         <th className="num">Energia Real</th>
@@ -1008,7 +1030,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                     <tbody>
                       {byUnit.length === 0 ? (
                         <tr>
-                          <td colSpan={9} style={{ textAlign: 'center', color: '#64748B', padding: 18 }}>
+                          <td colSpan={10} style={{ textAlign: 'center', color: '#64748B', padding: 18 }}>
                             Nenhuma unidade encontrada para o filtro selecionado.
                           </td>
                         </tr>
@@ -1019,6 +1041,10 @@ export function ExecutiveReportsView({ token, units = [] }) {
                             <td style={{ color: '#64748B' }}>{fixTextEncoding(u.neighborhood)}</td>
                             <td className="num">
                               {u.online_machines}/{u.total_machines}
+                            </td>
+                            <td className="num">
+                              {u.desktops_count || 0}D · {u.laptops_count || 0}NB
+                              {u.other_chassis_count ? ` · ${u.other_chassis_count}O` : ''}
                             </td>
                             <td className="num">
                               {u.online_network_devices}/{u.total_network_devices}
@@ -1094,7 +1120,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                           <tr key={`${c.asset_type}-${c.id || idx}`}>
                             <td style={{ fontWeight: 700 }}>{fixTextEncoding(c.name)}</td>
                             <td style={{ color: '#64748B' }}>{fixTextEncoding(c.unit_name)}</td>
-                            <td>{c.asset_type === 'MACHINE' ? c.chassis_type || 'PC' : c.device_type || 'Rede'}</td>
+                            <td>{fmtAssetType(c)}</td>
                             <td className="num">{Math.round(Number(c.live_watts || 0))} W</td>
                             <td className="num">{fmtNum(c.period_kwh, 2)}</td>
                             <td className="num" style={{ fontWeight: 700 }}>{fmtBrl(c.period_cost_brl)}</td>
@@ -1213,25 +1239,34 @@ export function ExecutiveReportsView({ token, units = [] }) {
                 </h3>
                 <span className="tag">
                   <IconClipboardList size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  {inv.total_machines || 0} estação(ões) no escopo
+                  {chassisBreakdown.desktops || 0} Desktop(s) · {chassisBreakdown.laptops || 0} Notebook(s)
+                  {(chassisBreakdown.mini_pcs || 0) + (chassisBreakdown.all_in_ones || 0) + (chassisBreakdown.servers || 0) > 0
+                    ? ` · ${(chassisBreakdown.mini_pcs || 0) + (chassisBreakdown.all_in_ones || 0) + (chassisBreakdown.servers || 0)} outro(s)`
+                    : ''}
                 </span>
               </SectionHead>
               <SectionBody>
                 <MiniGrid>
+                  <MiniStat>
+                    <span className="ms-lbl">Desktops × Notebooks</span>
+                    <strong className="ms-val">
+                      {chassisBreakdown.desktops || 0} / {chassisBreakdown.laptops || 0}
+                    </strong>
+                    <span className="ms-hint">
+                      Total: {inv.total_machines || 0} estação(ões) no escopo
+                    </span>
+                  </MiniStat>
                   <MiniStat>
                     <span className="ms-lbl">Acessos Remotos (RustDesk)</span>
                     <strong className="ms-val">{inv.remote_sessions_count || 0}</strong>
                     <span className="ms-hint">Sessões iniciadas no período</span>
                   </MiniStat>
                   <MiniStat>
-                    <span className="ms-lbl">Tarefas Remotas Executadas</span>
-                    <strong className="ms-val">{inv.remote_tasks_count || 0}</strong>
-                    <span className="ms-hint">Manutenções e scripts assinados</span>
-                  </MiniStat>
-                  <MiniStat>
-                    <span className="ms-lbl">Atendimentos via Chat TI</span>
-                    <strong className="ms-val">{inv.chat_messages_count || 0}</strong>
-                    <span className="ms-hint">Mensagens trocadas com unidades</span>
+                    <span className="ms-lbl">Tarefas Remotas / Chat TI</span>
+                    <strong className="ms-val">
+                      {inv.remote_tasks_count || 0} / {inv.chat_messages_count || 0}
+                    </strong>
+                    <span className="ms-hint">Ações assinadas e mensagens</span>
                   </MiniStat>
                   <MiniStat>
                     <span className="ms-lbl">Desligamentos Auto / Adiamentos</span>
@@ -1247,6 +1282,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                     <thead>
                       <tr>
                         <th>Estações com Pontos de Atenção ({(inv.critical_machines || []).length})</th>
+                        <th>Tipo</th>
                         <th>Unidade</th>
                         <th className="num">RAM</th>
                         <th className="num">Disco</th>
@@ -1256,7 +1292,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                     <tbody>
                       {(inv.critical_machines || []).length === 0 ? (
                         <tr>
-                          <td colSpan={5} style={{ textAlign: 'center', color: '#166534', padding: 14, fontWeight: 600 }}>
+                          <td colSpan={6} style={{ textAlign: 'center', color: '#166534', padding: 14, fontWeight: 600 }}>
                             Nenhuma estação com disco cheio, RAM crítica ou temperatura elevada neste escopo.
                           </td>
                         </tr>
@@ -1264,6 +1300,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                         inv.critical_machines.slice(0, 15).map((m) => (
                           <tr key={m.id}>
                             <td style={{ fontWeight: 700 }}>{m.hostname}</td>
+                            <td>{m.chassis_label || formatChassisLabel(m.chassis_type)}</td>
                             <td style={{ color: '#64748B' }}>{fixTextEncoding(m.unit_name)}</td>
                             <td className="num">{m.ram_gb} GB</td>
                             <td className="num">{m.disk_usage_pct}%</td>
