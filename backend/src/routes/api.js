@@ -1943,22 +1943,25 @@ router.post(
 
     const ackResult = await repository.acknowledgeMachineMessages(machine.id, req.user.id);
 
-    await repository.recordAuditLog({
-      userId: req.user.id,
-      machineId: machine.id,
-      actionType: "AGENT_MESSAGES_ACKNOWLEDGED",
-      ipAddress: req.ip,
-      details: {
-        acknowledged_count: ackResult.acknowledged_count,
-        last_message_id: ackResult.last_message_id,
-      },
-    });
-
     const eventPayload = {
       ...ackResult,
       read_by_name: req.user?.name || "Central TI",
     };
-    socketHub.broadcastToDashboard("agent:messages_ack", eventPayload);
+
+    if (ackResult.acknowledged_count > 0) {
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        machineId: machine.id,
+        actionType: "AGENT_MESSAGES_ACKNOWLEDGED",
+        ipAddress: req.ip,
+        details: {
+          acknowledged_count: ackResult.acknowledged_count,
+          last_message_id: ackResult.last_message_id,
+        },
+      });
+      socketHub.broadcastToDashboard("agent:messages_ack", eventPayload);
+    }
+
     return res.json({ status: "ok", ...eventPayload });
   }),
 );

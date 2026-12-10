@@ -1380,6 +1380,9 @@ export default function MessagesInboxView({
   const streamRef = useRef(null);
   const composerRef = useRef(null);
   const initialFilterPickedRef = useRef(false);
+  const lastAutoAckKeyRef = useRef('');
+  const onRefreshUnitsRef = useRef(onRefreshUnits);
+  onRefreshUnitsRef.current = onRefreshUnits;
   const selectedMachineIdRef = useRef(selectedMachineId);
   selectedMachineIdRef.current = selectedMachineId;
   const soundEnabledRef = useRef(soundEnabled);
@@ -1773,6 +1776,49 @@ export default function MessagesInboxView({
       setAcking(false);
     }
   };
+
+  // Marca automaticamente como visualizada quando o operador abre e lê a conversa na tela
+  const selectedPendingCount = Number(selectedConversation?.pending_messages_count || 0);
+  const fetchInboxRef = useRef(fetchInbox);
+  fetchInboxRef.current = fetchInbox;
+
+  useEffect(() => {
+    if (!token || !canOperate || !selectedMachineId || loadingThread) return undefined;
+    if (selectedPendingCount <= 0) return undefined;
+    const threadVisibleOnScreen =
+      mobileShowThread || (typeof window !== 'undefined' && window.innerWidth >= 900);
+    if (!threadVisibleOnScreen) return undefined;
+    const ackKey = `${selectedMachineId}:${selectedPendingCount}:${threadMessages.length}`;
+    if (lastAutoAckKeyRef.current === ackKey) return undefined;
+
+    lastAutoAckKeyRef.current = ackKey;
+    const targetId = Number(selectedMachineId);
+    setConversations((prev) =>
+      prev.map((c) =>
+        Number(c.machine_id) === targetId
+          ? { ...c, pending_messages_count: 0, oldest_pending_at: null }
+          : c
+      )
+    );
+    rmmApi
+      .ackMachineMessages(token, targetId)
+      .then(() => {
+        if (fetchInboxRef.current) fetchInboxRef.current();
+        if (onRefreshUnitsRef.current) onRefreshUnitsRef.current();
+      })
+      .catch(() => {
+        lastAutoAckKeyRef.current = '';
+      });
+    return undefined;
+  }, [
+    token,
+    canOperate,
+    selectedMachineId,
+    loadingThread,
+    selectedPendingCount,
+    mobileShowThread,
+    threadMessages.length,
+  ]);
 
   // Execução de ação rápida a partir da coluna de contexto
   const handleRunQuickAction = async (actionDef) => {

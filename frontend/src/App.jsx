@@ -1959,6 +1959,7 @@ function DashboardApp() {
 
   const selectedUnitIdRef = useRef(selectedUnitId);
   const selectedMachineIdRef = useRef(selectedMachineId);
+  const diagnosticsMachineIdRef = useRef(null);
 
   useEffect(() => {
     selectedUnitIdRef.current = selectedUnitId;
@@ -1967,6 +1968,10 @@ function DashboardApp() {
   useEffect(() => {
     selectedMachineIdRef.current = selectedMachineId;
   }, [selectedMachineId]);
+
+  useEffect(() => {
+    diagnosticsMachineIdRef.current = diagnostics?.machine?.id ? Number(diagnostics.machine.id) : null;
+  }, [diagnostics?.machine?.id]);
 
   const [neighborhoodFilter, setNeighborhoodFilter] = useState(() => {
     try {
@@ -2262,9 +2267,33 @@ function DashboardApp() {
             return m;
           })
         );
+        setDiagnostics((prev) => {
+          if (!prev?.machine || Number(prev.machine.id) !== msgMachineId) return prev;
+          if (newMsg.direction === 'CLIENT_TO_SERVER') {
+            return {
+              ...prev,
+              machine: {
+                ...prev.machine,
+                pending_messages_count: Math.max(0, Number(prev.machine.pending_messages_count || 0)) + 1,
+                last_client_message_at: newMsg.created_at || new Date().toISOString(),
+                last_client_message_id: newMsg.id || prev.machine.last_client_message_id || null,
+              },
+            };
+          }
+          if (newMsg.direction === 'SERVER_TO_CLIENT') {
+            return {
+              ...prev,
+              machine: {
+                ...prev.machine,
+                pending_messages_count: 0,
+              },
+            };
+          }
+          return prev;
+        });
         rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
 
-        const currentId = Number(selectedMachineIdRef.current);
+        const currentId = Number(selectedMachineIdRef.current || diagnosticsMachineIdRef.current || 0);
         if (!currentId || msgMachineId !== currentId) {
           return;
         }
@@ -2283,6 +2312,11 @@ function DashboardApp() {
           prev.map((m) =>
             Number(m.id) === ackMachineId ? { ...m, pending_messages_count: 0 } : m
           )
+        );
+        setDiagnostics((prev) =>
+          prev?.machine && Number(prev.machine.id) === ackMachineId
+            ? { ...prev, machine: { ...prev.machine, pending_messages_count: 0 } }
+            : prev
         );
         rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
       },
@@ -2561,6 +2595,29 @@ function DashboardApp() {
     await loadAllData(auth.token, selectedUnitId, machineId);
     return res;
   }
+
+  const handleAckMachineMessages = useCallback(
+    async (machineId) => {
+      if (!auth.token || !machineId) return;
+      if (auth.user?.role !== 'TECH_N1' && auth.user?.role !== 'ADMIN_N2') return;
+      const mid = Number(machineId);
+      setAllMachines((prev) =>
+        prev.map((m) => (Number(m.id) === mid ? { ...m, pending_messages_count: 0 } : m))
+      );
+      setDiagnostics((prev) =>
+        prev?.machine && Number(prev.machine.id) === mid
+          ? { ...prev, machine: { ...prev.machine, pending_messages_count: 0 } }
+          : prev
+      );
+      try {
+        await rmmApi.ackMachineMessages(auth.token, mid);
+        rmmApi.getUnits(auth.token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+      } catch {
+        /* mantém estado sincronizado no próximo polling */
+      }
+    },
+    [auth.token, auth.user?.role]
+  );
 
   async function handleUpdateLocation(machineId, { unitId, sectorId }) {
     const res = await rmmApi.updateMachineLocation(auth.token, machineId, { unitId, sectorId });
@@ -3982,6 +4039,7 @@ function DashboardApp() {
               onRefreshTelemetryNow={handleRefreshTelemetryNow}
               onUpdateMachineAgent={handleUpdateMachineAgent}
               onSendMessage={handleSendMessage}
+              onAckMessages={handleAckMachineMessages}
               onUpdateLocation={handleUpdateLocation}
               onDeleteMachine={handleDeleteMachine}
               onFocusCamera={() => setCameraMode('FOCUS')}

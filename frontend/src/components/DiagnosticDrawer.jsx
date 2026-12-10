@@ -2178,6 +2178,7 @@ export function DiagnosticDrawer({
   onRefreshTelemetryNow,
   onUpdateMachineAgent,
   onSendMessage,
+  onAckMessages = null,
   onUpdateLocation,
   onDeleteMachine,
   onFocusCamera,
@@ -2462,10 +2463,33 @@ export function DiagnosticDrawer({
 
   // Fecha seletor de realocação e limpa última execução local ao trocar de máquina
   const machineIdForReset = diagnostics?.machine?.id || null;
+  const unreadChatCount = Math.max(0, Number(diagnostics?.machine?.pending_messages_count || 0));
+  const lastAckKeyRef = useRef("");
+
   useEffect(() => {
     setMoveOpen(false);
     setLastExecution(null);
+    lastAckKeyRef.current = "";
   }, [machineIdForReset]);
+
+  // Marca automaticamente como visualizado ao abrir a aba Chat com mensagens não lidas
+  useEffect(() => {
+    if (activeTab !== "CHAT" || collapsed || !machineIdForReset) return;
+    if (unreadChatCount <= 0) return;
+    if (!onAckMessages || currentUser?.role === "VIEWER") return;
+    const ackKey = `${machineIdForReset}:${unreadChatCount}:${chatMessages.length}`;
+    if (lastAckKeyRef.current === ackKey) return;
+    lastAckKeyRef.current = ackKey;
+    onAckMessages(machineIdForReset);
+  }, [
+    activeTab,
+    collapsed,
+    machineIdForReset,
+    unreadChatCount,
+    chatMessages.length,
+    onAckMessages,
+    currentUser?.role,
+  ]);
 
   // Permite que o clique no indicador de mensagem do mapa 3D abra o drawer direto na aba Chat
   useEffect(() => {
@@ -3005,11 +3029,16 @@ export function DiagnosticDrawer({
                 role="tab"
                 aria-selected={activeTab === "CHAT"}
                 $active={activeTab === "CHAT"}
-                $highlight={chatMessages.length > 0}
+                $highlight={unreadChatCount > 0}
+                data-drawer-chat-tab="true"
                 onClick={() => setActiveTab("CHAT")}
               >
                 <span>Chat</span>
-                <span className="tab-count">{chatMessages.length}</span>
+                {unreadChatCount > 0 && (
+                  <span className="tab-count" data-drawer-chat-badge="true">
+                    {unreadChatCount}
+                  </span>
+                )}
               </TabUnderlineBtn>
             )}
           </TabStrip>
