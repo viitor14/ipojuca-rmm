@@ -2596,15 +2596,29 @@ router.post(
     const sanitized = await repository.upsertMachineRemoteStatus(req.machine.id, body);
 
     if (hadPassword) {
+      const [machineFull, recentSessions] = await Promise.all([
+        repository.findMachineById(req.machine.id).catch(() => req.machine),
+        repository.listRemoteSessions({ machineId: req.machine.id, limit: 1 }).catch(() => []),
+      ]);
+      const latestSession = Array.isArray(recentSessions) ? recentSessions[0] : null;
+      const refIso = latestSession?.ended_at || latestSession?.started_at || null;
+      const refAgeMs = refIso ? Date.now() - Date.parse(refIso) : Number.POSITIVE_INFINITY;
+      const isPostSession = Boolean(latestSession && Number.isFinite(refAgeMs) && refAgeMs >= -60000 && refAgeMs <= 10 * 60 * 1000);
+
       await repository.recordAuditLog({
-        userId: null,
+        userId: isPostSession && latestSession?.user_id ? latestSession.user_id : null,
         machineId: req.machine.id,
         actionType: "REMOTE_PASSWORD_ROTATED",
         ipAddress: req.ip,
         details: {
-          hostname: req.machine.hostname,
+          hostname: machineFull?.hostname || req.machine.hostname,
+          unit_name: machineFull?.unit_name || null,
+          sector_name: machineFull?.sector_name || null,
           rustdesk_id: sanitized.rustdesk_id,
           unattended_ready: sanitized.unattended_ready,
+          rotation_reason: isPostSession ? "POST_SESSION" : "AUTO_PROVISION",
+          session_uuid: isPostSession ? latestSession?.session_uuid || null : null,
+          operator_name: isPostSession ? latestSession?.user_name || null : null,
         },
       });
     }

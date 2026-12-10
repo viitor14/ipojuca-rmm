@@ -2736,7 +2736,8 @@ class RmmRepository {
 
   async recordAuditLog({ userId = null, machineId = null, actionType, ipAddress, details = {} }) {
     const cleanAction = String(actionType || 'SYSTEM_EVENT').trim().slice(0, 64);
-    const cleanIp = String(ipAddress || '127.0.0.1').trim().slice(0, 45);
+    const rawIp = String(ipAddress || '127.0.0.1').split(',')[0].trim().replace(/^::ffff:/i, '');
+    const cleanIp = (rawIp === '::1' ? '127.0.0.1' : rawIp).slice(0, 45);
     const cleanUserId = userId ? Number(userId) : null;
     const cleanMachineId = machineId ? Number(machineId) : null;
     const entry = {

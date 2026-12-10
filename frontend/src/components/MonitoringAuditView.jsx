@@ -468,6 +468,13 @@ function sanitizeCsvCell(value) {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
+function formatAuditIp(rawIp) {
+  if (!rawIp) return '—';
+  const cleaned = String(rawIp).split(',')[0].trim().replace(/^::ffff:/i, '');
+  if (!cleaned) return '—';
+  return cleaned === '::1' ? '127.0.0.1' : cleaned;
+}
+
 function formatDurationBrief(totalSec) {
   const s = Math.max(0, Math.round(Number(totalSec || 0)));
   if (s < 60) return `${s}s`;
@@ -549,6 +556,31 @@ function summarizeAuditDetails(raw, actionType = '') {
       parts.push([obj.unit_name, obj.sector_name].filter(Boolean).join(' · '));
     }
     return parts.join(' · ') || 'Sessão remota encerrada';
+  }
+  if (act === 'REMOTE_PASSWORD_ROTATED') {
+    const parts = [];
+    parts.push(
+      obj.rotation_reason === 'POST_SESSION'
+        ? 'Nova senha aplicada após encerramento da sessão'
+        : 'Nova senha criptografada aplicada na estação'
+    );
+    if (obj.rustdesk_id) parts.push(`RustDesk ID ${obj.rustdesk_id}`);
+    if (obj.unit_name || obj.sector_name) {
+      parts.push([obj.unit_name, obj.sector_name].filter(Boolean).join(' · '));
+    }
+    if (Number(obj.unattended_ready) === 1 || obj.unattended_ready === true) {
+      parts.push('Acesso desassistido pronto');
+    }
+    return parts.join(' · ');
+  }
+  if (act === 'REMOTE_CONFIG_UPDATED') {
+    const parts = [];
+    if (obj.server_host) parts.push(`Servidor ${obj.server_host}`);
+    if (obj.default_access_mode) {
+      parts.push(`Modo: ${obj.default_access_mode === 'UNATTENDED' ? 'Desassistido' : obj.default_access_mode}`);
+    }
+    parts.push(Number(obj.is_enabled) || obj.is_enabled === true ? 'Acesso ativo' : 'Acesso desativado');
+    return parts.join(' · ');
   }
   if (obj.task_title && obj.output_summary) {
     return `${obj.task_title} (${obj.status || 'OK'}): ${String(obj.output_summary).slice(0, 160)}`;
@@ -830,7 +862,7 @@ export function MonitoringAuditView({
       fixTextEncoding(l.user_name || 'Sistema / Agente'),
       l.user_email || '',
       l.machine_hostname || '',
-      l.ip_address || '',
+      formatAuditIp(l.ip_address),
       summarizeAuditDetails(l.details_json, l.action_type),
     ]);
     const lines = [
@@ -1208,12 +1240,16 @@ export function MonitoringAuditView({
                           </td>
                           <td>
                             <div style={{ fontWeight: 600 }}>
-                              {fixTextEncoding(log.user_name || 'Sistema / Agente')}
+                              {fixTextEncoding(
+                                log.user_name ||
+                                  (typeof log.details_json === 'object' ? log.details_json?.operator_name : null) ||
+                                  'Sistema / Agente'
+                              )}
                             </div>
                             {log.user_email && <div className="sub">{log.user_email}</div>}
                           </td>
                           <td className="mono">{log.machine_hostname || '—'}</td>
-                          <td className="mono">{log.ip_address || '—'}</td>
+                          <td className="mono">{formatAuditIp(log.ip_address)}</td>
                           <td
                             style={{
                               maxWidth: '340px',
