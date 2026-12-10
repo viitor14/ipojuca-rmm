@@ -1272,3 +1272,32 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/LoginScreen.jsx`
 
 **Parecer do Gate de Qualidade (`@qa`):** **100% APROVADO (`QA_CICLO76_5_VIEWPORTS_ALL_PASS`)**, todas as 12 capturas revisadas visualmente pixel a pixel.
+
+---
+
+## Ciclo #77 — Auditoria Persistente (Filtro/Paginação no Servidor, Anti-Flood Seletivo e IP Local LAN vs Origem WAN) (`@lead` + `@pm` + `@security` + `@dba` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-10  
+**Ambiente:** Suíte automatizada backend (`37/37` testes), Build produção Vite (`689` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo77_audit_persistent_lan_ip.mjs`) com inspeção visual real (`ciclo77_audit_remote_lan_wan.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-177` a `CA-182`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-177** | Logs de Acesso Remoto nunca somem sob alto volume (>300 eventos posteriores) | Teste #37 (`api.test.js`) + Chrome E2E (`T3_REMOTE_PERSISTENT`) após injetar 310 eventos posteriores | `GET /api/audit-logs?category=REMOTE` e aba `Acesso remoto (5)` retornam 100% do histórico remoto do servidor | **APROVADO** |
+| **CA-178** | Filtro, busca textual e paginação reais no servidor (`Carregar mais`) | Teste #37 + Chrome E2E (`T2_PAGINATION`, `T4_LAN_SEARCH`) | Paginação `100 → 200` de `318` registros sem duplicação; busca por `10.200.33.60` e `"acesso remoto"` no servidor | **APROVADO** |
+| **CA-179** | Anti-flood seletivo sem supressão de ações humanas/remotas | Teste #37 (`AGENT_AUTH_FAILED` ×5, `ENDPOINT_POLICY_ENFORCED` igual/diferente, `REMOTE_SESSION_STARTED` ×3) | Loops automáticos consolidados em 1 registro/cooldown; alvos distintos e 100% das ações humanas/remotas gravados sem perda | **APROVADO** |
+| **CA-180** | IP real da estação (LAN) congelado + Origem (WAN) identificada (sem `::ffff:`) | Teste #37 (após troca DHCP `.60 → .99`) + Chrome E2E + inspeção visual | Coluna `Estação / IP (LAN)` exibe `LAN 10.200.33.60` congelado; `Origem (WAN)` exibe `179.189.242.58` + `NAT / Internet`; CSV exporta ambas colunas | **APROVADO** |
+| **CA-181** | Badge de notificações e WebSocket sem regressão | Chrome E2E (`T1_BADGES`, `T5_LIVE_AUDIT_BADGE`, `T5_AFTER_OPEN`) | Zero contagem falsa inicial; novo evento ao vivo sobe badge para `1` e zera ao abrir; `overflowX = 0` | **APROVADO** |
+| **CA-182** | Segurança, Migration SQL idempotente e Build limpo | Migration `20_audit_logs_performance_indexes.sql` + `deploy_rmm_update.sh` + RBAC `403` (`VIEWER`/`TECH_N1`) + `vite build` | `37/37` backend PASS (`11,06s`), `SECRET_SCAN_HITS = 0`, `QA_CICLO77_ALL_PASS` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/20_audit_logs_performance_indexes.sql` *(novo)*
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/components/MonitoringAuditView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`37/37` + `QA_CICLO77_ALL_PASS`)**.

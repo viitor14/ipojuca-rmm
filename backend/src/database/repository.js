@@ -223,6 +223,216 @@ function inferUnitNeighborhood(name = '', address = '') {
   return '';
 }
 
+// =========================================================================
+// CICLO #77: CLASSIFICAÇÃO, ANTI-FLOOD E ENRIQUECIMENTO DE AUDITORIA
+// =========================================================================
+const VALID_AUDIT_CATEGORIES = new Set(['ALL', 'REMOTE', 'TASKS', 'SECURITY', 'USERS', 'INFRA']);
+
+const AUDIT_ANTIFLOOD_COOLDOWN_MS = Object.freeze({
+  AGENT_AUTH_FAILED: 10 * 60 * 1000,
+  HARDWARE_KEY_CONFLICT: 10 * 60 * 1000,
+  SECURITY_BLOCKED_ACTIVE_AGENT_REBIND: 10 * 60 * 1000,
+  ENDPOINT_POLICY_ENFORCED: 5 * 60 * 1000,
+  NETWORK_DISCOVERY_COMPLETED: 10 * 60 * 1000,
+});
+
+const AUDIT_CATEGORY_SQL_CASE = `CASE
+  WHEN l.action_type LIKE 'REMOTE_SESSION%'
+    OR l.action_type IN ('REMOTE_PASSWORD_ROTATED', 'REMOTE_CONFIG_UPDATED') THEN 'REMOTE'
+  WHEN l.action_type LIKE 'SECURITY_%'
+    OR l.action_type LIKE 'ENDPOINT_POLICY%'
+    OR l.action_type LIKE 'ENDPOINT_CATEGORY%'
+    OR l.action_type LIKE '%FAILED%'
+    OR l.action_type LIKE '%REVOKED%'
+    OR l.action_type LIKE '%CONFLICT%'
+    OR l.action_type LIKE '%ERROR%' THEN 'SECURITY'
+  WHEN l.action_type LIKE 'REMOTE_TASK%'
+    OR l.action_type LIKE 'AGENT_OTA%'
+    OR l.action_type LIKE 'AGENT_POWER%'
+    OR l.action_type = 'MANUAL_TELEMETRY_REFRESH'
+    OR l.action_type LIKE 'AGENT_MESSAGE%' THEN 'TASKS'
+  WHEN l.action_type LIKE 'USER_%'
+    OR l.action_type LIKE 'AUTH_%' THEN 'USERS'
+  ELSE 'INFRA'
+END`;
+
+const AUDIT_PTBR_LABEL_MAP = Object.freeze({
+  AUTH_LOGIN_SUCCESS: 'login realizado',
+  AUTH_LOGIN_FAILED: 'tentativa de login negada',
+  AUTH_LOGOUT: 'logout realizado',
+  AUTH_PASSWORD_CHANGED: 'senha propria alterada',
+  AUTH_PASSWORD_CHANGE_FAILED: 'falha na troca de senha',
+  USER_CREATED: 'usuario criado',
+  USER_UPDATED: 'usuario editado',
+  USER_PASSWORD_RESET: 'senha redefinida admin',
+  USER_DELETED: 'usuario excluido',
+  REMOTE_SESSION_STARTED: 'acesso remoto iniciado',
+  REMOTE_SESSION_ENDED: 'acesso remoto encerrado',
+  REMOTE_PASSWORD_ROTATED: 'senha remota rotacionada',
+  REMOTE_CONFIG_UPDATED: 'configuracao de acesso remoto atualizada',
+  REMOTE_TASK_DISPATCHED: 'acao remota enviada tarefa',
+  REMOTE_TASK_RESULT: 'retorno de acao remota tarefa',
+  REMOTE_TASK_DISPATCH_ERROR: 'erro ao despachar acao',
+  MANUAL_TELEMETRY_REFRESH: 'coleta manual de telemetria',
+  AGENT_OTA_UPDATE_REQUESTED: 'atualizacao ota enviada',
+  AGENT_OTA_UPDATE_ALL_REQUESTED: 'atualizacao ota global',
+  AGENT_INSTALLER_DOWNLOADED: 'instalador baixado',
+  AGENT_AUTO_ENROLLED: 'estacao cadastrada',
+  AGENT_REBOUND: 'reassociacao de hardware',
+  AGENT_REVOKED: 'agente revogado',
+  AGENT_UNREVOKED: 'agente reativado',
+  AGENT_DISCONNECTED: 'agente desconectado',
+  AGENT_AUTH_FAILED: 'auth de agente recusada',
+  AGENT_MESSAGE_SENT: 'mensagem enviada ti chat',
+  AGENT_MESSAGE_RECEIVED: 'mensagem recebida pc chat',
+  AGENT_MESSAGES_ACKNOWLEDGED: 'conversa visualizada atendida',
+  ENDPOINT_POLICY_CREATED: 'politica de bloqueio criada',
+  ENDPOINT_POLICY_UPDATED: 'politica de bloqueio atualizada',
+  ENDPOINT_POLICY_DELETED: 'politica de bloqueio removida',
+  ENDPOINT_POLICY_ENFORCED: 'bloqueio aplicado na estacao',
+  NETWORK_DEVICE_CREATED: 'ativo de rede cadastrado',
+  NETWORK_DEVICE_UPDATED: 'ativo de rede atualizado',
+  NETWORK_DEVICE_DELETED: 'ativo de rede removido',
+  NETWORK_DEVICE_IP_CHANGED: 'ip dhcp atualizado automaticamente',
+  NETWORK_DISCOVERY_COMPLETED: 'varredura de rede concluida',
+  MACHINE_RELOCATED: 'estacao movida',
+  MACHINE_DELETED: 'estacao removida',
+  HARDWARE_KEY_CONFLICT: 'conflito de hardware',
+  SECURITY_BLOCKED_ACTIVE_AGENT_REBIND: 'rebind ativo bloqueado',
+  POWER_SCHEDULE_CREATED: 'agenda de desligamento criada',
+  POWER_SCHEDULE_UPDATED: 'agenda de desligamento atualizada',
+  POWER_SCHEDULE_DELETED: 'agenda de desligamento removida',
+  AGENT_POWER_SCHEDULED_SHUTDOWN: 'desligamento automatico executado',
+  AGENT_POWER_USER_DEFERRED: 'desligamento adiado pelo usuario',
+});
+
+function normalizeAuditIp(rawIp, fallback = '127.0.0.1') {
+  const cleaned = String(rawIp || '')
+    .split(',')[0]
+    .trim()
+    .replace(/^::ffff:/i, '');
+  if (!cleaned) return fallback;
+  return (cleaned === '::1' ? '127.0.0.1' : cleaned).slice(0, 45);
+}
+
+function normalizeMachineLanIp(rawIp) {
+  const cleaned = normalizeAuditIp(rawIp, '');
+  if (!cleaned || cleaned === '0.0.0.0' || cleaned === '127.0.0.1') return null;
+  return cleaned;
+}
+
+function classifyAuditCategory(actionType = '') {
+  const act = String(actionType || '').toUpperCase();
+  if (
+    act.startsWith('REMOTE_SESSION') ||
+    act === 'REMOTE_PASSWORD_ROTATED' ||
+    act === 'REMOTE_CONFIG_UPDATED'
+  ) {
+    return 'REMOTE';
+  }
+  if (
+    act.startsWith('SECURITY_') ||
+    act.startsWith('ENDPOINT_POLICY') ||
+    act.startsWith('ENDPOINT_CATEGORY') ||
+    act.includes('FAILED') ||
+    act.includes('REVOKED') ||
+    act.includes('CONFLICT') ||
+    act.includes('ERROR')
+  ) {
+    return 'SECURITY';
+  }
+  if (
+    act.startsWith('REMOTE_TASK') ||
+    act.startsWith('AGENT_OTA') ||
+    act.startsWith('AGENT_POWER') ||
+    act === 'MANUAL_TELEMETRY_REFRESH' ||
+    act.startsWith('AGENT_MESSAGE')
+  ) {
+    return 'TASKS';
+  }
+  if (act.startsWith('USER_') || act.startsWith('AUTH_')) {
+    return 'USERS';
+  }
+  return 'INFRA';
+}
+
+function matchesAuditCategoryFilter(actionType, categoryFilter = 'ALL') {
+  const safeCat = VALID_AUDIT_CATEGORIES.has(categoryFilter) ? categoryFilter : 'ALL';
+  if (safeCat === 'ALL') return true;
+  const cat = classifyAuditCategory(actionType);
+  if (safeCat === 'TASKS') return cat === 'TASKS' || cat === 'REMOTE';
+  return cat === safeCat;
+}
+
+function buildAuditAntiFloodKey({ actionType, machineId, ipAddress, details = {} }) {
+  const mid = machineId ? String(machineId) : 'none';
+  if (actionType === 'AGENT_AUTH_FAILED') {
+    return `${actionType}:${mid}:${ipAddress}:${String(details?.agentUuid || '').slice(0, 64)}`;
+  }
+  if (actionType === 'HARDWARE_KEY_CONFLICT') {
+    return `${actionType}:${mid}:${String(details?.conflictingMachineId || details?.reason || '').slice(0, 64)}`;
+  }
+  if (actionType === 'SECURITY_BLOCKED_ACTIVE_AGENT_REBIND') {
+    return `${actionType}:${mid}:${String(details?.attemptedAgentUuid || '').slice(0, 64)}`;
+  }
+  if (actionType === 'ENDPOINT_POLICY_ENFORCED') {
+    const rawEvents = Array.isArray(details?.events) ? details.events : [];
+    const sig = rawEvents
+      .map((ev) => {
+        if (typeof ev === 'string') return ev.trim().toLowerCase();
+        if (ev && typeof ev === 'object') {
+          return String(ev.target || ev.domain || ev.process || ev.app || ev.rule || JSON.stringify(ev))
+            .trim()
+            .toLowerCase();
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .sort()
+      .join('|')
+      .slice(0, 160);
+    return `${actionType}:${mid}:${sig}`;
+  }
+  if (actionType === 'NETWORK_DISCOVERY_COMPLETED') {
+    return `${actionType}:${details?.unit_id || mid}:${Number(details?.discovered_count || 0)}`;
+  }
+  return `${actionType}:${mid}`;
+}
+
+function escapeSqlLike(raw) {
+  return String(raw || '').replace(/[!%_]/g, (m) => `!${m}`);
+}
+
+function findMatchingAuditActionTypesForQuery(rawQuery) {
+  const norm = String(rawQuery || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (!norm) return [];
+  return Object.entries(AUDIT_PTBR_LABEL_MAP)
+    .filter(([code, label]) => label.includes(norm) || code.toLowerCase().includes(norm))
+    .map(([code]) => code);
+}
+
+function enrichAuditRow(row) {
+  if (!row) return row;
+  const detailsObj =
+    typeof row.details_json === 'string'
+      ? parseJsonSafe(row.details_json, {})
+      : row.details_json && typeof row.details_json === 'object'
+        ? row.details_json
+        : {};
+  const snapshotLanIp = normalizeMachineLanIp(detailsObj?.machine_ip);
+  const currentLanIp = normalizeMachineLanIp(row.machine_ip);
+  return {
+    ...row,
+    ip_address: normalizeAuditIp(row.ip_address, row.ip_address || '127.0.0.1'),
+    machine_hostname: row.machine_hostname || detailsObj?.hostname || null,
+    machine_ip: snapshotLanIp || currentLanIp || null,
+  };
+}
+
 /**
  * Repositório Unificado (MySQL 8.0 + Store Relacional em Memória).
  * Contém apenas as Unidades de Saúde, Setores e Operadores reais;
@@ -284,6 +494,8 @@ class RmmRepository {
     this.telemetryHistory = [];
     this.remoteTasks = [];
     this.auditLogs = [];
+    this.nextAuditLogId = 1;
+    this.auditAntiFloodCache = new Map();
     this.inventoryChanges = [];
     this.discoveredPrinters = [];
     this.approvedPrinters = [];
@@ -2736,17 +2948,93 @@ class RmmRepository {
 
   async recordAuditLog({ userId = null, machineId = null, actionType, ipAddress, details = {} }) {
     const cleanAction = String(actionType || 'SYSTEM_EVENT').trim().slice(0, 64);
-    const rawIp = String(ipAddress || '127.0.0.1').split(',')[0].trim().replace(/^::ffff:/i, '');
-    const cleanIp = (rawIp === '::1' ? '127.0.0.1' : rawIp).slice(0, 45);
+    const cleanIp = normalizeAuditIp(ipAddress, '127.0.0.1');
     const cleanUserId = userId ? Number(userId) : null;
     const cleanMachineId = machineId ? Number(machineId) : null;
+    const safeDetails =
+      details && typeof details === 'object' && !Array.isArray(details) ? { ...details } : {};
+
+    // Anti-flood seletivo (@security Ciclo #77): nunca suprime acoes humanas (userId != null)
+    // nem acessos/tarefas remotas; atua somente em eventos repetitivos automaticos de agentes.
+    const cooldownMs = cleanUserId === null ? AUDIT_ANTIFLOOD_COOLDOWN_MS[cleanAction] || 0 : 0;
+    if (cooldownMs > 0) {
+      if (!this.auditAntiFloodCache) {
+        this.auditAntiFloodCache = new Map();
+      }
+      const dedupKey = buildAuditAntiFloodKey({
+        actionType: cleanAction,
+        machineId: cleanMachineId,
+        ipAddress: cleanIp,
+        details: safeDetails,
+      });
+      const nowMs = Date.now();
+      const lastRecordedAt = this.auditAntiFloodCache.get(dedupKey);
+      if (lastRecordedAt && nowMs - lastRecordedAt < cooldownMs) {
+        return {
+          throttled: true,
+          action_type: cleanAction,
+          machine_id: cleanMachineId,
+          ip_address: cleanIp,
+        };
+      }
+      this.auditAntiFloodCache.set(dedupKey, nowMs);
+      if (this.auditAntiFloodCache.size > 2000) {
+        const expireCutoff = nowMs - 15 * 60 * 1000;
+        for (const [k, ts] of this.auditAntiFloodCache.entries()) {
+          if (ts < expireCutoff || this.auditAntiFloodCache.size > 1500) {
+            this.auditAntiFloodCache.delete(k);
+          }
+        }
+      }
+    }
+
+    // Congela o IP local (LAN) e o hostname da estacao no instante exato do evento (prova forense imutavel)
+    let resolvedMachineIp = normalizeMachineLanIp(safeDetails.machine_ip);
+    let resolvedMachineHostname = safeDetails.hostname || null;
+    if (cleanMachineId && (!resolvedMachineIp || !resolvedMachineHostname)) {
+      try {
+        if (this.mode === 'mysql') {
+          const [mRows] = await this.pool.execute(
+            'SELECT hostname, ip_address FROM machines WHERE id = ? LIMIT 1',
+            [cleanMachineId]
+          );
+          if (mRows[0]) {
+            if (!resolvedMachineIp) {
+              resolvedMachineIp = normalizeMachineLanIp(mRows[0].ip_address);
+            }
+            if (!resolvedMachineHostname && mRows[0].hostname) {
+              resolvedMachineHostname = mRows[0].hostname;
+            }
+          }
+        } else {
+          const m = this.machines.find((x) => Number(x.id) === cleanMachineId);
+          if (m) {
+            if (!resolvedMachineIp) {
+              resolvedMachineIp = normalizeMachineLanIp(m.ip_address);
+            }
+            if (!resolvedMachineHostname && m.hostname) {
+              resolvedMachineHostname = m.hostname;
+            }
+          }
+        }
+      } catch {
+        // Nunca falha a gravacao de auditoria se consulta auxiliar de estacao falhar
+      }
+    }
+    if (resolvedMachineIp && !safeDetails.machine_ip) {
+      safeDetails.machine_ip = resolvedMachineIp;
+    }
+    if (resolvedMachineHostname && !safeDetails.hostname) {
+      safeDetails.hostname = resolvedMachineHostname;
+    }
+
     const entry = {
-      id: this.auditLogs.length + 1,
+      id: this.mode === 'mysql' ? 0 : (this.nextAuditLogId++),
       user_id: cleanUserId,
       machine_id: cleanMachineId,
       action_type: cleanAction,
       ip_address: cleanIp,
-      details_json: details,
+      details_json: safeDetails,
       created_at: new Date().toISOString(),
     };
 
@@ -2754,7 +3042,7 @@ class RmmRepository {
       const [result] = await this.pool.execute(
         `INSERT INTO audit_logs (user_id, machine_id, action_type, ip_address, details_json)
          VALUES (?, ?, ?, ?, ?)`,
-        [cleanUserId, cleanMachineId, cleanAction, cleanIp, JSON.stringify(details || {})]
+        [cleanUserId, cleanMachineId, cleanAction, cleanIp, JSON.stringify(safeDetails)]
       );
       if (result?.insertId) {
         entry.id = Number(result.insertId);
@@ -2762,7 +3050,11 @@ class RmmRepository {
       if (this.auditListener) {
         try {
           const [rows] = await this.pool.execute(
-            `SELECT l.*, u.name AS user_name, u.email AS user_email, m.hostname AS machine_hostname
+            `SELECT l.*,
+                    u.name AS user_name,
+                    u.email AS user_email,
+                    m.hostname AS machine_hostname,
+                    m.ip_address AS machine_ip
                FROM audit_logs l
                LEFT JOIN users u ON u.id = l.user_id
                LEFT JOIN machines m ON m.id = l.machine_id
@@ -2770,7 +3062,7 @@ class RmmRepository {
             [entry.id]
           );
           if (rows[0]) {
-            this.auditListener(rows[0]);
+            this.auditListener(enrichAuditRow(rows[0]));
           }
         } catch {
           // Nao falha a operacao principal se broadcast de auditoria falhar
@@ -2782,14 +3074,17 @@ class RmmRepository {
     this.auditLogs.unshift(entry);
     if (this.auditListener) {
       try {
-        const u = cleanUserId ? this.users.find((x) => x.id === cleanUserId) : null;
-        const m = cleanMachineId ? this.machines.find((x) => x.id === cleanMachineId) : null;
-        this.auditListener({
-          ...entry,
-          user_name: u?.name || null,
-          user_email: u?.email || null,
-          machine_hostname: m?.hostname || null,
-        });
+        const u = cleanUserId ? this.users.find((x) => Number(x.id) === cleanUserId) : null;
+        const m = cleanMachineId ? this.machines.find((x) => Number(x.id) === cleanMachineId) : null;
+        this.auditListener(
+          enrichAuditRow({
+            ...entry,
+            user_name: u?.name || null,
+            user_email: u?.email || null,
+            machine_hostname: m?.hostname || resolvedMachineHostname || null,
+            machine_ip: resolvedMachineIp || m?.ip_address || null,
+          })
+        );
       } catch {
         // Ignora erro de listener em memoria
       }
@@ -2828,30 +3123,211 @@ class RmmRepository {
     });
   }
 
-  async listAuditLogs(limit = 200) {
-    const safeLimit = Math.min(300, Math.max(1, Number(limit) || 200));
+  async queryAuditLogs({
+    category = 'ALL',
+    q = '',
+    machineId = null,
+    limit = 100,
+    offset = 0,
+  } = {}) {
+    const safeCategory = VALID_AUDIT_CATEGORIES.has(String(category || 'ALL').toUpperCase())
+      ? String(category || 'ALL').toUpperCase()
+      : 'ALL';
+    const safeQ = String(q || '').trim().slice(0, 120);
+    const safeMachineId =
+      machineId !== null && machineId !== undefined && Number(machineId) > 0
+        ? Math.trunc(Number(machineId))
+        : null;
+    const safeLimit = Math.min(250, Math.max(1, Math.trunc(Number(limit) || 100)));
+    const safeOffset = Math.max(0, Math.trunc(Number(offset) || 0));
+
     if (this.mode === 'mysql') {
-      const [rows] = await this.pool.query(
-        `SELECT l.*, u.name AS user_name, u.email AS user_email, m.hostname AS machine_hostname
-           FROM audit_logs l
-           LEFT JOIN users u ON u.id = l.user_id
-           LEFT JOIN machines m ON m.id = l.machine_id
-          ORDER BY l.created_at DESC, l.id DESC
-          LIMIT ?`,
-        [safeLimit]
-      );
-      return rows;
-    }
-    return this.auditLogs.slice(0, safeLimit).map((l) => {
-      const u = l.user_id ? this.users.find((x) => x.id === Number(l.user_id)) : null;
-      const m = l.machine_id ? this.machines.find((x) => x.id === Number(l.machine_id)) : null;
+      const whereClauses = [];
+      const params = [];
+
+      if (safeMachineId) {
+        whereClauses.push('l.machine_id = ?');
+        params.push(safeMachineId);
+      }
+
+      if (safeCategory === 'REMOTE') {
+        whereClauses.push(
+          `(l.action_type LIKE 'REMOTE_SESSION%' OR l.action_type IN ('REMOTE_PASSWORD_ROTATED', 'REMOTE_CONFIG_UPDATED'))`
+        );
+      } else if (safeCategory === 'TASKS') {
+        whereClauses.push(`(${AUDIT_CATEGORY_SQL_CASE}) IN ('TASKS', 'REMOTE')`);
+      } else if (safeCategory !== 'ALL') {
+        whereClauses.push(`(${AUDIT_CATEGORY_SQL_CASE}) = ?`);
+        params.push(safeCategory);
+      }
+
+      if (safeQ) {
+        const likePattern = `%${escapeSqlLike(safeQ.toLowerCase())}%`;
+        const matchedActionTypes = findMatchingAuditActionTypesForQuery(safeQ);
+        const searchParts = [
+          `LOWER(l.action_type) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(u.name, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(u.email, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(m.hostname, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(m.ip_address, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(l.ip_address, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(CAST(l.details_json AS CHAR), '')) LIKE ? ESCAPE '!'`,
+        ];
+        params.push(
+          likePattern,
+          likePattern,
+          likePattern,
+          likePattern,
+          likePattern,
+          likePattern,
+          likePattern
+        );
+        if (matchedActionTypes.length > 0) {
+          const placeholders = matchedActionTypes.map(() => '?').join(', ');
+          searchParts.push(`l.action_type IN (${placeholders})`);
+          params.push(...matchedActionTypes);
+        }
+        whereClauses.push(`(${searchParts.join(' OR ')})`);
+      }
+
+      const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      const fromJoinSql = `
+        FROM audit_logs l
+        LEFT JOIN users u ON u.id = l.user_id
+        LEFT JOIN machines m ON m.id = l.machine_id
+      `;
+
+      const [[rows], [countRows], [globalMetaRows], [actionCountsRows]] = await Promise.all([
+        this.pool.query(
+          `SELECT l.*,
+                  u.name AS user_name,
+                  u.email AS user_email,
+                  m.hostname AS machine_hostname,
+                  m.ip_address AS machine_ip
+           ${fromJoinSql}
+           ${whereSql}
+           ORDER BY l.created_at DESC, l.id DESC
+           LIMIT ? OFFSET ?`,
+          [...params, safeLimit, safeOffset]
+        ),
+        this.pool.query(
+          `SELECT COUNT(*) AS total ${fromJoinSql} ${whereSql}`,
+          params
+        ),
+        this.pool.query(
+          `SELECT COALESCE(MAX(id), 0) AS latest_global_id FROM audit_logs`
+        ),
+        this.pool.query(
+          `SELECT action_type, COUNT(*) AS cnt FROM audit_logs GROUP BY action_type`
+        ),
+      ]);
+
+      const categoryCounts = { ALL: 0, REMOTE: 0, TASKS: 0, SECURITY: 0, USERS: 0, INFRA: 0 };
+      for (const r of actionCountsRows || []) {
+        const cnt = Number(r.cnt || 0);
+        const cat = classifyAuditCategory(r.action_type);
+        categoryCounts.ALL += cnt;
+        if (cat === 'REMOTE') {
+          categoryCounts.REMOTE += cnt;
+          categoryCounts.TASKS += cnt;
+        } else if (categoryCounts[cat] !== undefined) {
+          categoryCounts[cat] += cnt;
+        } else {
+          categoryCounts.INFRA += cnt;
+        }
+      }
+
+      const total = Number(countRows?.[0]?.total || 0);
+      const enriched = (rows || []).map(enrichAuditRow);
       return {
+        logs: enriched,
+        total,
+        limit: safeLimit,
+        offset: safeOffset,
+        has_more: safeOffset + enriched.length < total,
+        latest_global_id: Number(globalMetaRows?.[0]?.latest_global_id || 0),
+        category_counts: categoryCounts,
+      };
+    }
+
+    // Modo Memoria (usado em testes automatizados e dev local sem MySQL)
+    const categoryCounts = { ALL: 0, REMOTE: 0, TASKS: 0, SECURITY: 0, USERS: 0, INFRA: 0 };
+    let latestGlobalId = 0;
+
+    const allEnriched = this.auditLogs.map((l) => {
+      const idNum = Number(l.id || 0);
+      if (idNum > latestGlobalId) latestGlobalId = idNum;
+      const cat = classifyAuditCategory(l.action_type);
+      categoryCounts.ALL += 1;
+      if (cat === 'REMOTE') {
+        categoryCounts.REMOTE += 1;
+        categoryCounts.TASKS += 1;
+      } else if (categoryCounts[cat] !== undefined) {
+        categoryCounts[cat] += 1;
+      } else {
+        categoryCounts.INFRA += 1;
+      }
+
+      const u = l.user_id ? this.users.find((x) => Number(x.id) === Number(l.user_id)) : null;
+      const m = l.machine_id ? this.machines.find((x) => Number(x.id) === Number(l.machine_id)) : null;
+      return enrichAuditRow({
         ...l,
         user_name: u?.name || null,
         user_email: u?.email || null,
         machine_hostname: m?.hostname || null,
-      };
+        machine_ip: m?.ip_address || null,
+      });
     });
+
+    const normQ = safeQ
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    const matchedActionTypes = new Set(findMatchingAuditActionTypesForQuery(safeQ));
+
+    const filtered = allEnriched.filter((row) => {
+      if (safeMachineId && Number(row.machine_id) !== safeMachineId) return false;
+      if (!matchesAuditCategoryFilter(row.action_type, safeCategory)) return false;
+      if (normQ) {
+        if (matchedActionTypes.has(row.action_type)) return true;
+        const detailsText =
+          typeof row.details_json === 'string'
+            ? row.details_json
+            : JSON.stringify(row.details_json || {});
+        const hay = [
+          row.action_type,
+          row.user_name,
+          row.user_email,
+          row.machine_hostname,
+          row.machine_ip,
+          row.ip_address,
+          detailsText,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+        if (!hay.includes(normQ)) return false;
+      }
+      return true;
+    });
+
+    const page = filtered.slice(safeOffset, safeOffset + safeLimit);
+    return {
+      logs: page,
+      total: filtered.length,
+      limit: safeLimit,
+      offset: safeOffset,
+      has_more: safeOffset + page.length < filtered.length,
+      latest_global_id: latestGlobalId,
+      category_counts: categoryCounts,
+    };
+  }
+
+  async listAuditLogs(limit = 200) {
+    const res = await this.queryAuditLogs({ limit });
+    return res.logs;
   }
 
   async markStaleMachinesOffline(thresholdSeconds = env.offlineThresholdSeconds) {

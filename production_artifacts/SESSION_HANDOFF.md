@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #76 — 2026-12-09)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #77 — 2026-12-10)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #76 — Experiência Responsiva Completa para Notebook, Tablet e Celular Móvel + Modelo 3D Notebook + Ciclos #74/#75 + Agente `v2.12.0-native-exe` publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #77 — Auditoria Persistente no Servidor com Paginação/Anti-Flood e Distinção IP Estação (LAN) vs Origem (WAN) + Fixes de Badge Chat/Monitoramento + Ciclo #76 Responsividade Notebook/Tablet/Mobile + Agente `v2.12.0-native-exe` publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -60,7 +60,7 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `19` (`14_remote_access_rustdesk.sql`, `15_network_devices_monitoring.sql`, `16_print_audit_and_queue.sql`, `17_network_device_dhcp_resilience.sql`, `18_energy_monitoring.sql` e `19_power_shutdown_schedules.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations`.
+   - Migrations `02` a `20` (`14_remote_access_rustdesk.sql`, `15_network_devices_monitoring.sql`, `16_print_audit_and_queue.sql`, `17_network_device_dhcp_resilience.sql`, `18_energy_monitoring.sql`, `19_power_shutdown_schedules.sql` e `20_audit_logs_performance_indexes.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations`.
 5. **Frontend Multimódulo, Ativos de Rede & Sonda Local, Acesso Remoto 1 Clique, Políticas & Categorias Editáveis, Digital Twin 3D ArchViz PBR Otimizado, Painel NOC e Central de Mensagens (`frontend/src/` — Ciclo #72):**
    - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
    - **Monitoramento e Controle de Ativos de Rede (`Ciclo #72` — publicado em `origin/main`):** sub-aba **`Inventário → Ativos de Rede`** (`NetworkDevicesView.jsx`) com 5 KPIs, busca/filtros, descoberta assistida `/24` na LAN com promoção 1-clique, configurador de Sonda Local (`AUTO`/`PINNED`), **Drawer de Diagnóstico** (`NetworkDeviceDrawer.jsx` com barras de toner/páginas, grade visual de portas UP/DOWN do switch, painel elétrico do nobreak, histórico, `Testar agora`, `Abrir PC Sonda` e `Modo manutenção`), renderização no **Digital Twin 3D** (`NetworkDeviceModel.jsx`), badges no **Painel NOC** (`NetworkOverviewView.jsx`) e alertas em `MonitoringAuditView.jsx` + **n8n / WhatsApp**.
@@ -73,10 +73,11 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #76 — Responsividade Notebook/Tablet/Celular + `v2.12.0-native-exe`):**
-   - `npm --prefix backend test`: **36/36 aprovados** (`fail 0`, `7,69s`).
+6. **Qualidade & Segurança Verificados (Ciclo #77 — Auditoria Persistente & IP LAN/WAN + Ciclo #76 + `v2.12.0-native-exe`):**
+   - `npm --prefix backend test`: **37/37 aprovados** (`fail 0`, `11,06s`), incluindo Teste #37 (auditoria persistente >300 logs, paginação, anti-flood seletivo e snapshot LAN vs WAN).
    - `npm --prefix frontend run build`: **APROVADO** (`689` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless 5 Viewports (`qa_ciclo76_responsive.mjs`): **`QA_CICLO76_5_VIEWPORTS_ALL_PASS`** (`1440×900`, `1280×610`, `1093×580`, `768×1024`, `390×844`; `docOverflowX = 0`, `headerOverflow = 0`, `0` erros JS; `DiagnosticDrawer` saltou de `269–299px` para `512–542px` em notebooks; `UnitNeighborhoodPicker` saltou de `18px` para `194px` em `1093px`; `MobileBottomNav`, `MobileNavSheet`, Drawer fullscreen mobile e Mensagens Master-Detail validados visualmente).
+   - E2E Chrome Headless Ciclo #77 (`qa_ciclo77_audit_persistent_lan_ip.mjs`): **`QA_CICLO77_ALL_PASS`** (310 logs posteriores sem ocultar `Acesso remoto`, paginação `100 → 200`, `LAN 10.200.33.60` congelado pós-DHCP + `179.189.242.58 / NAT / Internet`, busca por IP LAN, badge ao vivo e `overflowX = 0`).
+   - E2E Chrome Headless 5 Viewports (`qa_ciclo76_responsive.mjs`): **`QA_CICLO76_5_VIEWPORTS_ALL_PASS`** (`1440×900`, `1280×610`, `1093×580`, `768×1024`, `390×844`; `docOverflowX = 0`, `headerOverflow = 0`, `0` erros JS).
    - `IpojucaRMM-Setup.exe --test-probe`, `--test-policy` e `--test-remote`: **3/3 OK (`exit 0`)** (`v2.12.0.0`, `260.096 B`).
 
 ---

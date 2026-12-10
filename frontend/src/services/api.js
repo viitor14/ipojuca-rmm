@@ -70,8 +70,15 @@ export const rmmApi = {
       token,
     });
   },
-  getAuditLogs(token) {
-    return request('/api/audit-logs', { token });
+  getAuditLogs(token, { category = 'ALL', q = '', machineId = null, limit = 100, offset = 0 } = {}) {
+    const params = new URLSearchParams();
+    if (category && category !== 'ALL') params.set('category', String(category));
+    if (q && String(q).trim()) params.set('q', String(q).trim());
+    if (machineId) params.set('machine_id', String(machineId));
+    if (limit) params.set('limit', String(limit));
+    if (offset > 0) params.set('offset', String(offset));
+    const qs = params.toString();
+    return request(`/api/audit-logs${qs ? `?${qs}` : ''}`, { token });
   },
   getInventoryChanges(token, { machineId, limit = 120 } = {}) {
     const params = new URLSearchParams();

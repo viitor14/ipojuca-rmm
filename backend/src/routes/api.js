@@ -1249,6 +1249,7 @@ router.post(
           task_code: taskSpec.code,
           task_title: taskSpec.title,
           hostname: machine.hostname,
+          machine_ip: machine.ip_address || null,
           parameters: paramValidation.sanitized,
         },
       });
@@ -1373,16 +1374,26 @@ router.get("/inventory/changes", requireAuth, asyncHandler(async (req, res) => {
   res.json({ changes });
 }));
 
-// 10. Listagem de Trilha de Auditoria (Restrito a ADMIN_N2, sem cache)
+// 10. Listagem de Trilha de Auditoria (Restrito a ADMIN_N2, filtro/paginacao no servidor, sem cache — Ciclo #77)
 router.get(
   "/audit-logs",
   requireAuth,
   requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
-    const limit = Math.min(300, Math.max(1, Number(req.query.limit) || 250));
-    const logs = await repository.listAuditLogs(limit);
+    const category = String(req.query.category || "ALL").trim().toUpperCase();
+    const q = String(req.query.q || "").trim().slice(0, 120);
+    const machineId = req.query.machine_id ? Number(req.query.machine_id) : null;
+    const limit = Math.min(250, Math.max(1, Number(req.query.limit) || 100));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const result = await repository.queryAuditLogs({
+      category,
+      q,
+      machineId: Number.isFinite(machineId) && machineId > 0 ? machineId : null,
+      limit,
+      offset,
+    });
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-    res.json({ logs });
+    res.json(result);
   }),
 );
 
@@ -1703,6 +1714,7 @@ router.post("/agent/task-result", requireAgentAuth, asyncHandler(async (req, res
       task_code: existingTask.task_code || null,
       task_title: taskSpecMeta?.title || existingTask.task_code || null,
       hostname: req.machine.hostname,
+      machine_ip: req.machine.ip_address || null,
       status: validStatus,
       exit_code: Number(exit_code || 0),
       output_summary: cleanSummary.slice(0, 300),
@@ -2412,6 +2424,7 @@ router.post(
       details: {
         session_uuid: session.session_uuid,
         hostname: machine.hostname,
+        machine_ip: machine.ip_address || null,
         unit_name: machine.unit_name || null,
         sector_name: machine.sector_name || null,
         operator_name: operatorName,
@@ -2480,6 +2493,7 @@ router.post(
       details: {
         session_uuid: ended.session_uuid,
         hostname: targetMachine?.hostname || ended.hostname || null,
+        machine_ip: targetMachine?.ip_address || null,
         unit_name: targetMachine?.unit_name || null,
         sector_name: targetMachine?.sector_name || null,
         operator_name: req.user?.name || req.user?.email || "Operador TI",
@@ -2535,6 +2549,7 @@ router.post(
         details: {
           session_uuid: ended.session_uuid,
           hostname: targetMachine?.hostname || before.hostname || null,
+          machine_ip: targetMachine?.ip_address || null,
           unit_name: targetMachine?.unit_name || null,
           sector_name: targetMachine?.sector_name || null,
           operator_name: before.user_name || null,
@@ -2612,6 +2627,7 @@ router.post(
         ipAddress: req.ip,
         details: {
           hostname: machineFull?.hostname || req.machine.hostname,
+          machine_ip: machineFull?.ip_address || req.machine.ip_address || null,
           unit_name: machineFull?.unit_name || null,
           sector_name: machineFull?.sector_name || null,
           rustdesk_id: sanitized.rustdesk_id,

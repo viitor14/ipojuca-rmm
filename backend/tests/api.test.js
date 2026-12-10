@@ -3690,3 +3690,147 @@ test('36. Ciclo #75: Desligamento Automático Fora do Expediente (Hierarquia, Pr
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'POWER_SCHEDULE_CREATED'));
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'POWER_SCHEDULE_DELETED'));
 });
+
+test('37. Ciclo #77: Auditoria Persistente (Filtro/Paginação no Servidor >300 logs, Anti-Flood Seletivo e IP Local LAN vs Origem WAN)', async () => {
+  const pc = await enrollTestMachine();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  // Define IP LAN real da estação monitorada
+  const targetMachine = repository.machines.find((m) => m.id === pc.id);
+  targetMachine.ip_address = '10.200.33.60';
+  targetMachine.hostname = 'DESKTOP-32HK6KT';
+
+  // RBAC: apenas ADMIN_N2 pode consultar trilha de auditoria
+  assert.equal((await requestJson('GET', '/api/audit-logs?category=REMOTE', { headers: viewerHdr })).status, 403);
+  assert.equal((await requestJson('GET', '/api/audit-logs?category=REMOTE', { headers: techHdr })).status, 403);
+
+  // Grava 3 eventos de acesso remoto com IP WAN ::ffff:179.189.242.58
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pc.id,
+    actionType: 'REMOTE_SESSION_STARTED',
+    ipAddress: '::ffff:179.189.242.58',
+    details: { hostname: 'DESKTOP-32HK6KT', rustdesk_id: '486311860', reason: 'Suporte TI' },
+  });
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pc.id,
+    actionType: 'REMOTE_SESSION_ENDED',
+    ipAddress: '179.189.242.58',
+    details: { hostname: 'DESKTOP-32HK6KT', duration_seconds: 42, ended_by: 'DASHBOARD_OPERATOR' },
+  });
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pc.id,
+    actionType: 'REMOTE_PASSWORD_ROTATED',
+    ipAddress: '::ffff:179.189.242.58',
+    details: { hostname: 'DESKTOP-32HK6KT', rustdesk_id: '486311860', rotation_reason: 'POST_SESSION' },
+  });
+
+  // Simula troca posterior de IP DHCP da máquina: snapshot histórico (10.200.33.60) deve permanecer congelado!
+  targetMachine.ip_address = '10.200.33.99';
+
+  // Injeta 310 eventos posteriores de outra categoria (muito além da antiga janela global de 250)
+  for (let i = 0; i < 310; i += 1) {
+    await repository.recordAuditLog({
+      userId: null,
+      machineId: pc.id,
+      actionType: 'NETWORK_DEVICE_UPDATED',
+      ipAddress: '179.189.242.58',
+      details: { seq: i + 1 },
+    });
+  }
+
+  // 1. Filtro REMOTE no servidor retorna TODOS os 3 registros históricos mesmo após 310 logs posteriores!
+  const remoteRes = await requestJson('GET', '/api/audit-logs?category=REMOTE&limit=50', { headers: adminHdr });
+  assert.equal(remoteRes.status, 200);
+  assert.equal(remoteRes.data.total, 3);
+  assert.equal(remoteRes.data.logs.length, 3);
+  assert.equal(remoteRes.data.has_more, false);
+  assert.ok(remoteRes.data.latest_global_id >= 313);
+  assert.equal(remoteRes.data.category_counts.REMOTE, 3);
+  assert.ok(remoteRes.data.category_counts.TASKS >= 3);
+  assert.ok(remoteRes.data.category_counts.ALL >= 313);
+
+  // Verifica IP LAN congelado (10.200.33.60) e IP WAN normalizado sem ::ffff:
+  for (const row of remoteRes.data.logs) {
+    assert.equal(row.machine_ip, '10.200.33.60', 'Snapshot histórico do IP LAN deve ser preservado mesmo após DHCP');
+    assert.equal(row.ip_address, '179.189.242.58', 'IP WAN deve estar normalizado sem ::ffff:');
+    assert.equal(row.machine_hostname, 'DESKTOP-32HK6KT');
+  }
+
+  // 2. Busca textual no servidor encontra pelo IP LAN histórico e por termo PT-BR ("acesso remoto")
+  const lanSearch = await requestJson('GET', '/api/audit-logs?q=10.200.33.60&category=REMOTE', { headers: adminHdr });
+  assert.equal(lanSearch.status, 200);
+  assert.equal(lanSearch.data.logs.length, 3);
+
+  const ptbrSearch = await requestJson('GET', '/api/audit-logs?q=acesso%20remoto', { headers: adminHdr });
+  assert.equal(ptbrSearch.status, 200);
+  assert.ok(ptbrSearch.data.logs.some((l) => l.action_type === 'REMOTE_SESSION_STARTED'));
+
+  // 3. Paginação real no servidor (limit + offset + has_more)
+  const page1 = await requestJson('GET', '/api/audit-logs?category=ALL&limit=100&offset=0', { headers: adminHdr });
+  const page2 = await requestJson('GET', '/api/audit-logs?category=ALL&limit=100&offset=100', { headers: adminHdr });
+  assert.equal(page1.status, 200);
+  assert.equal(page2.status, 200);
+  assert.equal(page1.data.logs.length, 100);
+  assert.equal(page2.data.logs.length, 100);
+  assert.equal(page1.data.has_more, true);
+  assert.ok(page1.data.logs[0].id > page2.data.logs[0].id, 'Paginação deve manter ordem decrescente sem sobreposição');
+  const p1Ids = new Set(page1.data.logs.map((x) => x.id));
+  assert.ok(page2.data.logs.every((x) => !p1Ids.has(x.id)), 'Páginas distintas não devem duplicar registros');
+
+  // 4. Anti-flood seletivo: suprime loops repetitivos de agentes, mas NUNCA suprime ações humanas/remotas
+  const beforeAuthFails = repository.auditLogs.filter((l) => l.action_type === 'AGENT_AUTH_FAILED').length;
+  for (let k = 0; k < 5; k += 1) {
+    await repository.recordAuditLog({
+      machineId: pc.id,
+      actionType: 'AGENT_AUTH_FAILED',
+      ipAddress: '179.189.242.58',
+      details: { agentUuid: pc.agent_uuid, path: '/api/agent/pending' },
+    });
+  }
+  const afterAuthFails = repository.auditLogs.filter((l) => l.action_type === 'AGENT_AUTH_FAILED').length;
+  assert.equal(afterAuthFails - beforeAuthFails, 1, 'AGENT_AUTH_FAILED repetido em loop deve gerar apenas 1 log no cooldown');
+
+  const beforePolicy = repository.auditLogs.filter((l) => l.action_type === 'ENDPOINT_POLICY_ENFORCED').length;
+  await repository.recordAuditLog({
+    machineId: pc.id,
+    actionType: 'ENDPOINT_POLICY_ENFORCED',
+    ipAddress: '179.189.242.58',
+    details: { events: ['youtube.com'] },
+  });
+  await repository.recordAuditLog({
+    machineId: pc.id,
+    actionType: 'ENDPOINT_POLICY_ENFORCED',
+    ipAddress: '179.189.242.58',
+    details: { events: ['youtube.com'] },
+  });
+  await repository.recordAuditLog({
+    machineId: pc.id,
+    actionType: 'ENDPOINT_POLICY_ENFORCED',
+    ipAddress: '179.189.242.58',
+    details: { events: ['tiktok.com'] },
+  });
+  const afterPolicy = repository.auditLogs.filter((l) => l.action_type === 'ENDPOINT_POLICY_ENFORCED').length;
+  assert.equal(afterPolicy - beforePolicy, 2, 'Mesmo bloqueio repetido sofre cooldown, mas alvo diferente grava imediatamente');
+
+  // Ações humanas (userId != null) NUNCA são suprimidas pelo anti-flood
+  const beforeHuman = repository.auditLogs.filter((l) => l.action_type === 'REMOTE_SESSION_STARTED').length;
+  for (let h = 0; h < 3; h += 1) {
+    await repository.recordAuditLog({
+      userId: adminUser.id,
+      machineId: pc.id,
+      actionType: 'REMOTE_SESSION_STARTED',
+      ipAddress: '179.189.242.58',
+      details: { hostname: 'DESKTOP-32HK6KT', attempt: h + 1 },
+    });
+  }
+  const afterHuman = repository.auditLogs.filter((l) => l.action_type === 'REMOTE_SESSION_STARTED').length;
+  assert.equal(afterHuman - beforeHuman, 3, 'Ações humanas / acessos remotos nunca devem sofrer anti-flood');
+});

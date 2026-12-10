@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
@@ -370,6 +370,56 @@ const EmptyBox = styled.div`
   font-size: 0.82rem;
 `;
 
+const AuditFooterBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  font-size: 0.74rem;
+  color: ${({ theme }) => theme.colors.textSecondary};
+
+  .footer-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .cat-count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const CatCount = styled.span`
+  margin-left: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+`;
+
+const LanIpBadge = styled.div`
+  margin-top: 2px;
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-variant-numeric: tabular-nums;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #0f766e;
+`;
+
+const WanSubLabel = styled.div`
+  margin-top: 2px;
+  font-size: 0.66rem;
+  color: ${({ theme }) => theme.colors.textMuted || theme.colors.textSecondary};
+  white-space: nowrap;
+`;
+
 function formatDateTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -473,6 +523,51 @@ function formatAuditIp(rawIp) {
   const cleaned = String(rawIp).split(',')[0].trim().replace(/^::ffff:/i, '');
   if (!cleaned) return '—';
   return cleaned === '::1' ? '127.0.0.1' : cleaned;
+}
+
+function parseDetailsObj(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function resolveAuditMachineLanIp(log, machineIpMap) {
+  const detailsObj = parseDetailsObj(log?.details_json);
+  const candidates = [
+    log?.machine_ip,
+    detailsObj?.machine_ip,
+    log?.machine_id ? machineIpMap?.get(Number(log.machine_id)) : null,
+  ];
+  for (const raw of candidates) {
+    const cleaned = formatAuditIp(raw);
+    if (cleaned && cleaned !== '—' && cleaned !== '0.0.0.0' && cleaned !== '127.0.0.1') {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
+function isPrivateOrLocalIpv4(ip) {
+  if (!ip || ip === '—') return true;
+  if (ip === '127.0.0.1' || ip === '0.0.0.0' || ip === 'localhost') return true;
+  if (/^10\./.test(ip)) return true;
+  if (/^192\.168\./.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) return true;
+  return false;
+}
+
+function getAuditOriginHint(ip) {
+  if (!ip || ip === '—') return '';
+  if (ip === '127.0.0.1') return 'Localhost (VPS)';
+  return isPrivateOrLocalIpv4(ip) ? 'Rede interna' : 'NAT / Internet';
 }
 
 function formatDurationBrief(totalSec) {
@@ -622,10 +717,39 @@ export function MonitoringAuditView({
   const [unitFilter, setUnitFilter] = useState('ALL');
 
   const [auditLogs, setAuditLogs] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [auditCategoryCounts, setAuditCategoryCounts] = useState(null);
+  const [auditLatestGlobalId, setAuditLatestGlobalId] = useState(0);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [auditLoadingMore, setAuditLoadingMore] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
+  const [debouncedAuditSearch, setDebouncedAuditSearch] = useState('');
   const [auditCategory, setAuditCategory] = useState('ALL');
+  const [unseenLiveAuditIds, setUnseenLiveAuditIds] = useState([]);
+
+  const auditReqSeqRef = useRef(0);
+  const processedLiveAuditIdsRef = useRef(new Set());
+  const AUDIT_PAGE_SIZE = 100;
+
+  // Debounce suave na busca textual para consultas no servidor
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedAuditSearch(auditSearch.trim());
+    }, 220);
+    return () => clearTimeout(t);
+  }, [auditSearch]);
+
+  const machineIpMap = useMemo(() => {
+    const map = new Map();
+    for (const m of allMachines || []) {
+      if (m?.id && m?.ip_address) {
+        map.set(Number(m.id), m.ip_address);
+      }
+    }
+    return map;
+  }, [allMachines]);
 
   const auditSeenKey = currentUser?.id
     ? `rmm.lastSeenAuditId.${currentUser.id}`
@@ -645,21 +769,24 @@ export function MonitoringAuditView({
       const raw = window.localStorage.getItem(auditSeenKey);
       const n = Number(raw);
       setLastSeenAuditId(Number.isFinite(n) && n > 0 ? n : null);
+      setUnseenLiveAuditIds([]);
     } catch {
       setLastSeenAuditId(null);
+      setUnseenLiveAuditIds([]);
     }
   }, [auditSeenKey]);
 
-  const maxAuditId = useMemo(
-    () => auditLogs.reduce((mx, l) => Math.max(mx, Number(l.id || 0)), 0),
-    [auditLogs]
-  );
+  const maxAuditId = useMemo(() => {
+    const fromRows = auditLogs.reduce((mx, l) => Math.max(mx, Number(l.id || 0)), 0);
+    return Math.max(fromRows, Number(auditLatestGlobalId || 0));
+  }, [auditLogs, auditLatestGlobalId]);
 
-  // Na primeira carga sem histórico salvo, calibra no topo atual para não exibir "250 notificações" antigas
+  // Na primeira carga sem histórico salvo, calibra no topo atual para não exibir centenas de notificações antigas
   useEffect(() => {
     if (!isAdmin || maxAuditId <= 0) return;
     if (lastSeenAuditId === null) {
       setLastSeenAuditId(maxAuditId);
+      setUnseenLiveAuditIds([]);
       try {
         window.localStorage.setItem(auditSeenKey, String(maxAuditId));
       } catch {
@@ -671,6 +798,7 @@ export function MonitoringAuditView({
   // Ao visualizar a aba Trilha de auditoria, marca todos os eventos atuais como vistos
   useEffect(() => {
     if (!isAdmin || activeTab !== 'AUDIT' || maxAuditId <= 0) return;
+    setUnseenLiveAuditIds([]);
     if (lastSeenAuditId === null || maxAuditId > lastSeenAuditId) {
       setLastSeenAuditId(maxAuditId);
       try {
@@ -682,9 +810,29 @@ export function MonitoringAuditView({
   }, [isAdmin, activeTab, maxAuditId, lastSeenAuditId, auditSeenKey]);
 
   const unseenAuditCount = useMemo(() => {
-    if (!isAdmin || lastSeenAuditId === null) return 0;
-    return auditLogs.filter((l) => Number(l.id || 0) > lastSeenAuditId).length;
-  }, [isAdmin, auditLogs, lastSeenAuditId]);
+    if (!isAdmin || activeTab === 'AUDIT' || lastSeenAuditId === null) return 0;
+    const idSet = new Set();
+    for (const id of unseenLiveAuditIds) {
+      if (Number(id) > lastSeenAuditId) idSet.add(Number(id));
+    }
+    if (auditCategory === 'ALL' && !debouncedAuditSearch) {
+      for (const l of auditLogs) {
+        const lid = Number(l.id || 0);
+        if (lid > lastSeenAuditId) idSet.add(lid);
+      }
+    }
+    if (idSet.size > 0) return idSet.size;
+    return auditLatestGlobalId > lastSeenAuditId ? 1 : 0;
+  }, [
+    isAdmin,
+    activeTab,
+    lastSeenAuditId,
+    unseenLiveAuditIds,
+    auditLogs,
+    auditCategory,
+    debouncedAuditSearch,
+    auditLatestGlobalId,
+  ]);
 
   useEffect(() => {
     if (activeTab === 'ALERTS' && unseenAlertsCount > 0 && onMarkAlertsSeen) {
@@ -692,44 +840,157 @@ export function MonitoringAuditView({
     }
   }, [activeTab, unseenAlertsCount, onMarkAlertsSeen]);
 
-  const loadAuditLogs = useCallback(async ({ silent = false } = {}) => {
-    if (!token || !isAdmin) return;
-    if (!silent) setAuditLoading(true);
-    setAuditError('');
-    try {
-      const res = await rmmApi.getAuditLogs(token);
-      setAuditLogs(res.logs || []);
-    } catch (err) {
-      setAuditError(err?.message || 'Não foi possível carregar a trilha de auditoria.');
-    } finally {
-      if (!silent) setAuditLoading(false);
-    }
-  }, [token, isAdmin]);
+  const loadAuditLogs = useCallback(
+    async ({ silent = false, append = false, offset = 0 } = {}) => {
+      if (!token || !isAdmin) return;
+      const seq = ++auditReqSeqRef.current;
+      if (append) {
+        setAuditLoadingMore(true);
+      } else if (!silent) {
+        setAuditLoading(true);
+      }
+      setAuditError('');
+      try {
+        const res = await rmmApi.getAuditLogs(token, {
+          category: auditCategory,
+          q: debouncedAuditSearch,
+          limit: AUDIT_PAGE_SIZE,
+          offset,
+        });
+        if (seq !== auditReqSeqRef.current) return;
 
+        const freshLogs = Array.isArray(res?.logs) ? res.logs : [];
+        const total =
+          typeof res?.total === 'number' ? res.total : freshLogs.length;
+
+        if (append) {
+          setAuditLogs((prev) => {
+            const existingIds = new Set(prev.map((x) => Number(x.id)));
+            const merged = [...prev, ...freshLogs.filter((x) => !existingIds.has(Number(x.id)))];
+            setAuditHasMore(merged.length < total);
+            return merged;
+          });
+        } else if (silent && offset === 0) {
+          setAuditLogs((prev) => {
+            const freshIds = new Set(freshLogs.map((x) => Number(x.id)));
+            const older = prev.filter((x) => !freshIds.has(Number(x.id)));
+            const merged = [...freshLogs, ...older];
+            setAuditHasMore(merged.length < total);
+            return merged;
+          });
+        } else {
+          setAuditLogs(freshLogs);
+          setAuditHasMore(Boolean(res?.has_more ?? freshLogs.length < total));
+        }
+
+        setAuditTotal(total);
+        if (res?.category_counts) {
+          setAuditCategoryCounts(res.category_counts);
+        }
+        const serverLatestId = Number(res?.latest_global_id || 0);
+        if (serverLatestId > 0) {
+          setAuditLatestGlobalId((prev) => Math.max(prev, serverLatestId));
+        }
+      } catch (err) {
+        if (seq === auditReqSeqRef.current) {
+          setAuditError(err?.message || 'Não foi possível carregar a trilha de auditoria.');
+        }
+      } finally {
+        if (seq === auditReqSeqRef.current) {
+          if (append) setAuditLoadingMore(false);
+          else if (!silent) setAuditLoading(false);
+        }
+      }
+    },
+    [token, isAdmin, auditCategory, debouncedAuditSearch]
+  );
+
+  // Carrega sempre que categoria ou busca (debounced) mudam, ou na montagem inicial
   useEffect(() => {
     if (isAdmin) {
-      loadAuditLogs();
+      loadAuditLogs({ silent: false, append: false, offset: 0 });
     }
   }, [isAdmin, loadAuditLogs]);
 
-  // Recarrega ao abrir a aba Trilha de auditoria e mantém sincronização periódica
+  // Mantém sincronização periódica silenciosa enquanto a aba Trilha de auditoria estiver aberta
   useEffect(() => {
     if (!isAdmin || activeTab !== 'AUDIT') return undefined;
-    loadAuditLogs({ silent: auditLogs.length > 0 });
     const timer = setInterval(() => {
-      loadAuditLogs({ silent: true });
+      loadAuditLogs({ silent: true, append: false, offset: 0 });
     }, 10000);
     return () => clearInterval(timer);
   }, [isAdmin, activeTab, loadAuditLogs]);
 
-  // Inserção imediata em tempo real via WebSocket (audit:created)
+  // Inserção imediata em tempo real via WebSocket (audit:created) respeitando filtro/busca ativa
   useEffect(() => {
     if (!isAdmin || !latestAuditEvent || !latestAuditEvent.id) return;
+    const evId = Number(latestAuditEvent.id);
+    if (!evId) return;
+
+    setAuditLatestGlobalId((prev) => Math.max(prev, evId));
+
+    const alreadyProcessed = processedLiveAuditIdsRef.current.has(evId);
+    if (!alreadyProcessed) {
+      processedLiveAuditIdsRef.current.add(evId);
+      if (processedLiveAuditIdsRef.current.size > 500) {
+        const firstKey = processedLiveAuditIdsRef.current.values().next().value;
+        processedLiveAuditIdsRef.current.delete(firstKey);
+      }
+
+      if (activeTab !== 'AUDIT') {
+        setUnseenLiveAuditIds((prev) => (prev.includes(evId) ? prev : [...prev, evId]));
+      }
+
+      const evCat = classifyAuditAction(latestAuditEvent.action_type).category;
+      setAuditCategoryCounts((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, ALL: Number(prev.ALL || 0) + 1 };
+        if (evCat === 'REMOTE') {
+          next.REMOTE = Number(prev.REMOTE || 0) + 1;
+          next.TASKS = Number(prev.TASKS || 0) + 1;
+        } else if (next[evCat] !== undefined) {
+          next[evCat] = Number(prev[evCat] || 0) + 1;
+        }
+        return next;
+      });
+    }
+
+    const cls = classifyAuditAction(latestAuditEvent.action_type);
+    const matchesCat =
+      auditCategory === 'ALL' ||
+      (auditCategory === 'TASKS' ? cls.category === 'TASKS' || cls.category === 'REMOTE' : cls.category === auditCategory);
+
+    if (!matchesCat) return;
+
+    const q = debouncedAuditSearch.toLowerCase();
+    if (q) {
+      const lanIp = resolveAuditMachineLanIp(latestAuditEvent, machineIpMap);
+      const rawDetails =
+        typeof latestAuditEvent.details_json === 'string'
+          ? latestAuditEvent.details_json
+          : JSON.stringify(latestAuditEvent.details_json || {});
+      const hay = [
+        latestAuditEvent.action_type,
+        ACTION_LABELS[latestAuditEvent.action_type] || '',
+        latestAuditEvent.user_name,
+        latestAuditEvent.user_email,
+        latestAuditEvent.machine_hostname,
+        lanIp,
+        latestAuditEvent.ip_address,
+        summarizeAuditDetails(latestAuditEvent.details_json, latestAuditEvent.action_type),
+        rawDetails,
+      ]
+        .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
+        .join(' ');
+      if (!hay.includes(q)) return;
+    }
+
     setAuditLogs((prev) => {
-      if (prev.some((l) => Number(l.id) === Number(latestAuditEvent.id))) return prev;
-      return [latestAuditEvent, ...prev].slice(0, 250);
+      if (prev.some((l) => Number(l.id) === evId)) return prev;
+      setAuditTotal((t) => t + 1);
+      return [latestAuditEvent, ...prev];
     });
-  }, [isAdmin, latestAuditEvent]);
+  }, [isAdmin, latestAuditEvent, activeTab, auditCategory, debouncedAuditSearch, machineIpMap]);
 
   // Consolida alertas do backend com alertas ao vivo de inatividade >24h
   const combinedAlerts = useMemo(() => {
@@ -836,14 +1097,19 @@ export function MonitoringAuditView({
         }
       }
       if (q) {
+        const lanIp = resolveAuditMachineLanIp(l, machineIpMap);
+        const rawDetails =
+          typeof l.details_json === 'string' ? l.details_json : JSON.stringify(l.details_json || {});
         const hay = [
           l.action_type,
           ACTION_LABELS[l.action_type] || '',
           l.user_name,
           l.user_email,
           l.machine_hostname,
+          lanIp,
           l.ip_address,
           summarizeAuditDetails(l.details_json, l.action_type),
+          rawDetails,
         ]
           .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
           .join(' ');
@@ -851,20 +1117,35 @@ export function MonitoringAuditView({
       }
       return true;
     });
-  }, [auditLogs, auditCategory, auditSearch]);
+  }, [auditLogs, auditCategory, auditSearch, machineIpMap]);
 
   function handleExportAuditCsv() {
-    const headers = ['Data/Hora', 'Evento', 'Codigo', 'Operador', 'Email', 'Estacao', 'IP', 'Detalhes'];
-    const rows = filteredAuditLogs.map((l) => [
-      formatDateTime(l.created_at),
-      ACTION_LABELS[l.action_type] || l.action_type,
-      l.action_type,
-      fixTextEncoding(l.user_name || 'Sistema / Agente'),
-      l.user_email || '',
-      l.machine_hostname || '',
-      formatAuditIp(l.ip_address),
-      summarizeAuditDetails(l.details_json, l.action_type),
-    ]);
+    const headers = [
+      'Data/Hora',
+      'Evento',
+      'Codigo',
+      'Operador',
+      'Email',
+      'Estacao',
+      'IP Estacao (LAN)',
+      'IP Origem (WAN)',
+      'Detalhes',
+    ];
+    const rows = filteredAuditLogs.map((l) => {
+      const detailsObj = parseDetailsObj(l.details_json);
+      const lanIp = resolveAuditMachineLanIp(l, machineIpMap) || '';
+      return [
+        formatDateTime(l.created_at),
+        ACTION_LABELS[l.action_type] || l.action_type,
+        l.action_type,
+        fixTextEncoding(l.user_name || detailsObj?.operator_name || 'Sistema / Agente'),
+        l.user_email || '',
+        l.machine_hostname || detailsObj?.hostname || '',
+        lanIp,
+        formatAuditIp(l.ip_address),
+        summarizeAuditDetails(l.details_json, l.action_type),
+      ];
+    });
     const lines = [
       headers.map(sanitizeCsvCell).join(';'),
       ...rows.map((r) => r.map(sanitizeCsvCell).join(';')),
@@ -1159,7 +1440,7 @@ export function MonitoringAuditView({
               <input
                 type="text"
                 aria-label="Buscar na trilha de auditoria"
-                placeholder="Buscar evento, operador, estação, IP ou detalhes..."
+                placeholder="Buscar evento, operador, estação, IP (LAN/WAN) ou detalhes..."
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
               />
@@ -1173,17 +1454,21 @@ export function MonitoringAuditView({
                 { key: 'SECURITY', label: 'Segurança' },
                 { key: 'USERS', label: 'Usuários' },
                 { key: 'INFRA', label: 'Infraestrutura' },
-              ].map((cat) => (
-                <CatPill
-                  key={cat.key}
-                  type="button"
-                  data-audit-category={cat.key}
-                  $active={auditCategory === cat.key}
-                  onClick={() => setAuditCategory(cat.key)}
-                >
-                  {cat.label}
-                </CatPill>
-              ))}
+              ].map((cat) => {
+                const countVal = auditCategoryCounts ? Number(auditCategoryCounts[cat.key] || 0) : null;
+                return (
+                  <CatPill
+                    key={cat.key}
+                    type="button"
+                    data-audit-category={cat.key}
+                    $active={auditCategory === cat.key}
+                    onClick={() => setAuditCategory(cat.key)}
+                  >
+                    <span>{cat.label}</span>
+                    {countVal !== null && <CatCount> ({countVal})</CatCount>}
+                  </CatPill>
+                );
+              })}
             </CategoryStrip>
           </FilterBar>
 
@@ -1216,8 +1501,10 @@ export function MonitoringAuditView({
                       <th>Data / Hora</th>
                       <th>Evento</th>
                       <th>Operador</th>
-                      <th>Estação</th>
-                      <th>IP</th>
+                      <th>Estação / IP (LAN)</th>
+                      <th title="IP público da internet (NAT) visto pelo servidor VPS na nuvem">
+                        Origem (WAN)
+                      </th>
                       <th>Detalhes</th>
                     </tr>
                   </thead>
@@ -1225,8 +1512,13 @@ export function MonitoringAuditView({
                     {filteredAuditLogs.map((log) => {
                       const cls = classifyAuditAction(log.action_type);
                       const friendlyLabel = ACTION_LABELS[log.action_type];
+                      const detailsObj = parseDetailsObj(log.details_json);
+                      const lanIp = resolveAuditMachineLanIp(log, machineIpMap);
+                      const wanIp = formatAuditIp(log.ip_address);
+                      const wanHint = getAuditOriginHint(wanIp);
+                      const hostLabel = log.machine_hostname || detailsObj?.hostname || '—';
                       return (
-                        <tr key={log.id}>
+                        <tr key={log.id} data-audit-row-id={log.id}>
                           <td className="mono">{formatDateTime(log.created_at)}</td>
                           <td>
                             <Pill $bg={cls.bg} $color={cls.color}>
@@ -1242,14 +1534,30 @@ export function MonitoringAuditView({
                             <div style={{ fontWeight: 600 }}>
                               {fixTextEncoding(
                                 log.user_name ||
-                                  (typeof log.details_json === 'object' ? log.details_json?.operator_name : null) ||
+                                  detailsObj?.operator_name ||
                                   'Sistema / Agente'
                               )}
                             </div>
                             {log.user_email && <div className="sub">{log.user_email}</div>}
                           </td>
-                          <td className="mono">{log.machine_hostname || '—'}</td>
-                          <td className="mono">{formatAuditIp(log.ip_address)}</td>
+                          <td>
+                            <div className="mono" style={{ fontWeight: 600 }}>
+                              {hostLabel}
+                            </div>
+                            {lanIp && (
+                              <LanIpBadge data-audit-lan-ip={lanIp} title="IP local (LAN) da estação monitorada">
+                                LAN {lanIp}
+                              </LanIpBadge>
+                            )}
+                          </td>
+                          <td
+                            title="IP público de saída da internet (NAT) visto pelo servidor VPS na nuvem"
+                          >
+                            <div className="mono" data-audit-wan-ip={wanIp}>
+                              {wanIp}
+                            </div>
+                            {wanHint && <WanSubLabel>{wanHint}</WanSubLabel>}
+                          </td>
                           <td
                             style={{
                               maxWidth: '340px',
@@ -1266,6 +1574,42 @@ export function MonitoringAuditView({
                 </StyledTable>
               )}
             </TableScroller>
+            {!auditLoading && (filteredAuditLogs.length > 0 || auditTotal > 0) && (
+              <AuditFooterBar data-audit-footer="true">
+                <div className="footer-meta">
+                  <span>
+                    Exibindo <span className="cat-count">{filteredAuditLogs.length}</span> de{' '}
+                    <span className="cat-count">{Math.max(auditTotal, filteredAuditLogs.length)}</span>{' '}
+                    registro(s)
+                  </span>
+                  <span>·</span>
+                  <span>Histórico completo consultado no servidor</span>
+                </div>
+                {auditHasMore && (
+                  <ActionBtn
+                    type="button"
+                    data-audit-load-more="true"
+                    disabled={auditLoadingMore}
+                    onClick={() =>
+                      loadAuditLogs({
+                        silent: false,
+                        append: true,
+                        offset: auditLogs.length,
+                      })
+                    }
+                  >
+                    <span>
+                      {auditLoadingMore
+                        ? 'Carregando...'
+                        : `Carregar mais (+${Math.min(
+                            AUDIT_PAGE_SIZE,
+                            Math.max(1, auditTotal - auditLogs.length)
+                          )})`}
+                    </span>
+                  </ActionBtn>
+                )}
+              </AuditFooterBar>
+            )}
           </TableCard>
         </>
       )}
