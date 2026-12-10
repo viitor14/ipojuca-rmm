@@ -2412,6 +2412,9 @@ router.post(
       details: {
         session_uuid: session.session_uuid,
         hostname: machine.hostname,
+        unit_name: machine.unit_name || null,
+        sector_name: machine.sector_name || null,
+        operator_name: operatorName,
         rustdesk_id: rawRemote.rustdesk_id,
         reason,
       },
@@ -2465,6 +2468,10 @@ router.post(
       return res.status(404).json({ error: "Sessão remota não encontrada." });
     }
 
+    const targetMachine = ended.machine_id
+      ? await repository.findMachineById(ended.machine_id).catch(() => null)
+      : null;
+
     await repository.recordAuditLog({
       userId: req.user.id,
       machineId: ended.machine_id,
@@ -2472,6 +2479,10 @@ router.post(
       ipAddress: req.ip,
       details: {
         session_uuid: ended.session_uuid,
+        hostname: targetMachine?.hostname || ended.hostname || null,
+        unit_name: targetMachine?.unit_name || null,
+        sector_name: targetMachine?.sector_name || null,
+        operator_name: req.user?.name || req.user?.email || "Operador TI",
         duration_seconds: ended.duration_seconds,
         password_rotation_requested: Boolean(cfg.rotate_password_after_session),
         ended_by: "DASHBOARD_OPERATOR",
@@ -2513,6 +2524,9 @@ router.post(
     });
 
     if (before.status === "ACTIVE") {
+      const targetMachine = ended.machine_id
+        ? await repository.findMachineById(ended.machine_id).catch(() => null)
+        : null;
       await repository.recordAuditLog({
         userId: before.user_id || null,
         machineId: ended.machine_id,
@@ -2520,6 +2534,10 @@ router.post(
         ipAddress: req.ip,
         details: {
           session_uuid: ended.session_uuid,
+          hostname: targetMachine?.hostname || before.hostname || null,
+          unit_name: targetMachine?.unit_name || null,
+          sector_name: targetMachine?.sector_name || null,
+          operator_name: before.user_name || null,
           duration_seconds: ended.duration_seconds,
           password_rotation_requested: Boolean(cfg.rotate_password_after_session),
           ended_by: "RUSTDESK_CLOSED",

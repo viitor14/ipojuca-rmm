@@ -2484,20 +2484,78 @@ function DashboardApp() {
     [activeUnit, selectedSectorId]
   );
 
-  const globalOpenAlertsCount = useMemo(() => {
-    const persistedOpen = alerts.filter((a) => a.status !== 'RESOLVED').length;
-    const liveInact = allMachines.filter((m) => {
+  const seenAlertsStorageKey = auth.user?.id
+    ? `rmm.seenAlertKeys.${auth.user.id}`
+    : 'rmm.seenAlertKeys.anon';
+
+  const [seenAlertKeys, setSeenAlertKeys] = useState([]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(seenAlertsStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSeenAlertKeys(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setSeenAlertKeys([]);
+    }
+  }, [seenAlertsStorageKey]);
+
+  const openAlertKeys = useMemo(() => {
+    const keys = [];
+    for (const a of alerts) {
+      if (a.status !== 'RESOLVED') {
+        keys.push(`alert:${a.id || a.incident_key}`);
+      }
+    }
+    for (const na of networkAlerts) {
+      if (na.status !== 'RESOLVED') {
+        keys.push(`net:${na.id}`);
+      }
+    }
+    for (const m of allMachines) {
       const info = getInactivityInfo(m, nowTimestamp);
-      if (!info.isInactive24h) return false;
-      return !alerts.some(
+      if (!info.isInactive24h) continue;
+      const persisted = alerts.some(
         (a) =>
           Number(a.machine_id) === Number(m.id) &&
           a.metric_name === 'INACTIVITY_24H' &&
           a.status !== 'RESOLVED'
       );
-    }).length;
-    return persistedOpen + liveInact;
-  }, [alerts, allMachines, nowTimestamp]);
+      if (!persisted) {
+        keys.push(`inact:${m.id}:${info.mode || 'IDLE'}`);
+      }
+    }
+    return keys;
+  }, [alerts, networkAlerts, allMachines, nowTimestamp]);
+
+  const seenAlertKeysSet = useMemo(() => new Set(seenAlertKeys), [seenAlertKeys]);
+
+  const globalOpenAlertsCount = useMemo(
+    () => openAlertKeys.filter((k) => !seenAlertKeysSet.has(k)).length,
+    [openAlertKeys, seenAlertKeysSet]
+  );
+
+  const handleMarkAlertsSeen = useCallback(() => {
+    if (openAlertKeys.length === 0) return;
+    setSeenAlertKeys((prev) => {
+      const prevSet = new Set(prev);
+      let changed = false;
+      for (const k of openAlertKeys) {
+        if (!prevSet.has(k)) {
+          prevSet.add(k);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      const next = Array.from(prevSet).slice(-400);
+      try {
+        window.localStorage.setItem(seenAlertsStorageKey, JSON.stringify(next));
+      } catch {
+        /* armazenamento indisponível */
+      }
+      return next;
+    });
+  }, [openAlertKeys, seenAlertsStorageKey]);
 
   const globalPendingMessagesCount = useMemo(
     () =>
@@ -3018,11 +3076,14 @@ function DashboardApp() {
               $active={activeModule === 'MONITORING'}
               aria-current={activeModule === 'MONITORING' ? 'page' : undefined}
               onClick={() => setActiveModule('MONITORING')}
+              data-testid="nav-monitoring-tab"
             >
               <IconBell size={13} />
               <span>Monitoramento</span>
               {globalOpenAlertsCount > 0 && (
-                <span className="m-badge">{globalOpenAlertsCount}</span>
+                <span className="m-badge" data-testid="nav-monitoring-badge">
+                  {globalOpenAlertsCount}
+                </span>
               )}
             </ModuleTabBtn>
             <ModuleTabBtn
@@ -4113,6 +4174,8 @@ function DashboardApp() {
                   currentUser={auth.user}
                   latestAuditEvent={latestAuditEvent}
                   energySyncNonce={energySyncNonce}
+                  unseenAlertsCount={globalOpenAlertsCount}
+                  onMarkAlertsSeen={handleMarkAlertsSeen}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onOpenEnergySettings={() => {
                     setEnergyInitialSubTab('TARIFF');

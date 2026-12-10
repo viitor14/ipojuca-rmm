@@ -394,6 +394,10 @@ const ACTION_LABELS = {
   USER_UPDATED: 'Usuário editado',
   USER_PASSWORD_RESET: 'Senha redefinida (Admin)',
   USER_DELETED: 'Usuário excluído',
+  REMOTE_SESSION_STARTED: 'Acesso remoto iniciado',
+  REMOTE_SESSION_ENDED: 'Acesso remoto encerrado',
+  REMOTE_PASSWORD_ROTATED: 'Senha remota rotacionada',
+  REMOTE_CONFIG_UPDATED: 'Config. de acesso remoto atualizada',
   REMOTE_TASK_DISPATCHED: 'Ação remota enviada',
   REMOTE_TASK_RESULT: 'Retorno de ação remota',
   REMOTE_TASK_DISPATCH_ERROR: 'Erro ao despachar ação',
@@ -409,7 +413,23 @@ const ACTION_LABELS = {
   AGENT_AUTH_FAILED: 'Auth de agente recusada',
   AGENT_MESSAGE_SENT: 'Mensagem enviada (TI)',
   AGENT_MESSAGE_RECEIVED: 'Mensagem recebida (PC)',
-  AGENT_MESSAGES_ACKNOWLEDGED: 'Conversa marcada como atendida',
+  AGENT_MESSAGES_ACKNOWLEDGED: 'Conversa visualizada / atendida',
+  ENDPOINT_POLICY_CREATED: 'Política de bloqueio criada',
+  ENDPOINT_POLICY_UPDATED: 'Política de bloqueio atualizada',
+  ENDPOINT_POLICY_DELETED: 'Política de bloqueio removida',
+  ENDPOINT_POLICY_ENFORCED: 'Bloqueio aplicado na estação',
+  ENDPOINT_CATEGORY_CREATED: 'Categoria de sites criada',
+  ENDPOINT_CATEGORY_UPDATED: 'Categoria de sites atualizada',
+  ENDPOINT_CATEGORY_DELETED: 'Categoria de sites excluída',
+  ENDPOINT_CATEGORY_RESET: 'Categoria de sites restaurada',
+  NETWORK_DEVICE_CREATED: 'Ativo de rede cadastrado',
+  NETWORK_DEVICE_UPDATED: 'Ativo de rede atualizado',
+  NETWORK_DEVICE_DELETED: 'Ativo de rede removido',
+  NETWORK_DEVICE_PROBE_NOW: 'Teste manual de ativo de rede',
+  NETWORK_ALERT_ACKNOWLEDGED: 'Alerta de ativo reconhecido',
+  NETWORK_DISCOVERY_REQUESTED: 'Varredura de rede solicitada',
+  NETWORK_DISCOVERY_COMPLETED: 'Varredura de rede concluída',
+  UNIT_PROBE_UPDATED: 'Sonda local da unidade atualizada',
   MACHINE_RELOCATED: 'Estação movida',
   MACHINE_DELETED: 'Estação removida',
   UNIT_CREATED: 'Unidade criada',
@@ -448,10 +468,29 @@ function sanitizeCsvCell(value) {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
+function formatDurationBrief(totalSec) {
+  const s = Math.max(0, Math.round(Number(totalSec || 0)));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `${m}m ${rem}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
 function classifyAuditAction(actionType = '') {
   const act = String(actionType).toUpperCase();
   if (
+    act.startsWith('REMOTE_SESSION') ||
+    act === 'REMOTE_PASSWORD_ROTATED' ||
+    act === 'REMOTE_CONFIG_UPDATED'
+  ) {
+    return { category: 'REMOTE', color: '#0F766E', bg: 'rgba(15, 118, 110, 0.12)' };
+  }
+  if (
     act.startsWith('SECURITY_') ||
+    act.startsWith('ENDPOINT_POLICY') ||
+    act.startsWith('ENDPOINT_CATEGORY') ||
     act.includes('FAILED') ||
     act.includes('REVOKED') ||
     act.includes('CONFLICT') ||
@@ -462,6 +501,7 @@ function classifyAuditAction(actionType = '') {
   if (
     act.startsWith('REMOTE_TASK') ||
     act.startsWith('AGENT_OTA') ||
+    act.startsWith('AGENT_POWER') ||
     act === 'MANUAL_TELEMETRY_REFRESH' ||
     act.startsWith('AGENT_MESSAGE')
   ) {
@@ -473,7 +513,7 @@ function classifyAuditAction(actionType = '') {
   return { category: 'INFRA', color: '#475569', bg: 'rgba(100, 116, 139, 0.11)' };
 }
 
-function summarizeAuditDetails(raw) {
+function summarizeAuditDetails(raw, actionType = '') {
   if (!raw) return '—';
   let obj = raw;
   if (typeof raw === 'string') {
@@ -484,6 +524,32 @@ function summarizeAuditDetails(raw) {
     }
   }
   if (typeof obj !== 'object' || obj === null) return String(obj);
+
+  const act = String(actionType || '').toUpperCase();
+  if (act === 'REMOTE_SESSION_STARTED') {
+    const parts = [];
+    if (obj.rustdesk_id) parts.push(`RustDesk ID ${obj.rustdesk_id}`);
+    if (obj.reason) parts.push(`Motivo: ${obj.reason}`);
+    else parts.push('Acesso remoto desassistido');
+    if (obj.unit_name || obj.sector_name) {
+      parts.push([obj.unit_name, obj.sector_name].filter(Boolean).join(' · '));
+    }
+    if (obj.session_uuid) parts.push(`Sessão ${String(obj.session_uuid).slice(0, 8)}`);
+    return parts.join(' · ');
+  }
+  if (act === 'REMOTE_SESSION_ENDED') {
+    const parts = [];
+    if (obj.duration_seconds !== undefined && obj.duration_seconds !== null) {
+      parts.push(`Duração: ${formatDurationBrief(obj.duration_seconds)}`);
+    }
+    if (obj.ended_by === 'RUSTDESK_CLOSED') parts.push('Encerrado ao fechar RustDesk');
+    else if (obj.ended_by === 'DASHBOARD_OPERATOR') parts.push('Encerrado pelo painel');
+    if (obj.password_rotation_requested) parts.push('Rotação de senha solicitada');
+    if (obj.unit_name || obj.sector_name) {
+      parts.push([obj.unit_name, obj.sector_name].filter(Boolean).join(' · '));
+    }
+    return parts.join(' · ') || 'Sessão remota encerrada';
+  }
   if (obj.task_title && obj.output_summary) {
     return `${obj.task_title} (${obj.status || 'OK'}): ${String(obj.output_summary).slice(0, 160)}`;
   }
@@ -509,6 +575,8 @@ export function MonitoringAuditView({
   currentUser,
   latestAuditEvent = null,
   energySyncNonce = 0,
+  unseenAlertsCount = 0,
+  onMarkAlertsSeen,
   onOpenMachineInMap,
   onOpenEnergySettings,
   onOpenPowerSchedules,
@@ -526,6 +594,71 @@ export function MonitoringAuditView({
   const [auditError, setAuditError] = useState('');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditCategory, setAuditCategory] = useState('ALL');
+
+  const auditSeenKey = currentUser?.id
+    ? `rmm.lastSeenAuditId.${currentUser.id}`
+    : 'rmm.lastSeenAuditId.anon';
+  const [lastSeenAuditId, setLastSeenAuditId] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(auditSeenKey);
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(auditSeenKey);
+      const n = Number(raw);
+      setLastSeenAuditId(Number.isFinite(n) && n > 0 ? n : null);
+    } catch {
+      setLastSeenAuditId(null);
+    }
+  }, [auditSeenKey]);
+
+  const maxAuditId = useMemo(
+    () => auditLogs.reduce((mx, l) => Math.max(mx, Number(l.id || 0)), 0),
+    [auditLogs]
+  );
+
+  // Na primeira carga sem histórico salvo, calibra no topo atual para não exibir "250 notificações" antigas
+  useEffect(() => {
+    if (!isAdmin || maxAuditId <= 0) return;
+    if (lastSeenAuditId === null) {
+      setLastSeenAuditId(maxAuditId);
+      try {
+        window.localStorage.setItem(auditSeenKey, String(maxAuditId));
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [isAdmin, maxAuditId, lastSeenAuditId, auditSeenKey]);
+
+  // Ao visualizar a aba Trilha de auditoria, marca todos os eventos atuais como vistos
+  useEffect(() => {
+    if (!isAdmin || activeTab !== 'AUDIT' || maxAuditId <= 0) return;
+    if (lastSeenAuditId === null || maxAuditId > lastSeenAuditId) {
+      setLastSeenAuditId(maxAuditId);
+      try {
+        window.localStorage.setItem(auditSeenKey, String(maxAuditId));
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [isAdmin, activeTab, maxAuditId, lastSeenAuditId, auditSeenKey]);
+
+  const unseenAuditCount = useMemo(() => {
+    if (!isAdmin || lastSeenAuditId === null) return 0;
+    return auditLogs.filter((l) => Number(l.id || 0) > lastSeenAuditId).length;
+  }, [isAdmin, auditLogs, lastSeenAuditId]);
+
+  useEffect(() => {
+    if (activeTab === 'ALERTS' && unseenAlertsCount > 0 && onMarkAlertsSeen) {
+      onMarkAlertsSeen();
+    }
+  }, [activeTab, unseenAlertsCount, onMarkAlertsSeen]);
 
   const loadAuditLogs = useCallback(async ({ silent = false } = {}) => {
     if (!token || !isAdmin) return;
@@ -663,7 +796,13 @@ export function MonitoringAuditView({
     const q = auditSearch.trim().toLowerCase();
     return auditLogs.filter((l) => {
       const cls = classifyAuditAction(l.action_type);
-      if (auditCategory !== 'ALL' && cls.category !== auditCategory) return false;
+      if (auditCategory !== 'ALL') {
+        if (auditCategory === 'TASKS') {
+          if (cls.category !== 'TASKS' && cls.category !== 'REMOTE') return false;
+        } else if (cls.category !== auditCategory) {
+          return false;
+        }
+      }
       if (q) {
         const hay = [
           l.action_type,
@@ -672,7 +811,7 @@ export function MonitoringAuditView({
           l.user_email,
           l.machine_hostname,
           l.ip_address,
-          summarizeAuditDetails(l.details_json),
+          summarizeAuditDetails(l.details_json, l.action_type),
         ]
           .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
           .join(' ');
@@ -692,7 +831,7 @@ export function MonitoringAuditView({
       l.user_email || '',
       l.machine_hostname || '',
       l.ip_address || '',
-      summarizeAuditDetails(l.details_json),
+      summarizeAuditDetails(l.details_json, l.action_type),
     ]);
     const lines = [
       headers.map(sanitizeCsvCell).join(';'),
@@ -760,7 +899,11 @@ export function MonitoringAuditView({
           onClick={() => setActiveTab('ALERTS')}
         >
           <span>Alertas da frota</span>
-          <span className="t-badge">{alertKpis.open}</span>
+          {unseenAlertsCount > 0 && (
+            <span className="t-badge" data-alerts-unseen-badge="true">
+              {unseenAlertsCount}
+            </span>
+          )}
         </TabBtn>
         <TabBtn
           type="button"
@@ -788,7 +931,11 @@ export function MonitoringAuditView({
             onClick={() => setActiveTab('AUDIT')}
           >
             <span>Trilha de auditoria</span>
-            <span className="t-badge">{auditLogs.length}</span>
+            {unseenAuditCount > 0 && (
+              <span className="t-badge" data-audit-unseen-badge="true">
+                {unseenAuditCount}
+              </span>
+            )}
           </TabBtn>
         )}
       </TabBar>
@@ -989,14 +1136,16 @@ export function MonitoringAuditView({
             <CategoryStrip role="tablist" aria-label="Filtrar categoria de auditoria">
               {[
                 { key: 'ALL', label: 'Todos' },
-                { key: 'SECURITY', label: 'Segurança' },
+                { key: 'REMOTE', label: 'Acesso remoto' },
                 { key: 'TASKS', label: 'Tarefas remotas' },
+                { key: 'SECURITY', label: 'Segurança' },
                 { key: 'USERS', label: 'Usuários' },
                 { key: 'INFRA', label: 'Infraestrutura' },
               ].map((cat) => (
                 <CatPill
                   key={cat.key}
                   type="button"
+                  data-audit-category={cat.key}
                   $active={auditCategory === cat.key}
                   onClick={() => setAuditCategory(cat.key)}
                 >
@@ -1072,7 +1221,7 @@ export function MonitoringAuditView({
                               color: '#5B655F',
                             }}
                           >
-                            {summarizeAuditDetails(log.details_json)}
+                            {fixTextEncoding(summarizeAuditDetails(log.details_json, log.action_type))}
                           </td>
                         </tr>
                       );
