@@ -1920,6 +1920,7 @@ function DashboardApp() {
   const [selectedNetworkDeviceId, setSelectedNetworkDeviceId] = useState(null);
   const [settingsInitialSection, setSettingsInitialSection] = useState(null);
   const [policyTargetMachine, setPolicyTargetMachine] = useState(null);
+  const [auditTargetRequest, setAuditTargetRequest] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(() => {
     try {
@@ -4095,6 +4096,22 @@ function DashboardApp() {
                 setSettingsInitialSection('REMOTE');
                 setActiveModule('SETTINGS');
               }}
+              onOpenMachineAudit={
+                auth.user?.role === 'ADMIN_N2'
+                  ? (targetMachine) => {
+                      if (!targetMachine?.id) return;
+                      setAuditTargetRequest({
+                        machineId: Number(targetMachine.id),
+                        hostname: targetMachine.hostname || '',
+                        ipAddress: targetMachine.ip_address || '',
+                        unitName: targetMachine.unit_name || '',
+                        sectorName: targetMachine.sector_name || '',
+                        nonce: Date.now(),
+                      });
+                      setActiveModule('MONITORING');
+                    }
+                  : null
+              }
               onDispatchTask={handleDispatchTask}
               onLoadPrinters={handleLoadPrinters}
               onRefreshTelemetryNow={handleRefreshTelemetryNow}
@@ -4173,6 +4190,8 @@ function DashboardApp() {
                   networkAlerts={networkAlerts}
                   currentUser={auth.user}
                   latestAuditEvent={latestAuditEvent}
+                  auditTargetRequest={auditTargetRequest}
+                  onConsumeAuditTarget={() => setAuditTargetRequest(null)}
                   energySyncNonce={energySyncNonce}
                   unseenAlertsCount={globalOpenAlertsCount}
                   onMarkAlertsSeen={handleMarkAlertsSeen}

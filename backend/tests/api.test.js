@@ -4350,3 +4350,147 @@ test('39. Ciclo #79: Gravação Fluida MP4 H.264 (8 FPS padrão, AES-256-GCM, HT
     try { fs.rmSync(tmpRecDir, { recursive: true, force: true }); } catch {}
   }
 });
+
+test('40. Ciclo #80: Filtro por Computador na Trilha de Auditoria (machine_id, category_counts por estação, paginação e RBAC)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  const pcA = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-c80-pcA',
+    agentToken: 'tok-c80-pcA-secret',
+    unitId: 1,
+    sectorId: 1,
+    inventory: { hostname: 'PC-RECEPCAO-80', ip_address: '10.200.80.10' },
+  });
+  const pcB = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-c80-pcB',
+    agentToken: 'tok-c80-pcB-secret',
+    unitId: 1,
+    sectorId: 1,
+    inventory: { hostname: 'PC-FARMACIA-80', ip_address: '10.200.80.20' },
+  });
+
+  // Registra eventos variados para pcA, pcB e evento global sem máquina
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pcA.id,
+    actionType: 'REMOTE_SESSION_STARTED',
+    ipAddress: '179.189.242.58',
+    details: { hostname: pcA.hostname, machine_ip: pcA.ip_address, reason: 'Ajuste impressora' },
+  });
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pcA.id,
+    actionType: 'REMOTE_SESSION_ENDED',
+    ipAddress: '179.189.242.58',
+    details: { hostname: pcA.hostname, machine_ip: pcA.ip_address, duration_seconds: 42 },
+  });
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pcA.id,
+    actionType: 'REMOTE_TASK_DISPATCHED',
+    ipAddress: '179.189.242.58',
+    details: { hostname: pcA.hostname, task_code: 'CLEAR_TEMP_CACHE', task_title: 'Limpeza de temporários' },
+  });
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pcA.id,
+    actionType: 'SECURITY_BLOCKED_COMMAND',
+    ipAddress: '179.189.242.58',
+    details: { hostname: pcA.hostname, reason: 'Bloqueio teste' },
+  });
+
+  // Eventos exclusivamente no pcB
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pcB.id,
+    actionType: 'REMOTE_TASK_DISPATCHED',
+    ipAddress: '179.189.242.58',
+    details: { hostname: pcB.hostname, task_code: 'RESTART_SPOOLER' },
+  });
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: pcB.id,
+    actionType: 'MACHINE_RELOCATED',
+    ipAddress: '179.189.242.58',
+    details: { hostname: pcB.hostname },
+  });
+
+  // Evento global sem machine_id (ex.: login)
+  await repository.recordAuditLog({
+    userId: adminUser.id,
+    machineId: null,
+    actionType: 'USER_LOGIN_SUCCESS',
+    ipAddress: '179.189.242.58',
+    details: { email: adminUser.email },
+  });
+
+  // 1. RBAC estrito: TECH_N1 e VIEWER recebem 403 mesmo informando machine_id
+  assert.equal((await requestJson('GET', `/api/audit-logs?machine_id=${pcA.id}`, { headers: techHdr })).status, 403);
+  assert.equal((await requestJson('GET', `/api/audit-logs?machine_id=${pcA.id}`, { headers: viewerHdr })).status, 403);
+
+  // 2. Consulta global (sem machine_id) traz todos os logs + contadores globais
+  const allRes = await requestJson('GET', '/api/audit-logs?limit=100', { headers: adminHdr });
+  assert.equal(allRes.status, 200);
+  assert.ok(allRes.data.total >= 7);
+  const globalLatestId = allRes.data.latest_global_id;
+
+  // 3. Filtro por pcA traz APENAS logs do pcA e recalcula category_counts somente para o pcA
+  const pcARes = await requestJson('GET', `/api/audit-logs?machine_id=${pcA.id}&limit=100`, {
+    headers: adminHdr,
+  });
+  assert.equal(pcARes.status, 200);
+  assert.equal(pcARes.data.total, 4);
+  assert.equal(pcARes.data.logs.length, 4);
+  assert.ok(pcARes.data.logs.every((l) => Number(l.machine_id) === Number(pcA.id)));
+  assert.equal(pcARes.data.category_counts.ALL, 4);
+  assert.equal(pcARes.data.category_counts.REMOTE, 2);
+  assert.equal(pcARes.data.category_counts.TASKS, 3); // 2 REMOTE + 1 REMOTE_TASK_DISPATCHED
+  assert.equal(pcARes.data.category_counts.SECURITY, 1);
+  assert.equal(pcARes.data.category_counts.USERS, 0);
+  assert.equal(pcARes.data.category_counts.INFRA, 0);
+  assert.equal(pcARes.data.latest_global_id, globalLatestId, 'latest_global_id deve permanecer global para o badge');
+
+  // 4. Filtro combinado: machine_id + category=REMOTE + busca textual
+  const pcARemoteRes = await requestJson(
+    'GET',
+    `/api/audit-logs?machine_id=${pcA.id}&category=REMOTE&q=impressora`,
+    { headers: adminHdr }
+  );
+  assert.equal(pcARemoteRes.status, 200);
+  assert.equal(pcARemoteRes.data.total, 1);
+  assert.equal(pcARemoteRes.data.logs[0].action_type, 'REMOTE_SESSION_STARTED');
+  // category_counts continua refletindo o escopo completo da estação pcA
+  assert.equal(pcARemoteRes.data.category_counts.ALL, 4);
+
+  // 5. Paginação por estação (limit=2, offset=0 e offset=2)
+  const page1 = await requestJson('GET', `/api/audit-logs?machine_id=${pcA.id}&limit=2&offset=0`, {
+    headers: adminHdr,
+  });
+  assert.equal(page1.status, 200);
+  assert.equal(page1.data.logs.length, 2);
+  assert.equal(page1.data.has_more, true);
+
+  const page2 = await requestJson('GET', `/api/audit-logs?machine_id=${pcA.id}&limit=2&offset=2`, {
+    headers: adminHdr,
+  });
+  assert.equal(page2.status, 200);
+  assert.equal(page2.data.logs.length, 2);
+  assert.equal(page2.data.has_more, false);
+  const ids = new Set([...page1.data.logs, ...page2.data.logs].map((l) => l.id));
+  assert.equal(ids.size, 4);
+
+  // 6. Filtro por pcB isola completamente de pcA
+  const pcBRes = await requestJson('GET', `/api/audit-logs?machine_id=${pcB.id}`, { headers: adminHdr });
+  assert.equal(pcBRes.status, 200);
+  assert.equal(pcBRes.data.total, 2);
+  assert.equal(pcBRes.data.category_counts.ALL, 2);
+  assert.equal(pcBRes.data.category_counts.REMOTE, 0);
+  assert.equal(pcBRes.data.category_counts.TASKS, 1);
+  assert.equal(pcBRes.data.category_counts.INFRA, 1);
+});

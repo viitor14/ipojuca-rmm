@@ -2173,6 +2173,7 @@ export function DiagnosticDrawer({
   energySyncNonce = 0,
   onManageMachinePolicies = null,
   onOpenRemoteSettings = null,
+  onOpenMachineAudit = null,
   onDispatchTask,
   onLoadPrinters,
   onRefreshTelemetryNow,
@@ -2900,6 +2901,7 @@ export function DiagnosticDrawer({
   }
 
   const canMoveMachine = units.length > 0 && Boolean(onUpdateLocation) && currentUser?.role !== "VIEWER";
+  const canOpenMachineAudit = Boolean(onOpenMachineAudit) && currentUser?.role === "ADMIN_N2";
 
   return (
     <>
@@ -2966,17 +2968,32 @@ export function DiagnosticDrawer({
               <span className="loc-text" title={`${fixTextEncoding(machine.unit_name)} · ${fixTextEncoding(machine.sector_name)}`}>
                 {fixTextEncoding(machine.unit_name)} · {fixTextEncoding(machine.sector_name)}
               </span>
-              {canMoveMachine && !collapsed && (
-                <MoveToggleBtn
-                  type="button"
-                  $open={moveOpen}
-                  onClick={() => setMoveOpen((prev) => !prev)}
-                  aria-expanded={moveOpen}
-                  title="Mover estação para outra unidade ou setor"
-                >
-                  <IconMapPin size={11} />
-                  <span>{moveOpen ? "Fechar" : "Mover"}</span>
-                </MoveToggleBtn>
+              {!collapsed && (canMoveMachine || canOpenMachineAudit) && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                  {canMoveMachine && (
+                    <MoveToggleBtn
+                      type="button"
+                      $open={moveOpen}
+                      onClick={() => setMoveOpen((prev) => !prev)}
+                      aria-expanded={moveOpen}
+                      title="Mover estação para outra unidade ou setor"
+                    >
+                      <IconMapPin size={11} />
+                      <span>{moveOpen ? "Fechar" : "Mover"}</span>
+                    </MoveToggleBtn>
+                  )}
+                  {canOpenMachineAudit && (
+                    <MoveToggleBtn
+                      type="button"
+                      data-drawer-open-audit="true"
+                      onClick={() => onOpenMachineAudit(machine)}
+                      title="Abrir trilha de auditoria filtrada nesta estação"
+                    >
+                      <IconShieldCheck size={11} />
+                      <span>Auditoria</span>
+                    </MoveToggleBtn>
+                  )}
+                </span>
               )}
             </LocationRow>
           </div>

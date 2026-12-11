@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #79 — 2026-12-11)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #80 — 2026-12-11)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #79 — Gravação Fluida em Vídeo MP4 H.264 (`v2.14.0-native-exe`, 8 FPS adaptativo + cursor real + anel de clique + grade local 24×14 + FFmpeg H.264 no container backend + `.mp4.enc` AES-256-GCM + HTTP 206 Range + Player `<video>` HTML5 + download instantâneo `.mp4`) + Ciclo #78 PAM/LGPD + Ciclo #77 Auditoria Persistente publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #80 — Filtro por Computador na Trilha de Auditoria + Atalho Direto `Auditoria` no Painel Lateral do Mapa 3D + Ciclo #79 Gravação Fluida MP4 H.264 8 FPS (`v2.14.0-native-exe`) + Ciclo #78 PAM/LGPD + Ciclo #77 Auditoria Persistente publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -77,10 +77,10 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #79 — Gravação Fluida MP4 H.264 + `v2.14.0-native-exe`):**
-   - `npm --prefix backend test`: **39/39 aprovados** (`fail 0`, `8,22s`), incluindo Teste #39 (8 FPS padrão, transcodificação AES-256-GCM `.mp4.enc` + descarte do `.prmm.enc`, HTTP 200/206 Partial Content Range, RBAC e detecção de adulteração de 1 byte).
+6. **Qualidade & Segurança Verificados (Ciclo #80 — Filtro por Computador na Auditoria + Atalho Mapa 3D & Ciclo #79 MP4 H.264 `v2.14.0`):**
+   - `npm --prefix backend test`: **40/40 aprovados** (`fail 0`, `8,05s`), incluindo Teste #40 (filtro `machine_id`, `category_counts` por estação, paginação e RBAC `403`) e Teste #39 (MP4 H.264 AES-256-GCM + HTTP 206 Range + anti-adulteração).
    - `npm --prefix frontend run build`: **APROVADO** (`690` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless Ciclo #79 (`qa_ciclo79_mp4_fluid_player.mjs`): **`QA_CICLO79_ALL_PASS`** (`<video>` MP4 H.264 `1280×720` `readyState=4`, `Baixar vídeo (.mp4)`, selo `SHA-256` verificado, salto pela timeline de janelas, fallback legado `FRAMES`, seletor `8 / 5 / 2 FPS` e `overflowX = 0`).
+   - E2E Chrome Headless Ciclo #80 (`qa_ciclo80_audit_machine_filter.mjs`): **`QA_CICLO80_ALL_PASS`** (botão `Auditoria` no `DiagnosticDrawer` restrito a `ADMIN_N2`, salto 1-clique para Trilha filtrada, seletor agrupado por unidade, clique no hostname, retorno `Abrir no mapa`, isolamento WebSocket e `overflowX = 0`).
    - `IpojucaRMM-Setup.exe --test-recording`, `--test-remote`, `--test-policy` e `--test-probe`: **4/4 OK (`exit 0`)** (`v2.14.0.0`, `279.040 B`).
 
 ---

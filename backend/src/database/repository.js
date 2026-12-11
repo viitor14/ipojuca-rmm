@@ -3268,9 +3268,14 @@ class RmmRepository {
         this.pool.query(
           `SELECT COALESCE(MAX(id), 0) AS latest_global_id FROM audit_logs`
         ),
-        this.pool.query(
-          `SELECT action_type, COUNT(*) AS cnt FROM audit_logs GROUP BY action_type`
-        ),
+        safeMachineId
+          ? this.pool.query(
+              `SELECT action_type, COUNT(*) AS cnt FROM audit_logs WHERE machine_id = ? GROUP BY action_type`,
+              [safeMachineId]
+            )
+          : this.pool.query(
+              `SELECT action_type, COUNT(*) AS cnt FROM audit_logs GROUP BY action_type`
+            ),
       ]);
 
       const categoryCounts = { ALL: 0, REMOTE: 0, TASKS: 0, SECURITY: 0, USERS: 0, INFRA: 0 };
@@ -3308,15 +3313,17 @@ class RmmRepository {
     const allEnriched = this.auditLogs.map((l) => {
       const idNum = Number(l.id || 0);
       if (idNum > latestGlobalId) latestGlobalId = idNum;
-      const cat = classifyAuditCategory(l.action_type);
-      categoryCounts.ALL += 1;
-      if (cat === 'REMOTE') {
-        categoryCounts.REMOTE += 1;
-        categoryCounts.TASKS += 1;
-      } else if (categoryCounts[cat] !== undefined) {
-        categoryCounts[cat] += 1;
-      } else {
-        categoryCounts.INFRA += 1;
+      if (!safeMachineId || Number(l.machine_id) === safeMachineId) {
+        const cat = classifyAuditCategory(l.action_type);
+        categoryCounts.ALL += 1;
+        if (cat === 'REMOTE') {
+          categoryCounts.REMOTE += 1;
+          categoryCounts.TASKS += 1;
+        } else if (categoryCounts[cat] !== undefined) {
+          categoryCounts[cat] += 1;
+        } else {
+          categoryCounts.INFRA += 1;
+        }
       }
 
       const u = l.user_id ? this.users.find((x) => Number(x.id) === Number(l.user_id)) : null;

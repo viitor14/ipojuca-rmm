@@ -5,7 +5,17 @@ import { rmmApi } from '../services/api';
 import { EnergyMonitoringView } from './EnergyMonitoringView';
 import { ExecutiveReportsView } from './ExecutiveReportsView';
 import { RemoteRecordingPlayerModal } from './RemoteRecordingPlayerModal';
-import { IconRefresh, IconSearch, IconMapPin, IconDownload, IconPower, IconClipboardList, IconPlay } from './Icons';
+import {
+  IconRefresh,
+  IconSearch,
+  IconMapPin,
+  IconDownload,
+  IconPower,
+  IconClipboardList,
+  IconPlay,
+  IconShieldCheck,
+  IconClose,
+} from './Icons';
 
 const PageContainer = styled.div`
   max-width: 1380px;
@@ -270,6 +280,71 @@ const CatPill = styled.button`
 
   &:hover {
     color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const AuditMachineBanner = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid rgba(45, 106, 79, 0.28);
+  background: rgba(45, 106, 79, 0.06);
+
+  .amb-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+    font-size: 0.78rem;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .amb-ico {
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .amb-host {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+
+  .amb-meta {
+    font-size: 0.73rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .amb-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+`;
+
+const HostFilterBtn = styled.button`
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: inherit;
+  font-weight: 600;
+  color: ${({ theme }) => theme.colors.textPrimary};
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    text-decoration: underline;
   }
 `;
 
@@ -744,6 +819,8 @@ export function MonitoringAuditView({
   networkAlerts = [],
   currentUser,
   latestAuditEvent = null,
+  auditTargetRequest = null,
+  onConsumeAuditTarget = null,
   energySyncNonce = 0,
   unseenAlertsCount = 0,
   onMarkAlertsSeen,
@@ -753,7 +830,9 @@ export function MonitoringAuditView({
   onRefreshFleet,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
-  const [activeTab, setActiveTab] = useState('ALERTS');
+  const [activeTab, setActiveTab] = useState(() =>
+    isAdmin && auditTargetRequest?.machineId ? 'AUDIT' : 'ALERTS'
+  );
   const [alertSearch, setAlertSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -770,12 +849,76 @@ export function MonitoringAuditView({
   const [auditSearch, setAuditSearch] = useState('');
   const [debouncedAuditSearch, setDebouncedAuditSearch] = useState('');
   const [auditCategory, setAuditCategory] = useState('ALL');
+  const [auditMachineId, setAuditMachineId] = useState(() =>
+    isAdmin && auditTargetRequest?.machineId ? String(auditTargetRequest.machineId) : 'ALL'
+  );
+  const [auditMachineFallbackMeta, setAuditMachineFallbackMeta] = useState(() =>
+    isAdmin && auditTargetRequest?.machineId ? auditTargetRequest : null
+  );
   const [unseenLiveAuditIds, setUnseenLiveAuditIds] = useState([]);
   const [recordingModalUuid, setRecordingModalUuid] = useState(null);
 
   const auditReqSeqRef = useRef(0);
   const processedLiveAuditIdsRef = useRef(new Set());
   const AUDIT_PAGE_SIZE = 100;
+
+  // Atalho 1-clique vindo do painel lateral do Mapa 3D (Ciclo #80)
+  useEffect(() => {
+    if (!isAdmin || !auditTargetRequest?.machineId) return;
+    setActiveTab('AUDIT');
+    setAuditMachineId(String(auditTargetRequest.machineId));
+    setAuditMachineFallbackMeta(auditTargetRequest);
+    setAuditCategory('ALL');
+    setAuditSearch('');
+    setDebouncedAuditSearch('');
+    onConsumeAuditTarget?.();
+  }, [isAdmin, auditTargetRequest, onConsumeAuditTarget]);
+
+  const auditMachinesByUnit = useMemo(() => {
+    const unitNameById = new Map();
+    for (const u of units || []) {
+      if (u?.id) unitNameById.set(Number(u.id), fixTextEncoding(u.name || `Unidade #${u.id}`));
+    }
+    const groups = new Map();
+    for (const m of allMachines || []) {
+      if (!m?.id) continue;
+      const uName =
+        unitNameById.get(Number(m.unit_id)) ||
+        fixTextEncoding(m.unit_name || 'Sem unidade');
+      if (!groups.has(uName)) groups.set(uName, []);
+      groups.get(uName).push(m);
+    }
+    return Array.from(groups.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'))
+      .map(([unitName, list]) => ({
+        unitName,
+        machines: [...list].sort((a, b) =>
+          String(a.hostname || '').localeCompare(String(b.hostname || ''), 'pt-BR')
+        ),
+      }));
+  }, [units, allMachines]);
+
+  const selectedAuditMachine = useMemo(() => {
+    if (auditMachineId === 'ALL') return null;
+    const idNum = Number(auditMachineId);
+    const live = (allMachines || []).find((m) => Number(m.id) === idNum);
+    if (live) return live;
+    if (auditMachineFallbackMeta && Number(auditMachineFallbackMeta.machineId) === idNum) {
+      return {
+        id: idNum,
+        hostname: auditMachineFallbackMeta.hostname || `Estação #${idNum}`,
+        ip_address: auditMachineFallbackMeta.ipAddress || '',
+        unit_name: auditMachineFallbackMeta.unitName || '',
+        sector_name: auditMachineFallbackMeta.sectorName || '',
+      };
+    }
+    return { id: idNum, hostname: `Estação #${idNum}`, ip_address: '', unit_name: '', sector_name: '' };
+  }, [auditMachineId, allMachines, auditMachineFallbackMeta]);
+
+  const selectedAuditMachineLive = useMemo(() => {
+    if (auditMachineId === 'ALL') return null;
+    return (allMachines || []).find((m) => Number(m.id) === Number(auditMachineId)) || null;
+  }, [auditMachineId, allMachines]);
 
   // Debounce suave na busca textual para consultas no servidor
   useEffect(() => {
@@ -859,7 +1002,7 @@ export function MonitoringAuditView({
     for (const id of unseenLiveAuditIds) {
       if (Number(id) > lastSeenAuditId) idSet.add(Number(id));
     }
-    if (auditCategory === 'ALL' && !debouncedAuditSearch) {
+    if (auditCategory === 'ALL' && !debouncedAuditSearch && auditMachineId === 'ALL') {
       for (const l of auditLogs) {
         const lid = Number(l.id || 0);
         if (lid > lastSeenAuditId) idSet.add(lid);
@@ -875,6 +1018,7 @@ export function MonitoringAuditView({
     auditLogs,
     auditCategory,
     debouncedAuditSearch,
+    auditMachineId,
     auditLatestGlobalId,
   ]);
 
@@ -895,9 +1039,11 @@ export function MonitoringAuditView({
       }
       setAuditError('');
       try {
+        const parsedMachineId = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
         const res = await rmmApi.getAuditLogs(token, {
           category: auditCategory,
           q: debouncedAuditSearch,
+          machineId: Number.isFinite(parsedMachineId) && parsedMachineId > 0 ? parsedMachineId : null,
           limit: AUDIT_PAGE_SIZE,
           offset,
         });
@@ -946,7 +1092,7 @@ export function MonitoringAuditView({
         }
       }
     },
-    [token, isAdmin, auditCategory, debouncedAuditSearch]
+    [token, isAdmin, auditCategory, debouncedAuditSearch, auditMachineId]
   );
 
   // Carrega sempre que categoria ou busca (debounced) mudam, ou na montagem inicial
@@ -973,6 +1119,10 @@ export function MonitoringAuditView({
 
     setAuditLatestGlobalId((prev) => Math.max(prev, evId));
 
+    const selectedMachineIdNum = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
+    const matchesMachine =
+      !selectedMachineIdNum || Number(latestAuditEvent.machine_id) === selectedMachineIdNum;
+
     const alreadyProcessed = processedLiveAuditIdsRef.current.has(evId);
     if (!alreadyProcessed) {
       processedLiveAuditIdsRef.current.add(evId);
@@ -985,19 +1135,23 @@ export function MonitoringAuditView({
         setUnseenLiveAuditIds((prev) => (prev.includes(evId) ? prev : [...prev, evId]));
       }
 
-      const evCat = classifyAuditAction(latestAuditEvent.action_type).category;
-      setAuditCategoryCounts((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev, ALL: Number(prev.ALL || 0) + 1 };
-        if (evCat === 'REMOTE') {
-          next.REMOTE = Number(prev.REMOTE || 0) + 1;
-          next.TASKS = Number(prev.TASKS || 0) + 1;
-        } else if (next[evCat] !== undefined) {
-          next[evCat] = Number(prev[evCat] || 0) + 1;
-        }
-        return next;
-      });
+      if (matchesMachine) {
+        const evCat = classifyAuditAction(latestAuditEvent.action_type).category;
+        setAuditCategoryCounts((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev, ALL: Number(prev.ALL || 0) + 1 };
+          if (evCat === 'REMOTE') {
+            next.REMOTE = Number(prev.REMOTE || 0) + 1;
+            next.TASKS = Number(prev.TASKS || 0) + 1;
+          } else if (next[evCat] !== undefined) {
+            next[evCat] = Number(prev[evCat] || 0) + 1;
+          }
+          return next;
+        });
+      }
     }
+
+    if (!matchesMachine) return;
 
     const cls = classifyAuditAction(latestAuditEvent.action_type);
     const matchesCat =
@@ -1034,7 +1188,7 @@ export function MonitoringAuditView({
       setAuditTotal((t) => t + 1);
       return [latestAuditEvent, ...prev];
     });
-  }, [isAdmin, latestAuditEvent, activeTab, auditCategory, debouncedAuditSearch, machineIpMap]);
+  }, [isAdmin, latestAuditEvent, activeTab, auditCategory, debouncedAuditSearch, auditMachineId, machineIpMap]);
 
   // Consolida alertas do backend com alertas ao vivo de inatividade >24h
   const combinedAlerts = useMemo(() => {
@@ -1131,7 +1285,9 @@ export function MonitoringAuditView({
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
+    const targetMachineNum = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
     return auditLogs.filter((l) => {
+      if (targetMachineNum && Number(l.machine_id) !== targetMachineNum) return false;
       const cls = classifyAuditAction(l.action_type);
       if (auditCategory !== 'ALL') {
         if (auditCategory === 'TASKS') {
@@ -1161,7 +1317,7 @@ export function MonitoringAuditView({
       }
       return true;
     });
-  }, [auditLogs, auditCategory, auditSearch, machineIpMap]);
+  }, [auditLogs, auditCategory, auditSearch, auditMachineId, machineIpMap]);
 
   function handleExportAuditCsv() {
     const headers = [
@@ -1200,7 +1356,10 @@ export function MonitoringAuditView({
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `pulso-rmm-auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
+    const hostSlug = selectedAuditMachine?.hostname
+      ? `-${String(selectedAuditMachine.hostname).replace(/[^a-zA-Z0-9_-]/g, '')}`
+      : '';
+    link.download = `pulso-rmm-auditoria${hostSlug}-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1490,6 +1649,37 @@ export function MonitoringAuditView({
               />
             </div>
 
+            <select
+              aria-label="Filtrar trilha por computador"
+              data-audit-machine-select="true"
+              value={auditMachineId}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setAuditMachineId(nextVal);
+                if (nextVal === 'ALL') setAuditMachineFallbackMeta(null);
+              }}
+              style={{ maxWidth: 280 }}
+            >
+              <option value="ALL">Todos os computadores ({allMachines.length})</option>
+              {auditMachineId !== 'ALL' && !selectedAuditMachineLive && selectedAuditMachine && (
+                <option value={auditMachineId}>
+                  {fixTextEncoding(selectedAuditMachine.hostname)}
+                  {selectedAuditMachine.ip_address ? ` · ${selectedAuditMachine.ip_address}` : ''}
+                </option>
+              )}
+              {auditMachinesByUnit.map((grp) => (
+                <optgroup key={grp.unitName} label={grp.unitName}>
+                  {grp.machines.map((m) => (
+                    <option key={m.id} value={String(m.id)}>
+                      {fixTextEncoding(m.hostname)}
+                      {m.ip_address ? ` · ${m.ip_address}` : ''}
+                      {m.sector_name ? ` (${fixTextEncoding(m.sector_name)})` : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+
             <CategoryStrip role="tablist" aria-label="Filtrar categoria de auditoria">
               {[
                 { key: 'ALL', label: 'Todos' },
@@ -1515,6 +1705,54 @@ export function MonitoringAuditView({
               })}
             </CategoryStrip>
           </FilterBar>
+
+          {selectedAuditMachine && (
+            <AuditMachineBanner data-audit-machine-banner="true">
+              <div className="amb-info">
+                <span className="amb-ico">
+                  <IconShieldCheck size={15} />
+                </span>
+                <span>Filtrando auditoria da estação:</span>
+                <span className="amb-host">{fixTextEncoding(selectedAuditMachine.hostname)}</span>
+                {selectedAuditMachine.ip_address && (
+                  <LanIpBadge>LAN {selectedAuditMachine.ip_address}</LanIpBadge>
+                )}
+                {(selectedAuditMachine.unit_name || selectedAuditMachine.sector_name) && (
+                  <span className="amb-meta">
+                    · {fixTextEncoding(selectedAuditMachine.unit_name || '')}
+                    {selectedAuditMachine.sector_name
+                      ? ` · ${fixTextEncoding(selectedAuditMachine.sector_name)}`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              <div className="amb-actions">
+                {selectedAuditMachineLive && onOpenMachineInMap && (
+                  <MiniBtn
+                    type="button"
+                    data-audit-open-in-map="true"
+                    onClick={() => onOpenMachineInMap(selectedAuditMachineLive)}
+                    title="Voltar para esta estação no Mapa 3D"
+                  >
+                    <IconMapPin size={12} />
+                    <span>Abrir no mapa</span>
+                  </MiniBtn>
+                )}
+                <MiniBtn
+                  type="button"
+                  data-audit-clear-machine="true"
+                  onClick={() => {
+                    setAuditMachineId('ALL');
+                    setAuditMachineFallbackMeta(null);
+                  }}
+                  title="Remover filtro de estação e ver todos os computadores"
+                >
+                  <IconClose size={12} />
+                  <span>Ver todos os PCs</span>
+                </MiniBtn>
+              </div>
+            </AuditMachineBanner>
+          )}
 
           {auditError && (
             <div
@@ -1585,9 +1823,20 @@ export function MonitoringAuditView({
                             {log.user_email && <div className="sub">{log.user_email}</div>}
                           </td>
                           <td>
-                            <div className="mono" style={{ fontWeight: 600 }}>
-                              {hostLabel}
-                            </div>
+                            {log.machine_id ? (
+                              <HostFilterBtn
+                                type="button"
+                                data-audit-filter-host={log.machine_id}
+                                title={`Filtrar trilha somente por ${hostLabel}`}
+                                onClick={() => setAuditMachineId(String(log.machine_id))}
+                              >
+                                {hostLabel}
+                              </HostFilterBtn>
+                            ) : (
+                              <div className="mono" style={{ fontWeight: 600 }}>
+                                {hostLabel}
+                              </div>
+                            )}
                             {lanIp && (
                               <LanIpBadge data-audit-lan-ip={lanIp} title="IP local (LAN) da estação monitorada">
                                 LAN {lanIp}

@@ -1356,3 +1356,29 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MonitoringAuditView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`39/39` + 4/4 Agent Self-Tests + `QA_CICLO79_ALL_PASS`)**.
+
+---
+
+## Ciclo #80 — Filtro por Computador na Trilha de Auditoria + Atalho Direto no Mapa 3D (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Suíte automatizada backend (`40/40` testes), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo80_audit_machine_filter.mjs`) com inspeção visual real (`ciclo80_map_drawer_audit_btn.png`, `ciclo80_audit_filtered_by_pc.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-194` a `CA-198`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-194** | `category_counts` por estação em `GET /api/audit-logs?machine_id=<id>` + RBAC `403` | Teste #40 (`api.test.js`) | Retorna exclusivamente logs do `machine_id` informado com `category_counts` recalculados para essa estação, mantendo `latest_global_id` global; paginação por estação validada; `TECH_N1` e `VIEWER` bloqueados com `403` | **APROVADO** |
+| **CA-195** | Seletor de Computador agrupado por unidade, faixa de contexto e clique no hostname | Chrome E2E (`C80_AUDIT_FILTERED_CHECK`, `C80_CLICK_HOST_PCB_CHECK`) + inspeção visual | Dropdown agrupado por unidade, faixa `Filtrando auditoria da estação` com `Abrir no mapa` e `Ver todos os PCs`, clique no hostname `PC-FARMACIA-80` filtra imediatamente | **APROVADO** |
+| **CA-196** | Atalho 1-clique **`Auditoria`** no painel lateral direito do Mapa 3D (`ADMIN_N2`) | Chrome E2E (`C80_MAP_DRAWER_CHECK`, `C80_TECH_RBAC_CHECK`) + inspeção visual | Botão `Auditoria` ao lado de `Mover` leva direto para a Trilha filtrada no PC selecionado; oculto para `TECH_N1` (`hasAuditBtnForTech: false`) | **APROVADO** |
+| **CA-197** | Isolamento WebSocket `audit:created`, paginação por PC e CSV com hostname | Teste #40 + Chrome E2E (evento ao vivo para `PC-FARMACIA-80` durante filtro em `PC-RECEPCAO-80`) | Eventos ao vivo de outra máquina não invadem a lista nem alteram os contadores filtrados; CSV inclui slug do hostname no nome do arquivo | **APROVADO** |
+| **CA-198** | Zero regressão e qualidade visual em notebook (`1280×760`) | `npm --prefix backend test` (`40/40`) + `vite build` + Chrome E2E | **40/40 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0` em Mapa e Trilha, `QA_CICLO80_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `backend/src/database/repository.js`
+- `backend/tests/api.test.js`
+- `frontend/src/App.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/MonitoringAuditView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`40/40` + `QA_CICLO80_ALL_PASS`)**.
