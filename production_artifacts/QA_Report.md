@@ -1417,3 +1417,24 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/RemoteAccessSettingsSection.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`41/41` + `QA_CICLO81_ALL_PASS`)**.
+
+---
+
+## Ciclo #82 — Correção de UX do Botão "Conectar agora" no Acesso Remoto (Validação Inline, Auto-Foco e Atalhos 1-Clique) (`@lead` + `@pm` + `@security` + `@designer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Suíte automatizada backend (`41/41` testes, `fail 0`, `10,45s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo82_remote_ux.mjs`) com inspeção visual real (`ciclo82_remote_validation_feedback.png`, `ciclo82_remote_quick_chip_ready.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-206` a `CA-209`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-206** | Botão **`Conectar agora`** destravado com validação clara ao clicar sem motivo (`< 5` chars) | Chrome E2E (`C82_INITIAL_MODAL`, `C82_EMPTY_CLICK_VALIDATION`) + inspeção visual | `btnDisabled = false`, clicar vazio exibe aviso inline em português, marca `aria-invalid="true"`, mantém foco no input e não envia requisição inválida; proteção `HTTP 400` no backend intacta | **APROVADO** |
+| **CA-207** | Auto-foco imediato no campo `#remote-session-reason` e contador dinâmico em tempo real | Chrome E2E (`C82_INITIAL_MODAL`, `C82_CHIP_SELECTED`) | `activeElement.id === "remote-session-reason"` ao abrir modal; indicador alterna de `Faltam 5 caracteres` para `✓ Pronto para conectar` | **APROVADO** |
+| **CA-208** | 4 atalhos rápidos de 1 clique preenchendo motivo e gravando sessão auditada | Chrome E2E (`C82_CHIP_SELECTED`, `C82_SESSION_STARTED`) + inspeção visual | Clique em `Configuração de impressora` preenche input, marca chip ativo e inicia sessão `ACTIVE` com `reason = "Configuração de impressora"` | **APROVADO** |
+| **CA-209** | Normalização booleana segura de `require_session_reason`, zero regressão e layout limpo | Chrome E2E (`C82_OPTIONAL_MODE`) + `41/41` backend PASS + `vite build` | Modo opcional (`false`/`0`) oculta contador e abre sessão sem motivo em 1 clique; `SECRET_SCAN_HITS = 0`, `overflowX = 0`, `QA_CICLO82_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `frontend/src/components/DiagnosticDrawer.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`41/41` + `QA_CICLO82_ALL_PASS`)**.

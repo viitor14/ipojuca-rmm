@@ -932,7 +932,15 @@ const RemoteAccessCard = styled.div`
 const RemoteFieldBox = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
+
+  .rf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
 
   label {
     font-size: 0.74rem;
@@ -940,20 +948,79 @@ const RemoteFieldBox = styled.div`
     color: ${({ theme }) => theme.colors.textPrimary};
   }
 
+  .rf-status {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: ${({ $ok, $invalid, theme }) =>
+      $invalid
+        ? theme.colors.status.CRITICAL
+        : $ok
+          ? theme.colors.brandPrimary
+          : "#92400E"};
+  }
+
   input {
     width: 100%;
     height: 36px;
-    border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+    border: 1px solid
+      ${({ $invalid, theme }) =>
+        $invalid ? theme.colors.status.CRITICAL : theme.colors.borderStrong};
     border-radius: 7px;
     background: ${({ theme }) => theme.colors.bgSurface};
     color: ${({ theme }) => theme.colors.textPrimary};
     font-size: 0.8rem;
     padding: 0 11px;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
 
     &:focus {
       outline: none;
+      border-color: ${({ $invalid, theme }) =>
+        $invalid ? theme.colors.status.CRITICAL : theme.colors.brandPrimary};
+      box-shadow: ${({ $invalid }) =>
+        $invalid
+          ? "0 0 0 3px rgba(200, 30, 30, 0.14)"
+          : "0 0 0 3px rgba(45, 106, 79, 0.12)"};
+    }
+  }
+
+  .rf-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .rf-chips-label {
+    font-size: 0.69rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textMuted};
+    margin-right: 2px;
+  }
+
+  .rf-chip {
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-size: 0.71rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+
+    &:hover {
       border-color: ${({ theme }) => theme.colors.brandPrimary};
-      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+      background: rgba(45, 106, 79, 0.08);
+      color: ${({ theme }) => theme.colors.brandPrimary};
+    }
+
+    &[data-active="true"] {
+      border-color: ${({ theme }) => theme.colors.brandPrimary};
+      background: rgba(45, 106, 79, 0.12);
+      color: ${({ theme }) => theme.colors.brandPrimary};
+      font-weight: 600;
     }
   }
 `;
@@ -2151,6 +2218,30 @@ function TelemetryOscilloscope({ telemetryHistory = [] }) {
   );
 }
 
+const QUICK_REMOTE_REASONS = [
+  "Suporte ao usuário",
+  "Configuração de impressora",
+  "Verificação de rede / internet",
+  "Manutenção preventiva",
+];
+
+function isRemoteReasonRequired(remoteStatus) {
+  if (
+    !remoteStatus ||
+    remoteStatus.require_session_reason === undefined ||
+    remoteStatus.require_session_reason === null
+  ) {
+    return true;
+  }
+  const val = remoteStatus.require_session_reason;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const clean = val.trim().toLowerCase();
+    return clean === "true" || Number(clean) === 1;
+  }
+  return Boolean(Number(val));
+}
+
 function formatRustDeskId(rawId) {
   const clean = String(rawId || "").replace(/\s+/g, "");
   if (!clean) return "—";
@@ -2222,6 +2313,7 @@ export function DiagnosticDrawer({
   const [rebootConfirm, setRebootConfirm] = useState({ open: false, task: null });
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const chatBodyRef = useRef(null);
+  const remoteReasonInputRef = useRef(null);
   const copyTimerRef = useRef(null);
   const activeRunIdRef = useRef(0);
   const reportDismissedRunRef = useRef(0);
@@ -2348,6 +2440,20 @@ export function DiagnosticDrawer({
     });
   }, [currentMachineId]);
 
+  useEffect(() => {
+    if (remoteModal.open && remoteModal.step === "CONFIRM") {
+      const timer = setTimeout(() => {
+        try {
+          remoteReasonInputRef.current?.focus();
+        } catch {
+          /* noop */
+        }
+      }, 40);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [remoteModal.open, remoteModal.step]);
+
   async function refreshMachineRemoteStatus() {
     if (!token || !currentMachineId) return;
     try {
@@ -2362,13 +2468,19 @@ export function DiagnosticDrawer({
   async function handleStartRemoteSession(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (!token || !currentMachineId) return;
-    const reasonRequired = remoteStatus?.require_session_reason !== false;
+    const reasonRequired = isRemoteReasonRequired(remoteStatus);
     const cleanReason = remoteModal.reason.trim();
     if (reasonRequired && cleanReason.length < 5) {
       setRemoteModal((p) => ({
         ...p,
-        error: "Informe o motivo ou número do chamado (mínimo 5 caracteres) para iniciar o acesso remoto.",
+        error:
+          "Informe o motivo ou número do chamado (mínimo 5 caracteres) para iniciar o acesso remoto — ou selecione um atalho rápido abaixo.",
       }));
+      try {
+        remoteReasonInputRef.current?.focus();
+      } catch {
+        /* noop */
+      }
       return;
     }
     setRemoteModal((p) => ({ ...p, busy: true, error: "" }));
@@ -4491,8 +4603,16 @@ export function DiagnosticDrawer({
 
             {remoteModal.error && <ModalNotice $tone="danger">{remoteModal.error}</ModalNotice>}
 
-            {remoteModal.step === "CONFIRM" ? (
+            {remoteModal.step === "CONFIRM" ? (() => {
+              const reasonRequired = isRemoteReasonRequired(remoteStatus);
+              const trimmedLen = remoteModal.reason.trim().length;
+              const missingChars = Math.max(0, 5 - trimmedLen);
+              const reasonOk = !reasonRequired || trimmedLen >= 5;
+              const reasonInvalid = Boolean(remoteModal.error && reasonRequired && trimmedLen < 5);
+
+              return (
               <form
+                noValidate
                 onSubmit={handleStartRemoteSession}
                 style={{ display: "flex", flexDirection: "column", gap: 12 }}
               >
@@ -4513,24 +4633,56 @@ export function DiagnosticDrawer({
                   </div>
                 </TargetSummaryStrip>
 
-                <RemoteFieldBox>
-                  <label htmlFor="remote-session-reason">
-                    {remoteStatus?.require_session_reason !== false
-                      ? "Motivo ou nº do chamado * (obrigatório — mín. 5 caracteres)"
-                      : "Motivo ou nº do chamado (opcional — registrado na auditoria)"}
-                  </label>
+                <RemoteFieldBox $ok={reasonOk} $invalid={reasonInvalid}>
+                  <div className="rf-head">
+                    <label htmlFor="remote-session-reason">
+                      {reasonRequired
+                        ? "Motivo ou nº do chamado * (obrigatório)"
+                        : "Motivo ou nº do chamado (opcional — registrado na auditoria)"}
+                    </label>
+                    {reasonRequired && (
+                      <span className="rf-status" data-remote-reason-status="true">
+                        {reasonOk
+                          ? "✓ Pronto para conectar"
+                          : `Faltam ${missingChars} caractere${missingChars === 1 ? "" : "s"}`}
+                      </span>
+                    )}
+                  </div>
                   <input
+                    ref={remoteReasonInputRef}
                     id="remote-session-reason"
                     type="text"
                     maxLength={255}
-                    required={remoteStatus?.require_session_reason !== false}
-                    minLength={remoteStatus?.require_session_reason !== false ? 5 : undefined}
+                    aria-required={reasonRequired}
+                    aria-invalid={reasonInvalid}
                     placeholder="Ex.: Chamado #4412 — Configuração de impressora na recepção"
                     value={remoteModal.reason}
                     onChange={(e) =>
                       setRemoteModal((p) => ({ ...p, reason: e.target.value, error: "" }))
                     }
                   />
+                  <div className="rf-chips" role="group" aria-label="Atalhos rápidos de motivo">
+                    <span className="rf-chips-label">Atalhos:</span>
+                    {QUICK_REMOTE_REASONS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className="rf-chip"
+                        data-remote-reason-chip={preset}
+                        data-active={remoteModal.reason.trim() === preset ? "true" : "false"}
+                        onClick={() => {
+                          setRemoteModal((p) => ({ ...p, reason: preset, error: "" }));
+                          try {
+                            remoteReasonInputRef.current?.focus();
+                          } catch {
+                            /* noop */
+                          }
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                 </RemoteFieldBox>
 
                 <ModalNotice $tone="brand">
@@ -4555,11 +4707,7 @@ export function DiagnosticDrawer({
                     <ModalBtn
                       type="submit"
                       $variant="primary"
-                      disabled={
-                        remoteModal.busy ||
-                        (remoteStatus?.require_session_reason !== false &&
-                          remoteModal.reason.trim().length < 5)
-                      }
+                      disabled={remoteModal.busy}
                       data-remote-confirm-connect="true"
                     >
                       {remoteModal.busy ? "Abrindo sessão..." : "Conectar agora"}
@@ -4567,7 +4715,8 @@ export function DiagnosticDrawer({
                   </div>
                 </ModalFooterRow>
               </form>
-            ) : (
+              );
+            })() : (
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 <ModalNotice $tone="ok">
                   Sessão auditada registrada e aviso LGPD enviado à estação. Clique abaixo para

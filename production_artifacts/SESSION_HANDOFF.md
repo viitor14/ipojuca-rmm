@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #81 — 2026-12-11)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #82 — 2026-12-11)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #81 — Auditoria Forense Blindada: Cadeia HMAC-SHA-256 + Triggers WORM MySQL + Congelamento de Identidade do Operador + Alerta Anti-Sabotagem + Filtros Operador/Período + Exportação Forense CSV/PDF Auditada + Motivo Obrigatório no Acesso Remoto + Ciclo #80 Filtro por PC + Ciclo #79 Gravação Fluida MP4 H.264 8 FPS (`v2.14.0-native-exe`) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #82 — Correção UX do Botão "Conectar agora" no Acesso Remoto com Validação Inline, Auto-Foco e Atalhos 1-Clique + Ciclo #81 Auditoria Forense Blindada + Ciclo #80 Filtro por PC + Ciclo #79 Gravação Fluida MP4 H.264 8 FPS (`v2.14.0-native-exe`) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -77,10 +77,10 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #81 — Auditoria Forense Blindada, Ciclo #80 Filtro por PC & Ciclo #79 MP4 H.264 `v2.14.0`):**
-   - `npm --prefix backend test`: **41/41 aprovados** (`fail 0`, `11,20s`), incluindo Teste #41 (cadeia HMAC-SHA-256 + detecção de adulteração/deleção, congelamento de identidade após exclusão de usuário, alerta anti-sabotagem `SECURITY_RECORDING_POLICY_WEAKENED`, filtros Operador/Período, exportação CSV auditada com `X-Export-SHA256`, impressão forense PDF, motivo obrigatório no acesso remoto e RBAC `403`).
+6. **Qualidade & Segurança Verificados (Ciclo #82 — UX Acesso Remoto, Ciclo #81 Auditoria Forense Blindada & Ciclo #79 MP4 H.264 `v2.14.0`):**
+   - `npm --prefix backend test`: **41/41 aprovados** (`fail 0`, `10,45s`), mantendo integralmente a proteção forense do Ciclo #81 e toda a regressão da API.
    - `npm --prefix frontend run build`: **APROVADO** (`690` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless Ciclo #81 (`qa_ciclo81_forensic_audit.mjs`): **`QA_CICLO81_ALL_PASS`** (botão `Verificar integridade` com selo verde, ex-operador excluído `(conta removida)` no seletor e na tabela, filtros de data e botões CSV/PDF, alerta `Política de auditoria enfraquecida`, bloqueio do botão `Conectar agora` até motivo `>= 5` caracteres e `overflowX = 0`).
+   - E2E Chrome Headless Ciclo #82 (`qa_ciclo82_remote_ux.mjs`): **`QA_CICLO82_ALL_PASS`** (botão `Conectar agora` clicável com aviso claro quando vazio, auto-foco no input, contador dinâmico, 4 atalhos rápidos de 1 clique gravando motivo na sessão, modo opcional sem bloqueio e `overflowX = 0`).
    - `IpojucaRMM-Setup.exe --test-recording`, `--test-remote`, `--test-policy` e `--test-probe`: **4/4 OK (`exit 0`)** (`v2.14.0.0`, `279.040 B`).
 
 ---
