@@ -42,6 +42,26 @@ const router = express.Router();
 const requireAgentAuth = createRequireAgentAuth(repository);
 const requireOperatorOrAgentAuth = createRequireOperatorOrAgentAuth(repository);
 
+// Notifica painel em tempo real quando a fila assincrona concluir compactacao MP4 H.264 (Ciclo #83)
+repository.setRecordingTranscodeListener((rec) => {
+  if (!rec) return;
+  socketHub.broadcastToDashboard("remote:recording_updated", {
+    machine_id: Number(rec.machine_id || 0),
+    session_uuid: rec.session_uuid,
+    status: rec.status || "READY",
+    media_format: rec.media_format || "MP4",
+    frame_count: Number(rec.frame_count || 0),
+    duration_seconds: Number(rec.duration_seconds || 0),
+    file_size_bytes: Number(rec.file_size_bytes || 0),
+  });
+  socketHub.broadcastToDashboard("remote:session_updated", {
+    machine_id: Number(rec.machine_id || 0),
+    session_uuid: rec.session_uuid,
+    recording_media_format: rec.media_format || "MP4",
+    recording_file_size_bytes: Number(rec.file_size_bytes || 0),
+  });
+});
+
 // Filas em memória para sinalização rápida de polling do Super Agente Nativo (.exe)
 // (Histórico de chat e tarefas ficam persistidos no banco/repositório)
 const pendingRefreshByAgent = new Set();
@@ -180,11 +200,16 @@ const agentPendingLimiter = createRateLimiter({
 });
 
 // 1. Healthcheck da API e Observabilidade
-router.get("/health", (req, res) => {
+router.get("/health", asyncHandler(async (_req, res) => {
+  const ffmpegDiag = await recordingVault.getFfmpegDiagnostics();
+  const transcodeQueue = repository.getRecordingTranscodeQueueStatus();
   res.json({
     status: "ok",
     service: "ipojuca-rmm-backend",
     db_mode: repository.mode,
+    ffmpeg_available: Boolean(ffmpegDiag.available),
+    ffmpeg_version: ffmpegDiag.version || null,
+    recording_transcode_queue: transcodeQueue.total_pending,
     // Permite detectar container desatualizado sem tentar rotas de escrita
     capabilities: [
       "units:crud",
@@ -204,10 +229,11 @@ router.get("/health", (req, res) => {
       "tasks:honest-queue",
       "alerts:inactivity-24h",
       "network:devices-probe",
+      "recordings:mp4-vfr-queue",
     ],
     timestamp: new Date().toISOString(),
   });
-});
+}));
 
 // 2. Login de Operadores (RBAC), Sessão e Logout com Revogação Real
 router.get("/auth/me", requireAuth, (req, res) => {
@@ -2711,9 +2737,13 @@ router.post(
       return res.status(404).json({ error: "Sessão remota não encontrada." });
     }
 
+    // Sela imediatamente em FRAMES (resposta HTTP < 20ms) e enfileira compactacao MP4 VFR em background (Ciclo #83)
     const finalizedRec = await repository
-      .finalizeRemoteSessionRecording(ended.session_uuid)
+      .sealRemoteSessionRecordingFrames(ended.session_uuid)
       .catch(() => null);
+    if (finalizedRec && finalizedRec.status === "READY" && finalizedRec.media_format !== "MP4") {
+      repository.enqueueRecordingMp4Transcode(ended.session_uuid, { delayMs: 2500 });
+    }
     repository.runRecordingRetentionJanitor().catch(() => {});
 
     const targetMachine = ended.machine_id
@@ -2774,9 +2804,13 @@ router.post(
       rotatePassword: Boolean(cfg.rotate_password_after_session),
     });
 
+    // Sela imediatamente em FRAMES (resposta HTTP < 20ms) e enfileira compactacao MP4 VFR em background (Ciclo #83)
     const finalizedRec = await repository
-      .finalizeRemoteSessionRecording(ended.session_uuid)
+      .sealRemoteSessionRecordingFrames(ended.session_uuid)
       .catch(() => null);
+    if (finalizedRec && finalizedRec.status === "READY" && finalizedRec.media_format !== "MP4") {
+      repository.enqueueRecordingMp4Transcode(ended.session_uuid, { delayMs: 2500 });
+    }
     repository.runRecordingRetentionJanitor().catch(() => {});
 
     if (before.status === "ACTIVE") {
@@ -2969,6 +3003,55 @@ router.get(
     const summary = await repository.getRemoteRecordingStorageSummary();
     res.setHeader("Cache-Control", "no-store");
     return res.json(summary);
+  }),
+);
+
+// 16.11.1 Compactação sob demanda de gravações legadas/pendentes em modo FRAMES para MP4 H.264 (ADMIN_N2, Ciclo #83)
+router.post(
+  "/remote/recordings/recompress",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const limit = Math.max(1, Math.min(25, Math.trunc(Number(req.body?.limit || req.query?.limit || 10))));
+    const wait = req.query?.wait === "1" || req.body?.wait === true;
+    const summaryBefore = await repository.getRemoteRecordingStorageSummary();
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "REMOTE_RECORDING_RECOMPRESS_TRIGGERED",
+      ipAddress: req.ip,
+      details: {
+        operator_name: req.user.name || req.user.email,
+        pending_frames_count: summaryBefore.uncompacted_frames_count,
+        pending_frames_mb: summaryBefore.uncompacted_frames_mb,
+        ffmpeg_available: summaryBefore.ffmpeg_available,
+      },
+    });
+
+    if (!summaryBefore.ffmpeg_available) {
+      return res.status(503).json({
+        error: "FFmpeg não está disponível no container do backend para compactação MP4.",
+        ffmpeg_available: false,
+      });
+    }
+
+    if (wait) {
+      const result = await repository.recompressPendingFrameRecordings({ limit });
+      return res.json({ status: "completed", ...result });
+    }
+
+    repository.recompressPendingFrameRecordings({ limit }).catch((err) => {
+      console.error("[RMM-Recording] Falha na recompactação sob demanda:", err?.message || err);
+    });
+
+    return res.status(202).json({
+      status: "started",
+      pending_frames_count: summaryBefore.uncompacted_frames_count,
+      pending_frames_mb: summaryBefore.uncompacted_frames_mb,
+      ffmpeg_available: true,
+      ffmpeg_version: summaryBefore.ffmpeg_version,
+    });
   }),
 );
 

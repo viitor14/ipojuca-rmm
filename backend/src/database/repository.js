@@ -469,10 +469,25 @@ class RmmRepository {
   constructor() {
     this.pool = null;
     this.mode = 'memory';
+    this._recordingTranscodeListener = null;
+    this._transcodeTimers = new Map();
+    this._transcodeQueued = new Set();
+    this._transcodeActiveUuid = null;
+    this._transcodeChain = Promise.resolve();
     this.resetMemoryStore();
   }
 
   resetMemoryStore() {
+    if (this._transcodeTimers) {
+      for (const timer of this._transcodeTimers.values()) {
+        clearTimeout(timer);
+      }
+      this._transcodeTimers.clear();
+    }
+    if (this._transcodeQueued) {
+      this._transcodeQueued.clear();
+    }
+    this._transcodeActiveUuid = null;
     this.units = [
       {
         id: 1,
@@ -6033,71 +6048,80 @@ class RmmRepository {
     };
   }
 
-  async recordRemoteSessionChunk(session, { frames = [], windowEvents = [], isFinal = false } = {}) {
-    const cfg = await this.getRemoteAccessConfig();
-    const machine = await this.findMachineById(session.machine_id).catch(() => null);
-    await this.ensureSessionRecordingRow(session, {
-      fps: cfg.recording_fps,
-      hostname: machine?.hostname || null,
-      machineIp: machine?.ip_address || null,
-      retentionDays: cfg.recording_retention_days,
-    });
-
-    const outcome = recordingVault.appendRecordingChunk(session.session_uuid, {
-      frames,
-      windowEvents,
-    });
-
-    const shouldFinalize = Boolean(isFinal || session.status !== 'ACTIVE');
-    if (shouldFinalize) {
-      return this.finalizeRemoteSessionRecording(session.session_uuid);
-    }
-
-    if (this.mode === 'mysql') {
-      await this.pool.execute(
-        `UPDATE remote_session_recordings
-            SET frame_count = ?,
-                duration_seconds = ?,
-                file_size_bytes = ?,
-                storage_key = ?,
-                window_events_json = ?,
-                status = 'RECORDING'
-          WHERE session_uuid = ?`,
-        [
-          outcome.frame_count,
-          outcome.duration_seconds,
-          outcome.file_size_bytes,
-          outcome.storage_key,
-          JSON.stringify(outcome.window_events || []),
-          session.session_uuid,
-        ]
-      );
-      return this.getRemoteSessionRecordingByUuid(session.session_uuid);
-    }
-
-    const row = this.remoteSessionRecordings.get(session.session_uuid);
-    if (row) {
-      row.frame_count = outcome.frame_count;
-      row.duration_seconds = outcome.duration_seconds;
-      row.file_size_bytes = outcome.file_size_bytes;
-      row.storage_key = outcome.storage_key;
-      row.window_events_json = outcome.window_events || [];
-      row.status = 'RECORDING';
-    }
-    return this.getRemoteSessionRecordingByUuid(session.session_uuid);
+  setRecordingTranscodeListener(fn) {
+    this._recordingTranscodeListener = typeof fn === 'function' ? fn : null;
   }
 
-  async finalizeRemoteSessionRecording(sessionUuid, { customTranscoder = null } = {}) {
-    const existing = await this.getRemoteSessionRecordingByUuid(sessionUuid);
-    if (!existing) return null;
-    if (existing.status === 'EXPIRED_PURGED') return existing;
+  getRecordingTranscodeQueueStatus() {
+    const scheduledCount = this._transcodeTimers ? this._transcodeTimers.size : 0;
+    const queuedCount = this._transcodeQueued ? this._transcodeQueued.size : 0;
+    const activeUuid = this._transcodeActiveUuid || null;
+    return {
+      active_session_uuid: activeUuid,
+      queued_count: queuedCount,
+      scheduled_count: scheduledCount,
+      total_pending: scheduledCount + queuedCount + (activeUuid ? 1 : 0),
+    };
+  }
 
-    const cfg = await this.getRemoteAccessConfig();
-    const targetFps = existing.fps || cfg.recording_fps || 8;
-    const fin = await recordingVault.finalizeRecordingVaultAsync(sessionUuid, {
-      fps: targetFps,
-      customTranscoder,
-    });
+  enqueueRecordingMp4Transcode(sessionUuid, { delayMs = 2500, customTranscoder = null } = {}) {
+    const clean = String(sessionUuid || '').trim().toLowerCase();
+    if (!clean) return false;
+    // Em testes sem transcoder customizado, evita timers pendentes caso FFmpeg nao esteja disponivel
+    const cachedDiag = recordingVault.getFfmpegDiagnosticsSync();
+    if (!customTranscoder && cachedDiag.available === false) {
+      return false;
+    }
+
+    if (this._transcodeTimers.has(clean)) {
+      clearTimeout(this._transcodeTimers.get(clean));
+      this._transcodeTimers.delete(clean);
+    }
+
+    const scheduleRun = () => {
+      this._transcodeTimers.delete(clean);
+      if (this._transcodeQueued.has(clean)) return;
+      this._transcodeQueued.add(clean);
+      this._transcodeChain = this._transcodeChain
+        .catch(() => {})
+        .then(async () => {
+          this._transcodeQueued.delete(clean);
+          this._transcodeActiveUuid = clean;
+          try {
+            const before = await this.getRemoteSessionRecordingByUuid(clean);
+            if (!before || before.status === 'EXPIRED_PURGED' || before.media_format === 'MP4') {
+              return;
+            }
+            const updated = await this.finalizeRemoteSessionRecording(clean, { customTranscoder });
+            if (updated && updated.media_format === 'MP4' && this._recordingTranscodeListener) {
+              try {
+                this._recordingTranscodeListener(updated);
+              } catch {
+                // ignore
+              }
+            }
+          } catch (err) {
+            console.error(`[RMM-Recording] Erro na fila MP4 da sessão ${clean}:`, err?.message || err);
+          } finally {
+            if (this._transcodeActiveUuid === clean) {
+              this._transcodeActiveUuid = null;
+            }
+          }
+        });
+    };
+
+    const waitMs = Math.max(0, Math.min(30000, Math.trunc(Number(delayMs) || 0)));
+    if (waitMs === 0) {
+      scheduleRun();
+    } else {
+      const timer = setTimeout(scheduleRun, waitMs);
+      if (timer.unref) timer.unref();
+      this._transcodeTimers.set(clean, timer);
+    }
+    return true;
+  }
+
+  async _persistFinalizedRecording(sessionUuid, existing, fin, cfg) {
     const nextStatus = fin.has_frames ? 'READY' : 'EMPTY';
     const nextMediaFormat = fin.media_format === 'MP4' ? 'MP4' : 'FRAMES';
     const nowIso = new Date().toISOString();
@@ -6152,22 +6176,222 @@ class RmmRepository {
     return this.getRemoteSessionRecordingByUuid(sessionUuid);
   }
 
+  async sealRemoteSessionRecordingFrames(sessionUuid) {
+    const existing = await this.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!existing) return null;
+    if (existing.status === 'EXPIRED_PURGED') return existing;
+
+    const cfg = await this.getRemoteAccessConfig();
+    const fin = await recordingVault.withSessionRecordingLock(sessionUuid, () =>
+      recordingVault.finalizeRecordingVault(sessionUuid)
+    );
+    return this._persistFinalizedRecording(sessionUuid, existing, fin, cfg);
+  }
+
+  async recordRemoteSessionChunk(session, { frames = [], windowEvents = [], isFinal = false } = {}) {
+    const cfg = await this.getRemoteAccessConfig();
+    const machine = await this.findMachineById(session.machine_id).catch(() => null);
+    await this.ensureSessionRecordingRow(session, {
+      fps: cfg.recording_fps,
+      hostname: machine?.hostname || null,
+      machineIp: machine?.ip_address || null,
+      retentionDays: cfg.recording_retention_days,
+    });
+
+    const outcome = await recordingVault.withSessionRecordingLock(session.session_uuid, () =>
+      recordingVault.appendRecordingChunk(session.session_uuid, {
+        frames,
+        windowEvents,
+      })
+    );
+
+    const shouldFinalize = Boolean(isFinal || session.status !== 'ACTIVE');
+    if (shouldFinalize) {
+      const sealed = await this.sealRemoteSessionRecordingFrames(session.session_uuid);
+      if (sealed && sealed.status === 'READY' && sealed.media_format !== 'MP4') {
+        this.enqueueRecordingMp4Transcode(session.session_uuid, {
+          delayMs: isFinal ? 400 : 2500,
+        });
+      }
+      return sealed;
+    }
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE remote_session_recordings
+            SET frame_count = ?,
+                duration_seconds = ?,
+                file_size_bytes = ?,
+                storage_key = ?,
+                window_events_json = ?,
+                status = 'RECORDING'
+          WHERE session_uuid = ?`,
+        [
+          outcome.frame_count,
+          outcome.duration_seconds,
+          outcome.file_size_bytes,
+          outcome.storage_key,
+          JSON.stringify(outcome.window_events || []),
+          session.session_uuid,
+        ]
+      );
+      return this.getRemoteSessionRecordingByUuid(session.session_uuid);
+    }
+
+    const row = this.remoteSessionRecordings.get(session.session_uuid);
+    if (row) {
+      row.frame_count = outcome.frame_count;
+      row.duration_seconds = outcome.duration_seconds;
+      row.file_size_bytes = outcome.file_size_bytes;
+      row.storage_key = outcome.storage_key;
+      row.window_events_json = outcome.window_events || [];
+      row.status = 'RECORDING';
+    }
+    return this.getRemoteSessionRecordingByUuid(session.session_uuid);
+  }
+
+  async finalizeRemoteSessionRecording(sessionUuid, { customTranscoder = null } = {}) {
+    const existing = await this.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!existing) return null;
+    if (existing.status === 'EXPIRED_PURGED') return existing;
+
+    const beforeBytes = Number(existing.file_size_bytes || 0);
+    const beforeFormat = existing.media_format || 'FRAMES';
+    const cfg = await this.getRemoteAccessConfig();
+    const targetFps = existing.fps || cfg.recording_fps || 8;
+    const fin = await recordingVault.finalizeRecordingVaultAsync(sessionUuid, {
+      fps: targetFps,
+      customTranscoder,
+    });
+    const updated = await this._persistFinalizedRecording(sessionUuid, existing, fin, cfg);
+    if (updated && updated.media_format === 'MP4' && beforeFormat !== 'MP4' && beforeBytes > 0) {
+      const savedPct = Math.max(0, ((1 - updated.file_size_bytes / beforeBytes) * 100)).toFixed(1);
+      console.log(
+        `[RMM-Recording] Sessão ${sessionUuid} compactada para MP4 H.264: ${(beforeBytes / (1024 * 1024)).toFixed(2)} MB -> ${(updated.file_size_bytes / (1024 * 1024)).toFixed(2)} MB (-${savedPct}%)`
+      );
+    }
+    return updated;
+  }
+
+  async recompressPendingFrameRecordings({ limit = 10, customTranscoder = null } = {}) {
+    const diag = await recordingVault.getFfmpegDiagnostics();
+    if (!customTranscoder && !diag.available) {
+      return {
+        ffmpeg_available: false,
+        ffmpeg_version: null,
+        checked: 0,
+        converted: 0,
+        failed: 0,
+        bytes_saved: 0,
+        items: [],
+      };
+    }
+
+    const safeLimit = Math.max(1, Math.min(50, Math.trunc(Number(limit) || 10)));
+    let candidates = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.query(
+          `SELECT session_uuid, file_size_bytes, frame_count
+             FROM remote_session_recordings
+            WHERE status = 'READY'
+              AND media_format = 'FRAMES'
+              AND frame_count > 0
+            ORDER BY file_size_bytes DESC, id ASC
+            LIMIT ?`,
+          [safeLimit]
+        );
+        candidates = rows || [];
+      } catch {
+        candidates = [];
+      }
+    } else {
+      candidates = Array.from(this.remoteSessionRecordings?.values() || [])
+        .filter((r) => r.status === 'READY' && (r.media_format || 'FRAMES') === 'FRAMES' && Number(r.frame_count || 0) > 0)
+        .sort((a, b) => Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0) || Number(a.id || 0) - Number(b.id || 0))
+        .slice(0, safeLimit);
+    }
+
+    let converted = 0;
+    let failed = 0;
+    let bytesSaved = 0;
+    const items = [];
+
+    for (const c of candidates) {
+      const uuid = String(c.session_uuid || '').trim();
+      if (!uuid) continue;
+      const beforeBytes = Number(c.file_size_bytes || 0);
+      try {
+        const updated = await this.finalizeRemoteSessionRecording(uuid, { customTranscoder });
+        if (updated && updated.media_format === 'MP4') {
+          converted += 1;
+          const saved = Math.max(0, beforeBytes - Number(updated.file_size_bytes || 0));
+          bytesSaved += saved;
+          items.push({
+            session_uuid: uuid,
+            status: 'CONVERTED',
+            before_bytes: beforeBytes,
+            after_bytes: Number(updated.file_size_bytes || 0),
+            saved_bytes: saved,
+          });
+          if (this._recordingTranscodeListener) {
+            try {
+              this._recordingTranscodeListener(updated);
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          failed += 1;
+          items.push({
+            session_uuid: uuid,
+            status: 'FAILED',
+            before_bytes: beforeBytes,
+            error: recordingVault.getLastTranscodeError(uuid)?.error || 'Mantido em FRAMES',
+          });
+        }
+      } catch (err) {
+        failed += 1;
+        items.push({
+          session_uuid: uuid,
+          status: 'FAILED',
+          before_bytes: beforeBytes,
+          error: err?.message || 'Erro ao compactar',
+        });
+      }
+    }
+
+    return {
+      ffmpeg_available: Boolean(diag.available || customTranscoder),
+      ffmpeg_version: diag.version || null,
+      checked: candidates.length,
+      converted,
+      failed,
+      bytes_saved: bytesSaved,
+      items,
+    };
+  }
+
   async getRemoteRecordingStorageSummary() {
     const cfg = await this.getRemoteAccessConfig();
     const quotaMb = Math.max(512, Number(cfg.recording_max_storage_mb || 5120));
     const quotaBytes = quotaMb * 1024 * 1024;
+    const ffmpegDiag = await recordingVault.getFfmpegDiagnostics();
+    const queueStatus = this.getRecordingTranscodeQueueStatus();
 
     let usedBytes = 0;
     let activeCount = 0;
     let totalCount = 0;
     let purgedCount = 0;
+    let uncompactedFramesCount = 0;
+    let uncompactedFramesBytes = 0;
 
     if (this.mode === 'mysql') {
       try {
         const [rows] = await this.pool.query(
-          `SELECT status, COUNT(*) AS cnt, COALESCE(SUM(file_size_bytes), 0) AS bytes
+          `SELECT status, media_format, COUNT(*) AS cnt, COALESCE(SUM(file_size_bytes), 0) AS bytes
              FROM remote_session_recordings
-            GROUP BY status`
+            GROUP BY status, media_format`
         );
         for (const r of rows || []) {
           const cnt = Number(r.cnt || 0);
@@ -6176,6 +6400,10 @@ class RmmRepository {
           if (r.status === 'READY' || r.status === 'RECORDING') {
             activeCount += cnt;
             usedBytes += bytes;
+            if (r.status === 'READY' && (r.media_format || 'FRAMES') === 'FRAMES' && bytes > 0) {
+              uncompactedFramesCount += cnt;
+              uncompactedFramesBytes += bytes;
+            }
           } else if (r.status === 'EXPIRED_PURGED') {
             purgedCount += cnt;
           }
@@ -6189,6 +6417,14 @@ class RmmRepository {
         if (rec.status === 'READY' || rec.status === 'RECORDING') {
           activeCount += 1;
           usedBytes += Number(rec.file_size_bytes || 0);
+          if (
+            rec.status === 'READY' &&
+            (rec.media_format || 'FRAMES') === 'FRAMES' &&
+            Number(rec.frame_count || 0) > 0
+          ) {
+            uncompactedFramesCount += 1;
+            uncompactedFramesBytes += Number(rec.file_size_bytes || 0);
+          }
         } else if (rec.status === 'EXPIRED_PURGED') {
           purgedCount += 1;
         }
@@ -6207,6 +6443,12 @@ class RmmRepository {
       active_recordings_count: activeCount,
       total_recordings_count: totalCount,
       purged_count: purgedCount,
+      uncompacted_frames_count: uncompactedFramesCount,
+      uncompacted_frames_bytes: uncompactedFramesBytes,
+      uncompacted_frames_mb: Number((uncompactedFramesBytes / (1024 * 1024)).toFixed(2)),
+      ffmpeg_available: Boolean(ffmpegDiag.available),
+      ffmpeg_version: ffmpegDiag.version || null,
+      transcode_queue_size: queueStatus.total_pending,
       encryption_algo: 'AES-256-GCM',
       storage_driver: 'LOCAL_ENC',
     };

@@ -9,6 +9,7 @@ const env = require('./config/env');
 const repository = require('./database/repository');
 const socketHub = require('./realtime/socketHub');
 const { triggerN8nIncidentWebhook } = require('./services/n8nWebhookService');
+const recordingVault = require('./services/recordingVault');
 
 async function startServer() {
   env.validateProductionConfig();
@@ -107,7 +108,18 @@ async function startServer() {
   }, 60000);
   energyTimer.unref();
 
-  // Worker periódico de expurgo/retenção de gravações de sessões remotas (Ciclo #78 — 30 dias / 5 GB)
+  // Worker periódico de expurgo/retenção e compactação MP4 H.264 retroativa (Ciclos #78 e #83)
+  recordingVault
+    .getFfmpegDiagnostics()
+    .then((diag) => {
+      if (diag.available) {
+        console.log(`[RMM-Backend] FFmpeg ativo: v${diag.version || 'desconhecida'} (compactação VFR MP4 H.264 habilitada)`);
+      } else {
+        console.warn('[RMM-Backend] FFmpeg indisponível neste ambiente — gravações operarão em fallback FRAMES.');
+      }
+    })
+    .catch(() => {});
+
   const runRecordingJanitorSafe = async () => {
     try {
       await repository.runRecordingRetentionJanitor();
@@ -119,6 +131,28 @@ async function startServer() {
   recordingJanitorStartup.unref();
   const recordingJanitorTimer = setInterval(runRecordingJanitorSafe, 60 * 60 * 1000);
   recordingJanitorTimer.unref();
+
+  let recompressRunning = false;
+  const runRecordingRecompressSafe = async () => {
+    if (recompressRunning) return;
+    recompressRunning = true;
+    try {
+      const res = await repository.recompressPendingFrameRecordings({ limit: 5 });
+      if (res.converted > 0) {
+        console.log(
+          `[RMM-Backend] Compactação retroativa MP4 concluída: ${res.converted} vídeo(s) convertido(s), ${(res.bytes_saved / (1024 * 1024)).toFixed(2)} MB liberados.`
+        );
+      }
+    } catch (err) {
+      console.error('[RMM-Backend] Erro no worker de compactação MP4:', err?.message || err);
+    } finally {
+      recompressRunning = false;
+    }
+  };
+  const recordingRecompressStartup = setTimeout(runRecordingRecompressSafe, 20000);
+  recordingRecompressStartup.unref();
+  const recordingRecompressTimer = setInterval(runRecordingRecompressSafe, 5 * 60 * 1000);
+  recordingRecompressTimer.unref();
 
   return new Promise((resolve) => {
     server.listen(env.port, () => {

@@ -1438,3 +1438,33 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/DiagnosticDrawer.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`41/41` + `QA_CICLO82_ALL_PASS`)**.
+
+---
+
+## Ciclo #83 — Compactação MP4 H.264 VFR (FFmpeg 8.0.1), Lock por Sessão, Fila Assíncrona e Recompactação Retroativa (`@lead` + `@pm` + `@security` + `@engineer` + `@frontend` + `@devops` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Suíte automatizada backend (`42/42` testes, `fail 0`, `8,44s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo83_mp4_settings.mjs`) com inspeção visual real (`ciclo83_mp4_recompress_settings.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-210` a `CA-215`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-210** | Transcoder FFmpeg 8.0.1 VFR com `spawn` (sem `maxBuffer`), `-loglevel error -nostats`, `-fps_mode vfr`, `-video_track_timescale 1000`, `scale+pad`, `-preset superfast -tune stillimage -crf 30 -threads 2` e fallback `image2pipe` | Teste #42 (`api.test.js`) | Argumentos VFR FFmpeg 8 e fallback `-vsync vfr` validados; dimensões ímpares normalizadas para par; zero duplicação CFR `fps=8` | **APROVADO** |
+| **CA-211** | Lock exclusivo por sessão (`withSessionRecordingLock`) + logs explícitos de erro sem perda de evidência | Teste #42 (falha simulada no transcoder + verificação SHA-256) | `getLastTranscodeError` registra erro explícito, `.prmm.enc` mantido íntegro (`valid: true`) e zero `unhandledRejection` sob exceção | **APROVADO** |
+| **CA-212** | Selo imediato no encerramento (`< 20 ms`) + fila assíncrona serializada com debounce convertendo para MP4 e removendo `.prmm.enc` | Teste #42 (`enqueueRecordingMp4Transcode`) | Conversão em background conclui com `media_format = 'MP4'`, remove `.prmm.enc`, reduz `file_size_bytes` e dispara listener tempo real | **APROVADO** |
+| **CA-213** | Worker retroativo `recompressPendingFrameRecordings()` compactando sessões legadas/pendentes em `FRAMES` para `MP4` automaticamente | Teste #42 (`recompressPendingFrameRecordings` + `server.js` startup 20s / 5min) | Converte gravações `READY` em `FRAMES` (maiores primeiro), zera `uncompacted_frames_count` (`1 → 0`), atualiza selo `SHA-256` e libera disco | **APROVADO** |
+| **CA-214** | Diagnóstico FFmpeg em `/api/health`, `POST /api/remote/recordings/recompress` (`ADMIN_N2`) e botão na UI de Configurações | Teste #42 (RBAC `403` `VIEWER`/`TECH_N1`) + Chrome E2E (`C83_SETTINGS_UI`) | `/api/health` expõe `ffmpeg_available`, `ffmpeg_version`, `recording_transcode_queue`; UI exibe `FFmpeg v8.0.1 ativo` e botão `Compactar 1 para MP4 (141.4 MB)` | **APROVADO** |
+| **CA-215** | Zero regressão, build limpo e layout sem overflow em notebook (`1280×760`) | `42/42` backend PASS + `vite build` + Chrome E2E + inspeção visual | **42/42 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0`, `QA_CICLO83_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `backend/src/services/recordingVault.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/src/server.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/components/RemoteAccessSettingsSection.jsx`
+- `frontend/src/components/MonitoringAuditView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`42/42` + `QA_CICLO83_ALL_PASS`)**.

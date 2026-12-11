@@ -459,6 +459,7 @@ export function RemoteAccessSettingsSection({
     active_sessions: 0,
   });
   const [sessions, setSessions] = useState([]);
+  const [recompressing, setRecompressing] = useState(false);
 
   const [form, setForm] = useState({
     is_enabled: false,
@@ -593,6 +594,28 @@ export function RemoteAccessSettingsSection({
       setFeedback({ type: 'error', text: err.message });
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleRecompressRecordings() {
+    if (!isAdmin || recompressing) return;
+    setRecompressing(true);
+    setFeedback({ type: '', text: '' });
+    try {
+      const res = await rmmApi.recompressRemoteRecordings(token, { limit: 15 });
+      setFeedback({
+        type: 'ok',
+        text: `Compactação MP4 H.264 iniciada em segundo plano para ${res?.pending_frames_count || 0} gravação(ões) (${Number(res?.pending_frames_mb || 0).toFixed(1)} MB em quadros brutos). O espaço será liberado automaticamente ao concluir.`,
+      });
+      setTimeout(() => {
+        if (isAdmin) {
+          rmmApi.getRemoteRecordingStorage(token).then(setRecordingStorage).catch(() => {});
+        }
+      }, 4000);
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    } finally {
+      setRecompressing(false);
     }
   }
 
@@ -894,7 +917,39 @@ export function RemoteAccessSettingsSection({
                     </div>
                     <div style={{ fontSize: '0.66rem', color: '#64748B' }}>
                       {recordingStorage.active_recordings_count} gravação(ões) ativa(s) · retenção {recordingStorage.retention_days}d
+                      {recordingStorage.ffmpeg_available
+                        ? ` · FFmpeg${recordingStorage.ffmpeg_version ? ` v${recordingStorage.ffmpeg_version}` : ''} ativo`
+                        : ' · FFmpeg ausente'}
                     </div>
+                    {Number(recordingStorage.uncompacted_frames_count || 0) > 0 && recordingStorage.ffmpeg_available && (
+                      <button
+                        type="button"
+                        data-remote-recompress-btn="true"
+                        disabled={recompressing}
+                        onClick={handleRecompressRecordings}
+                        style={{
+                          marginTop: 2,
+                          height: 24,
+                          padding: '0 9px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(15, 118, 110, 0.35)',
+                          background: '#FFFFFF',
+                          color: '#0F766E',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: recompressing ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {recompressing
+                          ? 'Iniciando compactação...'
+                          : `Compactar ${recordingStorage.uncompacted_frames_count} para MP4 (${Number(recordingStorage.uncompacted_frames_mb || 0).toFixed(1)} MB)`}
+                      </button>
+                    )}
+                    {Number(recordingStorage.transcode_queue_size || 0) > 0 && (
+                      <div style={{ fontSize: '0.66rem', color: '#0F766E', fontWeight: 600 }}>
+                        Compactando {recordingStorage.transcode_queue_size} vídeo(s) em MP4...
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

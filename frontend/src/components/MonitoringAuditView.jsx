@@ -613,6 +613,7 @@ const ACTION_LABELS = {
   REMOTE_RECORDING_EXPORTED: 'Gravação remota exportada',
   REMOTE_RECORDING_VERIFIED: 'Integridade SHA-256 verificada',
   REMOTE_RECORDING_PURGED: 'Gravação expurgada (retenção)',
+  REMOTE_RECORDING_RECOMPRESS_TRIGGERED: 'Compactação MP4 disparada',
   SECURITY_BLOCKED_RECORDING_SPOOF: 'Spoof de gravação bloqueado',
   SECURITY_RECORDING_POLICY_WEAKENED: 'Política de auditoria enfraquecida',
   AUDIT_CHAIN_VERIFIED: 'Cadeia de auditoria verificada',
@@ -901,6 +902,11 @@ function summarizeAuditDetails(raw, actionType = '') {
     const parts = [`Exportação forense ${fmt}`, `${obj.row_count || 0} registro(s)`];
     if (obj.export_sha256) parts.push(`SHA-256 ${String(obj.export_sha256).slice(0, 14)}…`);
     return parts.join(' · ');
+  }
+  if (act === 'REMOTE_RECORDING_RECOMPRESS_TRIGGERED') {
+    const cnt = Number(obj.pending_frames_count || 0);
+    const mb = Number(obj.pending_frames_mb || 0).toFixed(1);
+    return `Compactação MP4 H.264 sob demanda · ${cnt} vídeo(s) pendente(s) (${mb} MB em quadros brutos)`;
   }
   if (act === 'REMOTE_RECORDING_PURGED') {
     const reasonText =

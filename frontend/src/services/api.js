@@ -445,9 +445,16 @@ export const rmmApi = {
       token,
     });
   },
-  // Ciclo #78: Gravação Auditável de Sessões Remotas (PAM / LGPD)
+  // Ciclo #78 / #83: Gravação Auditável de Sessões Remotas (PAM / LGPD + Compactação MP4 VFR)
   getRemoteRecordingStorage(token) {
     return request('/api/remote/recordings/storage', { token });
+  },
+  recompressRemoteRecordings(token, { limit = 10 } = {}) {
+    return request('/api/remote/recordings/recompress', {
+      method: 'POST',
+      token,
+      body: { limit },
+    });
   },
   getRemoteSessionRecording(token, sessionUuid) {
     return request(`/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording`, { token });

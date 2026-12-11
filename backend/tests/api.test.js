@@ -4727,3 +4727,218 @@ test('41. Ciclo #81: Auditoria Forense Blindada (Hash Chain HMAC, Congelamento O
   const verifyRestored = await repository.verifyAuditChain();
   assert.equal(verifyRestored.valid, true);
 });
+
+test('42. Ciclo #83: Compactação MP4 H.264 VFR (FFmpeg 8.0.1), Lock por Sessão, Fila Assíncrona, Worker Retroativo e RBAC', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const recordingVault = require('../src/services/recordingVault');
+
+  const tmpRecDir = path.join(os.tmpdir(), `pulso-c83-test-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const prevRecDir = process.env.RECORDINGS_DIR;
+  process.env.RECORDINGS_DIR = tmpRecDir;
+  repository.resetMemoryStore();
+
+  try {
+    // 1. CA-210: Argumentos FFmpeg 8.0.1 VFR (sem CFR duplicando quadros, sem estouro de stderr, scale+pad anti-crash)
+    const argsV8 = recordingVault.buildFfmpegConcatArgs({
+      concatFilePath: '/tmp/concat.txt',
+      outputMp4Path: '/tmp/out.mp4',
+      width: 1281,
+      height: 721,
+      supportsFpsMode: true,
+    });
+    assert.ok(argsV8.includes('-nostdin'));
+    assert.ok(argsV8.includes('-hide_banner'));
+    assert.ok(argsV8.includes('-loglevel') && argsV8[argsV8.indexOf('-loglevel') + 1] === 'error');
+    assert.ok(argsV8.includes('-nostats'));
+    assert.ok(argsV8.includes('-fps_mode') && argsV8[argsV8.indexOf('-fps_mode') + 1] === 'vfr');
+    assert.ok(!argsV8.includes('-vsync'));
+    assert.ok(argsV8.includes('-video_track_timescale') && argsV8[argsV8.indexOf('-video_track_timescale') + 1] === '1000');
+    assert.ok(argsV8.includes('-preset') && argsV8[argsV8.indexOf('-preset') + 1] === 'superfast');
+    assert.ok(argsV8.includes('-tune') && argsV8[argsV8.indexOf('-tune') + 1] === 'stillimage');
+    assert.ok(argsV8.includes('-crf') && argsV8[argsV8.indexOf('-crf') + 1] === '30');
+    assert.ok(argsV8.includes('-threads') && argsV8[argsV8.indexOf('-threads') + 1] === '2');
+    const vfArg = argsV8[argsV8.indexOf('-vf') + 1];
+    assert.ok(vfArg.includes('scale=1280:720:force_original_aspect_ratio=decrease'));
+    assert.ok(vfArg.includes('pad=1280:720:'));
+    assert.ok(!vfArg.includes('fps=8'), 'VFR não deve forçar duplicação CFR fps=8');
+
+    const argsLegacy = recordingVault.buildFfmpegConcatArgs({
+      concatFilePath: '/tmp/concat.txt',
+      outputMp4Path: '/tmp/out.mp4',
+      supportsFpsMode: false,
+    });
+    assert.ok(argsLegacy.includes('-vsync') && argsLegacy[argsLegacy.indexOf('-vsync') + 1] === 'vfr');
+
+    // 2. CA-214: /api/health expõe diagnóstico FFmpeg e fila de compactação
+    const healthRes = await requestJson('GET', '/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(typeof healthRes.data.ffmpeg_available, 'boolean');
+    assert.equal(typeof healthRes.data.recording_transcode_queue, 'number');
+    assert.ok(healthRes.data.capabilities.includes('recordings:mp4-vfr-queue'));
+
+    const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+    const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+    const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+    const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+    const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+    const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+    // RBAC em POST /api/remote/recordings/recompress
+    assert.equal((await requestJson('POST', '/api/remote/recordings/recompress', { headers: viewerHdr })).status, 403);
+    assert.equal((await requestJson('POST', '/api/remote/recordings/recompress', { headers: techHdr })).status, 403);
+
+    // Configura remoto + enroll agente
+    await requestJson('PUT', '/api/remote/config', {
+      headers: adminHdr,
+      body: {
+        is_enabled: true,
+        server_host: '31.97.86.253',
+        public_key: 'TestEd25519PubKeyC83==',
+        recording_enabled: true,
+        recording_fps: 8,
+        require_session_reason: true,
+      },
+    });
+    const agHdr = {
+      'X-Agent-UUID': 'agent-c83-mp4',
+      'X-Agent-Token': 'tok_c83_mp4_secret',
+      'X-Enrollment-Key': 'rmm-ipojuca-enroll-2026',
+    };
+    await requestJson('POST', '/api/heartbeat', {
+      headers: agHdr,
+      body: {
+        unit_id: 1,
+        sector_id: 1,
+        agent_version: '2.14.0-native-exe',
+        inventory: { hostname: 'PC-MP4-C83', ip_address: '10.200.83.10', mac_address: 'AA:BB:83:00:00:10' },
+        metrics: { cpu_usage_pct: 12, ram_usage_pct: 35, disk_usage_pct: 40, spooler_running: true },
+      },
+    });
+    const machines = (await requestJson('GET', '/api/machines', { headers: adminHdr })).data.machines;
+    const pc = machines.find((m) => m.hostname === 'PC-MP4-C83');
+    await requestJson('POST', '/api/agent/remote-status', {
+      headers: agHdr,
+      body: { rustdesk_installed: true, rustdesk_id: '830001111', unattended_ready: true, password: 'VaultPassword83!' },
+    });
+
+    // Inicia sessão e envia quadros JPEG grandes (~40 KB cada) simulando gravação bruta em FRAMES
+    const sRes = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+      headers: adminHdr,
+      body: { reason: 'Chamado #8301 — Teste compactação MP4 VFR' },
+    });
+    assert.equal(sRes.status, 201);
+    const sessionUuid = sRes.data.session.session_uuid;
+
+    const makeFakeJpeg = (seedByte, bodyLen = 32768) => {
+      const b = Buffer.alloc(bodyLen + 4, seedByte);
+      b[0] = 0xff; b[1] = 0xd8; b[2] = 0xff; b[3] = 0xe0;
+      b[b.length - 2] = 0xff; b[b.length - 1] = 0xd9;
+      return b.toString('base64');
+    };
+
+    const chunk1 = await requestJson('POST', `/api/agent/remote-sessions/${sessionUuid}/recording-chunk`, {
+      headers: agHdr,
+      body: {
+        frames: [
+          { offset_ms: 0, width: 1280, height: 720, jpeg_base64: makeFakeJpeg(0x41) },
+          { offset_ms: 125, width: 1280, height: 720, jpeg_base64: makeFakeJpeg(0x42) },
+          { offset_ms: 5125, width: 1280, height: 720, jpeg_base64: makeFakeJpeg(0x43) },
+        ],
+        window_events: [{ offset_ms: 0, process_name: 'explorer.exe', window_title: 'Área de Trabalho' }],
+      },
+    });
+    assert.equal(chunk1.status, 200);
+
+    // Encerra sessão -> sela imediatamente (<20ms) em READY (sem travar HTTP)
+    const endRes = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/end`, { headers: adminHdr });
+    assert.equal(endRes.status, 200);
+
+    // 3. CA-211: Falha simulada no transcoder preserva evidência FRAMES íntegra e registra erro diagnóstico
+    const failedFin = await repository.finalizeRemoteSessionRecording(sessionUuid, {
+      customTranscoder: async () => {
+        throw new Error('Simulação erro FFmpeg 8');
+      },
+    });
+    assert.equal(failedFin.status, 'READY');
+    assert.equal(failedFin.media_format, 'FRAMES');
+    assert.ok(recordingVault.getLastTranscodeError(sessionUuid)?.error.includes('Simulação erro FFmpeg 8'));
+    const verifyBeforeRecompress = recordingVault.verifyRecordingIntegrity(sessionUuid, failedFin.sha256_hash);
+    assert.equal(verifyBeforeRecompress.valid, true);
+
+    const storageBefore = await repository.getRemoteRecordingStorageSummary();
+    assert.equal(storageBefore.uncompacted_frames_count, 1);
+    assert.ok(storageBefore.uncompacted_frames_bytes > 90000);
+
+    // 4. CA-212 & CA-213: Worker retroativo recompressPendingFrameRecordings converte FRAMES -> MP4, reduz disco e dispara listener!
+    let listenerHit = null;
+    const prevListener = repository._recordingTranscodeListener;
+    repository.setRecordingTranscodeListener((rec) => {
+      listenerHit = rec;
+    });
+    const fakeCompactMp4 = Buffer.concat([Buffer.from('000000186674797069736f6d', 'hex'), Buffer.alloc(4096, 0x22)]);
+    const recompRes = await repository.recompressPendingFrameRecordings({
+      limit: 5,
+      customTranscoder: async ({ outMp4Path, frames }) => {
+        assert.equal(frames.length, 3);
+        fs.writeFileSync(outMp4Path, fakeCompactMp4);
+      },
+    });
+    repository.setRecordingTranscodeListener(prevListener);
+
+    assert.equal(recompRes.checked, 1);
+    assert.equal(recompRes.converted, 1);
+    assert.equal(recompRes.failed, 0);
+    assert.ok(recompRes.bytes_saved > 80000, 'Compactação deve liberar >80 KB na redução FRAMES -> MP4');
+    assert.ok(listenerHit && listenerHit.media_format === 'MP4');
+
+    const pathsAfter = recordingVault.getSessionPaths(sessionUuid);
+    assert.equal(fs.existsSync(pathsAfter.packPath), false, '.prmm.enc bruto deve ser removido após compactação MP4');
+    assert.equal(fs.existsSync(pathsAfter.mp4Path), true, '.mp4.enc deve existir após compactação');
+    assert.equal(recordingVault.getLastTranscodeError(sessionUuid), null);
+
+    const recAfter = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    assert.equal(recAfter.media_format, 'MP4');
+    assert.ok(recAfter.file_size_bytes < 10000);
+    const verifyAfter = recordingVault.verifyRecordingIntegrity(sessionUuid, recAfter.sha256_hash);
+    assert.equal(verifyAfter.valid, true);
+    assert.equal(verifyAfter.media_format, 'MP4');
+
+    const storageAfter = await repository.getRemoteRecordingStorageSummary();
+    assert.equal(storageAfter.uncompacted_frames_count, 0);
+    assert.equal(storageAfter.uncompacted_frames_bytes, 0);
+
+    // 5. Fila assíncrona enqueueRecordingMp4Transcode com debounce converte em background sem erro
+    const s2Res = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+      headers: adminHdr,
+      body: { reason: 'Chamado #8302 — Teste fila assíncrona' },
+    });
+    const uuid2 = s2Res.data.session.session_uuid;
+    await requestJson('POST', `/api/agent/remote-sessions/${uuid2}/recording-chunk`, {
+      headers: agHdr,
+      body: {
+        frames: [{ offset_ms: 0, width: 1280, height: 720, jpeg_base64: makeFakeJpeg(0x55, 8192) }],
+      },
+    });
+    await repository.sealRemoteSessionRecordingFrames(uuid2);
+    repository.enqueueRecordingMp4Transcode(uuid2, {
+      delayMs: 30,
+      customTranscoder: async ({ outMp4Path }) => {
+        fs.writeFileSync(outMp4Path, fakeCompactMp4);
+      },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    await repository._transcodeChain;
+    const rec2After = await repository.getRemoteSessionRecordingByUuid(uuid2);
+    assert.equal(rec2After.media_format, 'MP4');
+  } finally {
+    if (prevRecDir === undefined) delete process.env.RECORDINGS_DIR;
+    else process.env.RECORDINGS_DIR = prevRecDir;
+    try {
+      fs.rmSync(tmpRecDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+});
