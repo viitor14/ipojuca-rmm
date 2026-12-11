@@ -118,6 +118,7 @@ for migration in ${MIGRATION_FILES}; do
     fi
     # Usa root no container mysql quando disponivel para permitir DDL/Triggers WORM (MySQL 8 log_bin=ON) mantendo rmm_user sem privilegio SUPER
     if [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then
+      MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql -uroot -e "SET GLOBAL log_bin_trust_function_creators = 1;" >/dev/null 2>&1 || true
       MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" exec mysql -uroot "$MYSQL_DATABASE"
     fi
     if [ -z "${MYSQL_USER:-}" ] || [ -z "${MYSQL_PASSWORD:-}" ]; then

@@ -3,6 +3,8 @@ services:
     image: mysql:8.0
     container_name: ipojuca-rmm-mysql
     restart: unless-stopped
+    # Permite criacao de triggers WORM (audit_logs append-only) em MySQL 8.0 com binary logging ativo em VPS single-node
+    command: ["--log-bin-trust-function-creators=1"]
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD no arquivo .env}"
       MYSQL_DATABASE: "${DB_NAME:-ipojuca_rmm}"
