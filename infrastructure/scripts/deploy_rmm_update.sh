@@ -112,15 +112,19 @@ for migration in ${MIGRATION_FILES}; do
 
   echo "  [apply] ${migration}"
   sed '/^USE /d' "${migration}" | docker compose exec -T ${EXEC_ENV} mysql sh -c '
-    if [ -z "${MYSQL_USER:-}" ] || [ -z "${MYSQL_DATABASE:-}" ]; then
-      echo "ERRO: MYSQL_USER/MYSQL_DATABASE ausentes no container mysql." >&2
+    if [ -z "${MYSQL_DATABASE:-}" ]; then
+      echo "ERRO: MYSQL_DATABASE ausente no container mysql." >&2
       exit 1
     fi
-    if [ -z "${MYSQL_PASSWORD:-}" ] && [ -z "${MYSQL_ROOT_PASSWORD:-}" ]; then
-      echo "ERRO: MYSQL_PASSWORD/MYSQL_ROOT_PASSWORD ausentes no container mysql." >&2
+    # Usa root no container mysql quando disponivel para permitir DDL/Triggers WORM (MySQL 8 log_bin=ON) mantendo rmm_user sem privilegio SUPER
+    if [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then
+      MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" exec mysql -uroot "$MYSQL_DATABASE"
+    fi
+    if [ -z "${MYSQL_USER:-}" ] || [ -z "${MYSQL_PASSWORD:-}" ]; then
+      echo "ERRO: MYSQL_USER/MYSQL_PASSWORD/MYSQL_ROOT_PASSWORD ausentes no container mysql." >&2
       exit 1
     fi
-    MYSQL_PWD="${MYSQL_PASSWORD:-$MYSQL_ROOT_PASSWORD}" exec mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"
+    MYSQL_PWD="${MYSQL_PASSWORD}" exec mysql -u"$MYSQL_USER" "$MYSQL_DATABASE"
   '
   docker compose exec -T ${EXEC_ENV} -e MIG_VER="${version}" mysql sh -c '
     MYSQL_PWD="${MYSQL_PASSWORD:-$MYSQL_ROOT_PASSWORD}" mysql -u"$MYSQL_USER" "$MYSQL_DATABASE" -e "
