@@ -855,6 +855,44 @@ class RmmRepository {
         INDEX idx_remote_sessions_status (status, started_at DESC)
       ) ENGINE=InnoDB`,
       `INSERT IGNORE INTO remote_access_config (id, is_enabled, provider) VALUES (1, 0, 'RUSTDESK')`,
+      // Ciclo #77: indices de performance da trilha de auditoria
+      `ALTER TABLE audit_logs ADD INDEX idx_audit_action_created (action_type, created_at DESC, id DESC)`,
+      `ALTER TABLE audit_logs ADD INDEX idx_audit_machine_created (machine_id, created_at DESC, id DESC)`,
+      // Ciclo #78: gravacao auditavel de sessoes remotas (espelha 21_remote_session_recordings.sql)
+      `ALTER TABLE remote_access_config ADD COLUMN recording_enabled TINYINT(1) NOT NULL DEFAULT 1 AFTER rotate_password_after_session`,
+      `ALTER TABLE remote_access_config ADD COLUMN recording_fps TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER recording_enabled`,
+      `ALTER TABLE remote_access_config ADD COLUMN recording_quality TINYINT UNSIGNED NOT NULL DEFAULT 55 AFTER recording_fps`,
+      `ALTER TABLE remote_access_config ADD COLUMN recording_max_width SMALLINT UNSIGNED NOT NULL DEFAULT 1280 AFTER recording_quality`,
+      `ALTER TABLE remote_access_config ADD COLUMN recording_retention_days SMALLINT UNSIGNED NOT NULL DEFAULT 30 AFTER recording_max_width`,
+      `ALTER TABLE remote_access_config ADD COLUMN recording_max_storage_mb INT UNSIGNED NOT NULL DEFAULT 5120 AFTER recording_retention_days`,
+      `ALTER TABLE remote_access_config ADD COLUMN recording_show_banner TINYINT(1) NOT NULL DEFAULT 1 AFTER recording_max_storage_mb`,
+      `CREATE TABLE IF NOT EXISTS remote_session_recordings (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        session_uuid CHAR(36) NOT NULL,
+        machine_id INT NOT NULL,
+        user_id INT DEFAULT NULL,
+        operator_name VARCHAR(120) NOT NULL,
+        hostname VARCHAR(120) DEFAULT NULL,
+        machine_ip VARCHAR(45) DEFAULT NULL,
+        status ENUM('RECORDING', 'READY', 'EMPTY', 'EXPIRED_PURGED', 'ERROR') NOT NULL DEFAULT 'RECORDING',
+        fps TINYINT UNSIGNED NOT NULL DEFAULT 1,
+        frame_count INT UNSIGNED NOT NULL DEFAULT 0,
+        duration_seconds INT UNSIGNED NOT NULL DEFAULT 0,
+        file_size_bytes BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        encryption_algo VARCHAR(24) NOT NULL DEFAULT 'AES-256-GCM',
+        sha256_hash CHAR(64) DEFAULT NULL,
+        storage_driver VARCHAR(24) NOT NULL DEFAULT 'LOCAL_ENC',
+        storage_key VARCHAR(255) DEFAULT NULL,
+        window_events_json JSON DEFAULT NULL,
+        started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finalized_at DATETIME DEFAULT NULL,
+        retention_until DATETIME DEFAULT NULL,
+        purged_at DATETIME DEFAULT NULL,
+        UNIQUE KEY uk_rec_session_uuid (session_uuid),
+        CONSTRAINT fk_rec_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
+        INDEX idx_rec_machine_time (machine_id, started_at DESC),
+        INDEX idx_rec_status_retention (status, retention_until)
+      ) ENGINE=InnoDB`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -5428,52 +5466,68 @@ class RmmRepository {
   async listRemoteSessions({ machineId = null, limit = 30 } = {}) {
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 30));
     if (this.mode === 'mysql') {
+      // Consulta base sem JOIN com remote_session_recordings para blindar contra divergencia de collation/migration
       const baseSelect = `
         SELECT rs.*,
                m.hostname,
                m.ip_address AS machine_ip,
                u.name AS unit_name,
-               s.name AS sector_name,
-               rec.status AS recording_status,
-               COALESCE(rec.frame_count, 0) AS recording_frame_count,
-               COALESCE(rec.file_size_bytes, 0) AS recording_file_size_bytes,
-               COALESCE(rec.duration_seconds, 0) AS recording_duration_seconds,
-               rec.sha256_hash AS recording_sha256
+               s.name AS sector_name
           FROM remote_sessions rs
           JOIN machines m ON m.id = rs.machine_id
           JOIN health_units u ON u.id = m.unit_id
           JOIN sectors s ON s.id = m.sector_id
-          LEFT JOIN remote_session_recordings rec ON rec.session_uuid = rs.session_uuid
       `;
-      if (machineId) {
-        const [rows] = await this.pool.query(
-          `${baseSelect}
-            WHERE rs.machine_id = ?
-            ORDER BY rs.started_at DESC, rs.id DESC
-            LIMIT ?`,
-          [Number(machineId), safeLimit]
-        );
-        return rows.map((r) => ({
-          ...r,
-          has_recording: Boolean(
-            (r.recording_status === 'READY' || r.recording_status === 'RECORDING') &&
-              Number(r.recording_frame_count || 0) > 0
-          ),
-        }));
+      const [rows] = machineId
+        ? await this.pool.query(
+            `${baseSelect}
+              WHERE rs.machine_id = ?
+              ORDER BY rs.started_at DESC, rs.id DESC
+              LIMIT ?`,
+            [Number(machineId), safeLimit]
+          )
+        : await this.pool.query(
+            `${baseSelect}
+              ORDER BY rs.started_at DESC, rs.id DESC
+              LIMIT ?`,
+            [safeLimit]
+          );
+
+      const sessionRows = rows || [];
+      const recMap = new Map();
+      const uuids = sessionRows.map((r) => String(r.session_uuid || '').trim()).filter(Boolean);
+      if (uuids.length > 0) {
+        try {
+          const placeholders = uuids.map(() => '?').join(', ');
+          const [recRows] = await this.pool.query(
+            `SELECT session_uuid, status, frame_count, file_size_bytes, duration_seconds, sha256_hash
+               FROM remote_session_recordings
+              WHERE session_uuid IN (${placeholders})`,
+            uuids
+          );
+          for (const rec of recRows || []) {
+            recMap.set(rec.session_uuid, rec);
+          }
+        } catch {
+          // Nunca bloqueia o Acesso Remoto caso a tabela de gravacoes ainda nao exista ou esteja migrando
+        }
       }
-      const [rows] = await this.pool.query(
-        `${baseSelect}
-          ORDER BY rs.started_at DESC, rs.id DESC
-          LIMIT ?`,
-        [safeLimit]
-      );
-      return rows.map((r) => ({
-        ...r,
-        has_recording: Boolean(
-          (r.recording_status === 'READY' || r.recording_status === 'RECORDING') &&
-            Number(r.recording_frame_count || 0) > 0
-        ),
-      }));
+
+      return sessionRows.map((r) => {
+        const rec = recMap.get(r.session_uuid) || null;
+        const frameCount = Number(rec?.frame_count || 0);
+        return {
+          ...r,
+          recording_status: rec?.status || null,
+          recording_frame_count: frameCount,
+          recording_file_size_bytes: Number(rec?.file_size_bytes || 0),
+          recording_duration_seconds: Number(rec?.duration_seconds || 0),
+          recording_sha256: rec?.sha256_hash || null,
+          has_recording: Boolean(
+            rec && (rec.status === 'READY' || rec.status === 'RECORDING') && frameCount > 0
+          ),
+        };
+      });
     }
 
     const list = machineId
@@ -5795,21 +5849,25 @@ class RmmRepository {
     let purgedCount = 0;
 
     if (this.mode === 'mysql') {
-      const [rows] = await this.pool.query(
-        `SELECT status, COUNT(*) AS cnt, COALESCE(SUM(file_size_bytes), 0) AS bytes
-           FROM remote_session_recordings
-          GROUP BY status`
-      );
-      for (const r of rows || []) {
-        const cnt = Number(r.cnt || 0);
-        const bytes = Number(r.bytes || 0);
-        totalCount += cnt;
-        if (r.status === 'READY' || r.status === 'RECORDING') {
-          activeCount += cnt;
-          usedBytes += bytes;
-        } else if (r.status === 'EXPIRED_PURGED') {
-          purgedCount += cnt;
+      try {
+        const [rows] = await this.pool.query(
+          `SELECT status, COUNT(*) AS cnt, COALESCE(SUM(file_size_bytes), 0) AS bytes
+             FROM remote_session_recordings
+            GROUP BY status`
+        );
+        for (const r of rows || []) {
+          const cnt = Number(r.cnt || 0);
+          const bytes = Number(r.bytes || 0);
+          totalCount += cnt;
+          if (r.status === 'READY' || r.status === 'RECORDING') {
+            activeCount += cnt;
+            usedBytes += bytes;
+          } else if (r.status === 'EXPIRED_PURGED') {
+            purgedCount += cnt;
+          }
         }
+      } catch {
+        // Retorna zeros com seguranca caso tabela ainda nao exista
       }
     } else {
       for (const rec of this.remoteSessionRecordings?.values() || []) {

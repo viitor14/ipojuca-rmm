@@ -2187,6 +2187,7 @@ export function DiagnosticDrawer({
   const [busyTask, setBusyTask] = useState(null);
   const [effectivePolicy, setEffectivePolicy] = useState(null);
   const [remoteStatus, setRemoteStatus] = useState(null);
+  const [remoteLoadError, setRemoteLoadError] = useState("");
   const [energyDetail, setEnergyDetail] = useState(null);
   const [energyCalOpen, setEnergyCalOpen] = useState(false);
   const [energyCalForm, setEnergyCalForm] = useState({ idle: "", active: "" });
@@ -2283,14 +2284,17 @@ export function DiagnosticDrawer({
   useEffect(() => {
     if (!token || !currentMachineId) {
       setRemoteStatus(null);
+      setRemoteLoadError("");
       return undefined;
     }
     let cancelled = false;
+    setRemoteLoadError("");
     rmmApi
       .getMachineRemoteStatus(token, currentMachineId)
       .then((res) => {
         if (!cancelled) {
           setRemoteStatus(res || null);
+          setRemoteLoadError("");
           // Se a sessão ativa foi encerrada automaticamente ao fechar o RustDesk, fecha o modal na hora
           if (res && !res.active_session) {
             setRemoteModal((prev) => {
@@ -2317,8 +2321,11 @@ export function DiagnosticDrawer({
           }
         }
       })
-      .catch(() => {
-        if (!cancelled) setRemoteStatus(null);
+      .catch((err) => {
+        if (!cancelled) {
+          setRemoteStatus(null);
+          setRemoteLoadError(err?.message || "Não foi possível consultar o status do acesso remoto.");
+        }
       });
     return () => {
       cancelled = true;
@@ -2345,8 +2352,9 @@ export function DiagnosticDrawer({
     try {
       const res = await rmmApi.getMachineRemoteStatus(token, currentMachineId);
       setRemoteStatus(res || null);
-    } catch {
-      /* ignora erro transitório */
+      setRemoteLoadError("");
+    } catch (err) {
+      setRemoteLoadError(err?.message || "Não foi possível consultar o status do acesso remoto.");
     }
   }
 
@@ -3487,6 +3495,32 @@ export function DiagnosticDrawer({
 
             return (
               <>
+                {!remoteStatus && remoteLoadError && (
+                  <RemoteAccessCard $active={false} data-machine-remote-card="error">
+                    <div className="ra-top">
+                      <span className="ra-title">
+                        <IconTv size={13} />
+                        <span>Acesso remoto (RustDesk)</span>
+                      </span>
+                      <span
+                        className="ra-pill"
+                        style={{ background: "rgba(200,30,30,0.12)", color: "#B91C1C" }}
+                      >
+                        Indisponível
+                      </span>
+                    </div>
+                    <div className="ra-error">{remoteLoadError}</div>
+                    <div className="ra-actions">
+                      <button
+                        type="button"
+                        className="ra-sec-btn"
+                        onClick={() => refreshMachineRemoteStatus()}
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  </RemoteAccessCard>
+                )}
                 {remoteStatus && (
                   <RemoteAccessCard
                     $active={Boolean(remoteActiveSession)}

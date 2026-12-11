@@ -114,6 +114,6 @@ CREATE TABLE IF NOT EXISTS remote_session_recordings (
   CONSTRAINT fk_rec_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
   INDEX idx_rec_machine_time (machine_id, started_at DESC),
   INDEX idx_rec_status_retention (status, retention_until)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB;
 
 SELECT COUNT(*) AS total_gravacoes_remotas FROM remote_session_recordings;
