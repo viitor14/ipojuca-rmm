@@ -31,14 +31,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.13.0.0")]
+[assembly: AssemblyVersion("2.14.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.13.0-native-exe";
-        public const string DISPLAY_VERSION = "2.13.0";
+        public const string CURRENT_VERSION = "2.14.0-native-exe";
+        public const string DISPLAY_VERSION = "2.14.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1606,6 +1606,8 @@ namespace IpojucaRMM
             }
         }
 
+        private readonly object _recordingUploadLock = new object();
+
         public void UploadRemoteRecordingChunkAsync(string sessionUuid, object framesObj, object windowEventsObj, bool isFinal)
         {
             if (string.IsNullOrWhiteSpace(sessionUuid) || _stopped) return;
@@ -1619,43 +1621,46 @@ namespace IpojucaRMM
 
         public bool UploadRemoteRecordingChunkSync(string sessionUuid, object framesObj, object windowEventsObj, bool isFinal)
         {
-            try
+            lock (_recordingUploadLock)
             {
-                if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return false;
-                JavaScriptSerializer serializer = new JavaScriptSerializer();
-                serializer.MaxJsonLength = 4 * 1024 * 1024;
-                Dictionary<string, object> payload = new Dictionary<string, object>
+                try
                 {
-                    { "frames", framesObj ?? new List<object>() },
-                    { "window_events", windowEventsObj ?? new List<object>() },
-                    { "is_final", isFinal }
-                };
-                string json = serializer.Serialize(payload);
-                byte[] bytes = Encoding.UTF8.GetBytes(json);
+                    if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return false;
+                    JavaScriptSerializer serializer = new JavaScriptSerializer();
+                    serializer.MaxJsonLength = 6 * 1024 * 1024;
+                    Dictionary<string, object> payload = new Dictionary<string, object>
+                    {
+                        { "frames", framesObj ?? new List<object>() },
+                        { "window_events", windowEventsObj ?? new List<object>() },
+                        { "is_final", isFinal }
+                    };
+                    string json = serializer.Serialize(payload);
+                    byte[] bytes = Encoding.UTF8.GetBytes(json);
 
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(
-                    _config.BackendUrl.TrimEnd('/') + "/api/agent/remote-sessions/" + Uri.EscapeDataString(sessionUuid) + "/recording-chunk"
-                );
-                req.Method = "POST";
-                req.ContentType = "application/json; charset=utf-8";
-                req.Timeout = 15000;
-                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
-                req.Headers["X-Agent-Token"] = _config.AgentToken;
-                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
-                req.ContentLength = bytes.Length;
-                using (Stream st = req.GetRequestStream())
-                {
-                    st.Write(bytes, 0, bytes.Length);
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(
+                        _config.BackendUrl.TrimEnd('/') + "/api/agent/remote-sessions/" + Uri.EscapeDataString(sessionUuid) + "/recording-chunk"
+                    );
+                    req.Method = "POST";
+                    req.ContentType = "application/json; charset=utf-8";
+                    req.Timeout = 20000;
+                    req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                    req.Headers["X-Agent-Token"] = _config.AgentToken;
+                    req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                    req.ContentLength = bytes.Length;
+                    using (Stream st = req.GetRequestStream())
+                    {
+                        st.Write(bytes, 0, bytes.Length);
+                    }
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        return (int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300;
+                    }
                 }
-                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                catch (Exception ex)
                 {
-                    return (int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300;
+                    AppendLog("[RECORDING AVISO] Falha ao enviar lote da sessao " + sessionUuid + ": " + ex.Message);
+                    return false;
                 }
-            }
-            catch (Exception ex)
-            {
-                AppendLog("[RECORDING AVISO] Falha ao enviar lote da sessao " + sessionUuid + ": " + ex.Message);
-                return false;
             }
         }
 
@@ -2559,7 +2564,7 @@ namespace IpojucaRMM
                                 : "Operador TI";
                             int recFps = recDict.ContainsKey("fps") && recDict["fps"] != null
                                 ? Convert.ToInt32(recDict["fps"], CultureInfo.InvariantCulture)
-                                : 1;
+                                : 8;
                             int recQuality = recDict.ContainsKey("jpeg_quality") && recDict["jpeg_quality"] != null
                                 ? Convert.ToInt32(recDict["jpeg_quality"], CultureInfo.InvariantCulture)
                                 : 55;
@@ -2575,7 +2580,7 @@ namespace IpojucaRMM
                                     _activeRecording.Active = true;
                                     _activeRecording.SessionUuid = recUuid;
                                     _activeRecording.OperatorName = recOp;
-                                    _activeRecording.Fps = recFps >= 2 ? 2 : 1;
+                                    _activeRecording.Fps = Math.Max(1, Math.Min(8, recFps));
                                     _activeRecording.JpegQuality = Math.Max(35, Math.Min(80, recQuality));
                                     _activeRecording.MaxWidth = recMaxWidth >= 960 && recMaxWidth <= 1920 ? recMaxWidth : 1280;
                                     _activeRecording.ShowBanner = recShowBanner;
@@ -3014,7 +3019,7 @@ namespace IpojucaRMM
     /// </summary>
     public class AgentIpcServer
     {
-        public const int MaxPayloadBytes = 1572864; // 1.5 MB para lotes de gravacao de sessao remota (Ciclo #78)
+        public const int MaxPayloadBytes = 3145728; // 3 MB para lotes fluidos de gravacao 8 FPS (Ciclo #79)
         private readonly AgentEngine _engine;
         private readonly string _pipeName;
         private readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
@@ -3121,34 +3126,47 @@ namespace IpojucaRMM
         {
             using (MemoryStream ms = new MemoryStream())
             {
-                byte[] buf = new byte[1];
+                byte[] chunk = new byte[8192];
                 bool exceeded = false;
                 int discarded = 0;
                 while (true)
                 {
-                    int read = stream.Read(buf, 0, 1);
+                    int read = stream.Read(chunk, 0, chunk.Length);
                     if (read <= 0) break;
-                    if (buf[0] == (byte)'\n') break;
-                    if (!exceeded)
+                    bool foundNewline = false;
+                    for (int i = 0; i < read; i++)
                     {
-                        if (buf[0] != (byte)'\r')
+                        byte b = chunk[i];
+                        if (b == (byte)'\n')
                         {
-                            if (ms.Length < maxBytes)
+                            foundNewline = true;
+                            break;
+                        }
+                        if (!exceeded)
+                        {
+                            if (b != (byte)'\r')
                             {
-                                ms.WriteByte(buf[0]);
+                                if (ms.Length < maxBytes)
+                                {
+                                    ms.WriteByte(b);
+                                }
+                                else
+                                {
+                                    exceeded = true;
+                                }
                             }
-                            else
+                        }
+                        else
+                        {
+                            discarded++;
+                            if (discarded > 65536)
                             {
-                                exceeded = true;
+                                foundNewline = true;
+                                break;
                             }
                         }
                     }
-                    else
-                    {
-                        // Descarta o restante da linha sem alocar memoria (limite rigido de 64 KB)
-                        discarded++;
-                        if (discarded > 65536) break;
-                    }
+                    if (foundNewline) break;
                 }
                 if (exceeded) return null;
                 return Encoding.UTF8.GetString(ms.ToArray());
@@ -3177,7 +3195,7 @@ namespace IpojucaRMM
         private string ProcessRequestJson(string rawJson)
         {
             JavaScriptSerializer serializer = new JavaScriptSerializer();
-            serializer.MaxJsonLength = 2 * 1024 * 1024;
+            serializer.MaxJsonLength = 4 * 1024 * 1024;
             if (string.IsNullOrEmpty(rawJson))
             {
                 return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "Payload IPC vazio ou acima do limite." } });
@@ -3351,7 +3369,7 @@ namespace IpojucaRMM
         public Dictionary<string, object> SendRequest(Dictionary<string, object> payload, int timeoutMs)
         {
             JavaScriptSerializer serializer = new JavaScriptSerializer();
-            serializer.MaxJsonLength = 2 * 1024 * 1024;
+            serializer.MaxJsonLength = 4 * 1024 * 1024;
             string reqJson = serializer.Serialize(payload);
             byte[] reqBytes = Encoding.UTF8.GetBytes(reqJson + "\n");
 
@@ -3690,12 +3708,13 @@ namespace IpojucaRMM
                     int pwDeferMin = res.ContainsKey("power_warn_defer_minutes") && res["power_warn_defer_minutes"] != null ? Convert.ToInt32(res["power_warn_defer_minutes"], CultureInfo.InvariantCulture) : 60;
                     int pwDefersRem = res.ContainsKey("power_warn_defers_remaining") && res["power_warn_defers_remaining"] != null ? Convert.ToInt32(res["power_warn_defers_remaining"], CultureInfo.InvariantCulture) : 0;
 
-                    // Ciclo #78: Sincroniza estado da gravacao auditavel da sessao remota na sessao grafica do usuario
+                    // Ciclo #78 / #79: Sincroniza estado da gravacao auditavel da sessao remota na sessao grafica do usuario
                     RemoteRecordingDirective recDir = new RemoteRecordingDirective();
                     recDir.Active = res.ContainsKey("rec_active") && res["rec_active"] != null && Convert.ToBoolean(res["rec_active"]);
                     recDir.SessionUuid = res.ContainsKey("rec_session_uuid") && res["rec_session_uuid"] != null ? res["rec_session_uuid"].ToString() : "";
                     recDir.OperatorName = res.ContainsKey("rec_operator_name") && res["rec_operator_name"] != null ? res["rec_operator_name"].ToString() : "Operador TI";
-                    recDir.Fps = res.ContainsKey("rec_fps") && res["rec_fps"] != null ? Convert.ToInt32(res["rec_fps"], CultureInfo.InvariantCulture) : 1;
+                    int rawTrayFps = res.ContainsKey("rec_fps") && res["rec_fps"] != null ? Convert.ToInt32(res["rec_fps"], CultureInfo.InvariantCulture) : 8;
+                    recDir.Fps = Math.Max(1, Math.Min(8, rawTrayFps));
                     recDir.JpegQuality = res.ContainsKey("rec_quality") && res["rec_quality"] != null ? Convert.ToInt32(res["rec_quality"], CultureInfo.InvariantCulture) : 55;
                     recDir.MaxWidth = res.ContainsKey("rec_max_width") && res["rec_max_width"] != null ? Convert.ToInt32(res["rec_max_width"], CultureInfo.InvariantCulture) : 1280;
                     recDir.ShowBanner = !res.ContainsKey("rec_show_banner") || res["rec_show_banner"] == null || Convert.ToBoolean(res["rec_show_banner"]);
@@ -12827,15 +12846,16 @@ namespace IpojucaRMM
 
     // =========================================================================
     // CICLO #78: GRAVACAO AUDITAVEL DE SESSAO REMOTA (PAM / LGPD)
-    // Smart Frames 1-2 FPS + Timeline de Janelas Ativas (Zero Keylogger) +
-    // Marca d'agua Forense + Banner Transparente LGPD + Auto-teste --test-recording
+    // Ciclo #78 / #79: Motor de Gravacao Auditavel Fluida (PAM / LGPD)
+    // Captura Adaptativa ate 8 FPS + Cursor Real + Anel de Clique + Deteccao Local 24x14
+    // + Timeline de Janelas Ativas (Zero Keylogger) + Marca d'agua Forense + --test-recording
     // =========================================================================
     public class RemoteRecordingDirective
     {
         public bool Active = false;
         public string SessionUuid = "";
         public string OperatorName = "Operador TI";
-        public int Fps = 1;
+        public int Fps = 8;
         public int JpegQuality = 55;
         public int MaxWidth = 1280;
         public bool ShowBanner = true;
@@ -12847,7 +12867,7 @@ namespace IpojucaRMM
                 Active = this.Active,
                 SessionUuid = this.SessionUuid,
                 OperatorName = this.OperatorName,
-                Fps = this.Fps,
+                Fps = Math.Max(1, Math.Min(8, this.Fps)),
                 JpegQuality = this.JpegQuality,
                 MaxWidth = this.MaxWidth,
                 ShowBanner = this.ShowBanner
@@ -12948,6 +12968,37 @@ namespace IpojucaRMM
 
     public class ScreenSessionRecorder
     {
+        private const int CURSOR_SHOWING = 0x00000001;
+        private const int DI_NORMAL = 0x0003;
+        private const int VK_LBUTTON = 0x01;
+        private const int VK_RBUTTON = 0x02;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT_API
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CURSORINFO_API
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hCursor;
+            public POINT_API ptScreenPos;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ICONINFO_API
+        {
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
@@ -12956,6 +13007,30 @@ namespace IpojucaRMM
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorInfo(out CURSORINFO_API pci);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO_API piconinfo);
+
+        [DllImport("user32.dll")]
+        private static extern bool DrawIconEx(
+            IntPtr hdc, int xLeft, int yTop, IntPtr hIcon,
+            int cxWidth, int cyHeight, int istepIfAniCur,
+            IntPtr hbrFlickerFreeDraw, int diFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CopyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
         private readonly RemoteRecordingDirective _directive;
         private readonly Action<string, List<Dictionary<string, object>>, List<Dictionary<string, object>>, bool> _onFlushChunk;
@@ -12970,6 +13045,10 @@ namespace IpojucaRMM
         private long _lastCapturedMs = -100000;
         private long _lastFlushMs = 0;
         private string _lastWindowKey = "";
+        private bool _hasLastCursor = false;
+        private int _lastCursorX = -1;
+        private int _lastCursorY = -1;
+        private bool _lastMouseDown = false;
 
         public string SessionUuid { get { return _directive.SessionUuid; } }
 
@@ -13005,7 +13084,8 @@ namespace IpojucaRMM
 
         private void CaptureLoop()
         {
-            int intervalMs = _directive.Fps >= 2 ? 500 : 1000;
+            int targetFps = Math.Max(1, Math.Min(8, _directive.Fps));
+            int intervalMs = Math.Max(120, (int)Math.Round(1000.0 / (double)targetFps));
             while (_running)
             {
                 long tickStart = _sessionWatch.ElapsedMilliseconds;
@@ -13016,7 +13096,7 @@ namespace IpojucaRMM
                 catch { }
 
                 int elapsed = (int)(_sessionWatch.ElapsedMilliseconds - tickStart);
-                int waitMs = Math.Max(80, intervalMs - elapsed);
+                int waitMs = Math.Max(15, intervalMs - elapsed);
                 if (_stopEvent.WaitOne(waitMs)) break;
             }
         }
@@ -13045,7 +13125,10 @@ namespace IpojucaRMM
                 }
             }
 
-            using (Bitmap raw = CapturePrimaryScreenSafe())
+            int cursorX;
+            int cursorY;
+            bool mouseDown;
+            using (Bitmap raw = CapturePrimaryScreenWithCursorSafe(out cursorX, out cursorY, out mouseDown))
             {
                 if (raw == null) return;
                 using (Bitmap scaled = ResizeWithWatermark(
@@ -13056,8 +13139,18 @@ namespace IpojucaRMM
                     Environment.MachineName))
                 {
                     byte[] sig = ComputeFrameSignature(scaled);
-                    bool forceHeartbeat = (offsetMs - _lastCapturedMs) >= 10000;
-                    bool significant = _lastSignature == null || windowChanged || forceHeartbeat || IsFrameSignificantlyDifferent(_lastSignature, sig);
+                    bool cursorMoved = !_hasLastCursor ||
+                        Math.Abs(cursorX - _lastCursorX) >= 3 ||
+                        Math.Abs(cursorY - _lastCursorY) >= 3 ||
+                        mouseDown != _lastMouseDown;
+                    bool forceHeartbeat = (offsetMs - _lastCapturedMs) >= 5000;
+                    bool significant = _lastSignature == null ||
+                        windowChanged ||
+                        cursorMoved ||
+                        mouseDown ||
+                        forceHeartbeat ||
+                        IsFrameSignificantlyDifferent(_lastSignature, sig);
+
                     if (significant)
                     {
                         byte[] jpeg = EncodeJpeg(scaled, _directive.JpegQuality);
@@ -13065,6 +13158,10 @@ namespace IpojucaRMM
                         {
                             _lastSignature = sig;
                             _lastCapturedMs = offsetMs;
+                            _hasLastCursor = true;
+                            _lastCursorX = cursorX;
+                            _lastCursorY = cursorY;
+                            _lastMouseDown = mouseDown;
                             lock (_bufLock)
                             {
                                 _pendingFrames.Add(new Dictionary<string, object>
@@ -13083,7 +13180,7 @@ namespace IpojucaRMM
             bool shouldFlush = false;
             lock (_bufLock)
             {
-                if (_pendingFrames.Count >= 4 || ((_pendingFrames.Count > 0 || _pendingWindows.Count > 0) && (offsetMs - _lastFlushMs) >= 8000))
+                if (_pendingFrames.Count >= 8 || ((_pendingFrames.Count > 0 || _pendingWindows.Count > 0) && (offsetMs - _lastFlushMs) >= 3000))
                 {
                     shouldFlush = true;
                 }
@@ -13107,9 +13204,24 @@ namespace IpojucaRMM
                 _pendingWindows.Clear();
                 _lastFlushMs = _sessionWatch.ElapsedMilliseconds;
             }
-            if (_onFlushChunk != null && (framesToSend.Count > 0 || winsToSend.Count > 0 || isFinal))
+            if (_onFlushChunk == null) return;
+            if (framesToSend.Count <= 16)
             {
-                _onFlushChunk(_directive.SessionUuid, framesToSend, winsToSend, isFinal);
+                if (framesToSend.Count > 0 || winsToSend.Count > 0 || isFinal)
+                {
+                    _onFlushChunk(_directive.SessionUuid, framesToSend, winsToSend, isFinal);
+                }
+                return;
+            }
+
+            // Divide lotes grandes em blocos de ate 16 frames para manter IPC e HTTP sempre leves
+            for (int i = 0; i < framesToSend.Count; i += 16)
+            {
+                int count = Math.Min(16, framesToSend.Count - i);
+                List<Dictionary<string, object>> slice = framesToSend.GetRange(i, count);
+                bool lastBatch = (i + count) >= framesToSend.Count;
+                List<Dictionary<string, object>> batchWins = (i == 0) ? winsToSend : new List<Dictionary<string, object>>();
+                _onFlushChunk(_directive.SessionUuid, slice, batchWins, isFinal && lastBatch);
             }
         }
 
@@ -13157,8 +13269,100 @@ namespace IpojucaRMM
             return sb.ToString().Trim();
         }
 
-        private static Bitmap CapturePrimaryScreenSafe()
+        /// <summary>
+        /// Desenha o cursor real do Windows + anel discreto de clique (esquerdo/direito)
+        /// sem capturar teclas (zero keylogger). Libera todos os handles GDI em finally.
+        /// </summary>
+        public static bool DrawCursorAndClickRingSafe(
+            Graphics g,
+            Rectangle screenBounds,
+            out int relCursorX,
+            out int relCursorY,
+            out bool mousePressed)
         {
+            relCursorX = -1;
+            relCursorY = -1;
+            mousePressed = false;
+            try
+            {
+                CURSORINFO_API ci = new CURSORINFO_API();
+                ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO_API));
+                if (!GetCursorInfo(out ci)) return false;
+                if ((ci.flags & CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero) return false;
+
+                relCursorX = ci.ptScreenPos.X - screenBounds.Left;
+                relCursorY = ci.ptScreenPos.Y - screenBounds.Top;
+                if (relCursorX < -32 || relCursorY < -32 ||
+                    relCursorX > screenBounds.Width + 32 || relCursorY > screenBounds.Height + 32)
+                {
+                    return false;
+                }
+
+                bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+                bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+                mousePressed = leftDown || rightDown;
+
+                // Anel sutil de destaque visual do clique (auditoria clara de onde o operador clicou)
+                if (mousePressed)
+                {
+                    Color ringColor = rightDown
+                        ? Color.FromArgb(190, 245, 158, 11)
+                        : Color.FromArgb(190, 16, 185, 129);
+                    Color fillColor = rightDown
+                        ? Color.FromArgb(48, 245, 158, 11)
+                        : Color.FromArgb(48, 16, 185, 129);
+                    SmoothingMode prevSmooth = g.SmoothingMode;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (SolidBrush fill = new SolidBrush(fillColor))
+                    using (Pen pen = new Pen(ringColor, 2.5f))
+                    {
+                        g.FillEllipse(fill, relCursorX - 11, relCursorY - 11, 22, 22);
+                        g.DrawEllipse(pen, relCursorX - 11, relCursorY - 11, 22, 22);
+                    }
+                    g.SmoothingMode = prevSmooth;
+                }
+
+                IntPtr hIconCopy = CopyIcon(ci.hCursor);
+                if (hIconCopy == IntPtr.Zero) return true;
+                ICONINFO_API iconInfo = new ICONINFO_API();
+                bool hasIconInfo = false;
+                try
+                {
+                    hasIconInfo = GetIconInfo(hIconCopy, out iconInfo);
+                    int drawX = relCursorX - (hasIconInfo ? iconInfo.xHotspot : 0);
+                    int drawY = relCursorY - (hasIconInfo ? iconInfo.yHotspot : 0);
+                    IntPtr hdc = g.GetHdc();
+                    try
+                    {
+                        DrawIconEx(hdc, drawX, drawY, hIconCopy, 0, 0, 0, IntPtr.Zero, DI_NORMAL);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdc);
+                    }
+                }
+                finally
+                {
+                    if (hasIconInfo)
+                    {
+                        if (iconInfo.hbmMask != IntPtr.Zero) DeleteObject(iconInfo.hbmMask);
+                        if (iconInfo.hbmColor != IntPtr.Zero) DeleteObject(iconInfo.hbmColor);
+                    }
+                    DestroyIcon(hIconCopy);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static Bitmap CapturePrimaryScreenWithCursorSafe(out int cursorX, out int cursorY, out bool mouseDown)
+        {
+            cursorX = -1;
+            cursorY = -1;
+            mouseDown = false;
             try
             {
                 Rectangle bounds = Screen.PrimaryScreen.Bounds;
@@ -13167,6 +13371,7 @@ namespace IpojucaRMM
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+                    DrawCursorAndClickRingSafe(g, bounds, out cursorX, out cursorY, out mouseDown);
                 }
                 return bmp;
             }
@@ -13186,6 +13391,10 @@ namespace IpojucaRMM
                 targetW = maxWidth;
                 targetH = Math.Max(120, (int)Math.Round(targetH * scale));
             }
+            // Dimensoes pares obrigatorias para codificacao H.264 yuv420p sem distorcao
+            targetW = Math.Max(320, targetW - (targetW % 2));
+            targetH = Math.Max(120, targetH - (targetH % 2));
+
             Bitmap dst = new Bitmap(targetW, targetH, PixelFormat.Format24bppRgb);
             using (Graphics g = Graphics.FromImage(dst))
             {
@@ -13222,9 +13431,11 @@ namespace IpojucaRMM
 
         public static byte[] ComputeFrameSignature(Bitmap bmp)
         {
-            const int cols = 16;
-            const int rows = 9;
+            // Grade densa 24x14 (336 blocos) excluindo a barra de marca d'agua (24px inferiores)
+            const int cols = 24;
+            const int rows = 14;
             byte[] sig = new byte[cols * rows];
+            int usableH = Math.Max(32, bmp.Height - 24);
             BitmapData data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
             try
             {
@@ -13235,7 +13446,7 @@ namespace IpojucaRMM
                 int idx = 0;
                 for (int r = 0; r < rows; r++)
                 {
-                    int y = Math.Min(bmp.Height - 1, (r * bmp.Height) / rows + bmp.Height / (rows * 2));
+                    int y = Math.Min(usableH - 1, (r * usableH) / rows + usableH / (rows * 2));
                     int rowStart = y * stride;
                     for (int c = 0; c < cols; c++)
                     {
@@ -13261,12 +13472,16 @@ namespace IpojucaRMM
         {
             if (prev == null || curr == null || prev.Length != curr.Length) return true;
             long sumDiff = 0;
+            int maxPointDiff = 0;
             for (int i = 0; i < prev.Length; i++)
             {
-                sumDiff += Math.Abs((int)prev[i] - (int)curr[i]);
+                int d = Math.Abs((int)prev[i] - (int)curr[i]);
+                sumDiff += d;
+                if (d > maxPointDiff) maxPointDiff = d;
             }
             double meanDiff = (double)sumDiff / (double)prev.Length;
-            return meanDiff >= 3.2;
+            // Captura tanto mudancas globais leves quanto digitacao/menus localizados (maxPointDiff >= 14)
+            return maxPointDiff >= 14 || meanDiff >= 1.2;
         }
 
         public static byte[] EncodeJpeg(Bitmap bmp, int quality)
@@ -13304,13 +13519,29 @@ namespace IpojucaRMM
         {
             try
             {
+                RemoteRecordingDirective defaultDir = new RemoteRecordingDirective();
+                if (defaultDir.Fps != 8)
+                {
+                    throw new Exception("Expected default Fps=8, got " + defaultDir.Fps);
+                }
+
                 using (Bitmap frame1 = new Bitmap(1600, 900, PixelFormat.Format24bppRgb))
+                using (Bitmap frameSmall = new Bitmap(1600, 900, PixelFormat.Format24bppRgb))
                 using (Bitmap frame2 = new Bitmap(1600, 900, PixelFormat.Format24bppRgb))
                 {
                     using (Graphics g1 = Graphics.FromImage(frame1))
                     {
                         g1.Clear(Color.FromArgb(240, 244, 242));
                         g1.FillRectangle(Brushes.SeaGreen, 80, 80, 420, 200);
+                        int cx, cy;
+                        bool md;
+                        DrawCursorAndClickRingSafe(g1, new Rectangle(0, 0, frame1.Width, frame1.Height), out cx, out cy, out md);
+                    }
+                    // Simula alteracao pequena localizada (ex.: menu contextual ou digitacao de texto 70x60px)
+                    using (Graphics gs = Graphics.FromImage(frameSmall))
+                    {
+                        gs.DrawImage(frame1, 0, 0);
+                        gs.FillRectangle(Brushes.Black, 640, 340, 70, 60);
                     }
                     using (Graphics g2 = Graphics.FromImage(frame2))
                     {
@@ -13318,17 +13549,30 @@ namespace IpojucaRMM
                         g2.FillRectangle(Brushes.OrangeRed, 320, 180, 620, 340);
                     }
 
-                    using (Bitmap wm1 = ResizeWithWatermark(frame1, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-78"))
-                    using (Bitmap wm1Dup = ResizeWithWatermark(frame1, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-78"))
-                    using (Bitmap wm2 = ResizeWithWatermark(frame2, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-78"))
+                    using (Bitmap wm1 = ResizeWithWatermark(frame1, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-79"))
+                    using (Bitmap wm1Dup = ResizeWithWatermark(frame1, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-79"))
+                    using (Bitmap wmSmall = ResizeWithWatermark(frameSmall, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-79"))
+                    using (Bitmap wm2 = ResizeWithWatermark(frame2, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-79"))
                     {
-                        if (wm1.Width != 1280) throw new Exception("Expected resized width 1280, got " + wm1.Width);
+                        if (wm1.Width != 1280 || (wm1.Width % 2) != 0 || (wm1.Height % 2) != 0)
+                        {
+                            throw new Exception("Expected even 1280x720 output, got " + wm1.Width + "x" + wm1.Height);
+                        }
                         byte[] sig1 = ComputeFrameSignature(wm1);
                         byte[] sig1Dup = ComputeFrameSignature(wm1Dup);
+                        byte[] sigSmall = ComputeFrameSignature(wmSmall);
                         byte[] sig2 = ComputeFrameSignature(wm2);
+                        if (sig1.Length != 336)
+                        {
+                            throw new Exception("Expected 24x14 (336) signature length, got " + sig1.Length);
+                        }
                         if (IsFrameSignificantlyDifferent(sig1, sig1Dup))
                         {
                             throw new Exception("Identical frames should be deduplicated.");
+                        }
+                        if (!IsFrameSignificantlyDifferent(sig1, sigSmall))
+                        {
+                            throw new Exception("Small local change (typing/menu) must be detected.");
                         }
                         if (!IsFrameSignificantlyDifferent(sig1, sig2))
                         {
@@ -13341,7 +13585,13 @@ namespace IpojucaRMM
                         }
                         string pName, wTitle;
                         TryGetForegroundWindowInfo(out pName, out wTitle);
-                        Console.WriteLine("RECORDING_SELFTEST_OK width=" + wm1.Width + " height=" + wm1.Height + " jpeg_bytes=" + jpg.Length);
+                        Console.WriteLine(
+                            "RECORDING_SELFTEST_OK width=" + wm1.Width +
+                            " height=" + wm1.Height +
+                            " fps_default=" + defaultDir.Fps +
+                            " sig_len=" + sig1.Length +
+                            " small_diff=true jpeg_bytes=" + jpg.Length
+                        );
                         return 0;
                     }
                 }

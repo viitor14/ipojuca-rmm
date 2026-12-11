@@ -63,7 +63,7 @@ function getDefaultRemoteConfig() {
     default_access_mode: 'UNATTENDED',
     rotate_password_after_session: 1,
     recording_enabled: 1,
-    recording_fps: 1,
+    recording_fps: 8,
     recording_quality: 55,
     recording_max_width: 1280,
     recording_retention_days: 30,
@@ -76,7 +76,8 @@ function getDefaultRemoteConfig() {
 
 function normalizeStoredRemoteConfig(row) {
   if (!row) return getDefaultRemoteConfig();
-  const fpsRaw = Number(row.recording_fps ?? 1);
+  const fpsRaw = Number(row.recording_fps ?? 8);
+  const validFps = [1, 2, 5, 8].includes(fpsRaw) ? fpsRaw : 8;
   const qualityRaw = Number(row.recording_quality ?? 55);
   const widthRaw = Number(row.recording_max_width ?? 1280);
   const retRaw = Number(row.recording_retention_days ?? 30);
@@ -97,7 +98,7 @@ function normalizeStoredRemoteConfig(row) {
         : 'UNATTENDED',
     rotate_password_after_session: Number(row.rotate_password_after_session ?? 1) ? 1 : 0,
     recording_enabled: Number(row.recording_enabled ?? 1) ? 1 : 0,
-    recording_fps: fpsRaw >= 2 ? 2 : 1,
+    recording_fps: validFps,
     recording_quality: Math.min(80, Math.max(35, Math.round(Number.isFinite(qualityRaw) ? qualityRaw : 55))),
     recording_max_width: [960, 1280, 1920].includes(widthRaw) ? widthRaw : 1280,
     recording_retention_days: Math.min(365, Math.max(7, Math.round(Number.isFinite(retRaw) ? retRaw : 30))),
@@ -156,8 +157,8 @@ function validateRemoteConfigPayload(body = {}, existing = null) {
       : base.recording_enabled;
   const recordingFpsRaw =
     body.recording_fps !== undefined ? Number(body.recording_fps) : base.recording_fps;
-  if (![1, 2].includes(recordingFpsRaw)) {
-    throw createRemoteError('FPS de gravação inválido. Utilize 1 ou 2 FPS.');
+  if (![1, 2, 5, 8].includes(recordingFpsRaw)) {
+    throw createRemoteError('FPS de gravação inválido. Utilize 2, 5 ou 8 FPS.');
   }
   const recordingQualityRaw =
     body.recording_quality !== undefined ? Number(body.recording_quality) : base.recording_quality;

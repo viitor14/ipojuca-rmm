@@ -177,7 +177,8 @@ const CanvasWrap = styled.div`
   padding: 12px;
   overflow: hidden;
 
-  canvas {
+  canvas,
+  video {
     max-width: 100%;
     max-height: 100%;
     width: auto;
@@ -444,9 +445,19 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(null);
+  const [mediaFormat, setMediaFormat] = useState('FRAMES');
+  const [mp4Meta, setMp4Meta] = useState(null);
   const [frames, setFrames] = useState([]);
   const [windowEvents, setWindowEvents] = useState([]);
 
+  // Estado para modo MP4 H.264 fluido (Ciclo #79)
+  const [videoUrl, setVideoUrl] = useState('');
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [videoTimeSec, setVideoTimeSec] = useState(0);
+  const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [downloadingMp4, setDownloadingMp4] = useState(false);
+
+  // Estado para modo FRAMES legado / ao vivo (Ciclo #78)
   const [currentIdx, setCurrentIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -458,10 +469,15 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
   const [exportingPct, setExportingPct] = useState(null);
 
   const canvasRef = useRef(null);
+  const videoRef = useRef(null);
+  const videoUrlRef = useRef('');
+  const videoBlobRef = useRef(null);
   const blobUrlCacheRef = useRef(new Map());
   const inFlightCacheRef = useRef(new Map());
 
-  const clearFrameCache = useCallback(() => {
+  const isMp4 = mediaFormat === 'MP4';
+
+  const clearMediaCache = useCallback(() => {
     for (const url of blobUrlCacheRef.current.values()) {
       try {
         window.URL.revokeObjectURL(url);
@@ -471,6 +487,16 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
     }
     blobUrlCacheRef.current.clear();
     inFlightCacheRef.current.clear();
+    if (videoUrlRef.current) {
+      try {
+        window.URL.revokeObjectURL(videoUrlRef.current);
+      } catch {
+        // ignore
+      }
+      videoUrlRef.current = '';
+    }
+    videoBlobRef.current = null;
+    setVideoUrl('');
   }, []);
 
   useEffect(() => {
@@ -480,14 +506,23 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
     setError('');
     setVerifyResult(null);
     setIsPlaying(false);
+    setSpeed(1);
     setCurrentIdx(0);
-    clearFrameCache();
+    setVideoTimeSec(0);
+    setVideoDurationSec(0);
+    setMediaFormat('FRAMES');
+    setMp4Meta(null);
+    clearMediaCache();
 
     rmmApi
       .getRemoteSessionRecording(token, sessionUuid)
       .then((res) => {
         if (cancelled) return;
-        setRecording(res?.recording || null);
+        const rec = res?.recording || null;
+        const fmt = String(res?.media_format || rec?.media_format || 'FRAMES').toUpperCase() === 'MP4' ? 'MP4' : 'FRAMES';
+        setRecording(rec);
+        setMediaFormat(fmt);
+        setMp4Meta(res?.mp4_meta || null);
         setFrames(Array.isArray(res?.frames) ? res.frames : []);
         setWindowEvents(Array.isArray(res?.window_events) ? res.window_events : []);
       })
@@ -502,9 +537,54 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
 
     return () => {
       cancelled = true;
-      clearFrameCache();
+      clearMediaCache();
     };
-  }, [token, sessionUuid, clearFrameCache]);
+  }, [token, sessionUuid, clearMediaCache]);
+
+  // Carrega vídeo MP4 H.264 decifrado (AES-256-GCM) quando mediaFormat === 'MP4'
+  useEffect(() => {
+    if (!token || !sessionUuid || !isMp4 || !recording || recording.status === 'EXPIRED_PURGED') {
+      return undefined;
+    }
+    let cancelled = false;
+    setVideoLoading(true);
+
+    rmmApi
+      .fetchRemoteRecordingVideoBlob(token, sessionUuid)
+      .then((blob) => {
+        if (cancelled) return;
+        if (videoUrlRef.current) {
+          try {
+            window.URL.revokeObjectURL(videoUrlRef.current);
+          } catch {
+            // ignore
+          }
+        }
+        const url = window.URL.createObjectURL(blob);
+        videoBlobRef.current = blob;
+        videoUrlRef.current = url;
+        setVideoUrl(url);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err?.message || 'Falha ao decifrar o vídeo MP4 desta sessão.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setVideoLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, sessionUuid, isMp4, recording]);
+
+  // Sincroniza velocidade de reprodução no elemento <video> nativo
+  useEffect(() => {
+    if (isMp4 && videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+  }, [isMp4, speed, videoUrl]);
 
   const loadFrameUrl = useCallback(
     async (seq) => {
@@ -530,9 +610,9 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
     [token, sessionUuid]
   );
 
-  // Desenha quadro atual no canvas + pre-carrega os proximos 4 quadros em paralelo
+  // Modo legado/ao vivo: desenha quadro atual no canvas + pré-carrega os próximos 4 quadros
   useEffect(() => {
-    if (!frames.length || currentIdx < 0 || currentIdx >= frames.length) return undefined;
+    if (isMp4 || !frames.length || currentIdx < 0 || currentIdx >= frames.length) return undefined;
     let cancelled = false;
     const targetFrame = frames[currentIdx];
     setFrameLoading(true);
@@ -567,7 +647,6 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
         if (!cancelled) setFrameLoading(false);
       });
 
-    // Lookahead prefetch (proximos 4 quadros)
     for (let look = 1; look <= 4; look += 1) {
       const nextF = frames[currentIdx + look];
       if (nextF) {
@@ -578,11 +657,11 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [frames, currentIdx, loadFrameUrl]);
+  }, [isMp4, frames, currentIdx, loadFrameUrl]);
 
-  // Loop de reproducao respeitando o intervalo real (offset_ms) e velocidade (1x..8x)
+  // Modo legado: loop de reprodução respeitando intervalo real (offset_ms) e velocidade
   useEffect(() => {
-    if (!isPlaying || frames.length <= 1) return undefined;
+    if (isMp4 || !isPlaying || frames.length <= 1) return undefined;
     if (currentIdx >= frames.length - 1) {
       setIsPlaying(false);
       return undefined;
@@ -596,40 +675,82 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
       setCurrentIdx((idx) => (idx + 1 < frames.length ? idx + 1 : idx));
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [isPlaying, currentIdx, frames, speed]);
+  }, [isMp4, isPlaying, currentIdx, frames, speed]);
+
+  const togglePlayPause = useCallback(() => {
+    if (isMp4) {
+      const v = videoRef.current;
+      if (!v) return;
+      if (v.paused || v.ended) {
+        if (v.ended) v.currentTime = 0;
+        v.playbackRate = speed;
+        v.play().catch(() => {});
+      } else {
+        v.pause();
+      }
+      return;
+    }
+    if (!frames.length) return;
+    setIsPlaying((p) => {
+      if (!p && currentIdx >= frames.length - 1) setCurrentIdx(0);
+      return !p;
+    });
+  }, [isMp4, speed, frames.length, currentIdx]);
+
+  const stepRelative = useCallback(
+    (direction) => {
+      if (isMp4) {
+        const v = videoRef.current;
+        if (!v) return;
+        const maxSec = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : videoDurationSec;
+        const nextSec = Math.max(0, Math.min(maxSec || 0, (v.currentTime || 0) + direction * 5));
+        v.currentTime = nextSec;
+        setVideoTimeSec(nextSec);
+        return;
+      }
+      if (!frames.length) return;
+      setIsPlaying(false);
+      setCurrentIdx((i) => Math.max(0, Math.min(frames.length - 1, i + direction)));
+    },
+    [isMp4, videoDurationSec, frames.length]
+  );
 
   // Atalhos de teclado (Esc, Space, Left, Right)
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         onClose?.();
-      } else if (e.key === ' ' && frames.length > 0) {
+      } else if (e.key === ' ' && (isMp4 ? Boolean(videoUrl) : frames.length > 0)) {
         e.preventDefault();
-        setIsPlaying((p) => {
-          if (!p && currentIdx >= frames.length - 1) setCurrentIdx(0);
-          return !p;
-        });
-      } else if (e.key === 'ArrowRight' && frames.length > 0) {
-        setIsPlaying(false);
-        setCurrentIdx((i) => Math.min(frames.length - 1, i + 1));
-      } else if (e.key === 'ArrowLeft' && frames.length > 0) {
-        setIsPlaying(false);
-        setCurrentIdx((i) => Math.max(0, i - 1));
+        togglePlayPause();
+      } else if (e.key === 'ArrowRight' && (isMp4 ? Boolean(videoUrl) : frames.length > 0)) {
+        stepRelative(1);
+      } else if (e.key === 'ArrowLeft' && (isMp4 ? Boolean(videoUrl) : frames.length > 0)) {
+        stepRelative(-1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, frames.length, currentIdx]);
+  }, [onClose, isMp4, videoUrl, frames.length, togglePlayPause, stepRelative]);
 
   const totalDurationMs = useMemo(() => {
+    if (isMp4) {
+      return Math.max(
+        Math.round(Number(videoDurationSec || 0) * 1000),
+        Number(mp4Meta?.duration_ms || 0),
+        Number(recording?.duration_seconds || 0) * 1000
+      );
+    }
     if (!frames.length) return Number(recording?.duration_seconds || 0) * 1000;
     return Math.max(
       Number(frames[frames.length - 1]?.offset_ms || 0),
       Number(recording?.duration_seconds || 0) * 1000
     );
-  }, [frames, recording]);
+  }, [isMp4, videoDurationSec, mp4Meta, frames, recording]);
 
-  const currentOffsetMs = Number(frames[currentIdx]?.offset_ms || 0);
+  const currentOffsetMs = isMp4
+    ? Math.round(Number(videoTimeSec || 0) * 1000)
+    : Number(frames[currentIdx]?.offset_ms || 0);
 
   const activeWindowIdx = useMemo(() => {
     if (!windowEvents.length) return -1;
@@ -643,12 +764,24 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
   }, [windowEvents, currentOffsetMs]);
 
   function seekToOffsetMs(targetMs) {
+    const safeMs = Math.max(0, Number(targetMs || 0));
+    if (isMp4) {
+      const v = videoRef.current;
+      if (v) {
+        const targetSec = safeMs / 1000;
+        const maxSec = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : totalDurationMs / 1000;
+        const clamped = maxSec > 0 ? Math.min(maxSec, targetSec) : targetSec;
+        v.currentTime = clamped;
+        setVideoTimeSec(clamped);
+      }
+      return;
+    }
     if (!frames.length) return;
     setIsPlaying(false);
     let bestIdx = 0;
     let bestDiff = Number.POSITIVE_INFINITY;
     for (let i = 0; i < frames.length; i += 1) {
-      const diff = Math.abs(Number(frames[i].offset_ms || 0) - Number(targetMs || 0));
+      const diff = Math.abs(Number(frames[i].offset_ms || 0) - safeMs);
       if (diff < bestDiff) {
         bestDiff = diff;
         bestIdx = i;
@@ -670,6 +803,33 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
       });
     } finally {
       setVerifying(false);
+    }
+  }
+
+  async function handleDownloadMp4() {
+    if (!token || !sessionUuid || downloadingMp4) return;
+    setDownloadingMp4(true);
+    setError('');
+    try {
+      let blob = videoBlobRef.current;
+      if (!blob) {
+        blob = await rmmApi.fetchRemoteRecordingVideoBlob(token, sessionUuid);
+        videoBlobRef.current = blob;
+      }
+      const dlUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      const hostSlug = String(recording?.hostname || 'estacao').replace(/[^a-zA-Z0-9_-]/g, '');
+      a.download = `pulso-rmm-auditoria-${hostSlug}-${String(sessionUuid).slice(0, 8)}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => window.URL.revokeObjectURL(dlUrl), 5000);
+      await rmmApi.auditRemoteRecordingExport(token, sessionUuid, 'mp4').catch(() => {});
+    } catch (err) {
+      setError(err?.message || 'Falha ao baixar o vídeo MP4.');
+    } finally {
+      setDownloadingMp4(false);
     }
   }
 
@@ -751,12 +911,17 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
 
   if (!sessionUuid) return null;
 
+  const isExpiredPurged = recording?.status === 'EXPIRED_PURGED';
+  const hasPlayableMedia = !isExpiredPurged && (isMp4 ? Boolean(videoUrl || videoLoading) : frames.length > 0);
+  const speedChoices = isMp4 ? [0.5, 1, 2, 4] : [1, 2, 4, 8];
+
   return (
     <Overlay
       role="dialog"
       aria-modal="true"
       aria-label="Player de gravação auditável de sessão remota"
       data-recording-player-modal="true"
+      data-recording-media-format={mediaFormat}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
@@ -766,9 +931,13 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
           <div className="hdr-left">
             <div className="hdr-title">
               <span>Gravação Auditável de Sessão Remota</span>
-              <Pill $bg="rgba(15, 118, 110, 0.12)" $color="#0F766E">
+              <Pill $bg="rgba(15, 118, 110, 0.12)" $color="#0F766E" data-recording-format-pill="true">
                 <IconShieldCheck size={12} />
-                <span>{recording?.encryption_algo || 'AES-256-GCM'}</span>
+                <span>
+                  {isMp4
+                    ? `MP4 H.264 · ${recording?.encryption_algo || 'AES-256-GCM'}`
+                    : recording?.encryption_algo || 'AES-256-GCM'}
+                </span>
               </Pill>
               {recording?.status === 'RECORDING' && (
                 <Pill $bg="rgba(220, 38, 38, 0.12)" $color="#B91C1C">
@@ -787,7 +956,9 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
               <span className="mono">{formatDatePt(recording?.session_started_at || recording?.started_at)}</span>
               <span>·</span>
               <span className="mono">
-                {frames.length} quadro(s) · {formatBytes(recording?.file_size_bytes)}
+                {isMp4
+                  ? `MP4 ${mp4Meta?.fps || recording?.fps || 8} FPS · ${formatBytes(recording?.file_size_bytes)}`
+                  : `${frames.length} quadro(s) · ${formatBytes(recording?.file_size_bytes)}`}
               </span>
             </div>
           </div>
@@ -798,24 +969,38 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
               data-recording-verify-btn="true"
               disabled={loading || verifying || !recording}
               onClick={handleVerifyIntegrity}
-              title="Recalcular SHA-256 e validar tags AES-256-GCM de todos os quadros"
+              title="Recalcular SHA-256 e validar integridade criptográfica AES-256-GCM"
             >
               <IconShieldCheck size={14} />
               <span>{verifying ? 'Verificando...' : 'Verificar integridade'}</span>
             </Btn>
-            <Btn
-              type="button"
-              $primary
-              data-recording-export-btn="true"
-              disabled={loading || frames.length === 0 || exportingPct !== null}
-              onClick={handleExportWebm}
-              title="Renderizar vídeo .webm com carimbo forense e registrar exportação na auditoria"
-            >
-              <IconDownload size={14} />
-              <span>
-                {exportingPct !== null ? `Exportando ${exportingPct}%...` : 'Exportar vídeo (.webm)'}
-              </span>
-            </Btn>
+            {isMp4 ? (
+              <Btn
+                type="button"
+                $primary
+                data-recording-export-btn="true"
+                disabled={loading || videoLoading || isExpiredPurged || downloadingMp4}
+                onClick={handleDownloadMp4}
+                title="Baixar vídeo MP4 H.264 fluido pronto para Windows Media Player, VLC ou WhatsApp e registrar na auditoria"
+              >
+                <IconDownload size={14} />
+                <span>{downloadingMp4 ? 'Baixando MP4...' : 'Baixar vídeo (.mp4)'}</span>
+              </Btn>
+            ) : (
+              <Btn
+                type="button"
+                $primary
+                data-recording-export-btn="true"
+                disabled={loading || frames.length === 0 || exportingPct !== null}
+                onClick={handleExportWebm}
+                title="Renderizar vídeo .webm com carimbo forense e registrar exportação na auditoria"
+              >
+                <IconDownload size={14} />
+                <span>
+                  {exportingPct !== null ? `Exportando ${exportingPct}%...` : 'Exportar vídeo (.webm)'}
+                </span>
+              </Btn>
+            )}
             <Btn type="button" onClick={onClose} aria-label="Fechar player" data-recording-close-btn="true">
               <IconClose size={14} />
             </Btn>
@@ -827,9 +1012,11 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
             <span>
               {verifyResult.valid ? '✓ Selo íntegro: ' : '✕ Alerta de integridade: '}
               {verifyResult.reason}
-              {verifyResult.total_frames > 0
-                ? ` (${verifyResult.verified_frames}/${verifyResult.total_frames} quadros validados)`
-                : ''}
+              {verifyResult.media_format === 'MP4'
+                ? ' (MP4 H.264 íntegro)'
+                : verifyResult.total_frames > 0
+                  ? ` (${verifyResult.verified_frames}/${verifyResult.total_frames} quadros validados)`
+                  : ''}
             </span>
             {verifyResult.computed_sha256 && (
               <span style={{ fontFamily: 'monospace', fontSize: '0.7rem' }}>
@@ -850,14 +1037,41 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
             <CanvasWrap>
               {loading ? (
                 <div style={{ color: '#94A3B8', fontSize: '0.84rem' }}>
-                  Decifrando índice da gravação (AES-256-GCM)...
+                  Decifrando gravação criptografada (AES-256-GCM)...
                 </div>
-              ) : frames.length === 0 ? (
+              ) : !hasPlayableMedia ? (
                 <div style={{ color: '#94A3B8', fontSize: '0.84rem', textAlign: 'center', maxWidth: 380 }}>
-                  {recording?.status === 'EXPIRED_PURGED'
+                  {isExpiredPurged
                     ? 'O arquivo visual desta gravação já foi expurgado automaticamente pela política de retenção, mas o selo SHA-256 e os metadados de auditoria seguem preservados.'
                     : 'Nenhum quadro capturado para esta sessão (estação com agente anterior à v2.13.0 ou sessão encerrada antes do primeiro quadro).'}
                 </div>
+              ) : isMp4 ? (
+                <>
+                  {videoUrl && (
+                    <video
+                      ref={videoRef}
+                      src={videoUrl}
+                      playsInline
+                      preload="auto"
+                      data-recording-video="true"
+                      onClick={togglePlayPause}
+                      onLoadedMetadata={(e) => {
+                        const dur = e.currentTarget.duration;
+                        if (Number.isFinite(dur) && dur > 0) setVideoDurationSec(dur);
+                        e.currentTarget.playbackRate = speed;
+                      }}
+                      onTimeUpdate={(e) => {
+                        setVideoTimeSec(e.currentTarget.currentTime || 0);
+                      }}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
+                      onEnded={() => setIsPlaying(false)}
+                    />
+                  )}
+                  {videoLoading && (
+                    <StageOverlay>Decifrando vídeo MP4 H.264 (AES-256-GCM)...</StageOverlay>
+                  )}
+                </>
               ) : (
                 <>
                   <canvas ref={canvasRef} data-recording-canvas="true" />
@@ -886,18 +1100,31 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
                       />
                     );
                   })}
-                <input
-                  type="range"
-                  aria-label="Linha do tempo da gravação"
-                  min={0}
-                  max={Math.max(0, frames.length - 1)}
-                  value={Math.min(currentIdx, Math.max(0, frames.length - 1))}
-                  disabled={frames.length === 0}
-                  onChange={(e) => {
-                    setIsPlaying(false);
-                    setCurrentIdx(Number(e.target.value));
-                  }}
-                />
+                {isMp4 ? (
+                  <input
+                    type="range"
+                    aria-label="Linha do tempo da gravação MP4"
+                    min={0}
+                    max={Math.max(100, totalDurationMs)}
+                    step={50}
+                    value={Math.min(currentOffsetMs, Math.max(100, totalDurationMs))}
+                    disabled={!videoUrl}
+                    onChange={(e) => seekToOffsetMs(Number(e.target.value))}
+                  />
+                ) : (
+                  <input
+                    type="range"
+                    aria-label="Linha do tempo da gravação"
+                    min={0}
+                    max={Math.max(0, frames.length - 1)}
+                    value={Math.min(currentIdx, Math.max(0, frames.length - 1))}
+                    disabled={frames.length === 0}
+                    onChange={(e) => {
+                      setIsPlaying(false);
+                      setCurrentIdx(Number(e.target.value));
+                    }}
+                  />
+                )}
               </ScrubberWrap>
 
               <ControlRow>
@@ -905,47 +1132,37 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
                   <DarkBtn
                     type="button"
                     data-recording-play-btn="true"
-                    disabled={frames.length === 0}
-                    onClick={() => {
-                      if (!isPlaying && currentIdx >= frames.length - 1) {
-                        setCurrentIdx(0);
-                      }
-                      setIsPlaying((p) => !p);
-                    }}
+                    disabled={isMp4 ? !videoUrl : frames.length === 0}
+                    onClick={togglePlayPause}
                   >
                     {isPlaying ? <IconPause size={13} /> : <IconPlay size={13} />}
                     <span>{isPlaying ? 'Pausar' : 'Reproduzir'}</span>
                   </DarkBtn>
                   <DarkBtn
                     type="button"
-                    disabled={frames.length === 0 || currentIdx <= 0}
-                    onClick={() => {
-                      setIsPlaying(false);
-                      setCurrentIdx((i) => Math.max(0, i - 1));
-                    }}
-                    title="Quadro anterior (←)"
+                    disabled={isMp4 ? !videoUrl : frames.length === 0 || currentIdx <= 0}
+                    onClick={() => stepRelative(-1)}
+                    title={isMp4 ? 'Voltar 5 segundos (←)' : 'Quadro anterior (←)'}
                   >
                     <IconChevronLeft size={13} />
                   </DarkBtn>
                   <DarkBtn
                     type="button"
-                    disabled={frames.length === 0 || currentIdx >= frames.length - 1}
-                    onClick={() => {
-                      setIsPlaying(false);
-                      setCurrentIdx((i) => Math.min(frames.length - 1, i + 1));
-                    }}
-                    title="Próximo quadro (→)"
+                    disabled={isMp4 ? !videoUrl : frames.length === 0 || currentIdx >= frames.length - 1}
+                    onClick={() => stepRelative(1)}
+                    title={isMp4 ? 'Avançar 5 segundos (→)' : 'Próximo quadro (→)'}
                   >
                     <IconChevronRight size={13} />
                   </DarkBtn>
                   <span className="time-readout" data-recording-time-readout="true">
-                    {formatMsClock(currentOffsetMs)} / {formatMsClock(totalDurationMs)} · Quadro{' '}
-                    {frames.length > 0 ? currentIdx + 1 : 0}/{frames.length}
+                    {isMp4
+                      ? `${formatMsClock(currentOffsetMs)} / ${formatMsClock(totalDurationMs)} · MP4 Fluido`
+                      : `${formatMsClock(currentOffsetMs)} / ${formatMsClock(totalDurationMs)} · Quadro ${frames.length > 0 ? currentIdx + 1 : 0}/${frames.length}`}
                   </span>
                 </div>
 
                 <div className="ctrl-group">
-                  {[1, 2, 4, 8].map((sp) => (
+                  {speedChoices.map((sp) => (
                     <DarkBtn
                       key={sp}
                       type="button"

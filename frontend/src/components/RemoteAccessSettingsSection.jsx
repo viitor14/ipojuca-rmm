@@ -470,7 +470,7 @@ export function RemoteAccessSettingsSection({
     auto_install_client: false,
     rotate_password_after_session: true,
     recording_enabled: true,
-    recording_fps: 1,
+    recording_fps: 8,
     recording_quality: 55,
     recording_max_width: 1280,
     recording_retention_days: 30,
@@ -489,6 +489,7 @@ export function RemoteAccessSettingsSection({
     if (!data) return;
     if (forceForm || !formDirtyRef.current) {
       const cfg = data.config || {};
+      const parsedFps = Number(cfg.recording_fps || 8);
       setForm({
         is_enabled: Boolean(Number(cfg.is_enabled)),
         server_host: cfg.server_host || '',
@@ -503,7 +504,7 @@ export function RemoteAccessSettingsSection({
             : true,
         recording_enabled:
           cfg.recording_enabled !== undefined ? Boolean(Number(cfg.recording_enabled)) : true,
-        recording_fps: Number(cfg.recording_fps || 1) >= 2 ? 2 : 1,
+        recording_fps: [1, 2, 5, 8].includes(parsedFps) ? parsedFps : 8,
         recording_quality: Number(cfg.recording_quality || 55),
         recording_max_width: [960, 1280, 1920].includes(Number(cfg.recording_max_width))
           ? Number(cfg.recording_max_width)
@@ -564,7 +565,7 @@ export function RemoteAccessSettingsSection({
         auto_install_client: form.auto_install_client,
         rotate_password_after_session: form.rotate_password_after_session,
         recording_enabled: form.recording_enabled,
-        recording_fps: Number(form.recording_fps || 1),
+        recording_fps: Number(form.recording_fps || 8),
         recording_quality: Number(form.recording_quality || 55),
         recording_max_width: Number(form.recording_max_width || 1280),
         recording_retention_days: Number(form.recording_retention_days || 30),
@@ -860,7 +861,7 @@ export function RemoteAccessSettingsSection({
                     <span>Gravação Auditável de Sessões (PAM / LGPD)</span>
                   </div>
                   <div style={{ fontSize: '0.72rem', color: '#5B655F', marginTop: 2 }}>
-                    Captura inteligente de quadros + linha do tempo de janelas (zero keylogger), cifrada em AES-256-GCM na VPS com selo SHA-256.
+                    Vídeo MP4 H.264 fluido com cursor real + linha do tempo de janelas (zero keylogger), cifrado em AES-256-GCM na VPS com selo SHA-256.
                   </div>
                 </div>
                 {isAdmin && recordingStorage && (
@@ -906,7 +907,7 @@ export function RemoteAccessSettingsSection({
                   <span className="tg-copy">
                     <span className="tg-title">Gravar tela automaticamente ao acessar</span>
                     <span className="tg-desc">
-                      Inicia gravação criptografada assim que qualquer sessão remota abre (agentes v2.13.0+).
+                      Inicia gravação fluida criptografada assim que qualquer sessão remota abre (agentes v2.14.0+ em MP4 H.264).
                     </span>
                   </span>
                 </ToggleRow>
@@ -930,15 +931,19 @@ export function RemoteAccessSettingsSection({
 
               <FormGrid>
                 <FieldGroup>
-                  <label htmlFor="remote-recording-fps">Taxa de captura (Smart Frames)</label>
+                  <label htmlFor="remote-recording-fps">Fluidez da gravação (MP4 H.264)</label>
                   <select
                     id="remote-recording-fps"
                     disabled={!isAdmin || !form.recording_enabled}
                     value={form.recording_fps}
                     onChange={(e) => patchForm((p) => ({ ...p, recording_fps: Number(e.target.value) }))}
                   >
-                    <option value={1}>1 FPS (Econômico — recomendado, ~5 MB / 10 min)</option>
-                    <option value={2}>2 FPS (Alta fluidez — ~10 MB / 10 min)</option>
+                    <option value={8}>8 FPS (Ultra-fluido — padrão, ~5 MB / 10 min em MP4)</option>
+                    <option value={5}>5 FPS (Fluido econômico — ~3 MB / 10 min em MP4)</option>
+                    <option value={2}>2 FPS (Ultra-econômico — ~1,5 MB / 10 min em MP4)</option>
+                    {Number(form.recording_fps) === 1 && (
+                      <option value={1}>1 FPS (Legado econômico)</option>
+                    )}
                   </select>
                 </FieldGroup>
 
@@ -1115,10 +1120,18 @@ export function RemoteAccessSettingsSection({
                               type="button"
                               data-settings-watch-recording={s.session_uuid}
                               onClick={() => setRecordingModalUuid(s.session_uuid)}
-                              title={`Assistir gravação criptografada (${s.recording_frame_count || 0} quadros)`}
+                              title={
+                                s.recording_media_format === 'MP4'
+                                  ? 'Assistir vídeo MP4 H.264 criptografado (AES-256-GCM)'
+                                  : `Assistir gravação criptografada (${s.recording_frame_count || 0} quadros)`
+                              }
                             >
                               <IconPlay size={11} />
-                              <span>Assistir ({s.recording_frame_count || 0}q)</span>
+                              <span>
+                                {s.recording_media_format === 'MP4'
+                                  ? 'Assistir (MP4)'
+                                  : `Assistir (${s.recording_frame_count || 0}q)`}
+                              </span>
                             </MiniBtn>
                           ) : s.recording_status === 'RECORDING' ? (
                             <Badge $bg="rgba(220, 38, 38, 0.10)" $color="#B91C1C">

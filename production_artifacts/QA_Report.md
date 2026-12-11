@@ -1321,3 +1321,38 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 | **CA-188** | Agente Windows `v2.13.0-native-exe` compilado e 4 self-tests aprovados | `csc.exe` + `--test-recording`, `--test-remote`, `--test-policy`, `--test-probe` | `275.456 B`, FileVersion `2.13.0.0`, SHA-256 `4354abe8c50419a67bdc7f07ba473fcb185a16208bc6bacba8782b6d8129f2dc`, **4/4 `EXIT=0`**, `38/38` backend PASS, `SECRET_SCAN_HITS=0` | **APROVADO** |
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`38/38` + 4/4 Agent Self-Tests + `QA_CICLO78_ALL_PASS`)**.
+
+---
+
+## Ciclo #79 — Gravação Fluida em Vídeo MP4 H.264 (8 FPS Adaptativo + Cursor Real + Player `<video>` Nativo) (`v2.14.0-native-exe`) (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@devops` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Agente C# `v2.14.0.0` (`csc.exe` + 4 self-tests), Suíte automatizada backend (`39/39` testes), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo79_mp4_fluid_player.mjs`) com vídeo MP4 H.264 real (`video/mp4;codecs=avc1.42E01E`) e inspeção visual real (`ciclo79_mp4_player_modal.png`, `ciclo79_settings_mp4_8fps.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-189` a `CA-193`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-189** | Captura adaptativa até 8 FPS + cursor real do Windows + anel de clique + detecção local `24×14` (zero keylogger) | `IpojucaRMM-Setup.exe --test-recording` + compilação `v2.14.0.0` | `RECORDING_SELFTEST_OK width=1280 height=720 fps_default=8 sig_len=336 small_diff=true`; edições locais 70×60 px detectadas; `DrawCursorAndClickRingSafe` sem vazamento de handles GDI; **4/4 self-tests `EXIT=0`** | **APROVADO** |
+| **CA-190** | Transcodificação FFmpeg H.264 MP4 no container backend (`apk add ffmpeg`) + cifragem AES-256-GCM (`.mp4.enc`) + descarte imediato do pack bruto `.prmm.enc` + selo SHA-256 | Teste #39 (`api.test.js`) + `backend/Dockerfile` + `22_remote_recording_mp4_fluid.sql` | `media_format = 'MP4'`, `.prmm.enc` removido após transcodificação (~80% menos disco), `.mp4.enc` sem texto claro `ftypisom`, fallback automático `FRAMES` quando FFmpeg ausente; detecção de adulteração de 1 único byte (`valid: false`) | **APROVADO** |
+| **CA-191** | Streaming autenticado `GET /api/remote/sessions/:uuid/recording/video` com HTTP `200`/`206 Partial Content` Range e RBAC estrito `ADMIN_N2` | Teste #39 (`api.test.js`) + Chrome E2E | `VIEWER` e `TECH_N1` bloqueados (`403`); `ADMIN_N2` recebe `200` (`video/mp4`, byte-a-byte idêntico) e `206 Partial Content` (`bytes 0-31/2048`) | **APROVADO** |
+| **CA-192** | Player HTML5 `<video>` fluido com download instantâneo `.mp4`, salto pela timeline de janelas e retrocompatibilidade total com sessões `FRAMES` | Chrome E2E (`C79_MP4_PLAYER_CHECK`, `C79_LEGACY_FRAMES_CHECK`) + inspeção visual | `<video>` `1280×720` (`readyState=4`), pílula `MP4 H.264 · AES-256-GCM`, botão `Baixar vídeo (.mp4)` auditado (`REMOTE_RECORDING_EXPORTED`), selo `SHA-256` íntegro, sessão legada abre normalmente no `<canvas>` (`.webm`), `overflowX = 0` | **APROVADO** |
+| **CA-193** | Padrão `8 FPS` + seletor `8 / 5 / 2 FPS` nas Configurações + migration idempotente + build limpo | Teste #39 + Chrome E2E (`C79_SETTINGS_CHECK`) + `vite build` | Padrão `recording_fps = 8`, opções `8 FPS / 5 FPS / 2 FPS`, botão `Assistir (MP4)` na tabela, `279.040 B` (`v2.14.0.0`, SHA-256 `cbb617d9be72d26bbfc00c1c1ca492d8db97f53d772a352d1d0076a62a316fad`), **39/39 backend PASS**, `SECRET_SCAN_HITS = 0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `backend/Dockerfile`
+- `infrastructure/mysql/22_remote_recording_mp4_fluid.sql` *(novo)*
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/app.js`
+- `backend/src/services/recordingVault.js`
+- `backend/src/services/remoteAccess.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `agent/native/IpojucaAgent.cs` + `backend/public/IpojucaRMM-Setup.exe` (`v2.14.0.0`)
+- `frontend/src/services/api.js`
+- `frontend/src/components/RemoteRecordingPlayerModal.jsx`
+- `frontend/src/components/RemoteAccessSettingsSection.jsx`
+- `frontend/src/components/MonitoringAuditView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`39/39` + 4/4 Agent Self-Tests + `QA_CICLO79_ALL_PASS`)**.

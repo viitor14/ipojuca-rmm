@@ -49,7 +49,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.13.0-native-exe";
+const LATEST_AGENT_VERSION = "2.14.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1631,7 +1631,7 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
       activeRemoteRecording = {
         session_uuid: activeSession.session_uuid,
         operator_name: activeSession.user_name || "Operador TI",
-        fps: Number(remoteCfg.recording_fps || 1),
+        fps: Number(remoteCfg.recording_fps || 8),
         jpeg_quality: Number(remoteCfg.recording_quality || 55),
         max_width: Number(remoteCfg.recording_max_width || 1280),
         show_banner: Boolean(Number(remoteCfg.recording_show_banner ?? 1)),
@@ -2816,17 +2816,67 @@ router.get(
     });
 
     res.setHeader("Cache-Control", "private, no-store, no-cache");
+    const effectiveFormat = playback?.media_format || rec.media_format || "FRAMES";
     return res.json({
       recording: {
         ...rec,
+        media_format: effectiveFormat,
         reason: session?.reason || null,
         session_status: session?.status || null,
         session_started_at: session?.started_at || rec.started_at,
         session_ended_at: session?.ended_at || rec.finalized_at,
       },
+      media_format: effectiveFormat,
+      mp4_meta: playback?.mp4_meta || null,
       frames: playback?.frames || [],
       window_events: playback?.window_events || rec.window_events || [],
     });
+  }),
+);
+
+// 16.12.1 Entrega do vídeo MP4 H.264 decifrado sob demanda em AES-256-GCM com suporte HTTP Range 206 (ADMIN_N2)
+router.get(
+  "/remote/sessions/:sessionUuid/recording/video",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const rec = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!rec) {
+      return res.status(404).json({ error: "Gravação não encontrada." });
+    }
+    if (rec.status === "EXPIRED_PURGED") {
+      return res.status(410).json({ error: "Arquivo desta gravação já foi expurgado pela política de retenção." });
+    }
+
+    const { buffer } = recordingVault.readDecryptedMp4(sessionUuid);
+    const totalLength = buffer.length;
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", "private, no-store, max-age=0");
+
+    const rangeHeader = String(req.headers?.range || "").trim();
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+    if (rangeMatch && totalLength > 0) {
+      const start = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
+      const end = rangeMatch[2] ? Math.min(totalLength - 1, Number(rangeMatch[2])) : totalLength - 1;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start > end || start >= totalLength) {
+        res.setHeader("Content-Range", `bytes */${totalLength}`);
+        return res.status(416).json({ error: "Faixa de bytes inválida." });
+      }
+      const slice = buffer.subarray(start, end + 1);
+      res.setHeader("Content-Range", `bytes ${start}-${end}/${totalLength}`);
+      res.setHeader("Content-Length", String(slice.length));
+      if (typeof res.status === "function") res.status(206);
+      if (typeof res.send === "function") return res.send(slice);
+      return res.end(slice);
+    }
+
+    res.setHeader("Content-Length", String(totalLength));
+    if (typeof res.send === "function") {
+      return res.send(buffer);
+    }
+    return res.end(buffer);
   }),
 );
 

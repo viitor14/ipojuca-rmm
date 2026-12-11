@@ -1,5 +1,8 @@
 FROM node:20-alpine
 
+# FFmpeg para compactacao automatica das gravacoes de sessoes remotas em MP4 H.264 (Ciclo #79)
+RUN apk add --no-cache ffmpeg
+
 WORKDIR /app
 
 COPY package.json package-lock.json ./

@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.13.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.14.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.13.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.14.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -414,7 +414,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const pollNewerVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.13.0-native-exe&idle_seconds=420',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.14.0-native-exe&idle_seconds=420',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -4031,6 +4031,320 @@ test('38. Ciclo #78: Gravação Auditável de Sessões Remotas (AES-256-GCM, SHA
     assert.equal(afterPurge.status, 'EXPIRED_PURGED');
     assert.equal(afterPurge.sha256_hash, savedHash, 'Selo SHA-256 deve permanecer preservado no banco após expurgo');
     assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_RECORDING_PURGED'));
+  } finally {
+    delete process.env.RECORDINGS_DIR;
+    try { fs.rmSync(tmpRecDir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('39. Ciclo #79: Gravação Fluida MP4 H.264 (8 FPS padrão, AES-256-GCM, HTTP 200/206 Range, RBAC e Anti-Adulteração 1 Byte)', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const recordingVault = require('../src/services/recordingVault');
+
+  const tmpRecDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pulso-rec-mp4-test-'));
+  process.env.RECORDINGS_DIR = tmpRecDir;
+
+  try {
+    repository.resetMemoryStore();
+    const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+    const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+    const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+    const adminToken = createJwtToken(adminUser);
+    const techToken = createJwtToken(techUser);
+    const viewerToken = createJwtToken(viewerUser);
+
+    // 1. Default FPS deve ser 8 (ultra-fluido padrão)
+    const initialCfgRes = await requestJson('GET', '/api/remote/config', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(initialCfgRes.status, 200);
+    assert.equal(Number(initialCfgRes.data.config.recording_fps), 8);
+
+    // 2. Aceita 5 FPS e volta para 8 FPS via PUT /api/remote/config
+    const cfg5Res = await requestJson('PUT', '/api/remote/config', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        is_enabled: true,
+        server_host: '31.97.86.253',
+        relay_host: '31.97.86.253',
+        public_key: '1234567890abcdef1234567890abcdef1234567890a=',
+        recording_enabled: true,
+        recording_fps: 5,
+        recording_quality: 55,
+        recording_max_width: 1280,
+        recording_retention_days: 30,
+        recording_max_storage_mb: 5120,
+        recording_show_banner: true,
+      },
+    });
+    assert.equal(cfg5Res.status, 200);
+    assert.equal(Number(cfg5Res.data.config.recording_fps), 5);
+
+    const cfg8Res = await requestJson('PUT', '/api/remote/config', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        is_enabled: true,
+        server_host: '31.97.86.253',
+        relay_host: '31.97.86.253',
+        public_key: '1234567890abcdef1234567890abcdef1234567890a=',
+        recording_enabled: true,
+        recording_fps: 8,
+        recording_quality: 55,
+        recording_max_width: 1280,
+        recording_retention_days: 30,
+        recording_max_storage_mb: 5120,
+        recording_show_banner: true,
+      },
+    });
+    assert.equal(cfg8Res.status, 200);
+    assert.equal(Number(cfg8Res.data.config.recording_fps), 8);
+
+    // 3. Matricula PC, sincroniza RustDesk e inicia sessão remota
+    const pc = await repository.enrollNewAgentMachine({
+      agentUuid: 'agt-mp4-c79-01',
+      agentToken: 'tok-mp4-c79-secret',
+      unitId: 1,
+      sectorId: 1,
+      inventory: {
+        hostname: 'PC-FLUENCIA-79',
+        ip_address: '10.200.40.79',
+        agent_version: '2.14.0-native-exe',
+      },
+    });
+
+    const syncRes = await requestJson('POST', '/api/agent/remote-status', {
+      headers: {
+        'X-Agent-Uuid': 'agt-mp4-c79-01',
+        'X-Agent-Token': 'tok-mp4-c79-secret',
+      },
+      body: {
+        rustdesk_installed: true,
+        rustdesk_id: '791234567',
+        rustdesk_version: '1.3.7',
+        unattended_ready: true,
+        password: 'Mp4FluidPassword2026!',
+        sync_status: 'READY',
+        applied_config_hash: cfg8Res.data.config.config_hash,
+      },
+    });
+    assert.equal(syncRes.status, 200);
+
+    const startRes = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+      headers: { Authorization: `Bearer ${techToken}` },
+      body: { reason: 'Suporte remoto com gravação MP4 8 FPS' },
+    });
+    assert.equal(startRes.status, 201);
+    const sessionUuid = startRes.data.session.session_uuid;
+
+    // 4. Polling devolve diretiva active_remote_recording com fps=8
+    const pendingRes = await requestJson(
+      'GET',
+      '/api/agent/pending?agent_uuid=agt-mp4-c79-01&agent_version=2.14.0-native-exe',
+      {
+        headers: {
+          'X-Agent-Uuid': 'agt-mp4-c79-01',
+          'X-Agent-Token': 'tok-mp4-c79-secret',
+        },
+      }
+    );
+    assert.equal(pendingRes.status, 200);
+    assert.equal(pendingRes.data.active_remote_recording.session_uuid, sessionUuid);
+    assert.equal(Number(pendingRes.data.active_remote_recording.fps), 8);
+
+    // 5. Envia lote com 6 quadros JPEG + eventos de janela
+    const makeFakeJpeg = (seed) =>
+      Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+        Buffer.from(`JFIF_FRAME_${seed}_` + 'B'.repeat(240), 'utf8'),
+        Buffer.from([0xff, 0xd9]),
+      ]).toString('base64');
+
+    const chunkRes = await requestJson(
+      'POST',
+      `/api/agent/remote-sessions/${sessionUuid}/recording-chunk`,
+      {
+        headers: {
+          'X-Agent-Uuid': 'agt-mp4-c79-01',
+          'X-Agent-Token': 'tok-mp4-c79-secret',
+        },
+        body: {
+          frames: [0, 1, 2, 3, 4, 5].map((i) => ({
+            offset_ms: i * 125,
+            width: 1280,
+            height: 720,
+            jpeg_base64: makeFakeJpeg(i + 1),
+          })),
+          window_events: [
+            { offset_ms: 0, process_name: 'explorer', window_title: 'Área de Trabalho' },
+            { offset_ms: 375, process_name: 'chrome', window_title: 'Portal e-SUS Prefeitura' },
+          ],
+          is_final: false,
+        },
+      }
+    );
+    assert.equal(chunkRes.status, 200);
+    assert.equal(chunkRes.data.recording.frame_count, 6);
+
+    // 6. Finaliza gravação simulando FFmpeg (customTranscoder determinístico) -> gera .mp4.enc e remove .prmm.enc
+    const fakeMp4Payload = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18]),
+      Buffer.from('ftypisom\x00\x00\x02\x00isommp41', 'latin1'),
+      Buffer.from('moov_pulso_rmm_ciclo79_h264_' + 'M'.repeat(2000), 'latin1'),
+    ]);
+
+    let transcoderCalledWith = null;
+    const finalizedRec = await repository.finalizeRemoteSessionRecording(sessionUuid, {
+      customTranscoder: async ({ frames, outMp4Path, fps }) => {
+        transcoderCalledWith = { count: frames.length, fps };
+        fs.writeFileSync(outMp4Path, fakeMp4Payload);
+      },
+    });
+    assert.equal(transcoderCalledWith.count, 6);
+    assert.equal(transcoderCalledWith.fps, 8);
+    assert.equal(finalizedRec.media_format, 'MP4');
+    assert.equal(finalizedRec.status, 'READY');
+    assert.match(String(finalizedRec.sha256_hash), /^[a-f0-9]{64}$/);
+
+    // 7. Valida economia de espaço (pack .prmm.enc removido) e cifragem em disco (.mp4.enc)
+    const { packPath, mp4Path } = recordingVault.getSessionPaths(sessionUuid);
+    assert.equal(fs.existsSync(packPath), false, 'Pack bruto .prmm.enc deve ser removido após gerar .mp4.enc');
+    assert.equal(fs.existsSync(mp4Path), true, 'Arquivo cifrado .mp4.enc deve existir');
+    const rawEncDisk = fs.readFileSync(mp4Path);
+    assert.equal(
+      rawEncDisk.includes(Buffer.from('ftypisom')),
+      false,
+      'Conteúdo MP4 em disco jamais pode estar em texto claro'
+    );
+
+    // 8. Metadados do player indicam media_format=MP4 e listagem de sessões expõe recording_media_format=MP4
+    const recMetaRes = await requestJson('GET', `/api/remote/sessions/${sessionUuid}/recording`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(recMetaRes.status, 200);
+    assert.equal(recMetaRes.data.media_format, 'MP4');
+    assert.equal(recMetaRes.data.recording.media_format, 'MP4');
+    assert.equal(recMetaRes.data.window_events.length, 2);
+
+    const overviewAfter = await requestJson('GET', '/api/remote/config', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const sessionInOverview = overviewAfter.data.recent_sessions.find(
+      (s) => s.session_uuid === sessionUuid
+    );
+    assert.equal(sessionInOverview.recording_media_format, 'MP4');
+
+    // 9. RBAC + Streaming HTTP 200 & HTTP 206 Partial Content Range
+    const requestRaw = (method, urlPath, { headers = {} } = {}) =>
+      new Promise((resolve, reject) => {
+        const normHdrs = {};
+        for (const [k, v] of Object.entries(headers)) normHdrs[k.toLowerCase()] = v;
+        const req = {
+          method,
+          url: urlPath,
+          headers: normHdrs,
+          body: {},
+          socket: { remoteAddress: '127.0.0.1' },
+        };
+        const resHeaders = {};
+        const res = {
+          statusCode: 200,
+          headersSent: false,
+          writableEnded: false,
+          setHeader(k, v) {
+            resHeaders[k.toLowerCase()] = v;
+          },
+          writeHead(code, hdrs = {}) {
+            this.statusCode = code;
+            for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = v;
+          },
+          end(payload) {
+            this.writableEnded = true;
+            this.headersSent = true;
+            const buf = Buffer.isBuffer(payload)
+              ? payload
+              : typeof payload === 'string'
+                ? Buffer.from(payload, 'utf8')
+                : Buffer.alloc(0);
+            resolve({ status: this.statusCode, headers: resHeaders, buffer: buf });
+          },
+        };
+        Promise.resolve(app(req, res)).catch(reject);
+      });
+
+    const videoViewer = await requestRaw('GET', `/api/remote/sessions/${sessionUuid}/recording/video`, {
+      headers: { Authorization: `Bearer ${viewerToken}` },
+    });
+    assert.equal(videoViewer.status, 403);
+
+    const videoTech = await requestRaw('GET', `/api/remote/sessions/${sessionUuid}/recording/video`, {
+      headers: { Authorization: `Bearer ${techToken}` },
+    });
+    assert.equal(videoTech.status, 403);
+
+    const videoFull = await requestRaw('GET', `/api/remote/sessions/${sessionUuid}/recording/video`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(videoFull.status, 200);
+    assert.equal(videoFull.headers['content-type'], 'video/mp4');
+    assert.equal(videoFull.headers['accept-ranges'], 'bytes');
+    assert.equal(videoFull.buffer.equals(fakeMp4Payload), true, 'MP4 decifrado deve bater byte-a-byte');
+
+    const videoRange = await requestRaw('GET', `/api/remote/sessions/${sessionUuid}/recording/video`, {
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        Range: 'bytes=0-31',
+      },
+    });
+    assert.equal(videoRange.status, 206);
+    assert.equal(
+      videoRange.headers['content-range'],
+      `bytes 0-31/${fakeMp4Payload.length}`
+    );
+    assert.equal(videoRange.buffer.length, 32);
+    assert.equal(videoRange.buffer.equals(fakeMp4Payload.subarray(0, 32)), true);
+
+    // 10. Verificação de integridade SHA-256 + detecção de adulteração de 1 byte no .mp4.enc
+    const verifyOk = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/recording/verify`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(verifyOk.status, 200);
+    assert.equal(verifyOk.data.verification.valid, true);
+    assert.equal(verifyOk.data.verification.media_format, 'MP4');
+
+    const tampered = Buffer.from(rawEncDisk);
+    tampered[tampered.length - 1] ^= 0xff;
+    fs.writeFileSync(mp4Path, tampered);
+
+    const verifyTampered = await requestJson(
+      'POST',
+      `/api/remote/sessions/${sessionUuid}/recording/verify`,
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    );
+    assert.equal(verifyTampered.status, 200);
+    assert.equal(verifyTampered.data.verification.valid, false);
+
+    // Restaura arquivo original e audita download MP4
+    fs.writeFileSync(mp4Path, rawEncDisk);
+    const exportAuditRes = await requestJson(
+      'POST',
+      `/api/remote/sessions/${sessionUuid}/recording/audit-export`,
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: { format: 'mp4' },
+      }
+    );
+    assert.equal(exportAuditRes.status, 200);
+    assert.ok(
+      repository.auditLogs.some(
+        (l) =>
+          l.action_type === 'REMOTE_RECORDING_EXPORTED' &&
+          JSON.stringify(l.details_json || {}).includes('mp4')
+      )
+    );
   } finally {
     delete process.env.RECORDINGS_DIR;
     try { fs.rmSync(tmpRecDir, { recursive: true, force: true }); } catch {}

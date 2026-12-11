@@ -893,6 +893,9 @@ class RmmRepository {
         INDEX idx_rec_machine_time (machine_id, started_at DESC),
         INDEX idx_rec_status_retention (status, retention_until)
       ) ENGINE=InnoDB`,
+      // Ciclo #79: formato de midia MP4 H.264 fluido + padrao 8 FPS adaptativo
+      `ALTER TABLE remote_session_recordings ADD COLUMN media_format VARCHAR(16) NOT NULL DEFAULT 'FRAMES' AFTER encryption_algo`,
+      `ALTER TABLE remote_access_config MODIFY COLUMN recording_fps TINYINT UNSIGNED NOT NULL DEFAULT 8`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -5500,7 +5503,7 @@ class RmmRepository {
         try {
           const placeholders = uuids.map(() => '?').join(', ');
           const [recRows] = await this.pool.query(
-            `SELECT session_uuid, status, frame_count, file_size_bytes, duration_seconds, sha256_hash
+            `SELECT session_uuid, status, media_format, frame_count, file_size_bytes, duration_seconds, sha256_hash
                FROM remote_session_recordings
               WHERE session_uuid IN (${placeholders})`,
             uuids
@@ -5519,6 +5522,7 @@ class RmmRepository {
         return {
           ...r,
           recording_status: rec?.status || null,
+          recording_media_format: rec?.media_format || 'FRAMES',
           recording_frame_count: frameCount,
           recording_file_size_bytes: Number(rec?.file_size_bytes || 0),
           recording_duration_seconds: Number(rec?.duration_seconds || 0),
@@ -5545,6 +5549,7 @@ class RmmRepository {
         unit_name: u?.name || 'Unidade',
         sector_name: s?.name || 'Setor',
         recording_status: rec?.status || null,
+        recording_media_format: rec?.media_format || 'FRAMES',
         recording_frame_count: Number(rec?.frame_count || 0),
         recording_file_size_bytes: Number(rec?.file_size_bytes || 0),
         recording_duration_seconds: Number(rec?.duration_seconds || 0),
@@ -5586,7 +5591,7 @@ class RmmRepository {
       try {
         const placeholders = uuidList.map(() => '?').join(', ');
         const [recRows] = await this.pool.query(
-          `SELECT session_uuid, status, frame_count, duration_seconds, file_size_bytes, sha256_hash
+          `SELECT session_uuid, status, media_format, frame_count, duration_seconds, file_size_bytes, sha256_hash
              FROM remote_session_recordings
             WHERE session_uuid IN (${placeholders})`,
           uuidList
@@ -5595,7 +5600,7 @@ class RmmRepository {
           recMap.set(r.session_uuid, r);
         }
       } catch {
-        // Caso migration 21 ainda nao tenha rodado, nunca falha a trilha de auditoria
+        // Caso migration 21/22 ainda nao tenha rodado, nunca falha a trilha de auditoria
       }
     } else if (this.remoteSessionRecordings) {
       for (const suuid of uuidList) {
@@ -5613,6 +5618,7 @@ class RmmRepository {
         ...row,
         recording_session_uuid: suuid,
         recording_status: rec.status || null,
+        recording_media_format: rec.media_format || 'FRAMES',
         recording_frame_count: frameCount,
         recording_duration_seconds: Number(rec.duration_seconds || 0),
         recording_file_size_bytes: Number(rec.file_size_bytes || 0),
@@ -5639,7 +5645,7 @@ class RmmRepository {
     return this.remoteSessions.find((s) => Number(s.machine_id) === id && s.status === 'ACTIVE') || null;
   }
 
-  async ensureSessionRecordingRow(session, { fps = 1, hostname = null, machineIp = null, retentionDays = 30 } = {}) {
+  async ensureSessionRecordingRow(session, { fps = 8, hostname = null, machineIp = null, retentionDays = 30 } = {}) {
     if (!session || !session.session_uuid) return null;
     const existing = await this.getRemoteSessionRecordingByUuid(session.session_uuid);
     if (existing) return existing;
@@ -5648,14 +5654,14 @@ class RmmRepository {
     const safeRetDays = Math.min(365, Math.max(7, Math.round(Number(retentionDays) || 30)));
     const retentionUntilIso = new Date(nowMs + safeRetDays * 86400 * 1000).toISOString();
     const retentionMysql = retentionUntilIso.slice(0, 19).replace('T', ' ');
-    const safeFps = Number(fps) >= 2 ? 2 : 1;
+    const safeFps = [1, 2, 5, 8].includes(Number(fps)) ? Number(fps) : 8;
 
     if (this.mode === 'mysql') {
       await this.pool.execute(
         `INSERT IGNORE INTO remote_session_recordings (
            session_uuid, machine_id, user_id, operator_name, hostname, machine_ip,
-           status, fps, encryption_algo, storage_driver, retention_until
-         ) VALUES (?, ?, ?, ?, ?, ?, 'RECORDING', ?, 'AES-256-GCM', 'LOCAL_ENC', ?)`,
+           status, fps, encryption_algo, media_format, storage_driver, retention_until
+         ) VALUES (?, ?, ?, ?, ?, ?, 'RECORDING', ?, 'AES-256-GCM', 'FRAMES', 'LOCAL_ENC', ?)`,
         [
           session.session_uuid,
           Number(session.machine_id),
@@ -5684,6 +5690,7 @@ class RmmRepository {
       duration_seconds: 0,
       file_size_bytes: 0,
       encryption_algo: 'AES-256-GCM',
+      media_format: 'FRAMES',
       sha256_hash: null,
       storage_driver: 'LOCAL_ENC',
       storage_key: null,
@@ -5781,14 +5788,19 @@ class RmmRepository {
     return this.getRemoteSessionRecordingByUuid(session.session_uuid);
   }
 
-  async finalizeRemoteSessionRecording(sessionUuid) {
+  async finalizeRemoteSessionRecording(sessionUuid, { customTranscoder = null } = {}) {
     const existing = await this.getRemoteSessionRecordingByUuid(sessionUuid);
     if (!existing) return null;
     if (existing.status === 'EXPIRED_PURGED') return existing;
 
     const cfg = await this.getRemoteAccessConfig();
-    const fin = recordingVault.finalizeRecordingVault(sessionUuid);
+    const targetFps = existing.fps || cfg.recording_fps || 8;
+    const fin = await recordingVault.finalizeRecordingVaultAsync(sessionUuid, {
+      fps: targetFps,
+      customTranscoder,
+    });
     const nextStatus = fin.has_frames ? 'READY' : 'EMPTY';
+    const nextMediaFormat = fin.media_format === 'MP4' ? 'MP4' : 'FRAMES';
     const nowIso = new Date().toISOString();
     const retentionUntilIso = new Date(
       Date.now() + Math.max(7, Number(cfg.recording_retention_days || 30)) * 86400 * 1000
@@ -5799,6 +5811,7 @@ class RmmRepository {
       await this.pool.execute(
         `UPDATE remote_session_recordings
             SET status = ?,
+                media_format = ?,
                 frame_count = ?,
                 duration_seconds = ?,
                 file_size_bytes = ?,
@@ -5810,6 +5823,7 @@ class RmmRepository {
           WHERE session_uuid = ?`,
         [
           nextStatus,
+          nextMediaFormat,
           fin.frame_count,
           fin.duration_seconds,
           fin.file_size_bytes,
@@ -5826,6 +5840,7 @@ class RmmRepository {
     const row = this.remoteSessionRecordings.get(sessionUuid);
     if (row) {
       row.status = nextStatus;
+      row.media_format = nextMediaFormat;
       row.frame_count = fin.frame_count;
       row.duration_seconds = fin.duration_seconds;
       row.file_size_bytes = fin.file_size_bytes;

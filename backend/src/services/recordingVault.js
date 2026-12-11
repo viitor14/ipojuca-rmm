@@ -2,14 +2,17 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 const env = require('../config/env');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_FRAME_BYTES = 450 * 1024;
 const MIN_FRAME_BYTES = 64;
-const MAX_FRAMES_PER_CHUNK = 25;
-const MAX_FRAMES_PER_SESSION = 7200; // ate 2h a 1 FPS ou 1h a 2 FPS
+const MAX_FRAMES_PER_CHUNK = 32;
+const MAX_FRAMES_PER_SESSION = 28800; // ate 1h continua a 8 FPS (ou 3h+ tipico adaptativo)
 const MAX_WINDOW_EVENTS_PER_SESSION = 500;
+
+let cachedFfmpegAvailable = null;
 
 function createRecordingError(message, statusCode = 400) {
   const err = new Error(message);
@@ -57,6 +60,7 @@ function getSessionPaths(sessionUuid) {
     cleanUuid,
     dir,
     packPath: path.join(dir, `${cleanUuid}.prmm.enc`),
+    mp4Path: path.join(dir, `${cleanUuid}.mp4.enc`),
     manifestPath: path.join(dir, `${cleanUuid}.manifest.enc`),
   };
 }
@@ -177,20 +181,73 @@ function computeCanonicalManifestHash(packPath, frames = []) {
   return hasher.digest('hex');
 }
 
-function getSessionDiskUsageBytes(sessionUuid) {
-  const { packPath, manifestPath } = getSessionPaths(sessionUuid);
-  let total = 0;
-  try {
-    if (fs.existsSync(packPath)) total += fs.statSync(packPath).size;
-  } catch {
-    // ignore
+function computeCanonicalMp4Hash(mp4Path, mp4Meta) {
+  const hasher = crypto.createHash('sha256');
+  hasher.update('pulso-rmm-recording-mp4-sha256-v1|');
+  if (fs.existsSync(mp4Path)) {
+    hasher.update(fs.readFileSync(mp4Path));
   }
-  try {
-    if (fs.existsSync(manifestPath)) total += fs.statSync(manifestPath).size;
-  } catch {
-    // ignore
+  hasher.update(
+    `|${mp4Meta.byte_length}:${mp4Meta.iv_hex}:${mp4Meta.tag_hex}:${mp4Meta.plain_sha256}:${mp4Meta.frame_count}:${mp4Meta.duration_seconds}`
+  );
+  return hasher.digest('hex');
+}
+
+function getSessionDiskUsageBytes(sessionUuid) {
+  const { packPath, mp4Path, manifestPath } = getSessionPaths(sessionUuid);
+  let total = 0;
+  for (const p of [packPath, mp4Path, manifestPath]) {
+    try {
+      if (fs.existsSync(p)) total += fs.statSync(p).size;
+    } catch {
+      // ignore
+    }
   }
   return total;
+}
+
+function checkFfmpegAvailable() {
+  if (cachedFfmpegAvailable !== null) return Promise.resolve(cachedFfmpegAvailable);
+  return new Promise((resolve) => {
+    execFile('ffmpeg', ['-version'], { timeout: 5000 }, (err) => {
+      cachedFfmpegAvailable = !err;
+      resolve(cachedFfmpegAvailable);
+    });
+  });
+}
+
+function runFfmpegConcatToMp4(concatFilePath, outputMp4Path, targetFps = 8) {
+  const safeFps = Math.min(12, Math.max(2, Math.round(Number(targetFps) || 8)));
+  const args = [
+    '-y',
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    concatFilePath,
+    '-vf',
+    `scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=${safeFps}`,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-tune',
+    'stillimage',
+    '-crf',
+    '28',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    outputMp4Path,
+  ];
+  return new Promise((resolve, reject) => {
+    execFile('ffmpeg', args, { timeout: 120000, maxBuffer: 4 * 1024 * 1024 }, (err) => {
+      if (err) return reject(err);
+      return resolve(outputMp4Path);
+    });
+  });
 }
 
 /**
@@ -212,11 +269,28 @@ function appendRecordingChunk(sessionUuid, { frames = [], windowEvents = [] } = 
   }
   if (!manifest) {
     manifest = {
-      version: 1,
+      version: 2,
       session_uuid: cleanUuid,
+      media_format: 'FRAMES',
       encryption_algo: 'AES-256-GCM',
       frames: [],
       window_events: [],
+    };
+  }
+
+  // Se ja foi transcodificada para MP4 e nao ha pack de frames ativo, apenas atualiza eventos de janela
+  if (manifest.media_format === 'MP4' && !fs.existsSync(packPath)) {
+    manifest.window_events = sanitizeWindowEvents(windowEvents, manifest.window_events);
+    saveEncryptedManifest(manifestPath, cleanUuid, manifest);
+    return {
+      session_uuid: cleanUuid,
+      added_frames: 0,
+      media_format: 'MP4',
+      frame_count: Number(manifest.mp4_meta?.frame_count || 0),
+      duration_seconds: Number(manifest.mp4_meta?.duration_seconds || 0),
+      file_size_bytes: getSessionDiskUsageBytes(cleanUuid),
+      window_events: manifest.window_events,
+      storage_key: `${cleanUuid}.mp4.enc`,
     };
   }
 
@@ -273,6 +347,7 @@ function appendRecordingChunk(sessionUuid, { frames = [], windowEvents = [] } = 
     }
   }
 
+  manifest.media_format = 'FRAMES';
   manifest.window_events = sanitizeWindowEvents(windowEvents, manifest.window_events);
   const manifestSize = saveEncryptedManifest(manifestPath, cleanUuid, manifest);
   const totalBytes = currentOffset + manifestSize;
@@ -281,6 +356,7 @@ function appendRecordingChunk(sessionUuid, { frames = [], windowEvents = [] } = 
   return {
     session_uuid: cleanUuid,
     added_frames: addedFrames,
+    media_format: 'FRAMES',
     frame_count: manifest.frames.length,
     duration_seconds: Math.max(0, Math.ceil(maxOffsetMs / 1000)),
     file_size_bytes: totalBytes,
@@ -290,13 +366,14 @@ function appendRecordingChunk(sessionUuid, { frames = [], windowEvents = [] } = 
 }
 
 /**
- * Finaliza a gravação e gera o selo criptográfico SHA-256 definitivo (Chain of Custody).
+ * Finalizacao sincrona em modo FRAMES (fallback imediato caso FFmpeg nao esteja disponivel).
  */
 function finalizeRecordingVault(sessionUuid) {
-  const { cleanUuid, packPath, manifestPath } = getSessionPaths(sessionUuid);
+  const { cleanUuid, packPath, mp4Path, manifestPath } = getSessionPaths(sessionUuid);
   if (!fs.existsSync(manifestPath)) {
     return {
       has_frames: false,
+      media_format: 'FRAMES',
       frame_count: 0,
       duration_seconds: 0,
       file_size_bytes: 0,
@@ -306,11 +383,28 @@ function finalizeRecordingVault(sessionUuid) {
     };
   }
   const manifest = loadEncryptedManifest(cleanUuid);
-  const frames = Array.isArray(manifest?.frames) ? manifest.frames : [];
+  if (manifest.media_format === 'MP4' && manifest.mp4_meta && fs.existsSync(mp4Path)) {
+    const sha256Hash = computeCanonicalMp4Hash(mp4Path, manifest.mp4_meta);
+    return {
+      has_frames: true,
+      media_format: 'MP4',
+      frame_count: Number(manifest.mp4_meta.frame_count || 0),
+      duration_seconds: Math.max(1, Number(manifest.mp4_meta.duration_seconds || 1)),
+      file_size_bytes: getSessionDiskUsageBytes(cleanUuid),
+      sha256_hash: sha256Hash,
+      window_events: manifest.window_events || [],
+      storage_key: `${cleanUuid}.mp4.enc`,
+    };
+  }
+
+  const frames = Array.isArray(manifest?.frames)
+    ? [...manifest.frames].sort((a, b) => Number(a.offset_ms || 0) - Number(b.offset_ms || 0) || Number(a.seq || 0) - Number(b.seq || 0))
+    : [];
   if (frames.length === 0) {
     deleteSessionRecordingFiles(cleanUuid);
     return {
       has_frames: false,
+      media_format: 'FRAMES',
       frame_count: 0,
       duration_seconds: 0,
       file_size_bytes: 0,
@@ -325,6 +419,7 @@ function finalizeRecordingVault(sessionUuid) {
 
   return {
     has_frames: true,
+    media_format: 'FRAMES',
     frame_count: frames.length,
     duration_seconds: Math.max(1, Math.ceil(maxOffsetMs / 1000)),
     file_size_bytes: totalBytes,
@@ -334,21 +429,208 @@ function finalizeRecordingVault(sessionUuid) {
   };
 }
 
+/**
+ * Finalizacao assincrona (Ciclo #79): compila os frames capturados em video real MP4 H.264
+ * respeitando a duracao exata de cada quadro (VFR concat), cifra em AES-256-GCM (<uuid>.mp4.enc),
+ * descarta o arquivo bruto .prmm.enc (economia de ~80% na VPS) e sela com SHA-256.
+ * Se FFmpeg nao estiver instalado (ex.: dev Windows), preserva automaticamente modo FRAMES.
+ */
+async function finalizeRecordingVaultAsync(sessionUuid, { fps = 8, customTranscoder = null } = {}) {
+  const { cleanUuid, dir, packPath, mp4Path, manifestPath } = getSessionPaths(sessionUuid);
+  if (!fs.existsSync(manifestPath)) {
+    return finalizeRecordingVault(cleanUuid);
+  }
+  const manifest = loadEncryptedManifest(cleanUuid);
+
+  // Ja compilado em MP4 e sem novos quadros brutos pendentes
+  if (manifest.media_format === 'MP4' && manifest.mp4_meta && fs.existsSync(mp4Path) && !fs.existsSync(packPath)) {
+    return finalizeRecordingVault(cleanUuid);
+  }
+
+  const frames = Array.isArray(manifest?.frames)
+    ? [...manifest.frames].sort((a, b) => Number(a.offset_ms || 0) - Number(b.offset_ms || 0) || Number(a.seq || 0) - Number(b.seq || 0))
+    : [];
+  if (frames.length === 0 || !fs.existsSync(packPath)) {
+    return finalizeRecordingVault(cleanUuid);
+  }
+
+  const canTranscode = typeof customTranscoder === 'function' ? true : await checkFfmpegAvailable();
+  if (!canTranscode) {
+    return finalizeRecordingVault(cleanUuid);
+  }
+
+  const workDir = path.join(dir, `.tmp-mp4-${cleanUuid}-${process.pid}-${Date.now()}`);
+  try {
+    fs.mkdirSync(workDir, { recursive: true, mode: 0o700 });
+    const concatLines = [];
+    const fd = fs.openSync(packPath, 'r');
+    try {
+      for (let i = 0; i < frames.length; i += 1) {
+        const meta = frames[i];
+        const cipherBuf = Buffer.alloc(meta.byte_length);
+        const bytesRead = fs.readSync(fd, cipherBuf, 0, meta.byte_length, meta.byte_offset);
+        if (bytesRead !== meta.byte_length) {
+          throw new Error(`Quadro #${meta.seq} truncado durante transcodificação.`);
+        }
+        const plainJpeg = decryptBufferGcm(cipherBuf, meta.iv_hex, meta.tag_hex, `frame:${cleanUuid}:${meta.seq}`);
+        const fileName = `f${String(i + 1).padStart(6, '0')}.jpg`;
+        fs.writeFileSync(path.join(workDir, fileName), plainJpeg, { mode: 0o600 });
+
+        const nextMeta = frames[i + 1];
+        const durSec = nextMeta
+          ? Math.max(0.08, Math.min(30.0, (Number(nextMeta.offset_ms || 0) - Number(meta.offset_ms || 0)) / 1000))
+          : 0.5;
+        concatLines.push(`file '${fileName}'`);
+        concatLines.push(`duration ${durSec.toFixed(3)}`);
+      }
+      // Regra oficial do demuxer concat do FFmpeg: repetir o ultimo arquivo sem duration
+      const lastFile = `f${String(frames.length).padStart(6, '0')}.jpg`;
+      concatLines.push(`file '${lastFile}'`);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    const concatPath = path.join(workDir, 'concat.txt');
+    const outMp4Path = path.join(workDir, 'output.mp4');
+    fs.writeFileSync(concatPath, concatLines.join('\n') + '\n', { mode: 0o600 });
+
+    if (typeof customTranscoder === 'function') {
+      await customTranscoder({ workDir, concatPath, outMp4Path, frames, fps });
+    } else {
+      await runFfmpegConcatToMp4(concatPath, outMp4Path, fps);
+    }
+
+    if (!fs.existsSync(outMp4Path)) {
+      throw new Error('Transcodificação não gerou arquivo MP4 de saída.');
+    }
+    const mp4Buf = fs.readFileSync(outMp4Path);
+    if (!mp4Buf || mp4Buf.length < 64) {
+      throw new Error('Arquivo MP4 gerado está vazio ou inválido.');
+    }
+
+    const plainSha256 = crypto.createHash('sha256').update(mp4Buf).digest('hex');
+    const enc = encryptBufferGcm(mp4Buf, `mp4:${cleanUuid}`);
+    const tmpEncPath = `${mp4Path}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpEncPath, enc.ciphertext, { mode: 0o600 });
+    fs.renameSync(tmpEncPath, mp4Path);
+
+    const maxOffsetMs = frames.reduce((mx, f) => Math.max(mx, Number(f.offset_ms || 0)), 0);
+    const durationSec = Math.max(1, Math.ceil((maxOffsetMs + 500) / 1000));
+    const firstFrame = frames[0] || {};
+    const mp4Meta = {
+      byte_length: enc.ciphertext.length,
+      plain_size_bytes: mp4Buf.length,
+      iv_hex: enc.ivHex,
+      tag_hex: enc.tagHex,
+      plain_sha256: plainSha256,
+      fps: Math.min(12, Math.max(2, Math.round(Number(fps) || 8))),
+      width: Number(firstFrame.width || 1280),
+      height: Number(firstFrame.height || 720),
+      frame_count: frames.length,
+      duration_seconds: durationSec,
+      duration_ms: Math.max(500, maxOffsetMs + 500),
+    };
+
+    const nextManifest = {
+      version: 2,
+      session_uuid: cleanUuid,
+      media_format: 'MP4',
+      encryption_algo: 'AES-256-GCM',
+      mp4_meta: mp4Meta,
+      frames: [],
+      window_events: manifest.window_events || [],
+    };
+    saveEncryptedManifest(manifestPath, cleanUuid, nextManifest);
+
+    // Remove o pack bruto de frames JPEG para liberar ~80% de disco na VPS imediatamente
+    try {
+      if (fs.existsSync(packPath)) fs.unlinkSync(packPath);
+    } catch {
+      // ignore
+    }
+
+    const sha256Hash = computeCanonicalMp4Hash(mp4Path, mp4Meta);
+    const totalBytes = getSessionDiskUsageBytes(cleanUuid);
+    return {
+      has_frames: true,
+      media_format: 'MP4',
+      frame_count: frames.length,
+      duration_seconds: durationSec,
+      file_size_bytes: totalBytes,
+      sha256_hash: sha256Hash,
+      window_events: nextManifest.window_events,
+      storage_key: `${cleanUuid}.mp4.enc`,
+    };
+  } catch {
+    // Fallback seguro: nunca perde evidencia caso ffmpeg falhe — mantem modo FRAMES integro!
+    return finalizeRecordingVault(cleanUuid);
+  } finally {
+    try {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function readRecordingPlaybackIndex(sessionUuid) {
-  const { cleanUuid, manifestPath } = getSessionPaths(sessionUuid);
+  const { cleanUuid, manifestPath, mp4Path } = getSessionPaths(sessionUuid);
   if (!fs.existsSync(manifestPath)) return null;
   const manifest = loadEncryptedManifest(cleanUuid);
+  const isMp4 = manifest.media_format === 'MP4' && Boolean(manifest.mp4_meta) && fs.existsSync(mp4Path);
   return {
     session_uuid: cleanUuid,
+    media_format: isMp4 ? 'MP4' : 'FRAMES',
     encryption_algo: manifest.encryption_algo || 'AES-256-GCM',
-    frames: (manifest.frames || []).map((f) => ({
-      seq: f.seq,
-      offset_ms: f.offset_ms,
-      width: f.width,
-      height: f.height,
-    })),
+    mp4_meta: isMp4
+      ? {
+          width: manifest.mp4_meta.width,
+          height: manifest.mp4_meta.height,
+          fps: manifest.mp4_meta.fps,
+          duration_seconds: manifest.mp4_meta.duration_seconds,
+          frame_count: manifest.mp4_meta.frame_count,
+          plain_size_bytes: manifest.mp4_meta.plain_size_bytes,
+        }
+      : null,
+    frames: isMp4
+      ? []
+      : (manifest.frames || []).map((f) => ({
+          seq: f.seq,
+          offset_ms: f.offset_ms,
+          width: f.width,
+          height: f.height,
+        })),
     window_events: manifest.window_events || [],
   };
+}
+
+function readDecryptedMp4(sessionUuid) {
+  const { cleanUuid, mp4Path, manifestPath } = getSessionPaths(sessionUuid);
+  if (!fs.existsSync(manifestPath) || !fs.existsSync(mp4Path)) {
+    throw createRecordingError('Vídeo MP4 não encontrado ou já expurgado.', 404);
+  }
+  const manifest = loadEncryptedManifest(cleanUuid);
+  if (manifest.media_format !== 'MP4' || !manifest.mp4_meta) {
+    throw createRecordingError('Esta gravação está armazenada em modo quadros (FRAMES), sem vídeo MP4.', 404);
+  }
+  const cipherBuf = fs.readFileSync(mp4Path);
+  if (cipherBuf.length !== manifest.mp4_meta.byte_length) {
+    throw createRecordingError('Arquivo MP4 criptografado truncado ou adulterado.', 422);
+  }
+  try {
+    const plainMp4 = decryptBufferGcm(
+      cipherBuf,
+      manifest.mp4_meta.iv_hex,
+      manifest.mp4_meta.tag_hex,
+      `mp4:${cleanUuid}`
+    );
+    return {
+      buffer: plainMp4,
+      meta: manifest.mp4_meta,
+    };
+  } catch {
+    throw createRecordingError('Falha na verificação criptográfica AES-256-GCM do vídeo MP4 (possível adulteração).', 422);
+  }
 }
 
 function readDecryptedFrame(sessionUuid, seqNumber) {
@@ -389,9 +671,9 @@ function readDecryptedFrame(sessionUuid, seqNumber) {
 }
 
 function verifyRecordingIntegrity(sessionUuid, expectedSha256 = null) {
-  const { cleanUuid, packPath, manifestPath } = getSessionPaths(sessionUuid);
+  const { cleanUuid, packPath, mp4Path, manifestPath } = getSessionPaths(sessionUuid);
   const verifiedAt = new Date().toISOString();
-  if (!fs.existsSync(manifestPath) || !fs.existsSync(packPath)) {
+  if (!fs.existsSync(manifestPath)) {
     return {
       valid: false,
       reason: 'Arquivos de gravação ausentes no volume de armazenamento (expurgados ou removidos).',
@@ -418,7 +700,97 @@ function verifyRecordingIntegrity(sessionUuid, expectedSha256 = null) {
     };
   }
 
-  const frames = Array.isArray(manifest?.frames) ? manifest.frames : [];
+  // Modo MP4 H.264 criptografado (Ciclo #79)
+  if (manifest.media_format === 'MP4' && manifest.mp4_meta) {
+    const totalFrames = Number(manifest.mp4_meta.frame_count || 0);
+    if (!fs.existsSync(mp4Path)) {
+      return {
+        valid: false,
+        reason: 'Arquivo de vídeo MP4 criptografado ausente no volume.',
+        expected_sha256: expectedSha256 || null,
+        computed_sha256: null,
+        verified_frames: 0,
+        total_frames: totalFrames,
+        verified_at: verifiedAt,
+      };
+    }
+    const computedSha256 = computeCanonicalMp4Hash(mp4Path, manifest.mp4_meta);
+    if (expectedSha256) {
+      const expBuf = Buffer.from(String(expectedSha256).toLowerCase(), 'utf8');
+      const cmpBuf = Buffer.from(computedSha256.toLowerCase(), 'utf8');
+      if (expBuf.length !== cmpBuf.length || !crypto.timingSafeEqual(expBuf, cmpBuf)) {
+        return {
+          valid: false,
+          reason: 'Divergência no selo SHA-256: o vídeo MP4 criptografado foi modificado após o encerramento da sessão.',
+          expected_sha256: String(expectedSha256).toLowerCase(),
+          computed_sha256: computedSha256,
+          verified_frames: 0,
+          total_frames: totalFrames,
+          verified_at: verifiedAt,
+        };
+      }
+    }
+    try {
+      const cipherBuf = fs.readFileSync(mp4Path);
+      const plainMp4 = decryptBufferGcm(
+        cipherBuf,
+        manifest.mp4_meta.iv_hex,
+        manifest.mp4_meta.tag_hex,
+        `mp4:${cleanUuid}`
+      );
+      const plainHash = crypto.createHash('sha256').update(plainMp4).digest('hex');
+      if (manifest.mp4_meta.plain_sha256 && plainHash !== manifest.mp4_meta.plain_sha256) {
+        return {
+          valid: false,
+          media_format: 'MP4',
+          reason: 'Hash interno do vídeo MP4 decifrado não confere.',
+          expected_sha256: expectedSha256 || computedSha256,
+          computed_sha256: computedSha256,
+          verified_frames: 0,
+          total_frames: totalFrames,
+          verified_at: verifiedAt,
+        };
+      }
+      return {
+        valid: true,
+        media_format: 'MP4',
+        reason: 'Integridade criptográfica do vídeo MP4 H.264 (AES-256-GCM + selo SHA-256) verificada com sucesso (zero adulterações).',
+        expected_sha256: expectedSha256 ? String(expectedSha256).toLowerCase() : computedSha256,
+        computed_sha256: computedSha256,
+        verified_frames: totalFrames,
+        total_frames: totalFrames,
+        verified_at: verifiedAt,
+      };
+    } catch {
+      return {
+        valid: false,
+        media_format: 'MP4',
+        reason: 'Tag AES-256-GCM inválida no vídeo MP4 (adulteração detectada).',
+        expected_sha256: expectedSha256 || computedSha256,
+        computed_sha256: computedSha256,
+        verified_frames: 0,
+        total_frames: totalFrames,
+        verified_at: verifiedAt,
+      };
+    }
+  }
+
+  // Modo FRAMES (legado Ciclo #78 ou ambiente sem FFmpeg)
+  if (!fs.existsSync(packPath)) {
+    return {
+      valid: false,
+      reason: 'Arquivo de quadros ausente no volume de armazenamento.',
+      expected_sha256: expectedSha256 || null,
+      computed_sha256: null,
+      verified_frames: 0,
+      total_frames: 0,
+      verified_at: verifiedAt,
+    };
+  }
+
+  const frames = Array.isArray(manifest?.frames)
+    ? [...manifest.frames].sort((a, b) => Number(a.offset_ms || 0) - Number(b.offset_ms || 0) || Number(a.seq || 0) - Number(b.seq || 0))
+    : [];
   const computedSha256 = computeCanonicalManifestHash(packPath, frames);
 
   if (expectedSha256) {
@@ -437,7 +809,6 @@ function verifyRecordingIntegrity(sessionUuid, expectedSha256 = null) {
     }
   }
 
-  // Valida criptograficamente cada quadro (tag AES-256-GCM + AAD + SHA-256 do JPEG)
   let verifiedFrames = 0;
   const fd = fs.openSync(packPath, 'r');
   try {
@@ -500,8 +871,8 @@ function verifyRecordingIntegrity(sessionUuid, expectedSha256 = null) {
 function deleteSessionRecordingFiles(sessionUuid) {
   let freedBytes = 0;
   try {
-    const { packPath, manifestPath } = getSessionPaths(sessionUuid);
-    for (const p of [packPath, manifestPath]) {
+    const { packPath, mp4Path, manifestPath } = getSessionPaths(sessionUuid);
+    for (const p of [packPath, mp4Path, manifestPath]) {
       if (fs.existsSync(p)) {
         try {
           freedBytes += fs.statSync(p).size;
@@ -526,9 +897,12 @@ module.exports = {
   assertValidSessionUuid,
   resolveRecordingsDir,
   getSessionPaths,
+  checkFfmpegAvailable,
   appendRecordingChunk,
   finalizeRecordingVault,
+  finalizeRecordingVaultAsync,
   readRecordingPlaybackIndex,
+  readDecryptedMp4,
   readDecryptedFrame,
   verifyRecordingIntegrity,
   deleteSessionRecordingFiles,

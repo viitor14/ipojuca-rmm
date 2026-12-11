@@ -412,6 +412,23 @@ export const rmmApi = {
     }
     return res.blob();
   },
+  async fetchRemoteRecordingVideoBlob(token, sessionUuid) {
+    const res = await fetch(
+      `${API_BASE}/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording/video`,
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }
+    );
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data.error || `Falha ao carregar vídeo MP4 (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return res.blob();
+  },
   verifyRemoteSessionRecording(token, sessionUuid) {
     return request(`/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording/verify`, {
       method: 'POST',

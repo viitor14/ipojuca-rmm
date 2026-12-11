@@ -1616,17 +1616,23 @@ export function MonitoringAuditView({
                               log.has_recording &&
                               log.recording_session_uuid && (
                                 <div style={{ marginTop: 6 }}>
-                                  <MiniBtn
-                                    type="button"
-                                    data-audit-watch-recording={log.recording_session_uuid}
-                                    onClick={() => setRecordingModalUuid(log.recording_session_uuid)}
-                                    title={`Assistir gravação criptografada AES-256-GCM (${log.recording_frame_count || 0} quadros)`}
-                                  >
-                                    <IconPlay size={11} />
-                                    <span>
-                                      Assistir gravação ({log.recording_frame_count || 0}q)
-                                    </span>
-                                  </MiniBtn>
+                                    <MiniBtn
+                                      type="button"
+                                      data-audit-watch-recording={log.recording_session_uuid}
+                                      onClick={() => setRecordingModalUuid(log.recording_session_uuid)}
+                                      title={
+                                        log.recording_media_format === 'MP4'
+                                          ? 'Assistir vídeo MP4 H.264 criptografado AES-256-GCM'
+                                          : `Assistir gravação criptografada AES-256-GCM (${log.recording_frame_count || 0} quadros)`
+                                      }
+                                    >
+                                      <IconPlay size={11} />
+                                      <span>
+                                        {log.recording_media_format === 'MP4'
+                                          ? 'Assistir vídeo (MP4)'
+                                          : `Assistir gravação (${log.recording_frame_count || 0}q)`}
+                                      </span>
+                                    </MiniBtn>
                                 </div>
                               )}
                             {isAdmin &&
