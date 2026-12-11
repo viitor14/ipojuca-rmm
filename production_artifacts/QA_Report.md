@@ -1468,3 +1468,25 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MonitoringAuditView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`42/42` + `QA_CICLO83_ALL_PASS`)**.
+
+---
+
+## Ciclo #84 — Redesign Editorial dos Cards de Unidade no Painel Rede (`design-taste-frontend`) (`@lead` + `@designer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Suíte automatizada backend (`42/42` testes, `fail 0`, `8,56s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless multi-viewport (`qa_ciclo84_network_cards.mjs`) em `1440×900`, `1280×760` e `390×844` com inspeção visual real (`ciclo84_network_cards_1280.png`, `ciclo84_network_cards_390.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-216` a `CA-220`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-216** | Fim das abreviações crípticas (`crít`, `aten`, `off >24h`, `rede (X alerta)`) e de siglas truncadas em caixa alta nos subtítulos | Chrome E2E (`C84_NOTEBOOK_1280`: `hasNoCrypticAbbrev`, `hasPlainPortuguese`) | Português claro em 100% dos cards, cabeçalhos de bairro e Modo TV (`7 de 12 estações online`, `2 críticos`, `1 em atenção`, `3 parados >24h`, `2 desligados`, `7 ativos de rede`, `3 com alerta`, `Consumo elétrico`) | **APROVADO** |
+| **CA-217** | Percentual de disponibilidade sempre ancorado à direita acima da barra; barras e linhas niveladas entre cards da mesma fileira | Chrome E2E (`pctAlignedWithCopy: true`, `camelaBarsLevelDiff: 0`) + inspeção visual | `0 px` de desalinhamento vertical entre `Policlínica Camela`, `USF 16` e `USF 12`; percentual nunca mais quebra órfão para outra linha | **APROVADO** |
+| **CA-218** | Separação estrutural nítida entre Estações, Ativos de Rede (`IconWifi`) e Consumo Elétrico (`IconPower`) | Inspeção visual real (`ciclo84_network_cards_1280.png`, `ciclo84_network_cards_390.png`) | Três domínios claramente separados em camadas próprias com divisor hairline sutil | **APROVADO** |
+| **CA-219** | Preservação de busca por sigla (`POLICLINICA-CAME`), filtros, ordenação, `Abrir mapa 3D` e `Chat (N)` | Chrome E2E (`C84_SEARCH_CODE_1440: matchingCards = 1`) | Busca por código interno mantida mesmo ocultando a sigla truncada do subtítulo (preservada no `title` tooltip) | **APROVADO** |
+| **CA-220** | Zero regressão, build limpo e zero overflow horizontal em desktop (`1440`), notebook (`1280`) e mobile (`390`) | `42/42` backend PASS + `vite build` + Chrome E2E | **42/42 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0` nas 3 resoluções, `QA_CICLO84_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `frontend/src/components/NetworkOverviewView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@designer`):** **100% APROVADO (`42/42` + `QA_CICLO84_ALL_PASS`)**.

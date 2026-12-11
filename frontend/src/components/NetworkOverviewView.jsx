@@ -16,10 +16,12 @@ import {
   IconMoon,
   IconPause,
   IconPlay,
+  IconPower,
   IconRefresh,
   IconSearch,
   IconSun,
   IconTv,
+  IconWifi,
 } from './Icons';
 import {
   NO_NEIGHBORHOOD_KEY,
@@ -59,36 +61,42 @@ function getUnitStatusPresentation(health) {
       return {
         label: 'Crítico',
         color: OPERATIONAL_VISUALS.CRITICAL.text,
+        pillBg: 'rgba(220, 38, 38, 0.09)',
         stripe: OPERATIONAL_VISUALS.CRITICAL.accent,
       };
     case 'OFFLINE_24H':
       return {
         label: 'Offline >24h',
         color: OPERATIONAL_VISUALS.OFFLINE_24H.text,
+        pillBg: 'rgba(234, 88, 12, 0.09)',
         stripe: OPERATIONAL_VISUALS.OFFLINE_24H.beacon,
       };
     case 'WARNING':
       return {
         label: 'Atenção',
         color: OPERATIONAL_VISUALS.WARNING.text,
+        pillBg: 'rgba(217, 119, 6, 0.11)',
         stripe: OPERATIONAL_VISUALS.WARNING.accent,
       };
     case 'OFFLINE':
       return {
         label: 'Offline',
-        color: OPERATIONAL_VISUALS.OFFLINE.text,
+        color: '#475569',
+        pillBg: 'rgba(100, 116, 139, 0.11)',
         stripe: null,
       };
     case 'EMPTY':
       return {
         label: 'Sem estações',
         color: '#5B655F',
+        pillBg: 'rgba(91, 101, 95, 0.09)',
         stripe: null,
       };
     default:
       return {
         label: 'Saudável',
         color: OPERATIONAL_VISUALS.NORMAL.text,
+        pillBg: 'rgba(45, 106, 79, 0.10)',
         stripe: null,
       };
   }
@@ -512,12 +520,13 @@ const NeighborhoodHead = styled.div`
 
 const UnitsGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
   align-items: stretch;
 
   @media (max-width: 639px) {
     grid-template-columns: 1fr;
+    gap: 12px;
   }
 `;
 
@@ -527,10 +536,10 @@ const UnitCard = styled.article`
   border-left: ${({ $stripe, theme }) =>
     $stripe ? `3px solid ${$stripe}` : `1px solid ${theme.colors.borderSubtle}`};
   border-radius: ${({ theme }) => theme.radius.md};
-  padding: 14px 15px 11px;
+  padding: 16px 18px 13px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   transition:
     transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
     border-color 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -538,8 +547,9 @@ const UnitCard = styled.article`
 
   &:hover {
     transform: translateY(-2px);
-    border-color: ${({ $stripe, theme }) => $stripe || theme.colors.borderStrong};
-    box-shadow: 0 8px 22px rgba(30, 36, 32, 0.08);
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+    border-left-color: ${({ $stripe, theme }) => $stripe || theme.colors.borderStrong};
+    box-shadow: 0 8px 22px rgba(30, 36, 32, 0.07);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -559,35 +569,78 @@ const UnitCard = styled.article`
   .uc-title-wrap {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
     min-width: 0;
+    flex: 1;
   }
 
   .uc-name {
-    font-size: 0.88rem;
+    font-size: 0.94rem;
     font-weight: 700;
+    line-height: 1.25;
     color: ${({ theme }) => theme.colors.textPrimary};
-    letter-spacing: -0.015em;
+    letter-spacing: -0.018em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .uc-sub {
-    font-size: 0.72rem;
+    font-size: 0.74rem;
     color: ${({ theme }) => theme.colors.textSecondary};
     font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .uc-state {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    font-family: ${({ theme }) => theme.fonts.mono};
-    font-size: 0.68rem;
-    font-weight: 700;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: ${({ $pillBg }) => $pillBg || 'rgba(45, 106, 79, 0.10)'};
     color: ${({ $stateColor }) => $stateColor || '#1B4332'};
+    font-size: 0.71rem;
+    font-weight: 600;
     white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .uc-avail-block {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .uc-avail-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .uc-avail-copy {
+    font-size: 0.79rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+
+    strong {
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+  }
+
+  .uc-avail-pct {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.96rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: ${({ $pctColor, theme }) => $pctColor || theme.colors.textPrimary};
     flex-shrink: 0;
   }
 
@@ -604,43 +657,143 @@ const UnitCard = styled.article`
     transition: width 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .uc-metrics {
+  .uc-tags {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 22px;
+  }
+
+  .uc-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+
+    i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+  }
+
+  .uc-tag--crit {
+    background: rgba(220, 38, 38, 0.08);
+    color: ${OPERATIONAL_VISUALS.CRITICAL.text};
+    i { background: ${OPERATIONAL_VISUALS.CRITICAL.accent}; }
+  }
+
+  .uc-tag--warn {
+    background: rgba(217, 119, 6, 0.10);
+    color: ${OPERATIONAL_VISUALS.WARNING.text};
+    i { background: ${OPERATIONAL_VISUALS.WARNING.accent}; }
+  }
+
+  .uc-tag--off24 {
+    background: rgba(234, 88, 12, 0.09);
+    color: ${OPERATIONAL_VISUALS.OFFLINE_24H.text};
+    i { background: ${OPERATIONAL_VISUALS.OFFLINE_24H.beacon}; }
+  }
+
+  .uc-tag--off {
+    background: rgba(100, 116, 139, 0.10);
+    color: #475569;
+    i { background: #94A3B8; }
+  }
+
+  .uc-healthy-note {
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: ${OPERATIONAL_VISUALS.NORMAL.text};
+  }
+
+  .uc-empty-note {
+    font-size: 0.76rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .uc-infra {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(30, 36, 32, 0.07);
+  }
+
+  .uc-infra-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-family: ${({ theme }) => theme.fonts.mono};
-    font-variant-numeric: tabular-nums;
-    font-size: 0.72rem;
-    color: ${({ theme }) => theme.colors.textSecondary};
-    flex-wrap: wrap;
+    font-size: 0.75rem;
+    line-height: 1.3;
   }
 
-  .uc-metrics-left {
+  .uc-ir-left {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-weight: 500;
+    min-width: 0;
+
+    svg {
+      flex-shrink: 0;
+      opacity: 0.75;
+    }
   }
 
-  .uc-m-crit {
+  .uc-ir-right {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .uc-ir-energy {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.73rem;
+    font-variant-numeric: tabular-nums;
+    color: ${({ theme }) => theme.colors.textSecondary};
+
+    strong {
+      color: ${({ theme }) => theme.colors.brandPrimary};
+      font-weight: 700;
+    }
+  }
+
+  .uc-ir-alert {
+    font-size: 0.72rem;
+    font-weight: 700;
     color: ${OPERATIONAL_VISUALS.CRITICAL.text};
-    font-weight: 700;
   }
 
-  .uc-m-warn {
+  .uc-ir-warn {
+    font-size: 0.72rem;
+    font-weight: 700;
     color: ${OPERATIONAL_VISUALS.WARNING.text};
-    font-weight: 700;
   }
 
-  .uc-m-off24 {
-    color: ${OPERATIONAL_VISUALS.OFFLINE_24H.text};
-    font-weight: 700;
+  .uc-ir-ok {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${OPERATIONAL_VISUALS.NORMAL.text};
   }
 
   .uc-foot {
     margin-top: auto;
-    padding-top: 9px;
+    padding-top: 10px;
     border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
     display: flex;
     align-items: center;
@@ -1514,21 +1667,22 @@ export function NetworkOverviewView({
                     </div>
                     <div className="tvc-stats">
                       <span>
-                        {summary.online}/{summary.total} on
+                        {summary.online} de {summary.total} online
                       </span>
                       {summary.critical > 0 && (
                         <span style={{ color: tvDark ? '#FCA5A5' : '#991B1B' }}>
-                          {summary.critical} crít
+                          {summary.critical} {summary.critical === 1 ? 'crítico' : 'críticos'}
                         </span>
                       )}
                       {summary.offline24h > 0 && (
                         <span style={{ color: tvDark ? '#FDBA74' : '#9A3412' }}>
-                          {summary.offline24h} off &gt;24h
+                          {summary.offline24h} {summary.offline24h === 1 ? 'parado >24h' : 'parados >24h'}
                         </span>
                       )}
                       {summary.totalPendingMessages > 0 && (
                         <span style={{ color: tvDark ? '#5EEAD4' : MESSAGE_ACCENT }}>
-                          {summary.totalPendingMessages} msg
+                          {summary.totalPendingMessages}{' '}
+                          {summary.totalPendingMessages === 1 ? 'mensagem' : 'mensagens'}
                         </span>
                       )}
                     </div>
@@ -1813,7 +1967,7 @@ export function NetworkOverviewView({
                     style={{ color: OPERATIONAL_VISUALS.CRITICAL.text }}
                   >
                     <IconAlertOctagon size={12} />
-                    {group.critical} crít
+                    {group.critical} {group.critical === 1 ? 'crítico' : 'críticos'}
                   </span>
                 )}
                 {group.warning > 0 && (
@@ -1822,7 +1976,7 @@ export function NetworkOverviewView({
                     style={{ color: OPERATIONAL_VISUALS.WARNING.text }}
                   >
                     <IconAlertTriangle size={12} />
-                    {group.warning} aten
+                    {group.warning} em atenção
                   </span>
                 )}
                 {group.offline24h > 0 && (
@@ -1831,13 +1985,14 @@ export function NetworkOverviewView({
                     style={{ color: OPERATIONAL_VISUALS.OFFLINE_24H.text }}
                   >
                     <IconClock size={12} />
-                    {group.offline24h} off &gt;24h
+                    {group.offline24h} {group.offline24h === 1 ? 'parado >24h' : 'parados >24h'}
                   </span>
                 )}
                 {group.pendingMessages > 0 && (
                   <span className="nh-stat" style={{ color: MESSAGE_ACCENT }}>
                     <IconMessage size={12} />
-                    {group.pendingMessages} msg
+                    {group.pendingMessages}{' '}
+                    {group.pendingMessages === 1 ? 'mensagem' : 'mensagens'}
                   </span>
                 )}
               </div>
@@ -1849,6 +2004,29 @@ export function NetworkOverviewView({
                 const { summary } = card;
                 const tot = Math.max(1, summary.total);
                 const offLt24 = Math.max(0, summary.offline - summary.offline24h);
+                const sectorCount = (card.unit.sectors || []).length;
+                const hasStationNotes =
+                  summary.critical > 0 ||
+                  summary.warning > 0 ||
+                  summary.offline24h > 0 ||
+                  offLt24 > 0;
+                const energyInfo = energyByUnit[card.id];
+                const hasEnergy = Boolean(
+                  energyInfo &&
+                    (Number(energyInfo.live_watts || 0) > 0 ||
+                      Number(energyInfo.installed_month_brl || 0) > 0)
+                );
+                const hasNet = Number(card.netSummary?.total || 0) > 0;
+                const pctColor =
+                  card.availabilityPct === null
+                    ? '#5B655F'
+                    : card.health === 'CRITICAL'
+                      ? OPERATIONAL_VISUALS.CRITICAL.text
+                      : card.health === 'OFFLINE_24H'
+                        ? OPERATIONAL_VISUALS.OFFLINE_24H.text
+                        : card.health === 'WARNING'
+                          ? OPERATIONAL_VISUALS.WARNING.text
+                          : '#1B4332';
 
                 return (
                   <UnitCard
@@ -1856,120 +2034,202 @@ export function NetworkOverviewView({
                     data-noc-unit-card={card.id}
                     $stripe={pres.stripe}
                     $stateColor={pres.color}
+                    $pillBg={pres.pillBg}
+                    $pctColor={pctColor}
                   >
                     <div className="uc-top">
                       <div className="uc-title-wrap">
                         <span className="uc-name" title={card.name}>
                           {card.name}
                         </span>
-                        <span className="uc-sub">
-                          {card.typeLabel}
-                          {card.code ? ` · ${card.code}` : ''}
-                          {' · '}
-                          {(card.unit.sectors || []).length} setores
+                        <span
+                          className="uc-sub"
+                          title={card.code ? `Código da unidade: ${card.code}` : undefined}
+                        >
+                          {card.typeLabel} · {sectorCount}{' '}
+                          {sectorCount === 1 ? 'setor' : 'setores'}
                         </span>
                       </div>
-                      <span className="uc-state">
-                        {card.health === 'CRITICAL' && <IconAlertOctagon size={11} />}
-                        {card.health === 'WARNING' && <IconAlertTriangle size={11} />}
-                        {card.health === 'OFFLINE_24H' && <IconClock size={11} />}
-                        {card.health === 'NORMAL' && <IconCheckCircle size={11} />}
+                      <span className="uc-state" data-noc-unit-status={card.health}>
+                        {card.health === 'CRITICAL' && <IconAlertOctagon size={12} />}
+                        {card.health === 'WARNING' && <IconAlertTriangle size={12} />}
+                        {card.health === 'OFFLINE_24H' && <IconClock size={12} />}
+                        {card.health === 'NORMAL' && <IconCheckCircle size={12} />}
                         <span>{pres.label}</span>
                       </span>
                     </div>
 
-                    <div className="uc-bar" aria-hidden="true">
-                      {summary.total > 0 && (
+                    <div className="uc-avail-block">
+                      <div className="uc-avail-row">
+                        <span className="uc-avail-copy">
+                          {summary.total > 0 ? (
+                            <>
+                              <strong>
+                                {summary.online} de {summary.total}
+                              </strong>{' '}
+                              {summary.total === 1 ? 'estação online' : 'estações online'}
+                            </>
+                          ) : (
+                            'Sem estações vinculadas'
+                          )}
+                        </span>
+                        <span className="uc-avail-pct" data-noc-unit-pct={card.id}>
+                          {card.availabilityPct === null ? '—' : `${card.availabilityPct}%`}
+                        </span>
+                      </div>
+
+                      <div className="uc-bar" aria-hidden="true">
+                        {summary.total > 0 && (
+                          <>
+                            {summary.normal > 0 && (
+                              <div
+                                className="uc-seg"
+                                title={`${summary.normal} operando normalmente`}
+                                style={{
+                                  width: `${(summary.normal / tot) * 100}%`,
+                                  background: '#2D6A4F',
+                                }}
+                              />
+                            )}
+                            {summary.warning > 0 && (
+                              <div
+                                className="uc-seg"
+                                title={`${summary.warning} em atenção`}
+                                style={{
+                                  width: `${(summary.warning / tot) * 100}%`,
+                                  background: '#D97706',
+                                }}
+                              />
+                            )}
+                            {summary.critical > 0 && (
+                              <div
+                                className="uc-seg"
+                                title={`${summary.critical} em estado crítico`}
+                                style={{
+                                  width: `${(summary.critical / tot) * 100}%`,
+                                  background: '#DC2626',
+                                }}
+                              />
+                            )}
+                            {summary.offline24h > 0 && (
+                              <div
+                                className="uc-seg"
+                                title={`${summary.offline24h} parados há mais de 24h`}
+                                style={{
+                                  width: `${(summary.offline24h / tot) * 100}%`,
+                                  background: '#EA580C',
+                                }}
+                              />
+                            )}
+                            {offLt24 > 0 && (
+                              <div
+                                className="uc-seg"
+                                title={`${offLt24} desligados`}
+                                style={{
+                                  width: `${(offLt24 / tot) * 100}%`,
+                                  background: '#94A3B8',
+                                }}
+                              />
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="uc-tags" data-noc-unit-breakdown={card.id}>
+                      {hasStationNotes ? (
                         <>
-                          <div
-                            className="uc-seg"
-                            style={{
-                              width: `${(summary.normal / tot) * 100}%`,
-                              background: '#2D6A4F',
-                            }}
-                          />
-                          <div
-                            className="uc-seg"
-                            style={{
-                              width: `${(summary.warning / tot) * 100}%`,
-                              background: '#D97706',
-                            }}
-                          />
-                          <div
-                            className="uc-seg"
-                            style={{
-                              width: `${(summary.critical / tot) * 100}%`,
-                              background: '#DC2626',
-                            }}
-                          />
-                          <div
-                            className="uc-seg"
-                            style={{
-                              width: `${(summary.offline24h / tot) * 100}%`,
-                              background: '#EA580C',
-                            }}
-                          />
-                          <div
-                            className="uc-seg"
-                            style={{
-                              width: `${(offLt24 / tot) * 100}%`,
-                              background: '#94A3B8',
-                            }}
-                          />
+                          {summary.critical > 0 && (
+                            <span className="uc-tag uc-tag--crit">
+                              <i aria-hidden="true" />
+                              {summary.critical}{' '}
+                              {summary.critical === 1 ? 'crítico' : 'críticos'}
+                            </span>
+                          )}
+                          {summary.warning > 0 && (
+                            <span className="uc-tag uc-tag--warn">
+                              <i aria-hidden="true" />
+                              {summary.warning} em atenção
+                            </span>
+                          )}
+                          {summary.offline24h > 0 && (
+                            <span className="uc-tag uc-tag--off24">
+                              <i aria-hidden="true" />
+                              {summary.offline24h}{' '}
+                              {summary.offline24h === 1 ? 'parado >24h' : 'parados >24h'}
+                            </span>
+                          )}
+                          {offLt24 > 0 && (
+                            <span className="uc-tag uc-tag--off">
+                              <i aria-hidden="true" />
+                              {offLt24} {offLt24 === 1 ? 'desligado' : 'desligados'}
+                            </span>
+                          )}
                         </>
+                      ) : summary.total > 0 ? (
+                        <span className="uc-healthy-note">
+                          Todas as estações operando normalmente
+                        </span>
+                      ) : (
+                        <span className="uc-empty-note">
+                          Nenhuma estação cadastrada nesta unidade
+                        </span>
                       )}
                     </div>
 
-                    <div className="uc-metrics">
-                      <div className="uc-metrics-left">
-                        <span>
-                          {summary.online}/{summary.total} on
-                        </span>
-                        {summary.critical > 0 && (
-                          <span className="uc-m-crit">{summary.critical} crít</span>
-                        )}
-                        {summary.warning > 0 && (
-                          <span className="uc-m-warn">{summary.warning} aten</span>
-                        )}
-                        {summary.offline24h > 0 && (
-                          <span className="uc-m-off24">
-                            {summary.offline24h} off &gt;24h
-                          </span>
-                        )}
-                        {offLt24 > 0 && <span>{offLt24} off</span>}
-                        {card.netSummary?.total > 0 && (
-                          <span
-                            className={
-                              card.netSummary.offline + card.netSummary.critical > 0
-                                ? 'uc-m-crit'
-                                : card.netSummary.warning > 0
-                                ? 'uc-m-warn'
-                                : ''
-                            }
-                            title="Ativos de rede monitorados nesta unidade (impressoras, switches, nobreaks)"
+                    {(hasNet || hasEnergy) && (
+                      <div className="uc-infra" data-noc-unit-infra={card.id}>
+                        {hasNet && (
+                          <div
+                            className="uc-infra-row"
+                            title="Impressoras, switches, roteadores e nobreaks monitorados nesta unidade"
                           >
-                            {card.netSummary.total} rede
-                            {card.netSummary.issues > 0 ? ` (${card.netSummary.issues} alerta)` : ''}
-                          </span>
+                            <span className="uc-ir-left">
+                              <IconWifi size={13} />
+                              <span>
+                                {card.netSummary.total}{' '}
+                                {card.netSummary.total === 1
+                                  ? 'ativo de rede'
+                                  : 'ativos de rede'}
+                              </span>
+                            </span>
+                            <span className="uc-ir-right">
+                              {card.netSummary.offline + card.netSummary.critical > 0 ? (
+                                <span className="uc-ir-alert">
+                                  {card.netSummary.issues}{' '}
+                                  {card.netSummary.issues === 1 ? 'com alerta' : 'com alerta'}
+                                </span>
+                              ) : card.netSummary.warning > 0 ? (
+                                <span className="uc-ir-warn">
+                                  {card.netSummary.warning} em atenção
+                                </span>
+                              ) : (
+                                <span className="uc-ir-ok">Todos online</span>
+                              )}
+                            </span>
+                          </div>
                         )}
-                        {energyByUnit[card.id] &&
-                          (energyByUnit[card.id].live_watts > 0 || energyByUnit[card.id].installed_month_brl > 0) && (
-                            <span
-                              title={`Potência agora: ${Math.round(energyByUnit[card.id].live_watts || 0)} W · Projeção frota: R$ ${Number(energyByUnit[card.id].installed_month_brl || 0).toFixed(2)}/mês`}
-                              style={{ color: '#2D6A4F', fontWeight: 600 }}
-                            >
-                              {Math.round(energyByUnit[card.id].live_watts || 0)}W · R${' '}
-                              {Number(energyByUnit[card.id].installed_month_brl || 0).toLocaleString('pt-BR', {
-                                maximumFractionDigits: 0,
-                              })}
+                        {hasEnergy && (
+                          <div
+                            className="uc-infra-row"
+                            title={`Potência agora: ${Math.round(energyInfo.live_watts || 0)} W · Projeção da frota: R$ ${Number(energyInfo.installed_month_brl || 0).toFixed(2)}/mês`}
+                          >
+                            <span className="uc-ir-left">
+                              <IconPower size={13} />
+                              <span>Consumo elétrico</span>
+                            </span>
+                            <span className="uc-ir-energy">
+                              <strong>{Math.round(energyInfo.live_watts || 0)} W</strong> · R${' '}
+                              {Number(energyInfo.installed_month_brl || 0).toLocaleString(
+                                'pt-BR',
+                                { maximumFractionDigits: 0 }
+                              )}
                               /mês
                             </span>
-                          )}
+                          </div>
+                        )}
                       </div>
-                      <span>
-                        {card.availabilityPct === null ? '—' : `${card.availabilityPct}%`}
-                      </span>
-                    </div>
+                    )}
 
                     <div className="uc-foot">
                       <CardActionLink
