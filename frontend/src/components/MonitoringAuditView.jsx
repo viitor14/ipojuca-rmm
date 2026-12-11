@@ -348,6 +348,91 @@ const HostFilterBtn = styled.button`
   }
 `;
 
+const AuditDateRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+
+  .date-grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  input[type='date'] {
+    height: 32px;
+    border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+    border-radius: ${({ theme }) => theme.radius.sm};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-size: 0.75rem;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    padding: 0 8px;
+
+    &:focus {
+      outline: none;
+      border-color: ${({ theme }) => theme.colors.brandPrimary};
+    }
+  }
+`;
+
+const PresetStrip = styled.div`
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.sm};
+  padding: 2px;
+`;
+
+const PresetBtn = styled.button`
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: none;
+  background: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimarySubtle : 'transparent'};
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textSecondary};
+  font-size: 0.72rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+
+  &:hover {
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const ChainBanner = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid ${({ $valid }) => ($valid ? '#BBF7D0' : '#FECACA')};
+  background: ${({ $valid }) => ($valid ? '#F0FDF4' : '#FEF2F2')};
+  color: ${({ $valid }) => ($valid ? '#166534' : '#991B1B')};
+  font-size: 0.77rem;
+  font-weight: 600;
+
+  .cb-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+`;
+
 const TableCard = styled.div`
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
@@ -529,6 +614,9 @@ const ACTION_LABELS = {
   REMOTE_RECORDING_VERIFIED: 'Integridade SHA-256 verificada',
   REMOTE_RECORDING_PURGED: 'Gravação expurgada (retenção)',
   SECURITY_BLOCKED_RECORDING_SPOOF: 'Spoof de gravação bloqueado',
+  SECURITY_RECORDING_POLICY_WEAKENED: 'Política de auditoria enfraquecida',
+  AUDIT_CHAIN_VERIFIED: 'Cadeia de auditoria verificada',
+  AUDIT_LOG_EXPORTED: 'Trilha de auditoria exportada',
   REMOTE_TASK_DISPATCHED: 'Ação remota enviada',
   REMOTE_TASK_RESULT: 'Retorno de ação remota',
   REMOTE_TASK_DISPATCH_ERROR: 'Erro ao despachar ação',
@@ -673,6 +761,7 @@ function classifyAuditAction(actionType = '') {
   }
   if (
     act.startsWith('SECURITY_') ||
+    act.startsWith('AUDIT_') ||
     act.startsWith('ENDPOINT_POLICY') ||
     act.startsWith('ENDPOINT_CATEGORY') ||
     act.includes('FAILED') ||
@@ -680,6 +769,9 @@ function classifyAuditAction(actionType = '') {
     act.includes('CONFLICT') ||
     act.includes('ERROR')
   ) {
+    if (act === 'AUDIT_CHAIN_VERIFIED' || act === 'AUDIT_LOG_EXPORTED') {
+      return { category: 'SECURITY', color: '#0F766E', bg: 'rgba(15, 118, 110, 0.11)' };
+    }
     return { category: 'SECURITY', color: '#C81E1E', bg: 'rgba(200, 30, 30, 0.10)' };
   }
   if (
@@ -786,6 +878,30 @@ function summarizeAuditDetails(raw, actionType = '') {
     if (obj.session_uuid) parts.push(`Sessão ${String(obj.session_uuid).slice(0, 8)}`);
     return parts.join(' · ');
   }
+  if (act === 'SECURITY_RECORDING_POLICY_WEAKENED') {
+    if (obj.summary) return `Alerta anti-sabotagem: ${obj.summary}`;
+    if (Array.isArray(obj.changes) && obj.changes.length > 0) {
+      return `Alerta anti-sabotagem: ${obj.changes
+        .map((c) => `${c.label || c.field}: ${c.before} → ${c.after}`)
+        .join(' | ')}`;
+    }
+    return 'Alerta anti-sabotagem: redução de controle de auditoria remota';
+  }
+  if (act === 'AUDIT_CHAIN_VERIFIED') {
+    const ok = obj.valid === true || Number(obj.valid) === 1;
+    const base = ok
+      ? `Cadeia HMAC-SHA-256 íntegra (${obj.total_checked || 0} registro(s) selado(s))`
+      : `Quebra detectada no registro #${obj.first_broken_id || '?'}`;
+    return obj.chain_head_hash
+      ? `${base} · Selo ${String(obj.chain_head_hash).slice(0, 14)}…`
+      : base;
+  }
+  if (act === 'AUDIT_LOG_EXPORTED') {
+    const fmt = String(obj.format || 'csv').toUpperCase();
+    const parts = [`Exportação forense ${fmt}`, `${obj.row_count || 0} registro(s)`];
+    if (obj.export_sha256) parts.push(`SHA-256 ${String(obj.export_sha256).slice(0, 14)}…`);
+    return parts.join(' · ');
+  }
   if (act === 'REMOTE_RECORDING_PURGED') {
     const reasonText =
       obj.reason === 'STORAGE_QUOTA_FIFO'
@@ -855,6 +971,15 @@ export function MonitoringAuditView({
   const [auditMachineFallbackMeta, setAuditMachineFallbackMeta] = useState(() =>
     isAdmin && auditTargetRequest?.machineId ? auditTargetRequest : null
   );
+  const [auditActors, setAuditActors] = useState([]);
+  const [auditActorKey, setAuditActorKey] = useState('ALL');
+  const [auditDateFrom, setAuditDateFrom] = useState('');
+  const [auditDateTo, setAuditDateTo] = useState('');
+  const [auditDatePreset, setAuditDatePreset] = useState('ALL');
+  const [chainVerifying, setChainVerifying] = useState(false);
+  const [chainResult, setChainResult] = useState(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [exportToast, setExportToast] = useState('');
   const [unseenLiveAuditIds, setUnseenLiveAuditIds] = useState([]);
   const [recordingModalUuid, setRecordingModalUuid] = useState(null);
 
@@ -862,12 +987,63 @@ export function MonitoringAuditView({
   const processedLiveAuditIdsRef = useRef(new Set());
   const AUDIT_PAGE_SIZE = 100;
 
+  const parseActorFilter = useCallback((key) => {
+    if (!key || key === 'ALL') return { userId: null, actorEmail: '' };
+    if (key.startsWith('id:')) {
+      const n = Number(key.slice(3));
+      return { userId: Number.isFinite(n) && n > 0 ? n : null, actorEmail: '' };
+    }
+    if (key.startsWith('email:')) {
+      return { userId: null, actorEmail: key.slice(6).trim().toLowerCase() };
+    }
+    return { userId: null, actorEmail: '' };
+  }, []);
+
+  const applyDatePreset = useCallback((preset) => {
+    setAuditDatePreset(preset);
+    if (preset === 'ALL') {
+      setAuditDateFrom('');
+      setAuditDateTo('');
+      return;
+    }
+    const now = new Date();
+    const toYmd = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayStr = toYmd(now);
+    const start = new Date(now);
+    if (preset === '7D') start.setDate(start.getDate() - 6);
+    else if (preset === '30D') start.setDate(start.getDate() - 29);
+    setAuditDateFrom(toYmd(start));
+    setAuditDateTo(todayStr);
+  }, []);
+
+  // Carrega operadores (ativos + ex-operadores congelados no histórico)
+  const loadAuditActors = useCallback(async () => {
+    if (!token || !isAdmin) return;
+    try {
+      const res = await rmmApi.getAuditActors(token);
+      if (Array.isArray(res?.actors)) {
+        setAuditActors(res.actors);
+      }
+    } catch {
+      // Silencioso
+    }
+  }, [token, isAdmin]);
+
+  useEffect(() => {
+    if (isAdmin) loadAuditActors();
+  }, [isAdmin, loadAuditActors]);
+
   // Atalho 1-clique vindo do painel lateral do Mapa 3D (Ciclo #80)
   useEffect(() => {
     if (!isAdmin || !auditTargetRequest?.machineId) return;
     setActiveTab('AUDIT');
     setAuditMachineId(String(auditTargetRequest.machineId));
     setAuditMachineFallbackMeta(auditTargetRequest);
+    setAuditActorKey('ALL');
+    setAuditDateFrom('');
+    setAuditDateTo('');
+    setAuditDatePreset('ALL');
     setAuditCategory('ALL');
     setAuditSearch('');
     setDebouncedAuditSearch('');
@@ -1040,10 +1216,15 @@ export function MonitoringAuditView({
       setAuditError('');
       try {
         const parsedMachineId = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
+        const { userId, actorEmail } = parseActorFilter(auditActorKey);
         const res = await rmmApi.getAuditLogs(token, {
           category: auditCategory,
           q: debouncedAuditSearch,
           machineId: Number.isFinite(parsedMachineId) && parsedMachineId > 0 ? parsedMachineId : null,
+          userId,
+          actorEmail,
+          dateFrom: auditDateFrom,
+          dateTo: auditDateTo,
           limit: AUDIT_PAGE_SIZE,
           offset,
         });
@@ -1092,7 +1273,17 @@ export function MonitoringAuditView({
         }
       }
     },
-    [token, isAdmin, auditCategory, debouncedAuditSearch, auditMachineId]
+    [
+      token,
+      isAdmin,
+      auditCategory,
+      debouncedAuditSearch,
+      auditMachineId,
+      auditActorKey,
+      auditDateFrom,
+      auditDateTo,
+      parseActorFilter,
+    ]
   );
 
   // Carrega sempre que categoria ou busca (debounced) mudam, ou na montagem inicial
@@ -1120,8 +1311,19 @@ export function MonitoringAuditView({
     setAuditLatestGlobalId((prev) => Math.max(prev, evId));
 
     const selectedMachineIdNum = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
-    const matchesMachine =
-      !selectedMachineIdNum || Number(latestAuditEvent.machine_id) === selectedMachineIdNum;
+    const { userId: filterUserId, actorEmail: filterActorEmail } = parseActorFilter(auditActorKey);
+    const evDate = new Date(latestAuditEvent.created_at || Date.now());
+    const evYmd = Number.isNaN(evDate.getTime())
+      ? ''
+      : `${evDate.getFullYear()}-${String(evDate.getMonth() + 1).padStart(2, '0')}-${String(evDate.getDate()).padStart(2, '0')}`;
+    const matchesScope =
+      (!selectedMachineIdNum || Number(latestAuditEvent.machine_id) === selectedMachineIdNum) &&
+      (!filterUserId || Number(latestAuditEvent.user_id) === filterUserId) &&
+      (!filterActorEmail ||
+        String(latestAuditEvent.user_email || latestAuditEvent.actor_email || '').toLowerCase() ===
+          filterActorEmail) &&
+      (!auditDateFrom || (evYmd && evYmd >= auditDateFrom)) &&
+      (!auditDateTo || (evYmd && evYmd <= auditDateTo));
 
     const alreadyProcessed = processedLiveAuditIdsRef.current.has(evId);
     if (!alreadyProcessed) {
@@ -1135,7 +1337,7 @@ export function MonitoringAuditView({
         setUnseenLiveAuditIds((prev) => (prev.includes(evId) ? prev : [...prev, evId]));
       }
 
-      if (matchesMachine) {
+      if (matchesScope) {
         const evCat = classifyAuditAction(latestAuditEvent.action_type).category;
         setAuditCategoryCounts((prev) => {
           if (!prev) return prev;
@@ -1151,7 +1353,7 @@ export function MonitoringAuditView({
       }
     }
 
-    if (!matchesMachine) return;
+    if (!matchesScope) return;
 
     const cls = classifyAuditAction(latestAuditEvent.action_type);
     const matchesCat =
@@ -1188,7 +1390,19 @@ export function MonitoringAuditView({
       setAuditTotal((t) => t + 1);
       return [latestAuditEvent, ...prev];
     });
-  }, [isAdmin, latestAuditEvent, activeTab, auditCategory, debouncedAuditSearch, auditMachineId, machineIpMap]);
+  }, [
+    isAdmin,
+    latestAuditEvent,
+    activeTab,
+    auditCategory,
+    debouncedAuditSearch,
+    auditMachineId,
+    auditActorKey,
+    auditDateFrom,
+    auditDateTo,
+    parseActorFilter,
+    machineIpMap,
+  ]);
 
   // Consolida alertas do backend com alertas ao vivo de inatividade >24h
   const combinedAlerts = useMemo(() => {
@@ -1319,51 +1533,176 @@ export function MonitoringAuditView({
     });
   }, [auditLogs, auditCategory, auditSearch, auditMachineId, machineIpMap]);
 
-  function handleExportAuditCsv() {
-    const headers = [
-      'Data/Hora',
-      'Evento',
-      'Codigo',
-      'Operador',
-      'Email',
-      'Estacao',
-      'IP Estacao (LAN)',
-      'IP Origem (WAN)',
-      'Detalhes',
-    ];
-    const rows = filteredAuditLogs.map((l) => {
-      const detailsObj = parseDetailsObj(l.details_json);
-      const lanIp = resolveAuditMachineLanIp(l, machineIpMap) || '';
-      return [
-        formatDateTime(l.created_at),
-        ACTION_LABELS[l.action_type] || l.action_type,
-        l.action_type,
-        fixTextEncoding(l.user_name || detailsObj?.operator_name || 'Sistema / Agente'),
-        l.user_email || '',
-        l.machine_hostname || detailsObj?.hostname || '',
-        lanIp,
-        formatAuditIp(l.ip_address),
-        summarizeAuditDetails(l.details_json, l.action_type),
-      ];
-    });
-    const lines = [
-      headers.map(sanitizeCsvCell).join(';'),
-      ...rows.map((r) => r.map(sanitizeCsvCell).join(';')),
-    ];
-    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
-      type: 'text/csv;charset=utf-8;',
-    });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    const hostSlug = selectedAuditMachine?.hostname
-      ? `-${String(selectedAuditMachine.hostname).replace(/[^a-zA-Z0-9_-]/g, '')}`
-      : '';
-    link.download = `pulso-rmm-auditoria${hostSlug}-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+  async function handleVerifyAuditChain() {
+    if (!token || !isAdmin || chainVerifying) return;
+    setChainVerifying(true);
+    setAuditError('');
+    try {
+      const res = await rmmApi.verifyAuditChain(token);
+      setChainResult(res?.verification || null);
+      loadAuditLogs({ silent: true, append: false, offset: 0 });
+    } catch (err) {
+      setChainResult({
+        valid: false,
+        broken_reason: err?.message || 'Erro ao verificar a cadeia criptográfica de auditoria.',
+      });
+    } finally {
+      setChainVerifying(false);
+    }
+  }
+
+  async function handleExportAuditCsv() {
+    if (!token || !isAdmin || exportingCsv) return;
+    setExportingCsv(true);
+    setAuditError('');
+    setExportToast('');
+    try {
+      const parsedMachineId = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
+      const { userId, actorEmail } = parseActorFilter(auditActorKey);
+      const { blob, filename, sha256 } = await rmmApi.exportAuditLogsCsv(token, {
+        category: auditCategory,
+        q: debouncedAuditSearch,
+        machineId: Number.isFinite(parsedMachineId) && parsedMachineId > 0 ? parsedMachineId : null,
+        userId,
+        actorEmail,
+        dateFrom: auditDateFrom,
+        dateTo: auditDateTo,
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+      setExportToast(
+        sha256
+          ? `CSV forense baixado e auditado · SHA-256: ${sha256.slice(0, 18)}…`
+          : 'CSV forense baixado e auditado.'
+      );
+      setTimeout(() => setExportToast(''), 7000);
+      loadAuditLogs({ silent: true, append: false, offset: 0 });
+    } catch (err) {
+      setAuditError(err?.message || 'Falha ao exportar CSV forense.');
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  async function handlePrintForensicReport() {
+    if (!token || !isAdmin || filteredAuditLogs.length === 0) return;
+    const esc = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    let latestChain = chainResult;
+    if (!latestChain) {
+      try {
+        const ver = await rmmApi.verifyAuditChain(token);
+        latestChain = ver?.verification || null;
+        if (latestChain) setChainResult(latestChain);
+      } catch {
+        // segue mesmo sem selo prévio
+      }
+    }
+
+    const filterLabels = [];
+    if (selectedAuditMachine) filterLabels.push(`Estação: ${fixTextEncoding(selectedAuditMachine.hostname)}`);
+    if (auditActorKey !== 'ALL') {
+      const act = auditActors.find((a) => a.key === auditActorKey);
+      if (act) filterLabels.push(`Operador: ${fixTextEncoding(act.name)}`);
+    }
+    if (auditDateFrom || auditDateTo) {
+      filterLabels.push(`Período: ${auditDateFrom || 'Início'} até ${auditDateTo || 'Hoje'}`);
+    }
+    if (auditCategory !== 'ALL') filterLabels.push(`Categoria: ${auditCategory}`);
+    if (auditSearch.trim()) filterLabels.push(`Busca: "${auditSearch.trim()}"`);
+
+    const rowsHtml = filteredAuditLogs
+      .map((l) => {
+        const dObj = parseDetailsObj(l.details_json);
+        const lanIp = resolveAuditMachineLanIp(l, machineIpMap);
+        const host = l.machine_hostname || dObj?.hostname || '—';
+        const op = fixTextEncoding(l.user_name || l.actor_name || dObj?.operator_name || 'Sistema / Agente');
+        const label = ACTION_LABELS[l.action_type] || l.action_type;
+        const det = fixTextEncoding(summarizeAuditDetails(l.details_json, l.action_type));
+        return `<tr>
+          <td class="mono">${esc(formatDateTime(l.created_at))}</td>
+          <td><strong>${esc(label)}</strong><div class="sub">${esc(l.action_type)}</div></td>
+          <td>${esc(op)}${l.user_email ? `<div class="sub">${esc(l.user_email)}</div>` : ''}</td>
+          <td class="mono">${esc(host)}${lanIp ? `<div class="sub">LAN ${esc(lanIp)}</div>` : ''}</td>
+          <td class="mono">${esc(formatAuditIp(l.ip_address))}</td>
+          <td>${esc(det)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8" />
+      <title>Relatório Forense de Auditoria — Pulso RMM</title>
+      <style>
+        body { font-family: Segoe UI, Arial, sans-serif; color: #1e2420; margin: 24px; font-size: 11px; }
+        h1 { font-size: 16px; margin: 0 0 4px; color: #1f513b; }
+        .meta { color: #5b655f; margin-bottom: 12px; line-height: 1.5; }
+        .seal { padding: 8px 12px; border: 1px solid #bbf7d0; background: #f0fdf4; color: #166534; border-radius: 6px; margin-bottom: 14px; font-family: Consolas, monospace; font-size: 10px; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border: 1px solid #d5dcd7; padding: 6px 8px; text-align: left; vertical-align: top; }
+        th { background: #f4f5f2; font-size: 10px; text-transform: uppercase; }
+        .mono { font-family: Consolas, monospace; font-size: 10px; white-space: nowrap; }
+        .sub { color: #64748b; font-size: 9.5px; margin-top: 2px; }
+        @media print { body { margin: 10mm; } }
+      </style></head><body>
+      <h1>Pulso RMM — Relatório Forense de Trilha de Auditoria</h1>
+      <div class="meta">
+        <div><strong>Emitido em:</strong> ${esc(new Date().toLocaleString('pt-BR'))} · <strong>Por:</strong> ${esc(currentUser?.name || currentUser?.email || 'Admin N2')}</div>
+        <div><strong>Filtros aplicados:</strong> ${esc(filterLabels.length ? filterLabels.join(' · ') : 'Todos os registros')} · <strong>Exibidos:</strong> ${filteredAuditLogs.length} de ${Math.max(auditTotal, filteredAuditLogs.length)}</div>
+      </div>
+      <div class="seal">
+        Cadeia Criptográfica HMAC-SHA-256: ${latestChain ? (latestChain.valid ? 'ÍNTEGRA' : 'ALERTA DE QUEBRA') : 'N/A'}
+        ${latestChain?.total_checked ? ` · ${latestChain.total_checked} registros selados verificados` : ''}
+        ${latestChain?.chain_head_hash ? ` · Head SHA-256: ${esc(latestChain.chain_head_hash)}` : ''}
+      </div>
+      <table>
+        <thead><tr><th>Data / Hora</th><th>Evento</th><th>Operador</th><th>Estação / LAN</th><th>Origem (WAN)</th><th>Detalhes</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      </body></html>`;
+
+    const win = window.open('', '_blank', 'width=1100,height=780');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      setTimeout(() => {
+        try {
+          win.focus();
+          win.print();
+        } catch {
+          // ignore
+        }
+      }, 250);
+    }
+
+    const parsedMachineId = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
+    await rmmApi
+      .auditReportPrint(token, {
+        machine_id: Number.isFinite(parsedMachineId) && parsedMachineId > 0 ? parsedMachineId : null,
+        row_count: filteredAuditLogs.length,
+        chain_head_hash: latestChain?.chain_head_hash || null,
+        filters: {
+          category: auditCategory,
+          machine_id: parsedMachineId,
+          actor: auditActorKey,
+          date_from: auditDateFrom || null,
+          date_to: auditDateTo || null,
+          q: auditSearch.trim() || null,
+        },
+      })
+      .catch(() => {});
+    loadAuditLogs({ silent: true, append: false, offset: 0 });
   }
 
   function openAlertInMap(al) {
@@ -1382,23 +1721,53 @@ export function MonitoringAuditView({
             Acompanhamento de incidentes da frota e trilha auditável de ações remotas, acessos e segurança.
           </p>
         </div>
-        <div style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {activeTab === 'AUDIT' && isAdmin && (
-            <ActionBtn
-              type="button"
-              onClick={handleExportAuditCsv}
-              disabled={filteredAuditLogs.length === 0}
-              title="Exportar trilha de auditoria filtrada em CSV"
-            >
-              <IconDownload size={14} />
-              <span>Exportar CSV ({filteredAuditLogs.length})</span>
-            </ActionBtn>
+            <>
+              <ActionBtn
+                type="button"
+                data-audit-verify-chain-btn="true"
+                onClick={handleVerifyAuditChain}
+                disabled={chainVerifying}
+                title="Verificar integridade criptográfica HMAC-SHA-256 de toda a trilha de auditoria"
+              >
+                <IconShieldCheck size={14} />
+                <span>{chainVerifying ? 'Verificando...' : 'Verificar integridade'}</span>
+              </ActionBtn>
+              <ActionBtn
+                type="button"
+                data-audit-print-report-btn="true"
+                onClick={handlePrintForensicReport}
+                disabled={filteredAuditLogs.length === 0}
+                title="Gerar Relatório Forense imprimível (PDF) com selo de integridade"
+              >
+                <IconClipboardList size={14} />
+                <span>Relatório (PDF)</span>
+              </ActionBtn>
+              <ActionBtn
+                type="button"
+                data-audit-export-csv-btn="true"
+                onClick={handleExportAuditCsv}
+                disabled={auditTotal === 0 || exportingCsv}
+                title="Exportar CSV completo do servidor com selo SHA-256 (auditado)"
+              >
+                <IconDownload size={14} />
+                <span>
+                  {exportingCsv
+                    ? 'Exportando...'
+                    : `Exportar CSV (${Math.max(auditTotal, filteredAuditLogs.length)})`}
+                </span>
+              </ActionBtn>
+            </>
           )}
           <ActionBtn
             type="button"
             onClick={() => {
               onRefreshFleet?.();
-              if (isAdmin) loadAuditLogs();
+              if (isAdmin) {
+                loadAuditLogs();
+                loadAuditActors();
+              }
             }}
           >
             <IconRefresh size={14} />
@@ -1658,7 +2027,7 @@ export function MonitoringAuditView({
                 setAuditMachineId(nextVal);
                 if (nextVal === 'ALL') setAuditMachineFallbackMeta(null);
               }}
-              style={{ maxWidth: 280 }}
+              style={{ maxWidth: 250 }}
             >
               <option value="ALL">Todos os computadores ({allMachines.length})</option>
               {auditMachineId !== 'ALL' && !selectedAuditMachineLive && selectedAuditMachine && (
@@ -1679,6 +2048,69 @@ export function MonitoringAuditView({
                 </optgroup>
               ))}
             </select>
+
+            <select
+              aria-label="Filtrar trilha por operador"
+              data-audit-actor-select="true"
+              value={auditActorKey}
+              onChange={(e) => setAuditActorKey(e.target.value)}
+              style={{ maxWidth: 230 }}
+            >
+              <option value="ALL">Todos os operadores ({auditActors.length})</option>
+              {auditActors.map((act) => (
+                <option key={act.key} value={act.key}>
+                  {fixTextEncoding(act.name)}
+                  {act.is_deleted ? ' (conta removida)' : ''}
+                </option>
+              ))}
+            </select>
+          </FilterBar>
+
+          <AuditDateRow>
+            <span className="date-grp">
+              <label htmlFor="audit-date-from">De:</label>
+              <input
+                id="audit-date-from"
+                type="date"
+                data-audit-date-from="true"
+                value={auditDateFrom}
+                onChange={(e) => {
+                  setAuditDateFrom(e.target.value);
+                  setAuditDatePreset('CUSTOM');
+                }}
+              />
+            </span>
+            <span className="date-grp">
+              <label htmlFor="audit-date-to">Até:</label>
+              <input
+                id="audit-date-to"
+                type="date"
+                data-audit-date-to="true"
+                value={auditDateTo}
+                onChange={(e) => {
+                  setAuditDateTo(e.target.value);
+                  setAuditDatePreset('CUSTOM');
+                }}
+              />
+            </span>
+            <PresetStrip role="group" aria-label="Atalhos de período da auditoria">
+              {[
+                { key: 'ALL', label: 'Tudo' },
+                { key: 'TODAY', label: 'Hoje' },
+                { key: '7D', label: '7d' },
+                { key: '30D', label: '30d' },
+              ].map((pr) => (
+                <PresetBtn
+                  key={pr.key}
+                  type="button"
+                  data-audit-date-preset={pr.key}
+                  $active={auditDatePreset === pr.key}
+                  onClick={() => applyDatePreset(pr.key)}
+                >
+                  {pr.label}
+                </PresetBtn>
+              ))}
+            </PresetStrip>
 
             <CategoryStrip role="tablist" aria-label="Filtrar categoria de auditoria">
               {[
@@ -1704,7 +2136,39 @@ export function MonitoringAuditView({
                 );
               })}
             </CategoryStrip>
-          </FilterBar>
+          </AuditDateRow>
+
+          {chainResult && (
+            <ChainBanner
+              $valid={Boolean(chainResult.valid)}
+              data-audit-chain-result={String(Boolean(chainResult.valid))}
+            >
+              <span>
+                {chainResult.valid ? '✓ Cadeia íntegra: ' : '✕ Alerta de integridade: '}
+                {chainResult.broken_reason}
+                {chainResult.legacy_unsealed_count > 0
+                  ? ` · ${chainResult.legacy_unsealed_count} registro(s) legado(s) pré-cadeia`
+                  : ''}
+              </span>
+              <span className="cb-meta">
+                {chainResult.chain_head_hash && (
+                  <span>Selo final: {String(chainResult.chain_head_hash).slice(0, 16)}…</span>
+                )}
+                <MiniBtn type="button" onClick={() => setChainResult(null)} title="Ocultar aviso">
+                  <IconClose size={11} />
+                </MiniBtn>
+              </span>
+            </ChainBanner>
+          )}
+
+          {exportToast && (
+            <ChainBanner $valid={true} data-audit-export-toast="true">
+              <span>✓ {exportToast}</span>
+              <MiniBtn type="button" onClick={() => setExportToast('')}>
+                <IconClose size={11} />
+              </MiniBtn>
+            </ChainBanner>
+          )}
 
           {selectedAuditMachine && (
             <AuditMachineBanner data-audit-machine-banner="true">

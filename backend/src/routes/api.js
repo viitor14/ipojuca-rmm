@@ -29,8 +29,10 @@ const {
   buildSessionLaunchPayloads,
   buildTechnicianSetupScript,
   verifyRemoteSessionCallback,
+  detectRemotePolicyWeakening,
 } = require("../services/remoteAccess");
 const recordingVault = require("../services/recordingVault");
+const { buildForensicAuditCsv } = require("../services/auditChain");
 const { buildExecutiveReportWorkbook } = require("../services/executiveReports");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
@@ -1375,7 +1377,7 @@ router.get("/inventory/changes", requireAuth, asyncHandler(async (req, res) => {
   res.json({ changes });
 }));
 
-// 10. Listagem de Trilha de Auditoria (Restrito a ADMIN_N2, filtro/paginacao no servidor, sem cache — Ciclo #77)
+// 10. Listagem de Trilha de Auditoria (Restrito a ADMIN_N2, filtros completos no servidor, sem cache — Ciclos #77/#80/#81)
 router.get(
   "/audit-logs",
   requireAuth,
@@ -1384,17 +1386,169 @@ router.get(
     const category = String(req.query.category || "ALL").trim().toUpperCase();
     const q = String(req.query.q || "").trim().slice(0, 120);
     const machineId = req.query.machine_id ? Number(req.query.machine_id) : null;
+    const userId = req.query.user_id ? Number(req.query.user_id) : null;
+    const actorEmail = String(req.query.actor_email || "").trim().slice(0, 160);
+    const dateFrom = String(req.query.date_from || "").trim().slice(0, 10);
+    const dateTo = String(req.query.date_to || "").trim().slice(0, 10);
     const limit = Math.min(250, Math.max(1, Number(req.query.limit) || 100));
     const offset = Math.max(0, Number(req.query.offset) || 0);
     const result = await repository.queryAuditLogs({
       category,
       q,
       machineId: Number.isFinite(machineId) && machineId > 0 ? machineId : null,
+      userId: Number.isFinite(userId) && userId > 0 ? userId : null,
+      actorEmail,
+      dateFrom,
+      dateTo,
       limit,
       offset,
     });
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     res.json(result);
+  }),
+);
+
+// 10.1 Lista de operadores (ativos + historicos congelados) para filtro forense (ADMIN_N2)
+router.get(
+  "/audit-logs/actors",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (_req, res) => {
+    const actors = await repository.listAuditActors();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ actors });
+  }),
+);
+
+// 10.2 Verificacao criptografica da cadeia HMAC-SHA-256 de audit_logs (ADMIN_N2)
+router.post(
+  "/audit-logs/verify-chain",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const verification = await repository.verifyAuditChain();
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "AUDIT_CHAIN_VERIFIED",
+      ipAddress: req.ip,
+      details: {
+        valid: verification.valid,
+        total_checked: verification.total_checked,
+        legacy_unsealed_count: verification.legacy_unsealed_count,
+        first_broken_id: verification.first_broken_id,
+        chain_head_hash: verification.chain_head_hash,
+      },
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ verification });
+  }),
+);
+
+// 10.3 Exportacao forense completa em CSV pelo servidor com selo SHA-256 e auditoria (ADMIN_N2)
+router.get(
+  "/audit-logs/export",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const category = String(req.query.category || "ALL").trim().toUpperCase();
+    const q = String(req.query.q || "").trim().slice(0, 120);
+    const machineId = req.query.machine_id ? Number(req.query.machine_id) : null;
+    const userId = req.query.user_id ? Number(req.query.user_id) : null;
+    const actorEmail = String(req.query.actor_email || "").trim().slice(0, 160);
+    const dateFrom = String(req.query.date_from || "").trim().slice(0, 10);
+    const dateTo = String(req.query.date_to || "").trim().slice(0, 10);
+
+    const [result, chainSummary] = await Promise.all([
+      repository.queryAuditLogs({
+        category,
+        q,
+        machineId: Number.isFinite(machineId) && machineId > 0 ? machineId : null,
+        userId: Number.isFinite(userId) && userId > 0 ? userId : null,
+        actorEmail,
+        dateFrom,
+        dateTo,
+        limit: 10000,
+        offset: 0,
+        forExport: true,
+      }),
+      repository.verifyAuditChain(),
+    ]);
+
+    const filtersApplied = {
+      category,
+      q: q || null,
+      machine_id: Number.isFinite(machineId) && machineId > 0 ? machineId : null,
+      user_id: Number.isFinite(userId) && userId > 0 ? userId : null,
+      actor_email: actorEmail || null,
+      date_from: dateFrom || null,
+      date_to: dateTo || null,
+    };
+    const filterParts = [];
+    if (category !== "ALL") filterParts.push(`cat=${category}`);
+    if (filtersApplied.machine_id) filterParts.push(`pc=${filtersApplied.machine_id}`);
+    if (filtersApplied.user_id) filterParts.push(`user=${filtersApplied.user_id}`);
+    if (filtersApplied.actor_email) filterParts.push(`actor=${filtersApplied.actor_email}`);
+    if (dateFrom || dateTo) filterParts.push(`periodo=${dateFrom || "*"}..${dateTo || "*"}`);
+    if (q) filterParts.push(`q=${q}`);
+
+    const exportedBy = `${req.user?.name || "Admin N2"} (${req.user?.email || ""})`.trim();
+    const { csvContent, sha256, rowCount } = buildForensicAuditCsv(result.logs || [], {
+      exportedBy,
+      filtersSummary: filterParts.length > 0 ? filterParts.join(", ") : "Todos",
+      chainSummary,
+    });
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: filtersApplied.machine_id,
+      actionType: "AUDIT_LOG_EXPORTED",
+      ipAddress: req.ip,
+      details: {
+        format: "csv",
+        row_count: rowCount,
+        export_sha256: sha256,
+        chain_valid: chainSummary.valid,
+        filters: filtersApplied,
+      },
+    });
+
+    const hostSlug =
+      filtersApplied.machine_id && result.logs?.[0]?.machine_hostname
+        ? `-${String(result.logs[0].machine_hostname).replace(/[^a-zA-Z0-9_-]/g, "")}`
+        : "";
+    const fileName = `pulso-rmm-auditoria-forense${hostSlug}-${new Date().toISOString().slice(0, 10)}.csv`;
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    res.setHeader("X-Export-SHA256", sha256);
+    res.setHeader("Access-Control-Expose-Headers", "X-Export-SHA256, Content-Disposition");
+    res.setHeader("Cache-Control", "no-store");
+    return res.end(Buffer.from(csvContent, "utf8"));
+  }),
+);
+
+// 10.4 Auditoria de impressao/PDF do Relatorio Forense (ADMIN_N2)
+router.post(
+  "/audit-logs/audit-report-print",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const machineId = body.machine_id ? Number(body.machine_id) : null;
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: Number.isFinite(machineId) && machineId > 0 ? machineId : null,
+      actionType: "AUDIT_LOG_EXPORTED",
+      ipAddress: req.ip,
+      details: {
+        format: "pdf_print",
+        row_count: Math.max(0, Number(body.row_count || 0)),
+        chain_head_hash: body.chain_head_hash ? String(body.chain_head_hash).slice(0, 64) : null,
+        filters: body.filters && typeof body.filters === "object" ? body.filters : {},
+      },
+    });
+    return res.json({ status: "ok" });
   }),
 );
 
@@ -2309,7 +2463,10 @@ router.put(
   requireAuth,
   requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
+    const previousCfg = await repository.getRemoteAccessConfig();
     const updated = await repository.updateRemoteAccessConfig(req.body || {}, req.user.id);
+    const weakenedChanges = detectRemotePolicyWeakening(previousCfg, updated);
+
     await repository.recordAuditLog({
       userId: req.user.id,
       machineId: null,
@@ -2326,8 +2483,40 @@ router.put(
         recording_fps: updated.recording_fps,
         recording_retention_days: updated.recording_retention_days,
         recording_max_storage_mb: updated.recording_max_storage_mb,
+        recording_show_banner: updated.recording_show_banner,
+        require_session_reason: updated.require_session_reason,
       },
     });
+
+    if (weakenedChanges.length > 0) {
+      const diffSummary = weakenedChanges
+        .map((c) => `${c.label}: ${c.before} → ${c.after}`)
+        .join(" | ");
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        machineId: null,
+        actionType: "SECURITY_RECORDING_POLICY_WEAKENED",
+        ipAddress: req.ip,
+        details: {
+          severity: "CRITICAL",
+          operator_name: req.user?.name || req.user?.email || "Admin N2",
+          changes: weakenedChanges,
+          summary: diffSummary,
+        },
+      });
+      // Alerta best-effort para n8n/WhatsApp sem bloquear resposta HTTP
+      triggerN8nIncidentWebhook({
+        eventType: "SECURITY_POLICY_WEAKENED",
+        severity: "CRITICAL",
+        machine: { id: 0, hostname: "SERVIDOR-AUDITORIA", unit_name: "Governança TI", sector_name: "Segurança" },
+        alert: {
+          id: `sec-weak-${Date.now()}`,
+          metric_name: "SECURITY_RECORDING_POLICY_WEAKENED",
+          message: `ALERTA DE SEGURANÇA: ${req.user?.name || req.user?.email} enfraqueceu a política de auditoria remota (${diffSummary}).`,
+        },
+      }).catch(() => {});
+    }
+
     const overview = await repository.getRemoteAccessOverview();
     socketHub.broadcastToDashboard("remote:config_updated", overview);
     return res.json(overview);
@@ -2412,6 +2601,12 @@ router.post(
     }
 
     const reason = String(req.body?.reason || "").trim().slice(0, 255) || null;
+    const requireReason = Boolean(Number(cfg.require_session_reason ?? 1));
+    if (requireReason && (!reason || reason.length < 5)) {
+      return res.status(400).json({
+        error: "Informe o motivo ou número do chamado (mínimo 5 caracteres) para iniciar o acesso remoto.",
+      });
+    }
     const operatorName = req.user?.name || req.user?.email || "Operador TI";
 
     const session = await repository.createRemoteSession({

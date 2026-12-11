@@ -4494,3 +4494,236 @@ test('40. Ciclo #80: Filtro por Computador na Trilha de Auditoria (machine_id, c
   assert.equal(pcBRes.data.category_counts.TASKS, 1);
   assert.equal(pcBRes.data.category_counts.INFRA, 1);
 });
+
+test('41. Ciclo #81: Auditoria Forense Blindada (Hash Chain HMAC, Congelamento Operador, Anti-Sabotagem, Filtros/CSV Auditado e Motivo Obrigatório)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  // 1. RBAC estrito (403) nos novos endpoints forenses para TECH_N1 e VIEWER
+  for (const hdr of [techHdr, viewerHdr]) {
+    assert.equal((await requestJson('GET', '/api/audit-logs/actors', { headers: hdr })).status, 403);
+    assert.equal((await requestJson('POST', '/api/audit-logs/verify-chain', { headers: hdr })).status, 403);
+    assert.equal((await requestJson('GET', '/api/audit-logs/export', { headers: hdr })).status, 403);
+    assert.equal((await requestJson('POST', '/api/audit-logs/audit-report-print', { headers: hdr })).status, 403);
+  }
+
+  // 2. Congelamento do operador (CA-200): cria técnico, gera log e depois exclui a conta!
+  const createUserRes = await requestJson('POST', '/api/users', {
+    headers: adminHdr,
+    body: {
+      name: 'Ex-Técnico Forense',
+      email: 'ex.tecnico.c81@ipojuca.pe.gov.br',
+      password: 'TempPassword81!',
+      role: 'TECH_N1',
+    },
+  });
+  assert.equal(createUserRes.status, 201);
+  const tempTech = createUserRes.data.user;
+
+  const pc = await repository.enrollNewAgentMachine({
+    agentUuid: 'agt-c81-pc1',
+    agentToken: 'tok-c81-pc1-secret',
+    unitId: 1,
+    sectorId: 1,
+    inventory: { hostname: 'PC-FORENSE-81', ip_address: '10.200.81.10' },
+  });
+
+  await repository.recordAuditLog({
+    userId: tempTech.id,
+    machineId: pc.id,
+    actionType: 'REMOTE_TASK_DISPATCHED',
+    ipAddress: '179.189.242.58',
+    details: { task_code: 'CLEAR_TEMP_CACHE', task_title: '=SUM(1,2) formula test' },
+  });
+
+  // Exclui o usuário tempTech do cadastro
+  const delUserRes = await requestJson('DELETE', `/api/users/${tempTech.id}`, { headers: adminHdr });
+  assert.equal(delUserRes.status, 200);
+
+  // Histórico do técnico excluído continua exibindo nome, e-mail e perfil congelados!
+  const deletedActorLogs = await requestJson('GET', `/api/audit-logs?user_id=${tempTech.id}`, {
+    headers: adminHdr,
+  });
+  assert.equal(deletedActorLogs.status, 200);
+  assert.equal(deletedActorLogs.data.total, 1);
+  assert.equal(deletedActorLogs.data.logs[0].user_name, 'Ex-Técnico Forense');
+  assert.equal(deletedActorLogs.data.logs[0].user_email, 'ex.tecnico.c81@ipojuca.pe.gov.br');
+  assert.equal(deletedActorLogs.data.logs[0].user_role, 'TECH_N1');
+
+  const actorsRes = await requestJson('GET', '/api/audit-logs/actors', { headers: adminHdr });
+  assert.equal(actorsRes.status, 200);
+  const ghostActor = actorsRes.data.actors.find((a) => Number(a.user_id) === Number(tempTech.id));
+  assert.ok(ghostActor, 'Ex-operador deve permanecer listável no filtro de operadores');
+  assert.equal(ghostActor.is_deleted, true);
+  assert.equal(ghostActor.name, 'Ex-Técnico Forense');
+
+  // 3. Motivo obrigatório no Acesso Remoto (CA-204) + Alarme Anti-Sabotagem (CA-201)
+  const cfgStrong = await requestJson('PUT', '/api/remote/config', {
+    headers: adminHdr,
+    body: {
+      is_enabled: true,
+      server_host: '31.97.86.253',
+      relay_host: '31.97.86.253',
+      public_key: '1234567890abcdef1234567890abcdef1234567890a=',
+      rotate_password_after_session: true,
+      recording_enabled: true,
+      recording_fps: 8,
+      recording_retention_days: 30,
+      recording_max_storage_mb: 5120,
+      recording_show_banner: true,
+      require_session_reason: true,
+    },
+  });
+  assert.equal(cfgStrong.status, 200);
+  assert.equal(Number(cfgStrong.data.config.require_session_reason), 1);
+
+  await requestJson('POST', '/api/agent/remote-status', {
+    headers: { 'X-Agent-Uuid': 'agt-c81-pc1', 'X-Agent-Token': 'tok-c81-pc1-secret' },
+    body: { rustdesk_installed: true, rustdesk_id: '811234567', unattended_ready: true, password: 'ForensicPass2026!' },
+  });
+
+  // Motivo vazio ou curto (<5 chars) bloqueado com HTTP 400!
+  const blankReasonRes = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+    headers: techHdr,
+    body: { reason: '' },
+  });
+  assert.equal(blankReasonRes.status, 400);
+
+  const shortReasonRes = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+    headers: techHdr,
+    body: { reason: 'oi' },
+  });
+  assert.equal(shortReasonRes.status, 400);
+
+  // Motivo válido (>= 5 chars) abre normalmente!
+  const okReasonRes = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+    headers: techHdr,
+    body: { reason: 'Chamado #8101 — Ajuste impressora' },
+  });
+  assert.equal(okReasonRes.status, 201);
+  await requestJson('POST', `/api/remote/sessions/${okReasonRes.data.session.session_uuid}/end`, {
+    headers: techHdr,
+  });
+
+  // Enfraquece política de gravação/auditoria -> dispara SECURITY_RECORDING_POLICY_WEAKENED!
+  const cfgWeak = await requestJson('PUT', '/api/remote/config', {
+    headers: adminHdr,
+    body: {
+      is_enabled: true,
+      server_host: '31.97.86.253',
+      relay_host: '31.97.86.253',
+      public_key: '1234567890abcdef1234567890abcdef1234567890a=',
+      rotate_password_after_session: true,
+      recording_enabled: false,
+      recording_fps: 8,
+      recording_retention_days: 7,
+      recording_max_storage_mb: 5120,
+      recording_show_banner: true,
+      require_session_reason: false,
+    },
+  });
+  assert.equal(cfgWeak.status, 200);
+  const weakEvents = repository.auditLogs.filter(
+    (l) => l.action_type === 'SECURITY_RECORDING_POLICY_WEAKENED'
+  );
+  assert.equal(weakEvents.length, 1);
+  assert.equal(weakEvents[0].details_json.changes.length, 3);
+
+  // Com require_session_reason=0, motivo vazio agora é aceito
+  const optionalReasonRes = await requestJson('POST', `/api/machines/${pc.id}/remote-sessions`, {
+    headers: techHdr,
+    body: { reason: '' },
+  });
+  assert.equal(optionalReasonRes.status, 201);
+
+  // 4. Filtro por Período de Datas (CA-202)
+  const now = new Date();
+  const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayLogs = await requestJson(
+    'GET',
+    `/api/audit-logs?date_from=${todayYmd}&date_to=${todayYmd}`,
+    { headers: adminHdr }
+  );
+  assert.equal(todayLogs.status, 200);
+  assert.ok(todayLogs.data.total >= 5);
+
+  const futureLogs = await requestJson(
+    'GET',
+    '/api/audit-logs?date_from=2099-01-01&date_to=2099-01-02',
+    { headers: adminHdr }
+  );
+  assert.equal(futureLogs.status, 200);
+  assert.equal(futureLogs.data.total, 0);
+  assert.equal(futureLogs.data.category_counts.ALL, 0);
+
+  // 5. Exportação CSV Forense Auditada com selo SHA-256 + Anti-Formula Injection (CA-203)
+  const exportRes = await new Promise((resolve, reject) => {
+    const req = {
+      method: 'GET',
+      url: `/api/audit-logs/export?machine_id=${pc.id}`,
+      headers: { authorization: adminHdr.Authorization },
+      body: {},
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    const resHeaders = {};
+    const res = {
+      statusCode: 200,
+      headersSent: false,
+      writableEnded: false,
+      setHeader(k, v) {
+        resHeaders[k.toLowerCase()] = v;
+      },
+      end(payload) {
+        this.writableEnded = true;
+        this.headersSent = true;
+        resolve({
+          status: this.statusCode,
+          headers: resHeaders,
+          text: Buffer.isBuffer(payload) ? payload.toString('utf8') : String(payload || ''),
+        });
+      },
+    };
+    Promise.resolve(app(req, res)).catch(reject);
+  });
+  assert.equal(exportRes.status, 200);
+  assert.match(String(exportRes.headers['x-export-sha256'] || ''), /^[a-f0-9]{64}$/);
+  assert.ok(exportRes.text.includes('PULSO RMM AUDITORIA FORENSE'));
+  assert.ok(exportRes.text.includes(`EXPORT_SHA256=${exportRes.headers['x-export-sha256']}`));
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'AUDIT_LOG_EXPORTED'));
+
+  // 6. Cadeia Criptográfica HMAC-SHA-256: Íntegra + Detecção de Adulteração + Detecção de Exclusão (CA-199)
+  const verifyOk = await requestJson('POST', '/api/audit-logs/verify-chain', { headers: adminHdr });
+  assert.equal(verifyOk.status, 200);
+  assert.equal(verifyOk.data.verification.valid, true);
+  assert.ok(verifyOk.data.verification.total_checked >= 6);
+  assert.match(String(verifyOk.data.verification.chain_head_hash || ''), /^[a-f0-9]{64}$/);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'AUDIT_CHAIN_VERIFIED'));
+
+  // Adultera 1 único campo em details_json de um registro no meio -> cadeia acusa valid=false + ID exato!
+  const targetIdx = Math.floor(repository.auditLogs.length / 2);
+  const targetRow = repository.auditLogs[targetIdx];
+  const origDetails = JSON.parse(JSON.stringify(targetRow.details_json));
+  targetRow.details_json = { ...origDetails, tampered_flag: true };
+
+  const verifyTampered = await requestJson('POST', '/api/audit-logs/verify-chain', { headers: adminHdr });
+  assert.equal(verifyTampered.status, 200);
+  assert.equal(verifyTampered.data.verification.valid, false);
+  assert.equal(verifyTampered.data.verification.first_broken_id, targetRow.id);
+
+  // Restaura conteúdo e simula EXCLUSÃO (DELETE) de uma linha no meio -> detecta lacuna chain_seq!
+  targetRow.details_json = origDetails;
+  const [removedRow] = repository.auditLogs.splice(targetIdx, 1);
+  const verifyDeleted = await repository.verifyAuditChain();
+  assert.equal(verifyDeleted.valid, false);
+  assert.ok(verifyDeleted.broken_reason.includes('Lacuna'));
+
+  // Reinsere e confirma cadeia 100% íntegra novamente
+  repository.auditLogs.splice(targetIdx, 0, removedRow);
+  const verifyRestored = await repository.verifyAuditChain();
+  assert.equal(verifyRestored.valid, true);
+});

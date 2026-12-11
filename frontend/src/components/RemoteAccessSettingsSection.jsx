@@ -476,6 +476,7 @@ export function RemoteAccessSettingsSection({
     recording_retention_days: 30,
     recording_max_storage_mb: 5120,
     recording_show_banner: true,
+    require_session_reason: true,
   });
   const formDirtyRef = useRef(false);
   const requestSeqRef = useRef(0);
@@ -513,6 +514,8 @@ export function RemoteAccessSettingsSection({
         recording_max_storage_mb: Number(cfg.recording_max_storage_mb || 5120),
         recording_show_banner:
           cfg.recording_show_banner !== undefined ? Boolean(Number(cfg.recording_show_banner)) : true,
+        require_session_reason:
+          cfg.require_session_reason !== undefined ? Boolean(Number(cfg.require_session_reason)) : true,
       });
       if (forceForm) formDirtyRef.current = false;
     }
@@ -571,6 +574,7 @@ export function RemoteAccessSettingsSection({
         recording_retention_days: Number(form.recording_retention_days || 30),
         recording_max_storage_mb: Number(form.recording_max_storage_mb || 5120),
         recording_show_banner: form.recording_show_banner,
+        require_session_reason: form.require_session_reason,
         default_access_mode: 'UNATTENDED',
       });
       if (seq >= requestSeqRef.current) {
@@ -924,6 +928,23 @@ export function RemoteAccessSettingsSection({
                     <span className="tg-title">Exibir banner de transparência LGPD na estação</span>
                     <span className="tg-desc">
                       Aviso discreto no topo da tela informando ao usuário que o suporte está gravado para auditoria.
+                    </span>
+                  </span>
+                </ToggleRow>
+
+                <ToggleRow $checked={form.require_session_reason} $disabled={!isAdmin}>
+                  <input
+                    id="remote-require-reason-toggle"
+                    data-remote-require-reason-toggle="true"
+                    type="checkbox"
+                    checked={form.require_session_reason}
+                    disabled={!isAdmin}
+                    onChange={(e) => patchForm((p) => ({ ...p, require_session_reason: e.target.checked }))}
+                  />
+                  <span className="tg-copy">
+                    <span className="tg-title">Exigir motivo / nº do chamado antes de conectar</span>
+                    <span className="tg-desc">
+                      Recomendado (@security): impede abrir acesso remoto sem justificativa mínima de 5 caracteres.
                     </span>
                   </span>
                 </ToggleRow>

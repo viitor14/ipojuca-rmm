@@ -27,6 +27,11 @@ const {
 } = require('../services/remoteAccess');
 const recordingVault = require('../services/recordingVault');
 const {
+  GENESIS_HASH,
+  computeAuditEntryHash,
+  verifyAuditChainRows,
+} = require('../services/auditChain');
+const {
   createNetworkError,
   decryptSnmpCommunity,
   hostnameMatches,
@@ -242,6 +247,7 @@ const AUDIT_CATEGORY_SQL_CASE = `CASE
     OR l.action_type LIKE 'REMOTE_RECORDING%'
     OR l.action_type IN ('REMOTE_PASSWORD_ROTATED', 'REMOTE_CONFIG_UPDATED') THEN 'REMOTE'
   WHEN l.action_type LIKE 'SECURITY_%'
+    OR l.action_type LIKE 'AUDIT_%'
     OR l.action_type LIKE 'ENDPOINT_POLICY%'
     OR l.action_type LIKE 'ENDPOINT_CATEGORY%'
     OR l.action_type LIKE '%FAILED%'
@@ -277,6 +283,9 @@ const AUDIT_PTBR_LABEL_MAP = Object.freeze({
   REMOTE_RECORDING_VERIFIED: 'integridade sha256 gravacao verificada',
   REMOTE_RECORDING_PURGED: 'gravacao expurgada retencao',
   SECURITY_BLOCKED_RECORDING_SPOOF: 'spoof gravacao remota bloqueado',
+  SECURITY_RECORDING_POLICY_WEAKENED: 'politica de gravacao seguranca enfraquecida sabotagem',
+  AUDIT_CHAIN_VERIFIED: 'integridade cadeia auditoria verificada hmac sha256',
+  AUDIT_LOG_EXPORTED: 'trilha de auditoria exportada csv pdf relatorio',
   REMOTE_TASK_DISPATCHED: 'acao remota enviada tarefa',
   REMOTE_TASK_RESULT: 'retorno de acao remota tarefa',
   REMOTE_TASK_DISPATCH_ERROR: 'erro ao despachar acao',
@@ -340,6 +349,7 @@ function classifyAuditCategory(actionType = '') {
   }
   if (
     act.startsWith('SECURITY_') ||
+    act.startsWith('AUDIT_') ||
     act.startsWith('ENDPOINT_POLICY') ||
     act.startsWith('ENDPOINT_CATEGORY') ||
     act.includes('FAILED') ||
@@ -433,8 +443,17 @@ function enrichAuditRow(row) {
         : {};
   const snapshotLanIp = normalizeMachineLanIp(detailsObj?.machine_ip);
   const currentLanIp = normalizeMachineLanIp(row.machine_ip);
+  const resolvedActorName = row.actor_name || row.user_name || detailsObj?.actor_name || detailsObj?.operator_name || null;
+  const resolvedActorEmail = row.actor_email || row.user_email || detailsObj?.actor_email || null;
+  const resolvedActorRole = row.actor_role || row.user_role || detailsObj?.actor_role || null;
   return {
     ...row,
+    user_name: resolvedActorName,
+    user_email: resolvedActorEmail,
+    user_role: resolvedActorRole,
+    actor_name: resolvedActorName,
+    actor_email: resolvedActorEmail,
+    actor_role: resolvedActorRole,
     ip_address: normalizeAuditIp(row.ip_address, row.ip_address || '127.0.0.1'),
     machine_hostname: row.machine_hostname || detailsObj?.hostname || null,
     machine_ip: snapshotLanIp || currentLanIp || null,
@@ -896,6 +915,17 @@ class RmmRepository {
       // Ciclo #79: formato de midia MP4 H.264 fluido + padrao 8 FPS adaptativo
       `ALTER TABLE remote_session_recordings ADD COLUMN media_format VARCHAR(16) NOT NULL DEFAULT 'FRAMES' AFTER encryption_algo`,
       `ALTER TABLE remote_access_config MODIFY COLUMN recording_fps TINYINT UNSIGNED NOT NULL DEFAULT 8`,
+      // Ciclo #81: auditoria forense blindada (congelamento operador + hash chain HMAC-SHA-256 + motivo obrigatorio)
+      `ALTER TABLE audit_logs ADD COLUMN actor_name VARCHAR(120) DEFAULT NULL AFTER user_id`,
+      `ALTER TABLE audit_logs ADD COLUMN actor_email VARCHAR(160) DEFAULT NULL AFTER actor_name`,
+      `ALTER TABLE audit_logs ADD COLUMN actor_role VARCHAR(32) DEFAULT NULL AFTER actor_email`,
+      `ALTER TABLE audit_logs ADD COLUMN chain_seq BIGINT DEFAULT NULL AFTER details_json`,
+      `ALTER TABLE audit_logs ADD COLUMN chain_ts BIGINT DEFAULT NULL AFTER chain_seq`,
+      `ALTER TABLE audit_logs ADD COLUMN prev_hash CHAR(64) DEFAULT NULL AFTER chain_ts`,
+      `ALTER TABLE audit_logs ADD COLUMN entry_hash CHAR(64) DEFAULT NULL AFTER prev_hash`,
+      `ALTER TABLE audit_logs ADD INDEX idx_audit_user_created (user_id, created_at DESC, id DESC)`,
+      `ALTER TABLE audit_logs ADD INDEX idx_audit_chain_seq (chain_seq)`,
+      `ALTER TABLE remote_access_config ADD COLUMN require_session_reason TINYINT(1) NOT NULL DEFAULT 1 AFTER recording_show_banner`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -2997,7 +3027,24 @@ class RmmRepository {
     this.auditListener = typeof fn === 'function' ? fn : null;
   }
 
-  async recordAuditLog({ userId = null, machineId = null, actionType, ipAddress, details = {} }) {
+  async recordAuditLog(args = {}) {
+    // Serializa gravacoes na cadeia HMAC-SHA-256 para evitar condicao de corrida em prev_hash/chain_seq
+    const prev = this._auditWriteQueue || Promise.resolve();
+    const task = prev.catch(() => {}).then(() => this._recordAuditLogSerialized(args));
+    this._auditWriteQueue = task.catch(() => {});
+    return task;
+  }
+
+  async _recordAuditLogSerialized({
+    userId = null,
+    actorName = null,
+    actorEmail = null,
+    actorRole = null,
+    machineId = null,
+    actionType,
+    ipAddress,
+    details = {},
+  }) {
     const cleanAction = String(actionType || 'SYSTEM_EVENT').trim().slice(0, 64);
     const cleanIp = normalizeAuditIp(ipAddress, '127.0.0.1');
     const cleanUserId = userId ? Number(userId) : null;
@@ -3036,6 +3083,35 @@ class RmmRepository {
             this.auditAntiFloodCache.delete(k);
           }
         }
+      }
+    }
+
+    // Congela identidade do operador (actor_name/email/role) no instante do evento (Ciclo #81)
+    let resolvedActorName = actorName ? String(actorName).trim().slice(0, 120) : null;
+    let resolvedActorEmail = actorEmail ? String(actorEmail).trim().slice(0, 160) : null;
+    let resolvedActorRole = actorRole ? String(actorRole).trim().slice(0, 32) : null;
+    if (cleanUserId && (!resolvedActorName || !resolvedActorEmail || !resolvedActorRole)) {
+      try {
+        if (this.mode === 'mysql') {
+          const [uRows] = await this.pool.execute(
+            'SELECT name, email, role FROM users WHERE id = ? LIMIT 1',
+            [cleanUserId]
+          );
+          if (uRows[0]) {
+            if (!resolvedActorName && uRows[0].name) resolvedActorName = String(uRows[0].name).slice(0, 120);
+            if (!resolvedActorEmail && uRows[0].email) resolvedActorEmail = String(uRows[0].email).slice(0, 160);
+            if (!resolvedActorRole && uRows[0].role) resolvedActorRole = String(uRows[0].role).slice(0, 32);
+          }
+        } else {
+          const u = this.users.find((x) => Number(x.id) === cleanUserId);
+          if (u) {
+            if (!resolvedActorName && u.name) resolvedActorName = String(u.name).slice(0, 120);
+            if (!resolvedActorEmail && u.email) resolvedActorEmail = String(u.email).slice(0, 160);
+            if (!resolvedActorRole && u.role) resolvedActorRole = String(u.role).slice(0, 32);
+          }
+        }
+      } catch {
+        // Nunca falha gravacao de auditoria
       }
     }
 
@@ -3079,21 +3155,88 @@ class RmmRepository {
       safeDetails.hostname = resolvedMachineHostname;
     }
 
+    // Calcula proximo elo da cadeia criptografica HMAC-SHA-256 (Ciclo #81)
+    let prevHash = GENESIS_HASH;
+    let nextSeq = 1;
+    if (this.mode === 'mysql') {
+      try {
+        const [tailRows] = await this.pool.query(
+          `SELECT chain_seq, entry_hash
+             FROM audit_logs
+            WHERE entry_hash IS NOT NULL AND chain_seq IS NOT NULL
+            ORDER BY chain_seq DESC, id DESC
+            LIMIT 1`
+        );
+        if (tailRows && tailRows[0] && tailRows[0].entry_hash) {
+          prevHash = String(tailRows[0].entry_hash).trim().toLowerCase();
+          nextSeq = Number(tailRows[0].chain_seq || 0) + 1;
+        }
+      } catch {
+        // Fallback seguro se migration 23 ainda estiver em transicao
+      }
+    } else {
+      const latestSealed = this.auditLogs.find(
+        (x) => x.entry_hash && x.chain_seq !== null && x.chain_seq !== undefined
+      );
+      if (latestSealed) {
+        prevHash = String(latestSealed.entry_hash).trim().toLowerCase();
+        nextSeq = Number(latestSealed.chain_seq || 0) + 1;
+      }
+    }
+
+    const chainTs = Math.floor(Date.now() / 1000);
+    const entryHash = computeAuditEntryHash({
+      prevHash,
+      chainSeq: nextSeq,
+      chainTs,
+      userId: cleanUserId,
+      actorName: resolvedActorName,
+      actorEmail: resolvedActorEmail,
+      actorRole: resolvedActorRole,
+      machineId: cleanMachineId,
+      actionType: cleanAction,
+      ipAddress: cleanIp,
+      details: safeDetails,
+    });
+
     const entry = {
       id: this.mode === 'mysql' ? 0 : (this.nextAuditLogId++),
       user_id: cleanUserId,
+      actor_name: resolvedActorName,
+      actor_email: resolvedActorEmail,
+      actor_role: resolvedActorRole,
       machine_id: cleanMachineId,
       action_type: cleanAction,
       ip_address: cleanIp,
       details_json: safeDetails,
-      created_at: new Date().toISOString(),
+      chain_seq: nextSeq,
+      chain_ts: chainTs,
+      prev_hash: prevHash,
+      entry_hash: entryHash,
+      created_at: new Date(chainTs * 1000).toISOString(),
     };
 
     if (this.mode === 'mysql') {
       const [result] = await this.pool.execute(
-        `INSERT INTO audit_logs (user_id, machine_id, action_type, ip_address, details_json)
-         VALUES (?, ?, ?, ?, ?)`,
-        [cleanUserId, cleanMachineId, cleanAction, cleanIp, JSON.stringify(safeDetails)]
+        `INSERT INTO audit_logs (
+           user_id, actor_name, actor_email, actor_role,
+           machine_id, action_type, ip_address, details_json,
+           chain_seq, chain_ts, prev_hash, entry_hash
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          cleanUserId,
+          resolvedActorName,
+          resolvedActorEmail,
+          resolvedActorRole,
+          cleanMachineId,
+          cleanAction,
+          cleanIp,
+          JSON.stringify(safeDetails),
+          nextSeq,
+          chainTs,
+          prevHash,
+          entryHash,
+        ]
       );
       if (result?.insertId) {
         entry.id = Number(result.insertId);
@@ -3102,8 +3245,9 @@ class RmmRepository {
         try {
           const [rows] = await this.pool.execute(
             `SELECT l.*,
-                    u.name AS user_name,
-                    u.email AS user_email,
+                    COALESCE(l.actor_name, u.name) AS user_name,
+                    COALESCE(l.actor_email, u.email) AS user_email,
+                    COALESCE(l.actor_role, u.role) AS user_role,
                     m.hostname AS machine_hostname,
                     m.ip_address AS machine_ip
                FROM audit_logs l
@@ -3130,8 +3274,9 @@ class RmmRepository {
         this.auditListener(
           enrichAuditRow({
             ...entry,
-            user_name: u?.name || null,
-            user_email: u?.email || null,
+            user_name: resolvedActorName || u?.name || null,
+            user_email: resolvedActorEmail || u?.email || null,
+            user_role: resolvedActorRole || u?.role || null,
             machine_hostname: m?.hostname || resolvedMachineHostname || null,
             machine_ip: resolvedMachineIp || m?.ip_address || null,
           })
@@ -3178,8 +3323,13 @@ class RmmRepository {
     category = 'ALL',
     q = '',
     machineId = null,
+    userId = null,
+    actorEmail = '',
+    dateFrom = '',
+    dateTo = '',
     limit = 100,
     offset = 0,
+    forExport = false,
   } = {}) {
     const safeCategory = VALID_AUDIT_CATEGORIES.has(String(category || 'ALL').toUpperCase())
       ? String(category || 'ALL').toUpperCase()
@@ -3189,17 +3339,44 @@ class RmmRepository {
       machineId !== null && machineId !== undefined && Number(machineId) > 0
         ? Math.trunc(Number(machineId))
         : null;
-    const safeLimit = Math.min(250, Math.max(1, Math.trunc(Number(limit) || 100)));
+    const safeUserId =
+      userId !== null && userId !== undefined && Number(userId) > 0
+        ? Math.trunc(Number(userId))
+        : null;
+    const safeActorEmail = String(actorEmail || '').trim().toLowerCase().slice(0, 160);
+    const ymdRegex = /^\d{4}-\d{2}-\d{2}$/;
+    const safeDateFrom = ymdRegex.test(String(dateFrom || '').trim()) ? String(dateFrom).trim() : '';
+    const safeDateTo = ymdRegex.test(String(dateTo || '').trim()) ? String(dateTo).trim() : '';
+    const maxCap = forExport ? 10000 : 250;
+    const safeLimit = Math.min(maxCap, Math.max(1, Math.trunc(Number(limit) || 100)));
     const safeOffset = Math.max(0, Math.trunc(Number(offset) || 0));
 
     if (this.mode === 'mysql') {
-      const whereClauses = [];
-      const params = [];
+      const scopeClauses = [];
+      const scopeParams = [];
 
       if (safeMachineId) {
-        whereClauses.push('l.machine_id = ?');
-        params.push(safeMachineId);
+        scopeClauses.push('l.machine_id = ?');
+        scopeParams.push(safeMachineId);
       }
+      if (safeUserId) {
+        scopeClauses.push('l.user_id = ?');
+        scopeParams.push(safeUserId);
+      } else if (safeActorEmail) {
+        scopeClauses.push('LOWER(COALESCE(l.actor_email, u.email, "")) = ?');
+        scopeParams.push(safeActorEmail);
+      }
+      if (safeDateFrom) {
+        scopeClauses.push('l.created_at >= ?');
+        scopeParams.push(`${safeDateFrom} 00:00:00`);
+      }
+      if (safeDateTo) {
+        scopeClauses.push('l.created_at <= ?');
+        scopeParams.push(`${safeDateTo} 23:59:59`);
+      }
+
+      const whereClauses = [...scopeClauses];
+      const params = [...scopeParams];
 
       if (safeCategory === 'REMOTE') {
         whereClauses.push(
@@ -3217,8 +3394,8 @@ class RmmRepository {
         const matchedActionTypes = findMatchingAuditActionTypesForQuery(safeQ);
         const searchParts = [
           `LOWER(l.action_type) LIKE ? ESCAPE '!'`,
-          `LOWER(COALESCE(u.name, '')) LIKE ? ESCAPE '!'`,
-          `LOWER(COALESCE(u.email, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(l.actor_name, u.name, '')) LIKE ? ESCAPE '!'`,
+          `LOWER(COALESCE(l.actor_email, u.email, '')) LIKE ? ESCAPE '!'`,
           `LOWER(COALESCE(m.hostname, '')) LIKE ? ESCAPE '!'`,
           `LOWER(COALESCE(m.ip_address, '')) LIKE ? ESCAPE '!'`,
           `LOWER(COALESCE(l.ip_address, '')) LIKE ? ESCAPE '!'`,
@@ -3242,6 +3419,7 @@ class RmmRepository {
       }
 
       const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      const scopeWhereSql = scopeClauses.length > 0 ? `WHERE ${scopeClauses.join(' AND ')}` : '';
       const fromJoinSql = `
         FROM audit_logs l
         LEFT JOIN users u ON u.id = l.user_id
@@ -3251,8 +3429,9 @@ class RmmRepository {
       const [[rows], [countRows], [globalMetaRows], [actionCountsRows]] = await Promise.all([
         this.pool.query(
           `SELECT l.*,
-                  u.name AS user_name,
-                  u.email AS user_email,
+                  COALESCE(l.actor_name, u.name) AS user_name,
+                  COALESCE(l.actor_email, u.email) AS user_email,
+                  COALESCE(l.actor_role, u.role) AS user_role,
                   m.hostname AS machine_hostname,
                   m.ip_address AS machine_ip
            ${fromJoinSql}
@@ -3268,14 +3447,14 @@ class RmmRepository {
         this.pool.query(
           `SELECT COALESCE(MAX(id), 0) AS latest_global_id FROM audit_logs`
         ),
-        safeMachineId
-          ? this.pool.query(
-              `SELECT action_type, COUNT(*) AS cnt FROM audit_logs WHERE machine_id = ? GROUP BY action_type`,
-              [safeMachineId]
-            )
-          : this.pool.query(
-              `SELECT action_type, COUNT(*) AS cnt FROM audit_logs GROUP BY action_type`
-            ),
+        this.pool.query(
+          `SELECT l.action_type, COUNT(*) AS cnt
+           FROM audit_logs l
+           LEFT JOIN users u ON u.id = l.user_id
+           ${scopeWhereSql}
+           GROUP BY l.action_type`,
+          scopeParams
+        ),
       ]);
 
       const categoryCounts = { ALL: 0, REMOTE: 0, TASKS: 0, SECURITY: 0, USERS: 0, INFRA: 0 };
@@ -3310,11 +3489,36 @@ class RmmRepository {
     const categoryCounts = { ALL: 0, REMOTE: 0, TASKS: 0, SECURITY: 0, USERS: 0, INFRA: 0 };
     let latestGlobalId = 0;
 
+    const toLocalYmd = (iso) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
     const allEnriched = this.auditLogs.map((l) => {
       const idNum = Number(l.id || 0);
       if (idNum > latestGlobalId) latestGlobalId = idNum;
-      if (!safeMachineId || Number(l.machine_id) === safeMachineId) {
-        const cat = classifyAuditCategory(l.action_type);
+      const u = l.user_id ? this.users.find((x) => Number(x.id) === Number(l.user_id)) : null;
+      const m = l.machine_id ? this.machines.find((x) => Number(x.id) === Number(l.machine_id)) : null;
+      const enrichedRow = enrichAuditRow({
+        ...l,
+        user_name: l.actor_name || u?.name || null,
+        user_email: l.actor_email || u?.email || null,
+        user_role: l.actor_role || u?.role || null,
+        machine_hostname: m?.hostname || null,
+        machine_ip: m?.ip_address || null,
+      });
+
+      const rowYmd = toLocalYmd(enrichedRow.created_at);
+      const inScope =
+        (!safeMachineId || Number(enrichedRow.machine_id) === safeMachineId) &&
+        (!safeUserId || Number(enrichedRow.user_id) === safeUserId) &&
+        (!safeActorEmail || String(enrichedRow.user_email || '').toLowerCase() === safeActorEmail) &&
+        (!safeDateFrom || (rowYmd && rowYmd >= safeDateFrom)) &&
+        (!safeDateTo || (rowYmd && rowYmd <= safeDateTo));
+
+      if (inScope) {
+        const cat = classifyAuditCategory(enrichedRow.action_type);
         categoryCounts.ALL += 1;
         if (cat === 'REMOTE') {
           categoryCounts.REMOTE += 1;
@@ -3325,16 +3529,7 @@ class RmmRepository {
           categoryCounts.INFRA += 1;
         }
       }
-
-      const u = l.user_id ? this.users.find((x) => Number(x.id) === Number(l.user_id)) : null;
-      const m = l.machine_id ? this.machines.find((x) => Number(x.id) === Number(l.machine_id)) : null;
-      return enrichAuditRow({
-        ...l,
-        user_name: u?.name || null,
-        user_email: u?.email || null,
-        machine_hostname: m?.hostname || null,
-        machine_ip: m?.ip_address || null,
-      });
+      return { row: enrichedRow, inScope };
     });
 
     const normQ = safeQ
@@ -3343,33 +3538,35 @@ class RmmRepository {
       .toLowerCase();
     const matchedActionTypes = new Set(findMatchingAuditActionTypesForQuery(safeQ));
 
-    const filtered = allEnriched.filter((row) => {
-      if (safeMachineId && Number(row.machine_id) !== safeMachineId) return false;
-      if (!matchesAuditCategoryFilter(row.action_type, safeCategory)) return false;
-      if (normQ) {
-        if (matchedActionTypes.has(row.action_type)) return true;
-        const detailsText =
-          typeof row.details_json === 'string'
-            ? row.details_json
-            : JSON.stringify(row.details_json || {});
-        const hay = [
-          row.action_type,
-          row.user_name,
-          row.user_email,
-          row.machine_hostname,
-          row.machine_ip,
-          row.ip_address,
-          detailsText,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase();
-        if (!hay.includes(normQ)) return false;
-      }
-      return true;
-    });
+    const filtered = allEnriched
+      .filter(({ row, inScope }) => {
+        if (!inScope) return false;
+        if (!matchesAuditCategoryFilter(row.action_type, safeCategory)) return false;
+        if (normQ) {
+          if (matchedActionTypes.has(row.action_type)) return true;
+          const detailsText =
+            typeof row.details_json === 'string'
+              ? row.details_json
+              : JSON.stringify(row.details_json || {});
+          const hay = [
+            row.action_type,
+            row.user_name,
+            row.user_email,
+            row.machine_hostname,
+            row.machine_ip,
+            row.ip_address,
+            detailsText,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+          if (!hay.includes(normQ)) return false;
+        }
+        return true;
+      })
+      .map((x) => x.row);
 
     const page = await this.attachRecordingMetaToAuditRows(
       filtered.slice(safeOffset, safeOffset + safeLimit)
@@ -3388,6 +3585,99 @@ class RmmRepository {
   async listAuditLogs(limit = 200) {
     const res = await this.queryAuditLogs({ limit });
     return res.logs;
+  }
+
+  async listAuditActors() {
+    const actorMap = new Map();
+    const registerActor = ({ userId, name, email, role, isDeleted }) => {
+      const cleanId = userId ? Number(userId) : null;
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      const key = cleanId ? `id:${cleanId}` : cleanEmail ? `email:${cleanEmail}` : null;
+      if (!key) return;
+      if (!actorMap.has(key)) {
+        actorMap.set(key, {
+          key,
+          user_id: cleanId,
+          name: name || email || `Usuário #${cleanId}`,
+          email: email || '',
+          role: role || '',
+          is_deleted: Boolean(isDeleted),
+        });
+      }
+    };
+
+    if (this.mode === 'mysql') {
+      const [[activeUsers], [histActors]] = await Promise.all([
+        this.pool.query('SELECT id, name, email, role FROM users ORDER BY name ASC'),
+        this.pool.query(
+          `SELECT DISTINCT l.user_id, l.actor_name, l.actor_email, l.actor_role
+             FROM audit_logs l
+            WHERE l.user_id IS NOT NULL OR l.actor_email IS NOT NULL`
+        ),
+      ]);
+      const activeIds = new Set((activeUsers || []).map((u) => Number(u.id)));
+      for (const u of activeUsers || []) {
+        registerActor({
+          userId: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          isDeleted: false,
+        });
+      }
+      for (const h of histActors || []) {
+        const uid = h.user_id ? Number(h.user_id) : null;
+        if (uid && activeIds.has(uid)) continue;
+        registerActor({
+          userId: uid,
+          name: h.actor_name || h.actor_email || (uid ? `Ex-operador #${uid}` : null),
+          email: h.actor_email || '',
+          role: h.actor_role || '',
+          isDeleted: true,
+        });
+      }
+    } else {
+      const activeIds = new Set((this.users || []).map((u) => Number(u.id)));
+      for (const u of this.users || []) {
+        registerActor({
+          userId: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          isDeleted: false,
+        });
+      }
+      for (const l of this.auditLogs || []) {
+        const uid = l.user_id ? Number(l.user_id) : null;
+        if (uid && activeIds.has(uid)) continue;
+        if (!uid && !l.actor_email) continue;
+        registerActor({
+          userId: uid,
+          name: l.actor_name || l.actor_email || (uid ? `Ex-operador #${uid}` : null),
+          email: l.actor_email || '',
+          role: l.actor_role || '',
+          isDeleted: true,
+        });
+      }
+    }
+
+    return Array.from(actorMap.values()).sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR')
+    );
+  }
+
+  async verifyAuditChain() {
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query(
+        `SELECT id, user_id, actor_name, actor_email, actor_role,
+                machine_id, action_type, ip_address, details_json,
+                chain_seq, chain_ts, prev_hash, entry_hash, created_at
+           FROM audit_logs
+          ORDER BY id ASC`
+      );
+      return verifyAuditChainRows(rows || []);
+    }
+    return verifyAuditChainRows(this.auditLogs || []);
   }
 
   async markStaleMachinesOffline(thresholdSeconds = env.offlineThresholdSeconds) {
@@ -5196,8 +5486,8 @@ class RmmRepository {
            default_access_mode, rotate_password_after_session,
            recording_enabled, recording_fps, recording_quality,
            recording_max_width, recording_retention_days, recording_max_storage_mb,
-           recording_show_banner, updated_by_user_id
-         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           recording_show_banner, require_session_reason, updated_by_user_id
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            is_enabled = VALUES(is_enabled),
            provider = VALUES(provider),
@@ -5216,6 +5506,7 @@ class RmmRepository {
            recording_retention_days = VALUES(recording_retention_days),
            recording_max_storage_mb = VALUES(recording_max_storage_mb),
            recording_show_banner = VALUES(recording_show_banner),
+           require_session_reason = VALUES(require_session_reason),
            updated_by_user_id = VALUES(updated_by_user_id),
            updated_at = NOW()`,
         [
@@ -5236,6 +5527,7 @@ class RmmRepository {
           data.recording_retention_days,
           data.recording_max_storage_mb,
           data.recording_show_banner,
+          data.require_session_reason,
           cleanUserId,
         ]
       );
@@ -6046,6 +6338,7 @@ class RmmRepository {
       machine_id: Number(machine.id),
       hostname: machine.hostname,
       config_enabled: Boolean(cfg.is_enabled),
+      require_session_reason: Boolean(Number(cfg.require_session_reason ?? 1)),
       server_host: cfg.server_host,
       can_connect: canConnect,
       ...status,

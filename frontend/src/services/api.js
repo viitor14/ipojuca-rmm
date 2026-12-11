@@ -70,15 +70,72 @@ export const rmmApi = {
       token,
     });
   },
-  getAuditLogs(token, { category = 'ALL', q = '', machineId = null, limit = 100, offset = 0 } = {}) {
+  getAuditLogs(
+    token,
+    {
+      category = 'ALL',
+      q = '',
+      machineId = null,
+      userId = null,
+      actorEmail = '',
+      dateFrom = '',
+      dateTo = '',
+      limit = 100,
+      offset = 0,
+    } = {}
+  ) {
     const params = new URLSearchParams();
     if (category && category !== 'ALL') params.set('category', String(category));
     if (q && String(q).trim()) params.set('q', String(q).trim());
     if (machineId) params.set('machine_id', String(machineId));
+    if (userId) params.set('user_id', String(userId));
+    if (actorEmail && String(actorEmail).trim()) params.set('actor_email', String(actorEmail).trim());
+    if (dateFrom && String(dateFrom).trim()) params.set('date_from', String(dateFrom).trim());
+    if (dateTo && String(dateTo).trim()) params.set('date_to', String(dateTo).trim());
     if (limit) params.set('limit', String(limit));
     if (offset > 0) params.set('offset', String(offset));
     const qs = params.toString();
     return request(`/api/audit-logs${qs ? `?${qs}` : ''}`, { token });
+  },
+  getAuditActors(token) {
+    return request('/api/audit-logs/actors', { token });
+  },
+  verifyAuditChain(token) {
+    return request('/api/audit-logs/verify-chain', { method: 'POST', token });
+  },
+  async exportAuditLogsCsv(
+    token,
+    { category = 'ALL', q = '', machineId = null, userId = null, actorEmail = '', dateFrom = '', dateTo = '' } = {}
+  ) {
+    const params = new URLSearchParams();
+    if (category && category !== 'ALL') params.set('category', String(category));
+    if (q && String(q).trim()) params.set('q', String(q).trim());
+    if (machineId) params.set('machine_id', String(machineId));
+    if (userId) params.set('user_id', String(userId));
+    if (actorEmail && String(actorEmail).trim()) params.set('actor_email', String(actorEmail).trim());
+    if (dateFrom && String(dateFrom).trim()) params.set('date_from', String(dateFrom).trim());
+    if (dateTo && String(dateTo).trim()) params.set('date_to', String(dateTo).trim());
+    const qs = params.toString();
+    const res = await fetch(`${API_BASE}/api/audit-logs/export${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data.error || `Falha ao exportar trilha (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const match = /filename="?([^"]+)"?/i.exec(disp);
+    const filename = match ? match[1] : `pulso-rmm-auditoria-forense-${new Date().toISOString().slice(0, 10)}.csv`;
+    const sha256 = res.headers.get('X-Export-SHA256') || '';
+    return { blob, filename, sha256 };
+  },
+  auditReportPrint(token, payload) {
+    return request('/api/audit-logs/audit-report-print', { method: 'POST', token, body: payload });
   },
   getInventoryChanges(token, { machineId, limit = 120 } = {}) {
     const params = new URLSearchParams();

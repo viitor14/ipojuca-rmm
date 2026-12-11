@@ -2362,10 +2362,19 @@ export function DiagnosticDrawer({
   async function handleStartRemoteSession(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (!token || !currentMachineId) return;
+    const reasonRequired = remoteStatus?.require_session_reason !== false;
+    const cleanReason = remoteModal.reason.trim();
+    if (reasonRequired && cleanReason.length < 5) {
+      setRemoteModal((p) => ({
+        ...p,
+        error: "Informe o motivo ou número do chamado (mínimo 5 caracteres) para iniciar o acesso remoto.",
+      }));
+      return;
+    }
     setRemoteModal((p) => ({ ...p, busy: true, error: "" }));
     try {
       const res = await rmmApi.startRemoteSession(token, currentMachineId, {
-        reason: remoteModal.reason.trim(),
+        reason: cleanReason,
       });
       setRemoteModal((p) => ({
         ...p,
@@ -4506,16 +4515,20 @@ export function DiagnosticDrawer({
 
                 <RemoteFieldBox>
                   <label htmlFor="remote-session-reason">
-                    Motivo ou nº do chamado (opcional — registrado na auditoria)
+                    {remoteStatus?.require_session_reason !== false
+                      ? "Motivo ou nº do chamado * (obrigatório — mín. 5 caracteres)"
+                      : "Motivo ou nº do chamado (opcional — registrado na auditoria)"}
                   </label>
                   <input
                     id="remote-session-reason"
                     type="text"
                     maxLength={255}
+                    required={remoteStatus?.require_session_reason !== false}
+                    minLength={remoteStatus?.require_session_reason !== false ? 5 : undefined}
                     placeholder="Ex.: Chamado #4412 — Configuração de impressora na recepção"
                     value={remoteModal.reason}
                     onChange={(e) =>
-                      setRemoteModal((p) => ({ ...p, reason: e.target.value }))
+                      setRemoteModal((p) => ({ ...p, reason: e.target.value, error: "" }))
                     }
                   />
                 </RemoteFieldBox>
@@ -4542,7 +4555,11 @@ export function DiagnosticDrawer({
                     <ModalBtn
                       type="submit"
                       $variant="primary"
-                      disabled={remoteModal.busy}
+                      disabled={
+                        remoteModal.busy ||
+                        (remoteStatus?.require_session_reason !== false &&
+                          remoteModal.reason.trim().length < 5)
+                      }
                       data-remote-confirm-connect="true"
                     >
                       {remoteModal.busy ? "Abrindo sessão..." : "Conectar agora"}

@@ -1382,3 +1382,38 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MonitoringAuditView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`40/40` + `QA_CICLO80_ALL_PASS`)**.
+
+---
+
+## Ciclo #81 — Auditoria Forense Blindada (Cadeia HMAC-SHA-256 + WORM + Congelamento de Operador + Alerta Anti-Sabotagem + Relatório Forense + Motivo Obrigatório) (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Suíte automatizada backend (`41/41` testes, `fail 0`, `11,20s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo81_forensic_audit.mjs`) com inspeção visual real (`ciclo81_audit_forensic_chain.png`, `ciclo81_remote_mandatory_reason.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-199` a `CA-205`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-199** | Cadeia encadeada HMAC-SHA-256 (`chain_seq`, `chain_ts`, `prev_hash`, `entry_hash`) + `POST /api/audit-logs/verify-chain` + detecção imediata de adulteração e deleção | Teste #41 (`api.test.js`) + Chrome E2E (`Verificar integridade`) | Cadeia intacta retorna `valid: true` (`10/10` selados); alteração em campo de evento ou remoção de linha intermediária retorna `valid: false` apontando `broken_log_id` e `reason`; gera `AUDIT_CHAIN_VERIFIED` | **APROVADO** |
+| **CA-200** | Proteção WORM no banco MySQL (`trg_audit_logs_no_update` e `trg_audit_logs_no_delete`) via migration idempotente | `23_audit_forensic_integrity.sql` + `deploy_rmm_update.sh` + `ensureMysqlSeedData()` | Triggers `BEFORE UPDATE` e `BEFORE DELETE` bloqueiam com `SQLSTATE '45000'` qualquer alteração/deleção em `audit_logs` sem bloquear `DELETE FROM users` (tabela sem FK) | **APROVADO** |
+| **CA-201** | Congelamento de identidade do operador (`actor_name`, `actor_email`, `actor_role`) preservando histórico após exclusão/edição de conta | Teste #41 + Chrome E2E (`Carlos Ex-Técnico (conta removida)`) | Após `DELETE /api/users/:id`, logs históricos preservam nome/e-mail/perfil originais (sem virar `"Sistema / Agente"`), e o ex-operador segue filtrável no dropdown `GET /api/audit-logs/actors` | **APROVADO** |
+| **CA-202** | Alerta crítico anti-sabotagem (`SECURITY_RECORDING_POLICY_WEAKENED`) com diff Antes → Depois + disparo n8n/WhatsApp | Teste #41 (`PUT /api/remote/config` reduzindo retenção e desativando gravação) + Chrome E2E | Registra evento crítico em `Segurança` detalhando cada enfraquecimento (`Retenção de gravações: 30 dias → 15 dias`, etc.) e aciona webhook n8n best-effort | **APROVADO** |
+| **CA-203** | Filtros por Operador e Período (`date_from`/`date_to` + `Tudo/Hoje/7d/30d`) + Exportação CSV server-side auditada (`GET /api/audit-logs/export`, até 10.000 linhas, `X-Export-SHA256`, anti-CSV-Injection) + Relatório Forense PDF (`POST /api/audit-logs/audit-report-print`) | Teste #41 + Chrome E2E (`C81_AUDIT_UI_CHECK`, `C81_EX_ACTOR_FILTER`) | Filtro por ex-operador isola exclusivamente seus registros; CSV inclui `chain_seq`/`entry_hash`, header `X-Export-SHA256` 64 hex, sanitização anti-fórmula e registra `AUDIT_LOG_EXPORTED`; impressão forense registra `AUDIT_LOG_EXPORTED (PDF)` | **APROVADO** |
+| **CA-204** | Motivo obrigatório configurável no acesso remoto (`require_session_reason`, padrão `1`, mín. 5 caracteres) | Teste #41 (`HTTP 400` sem motivo → `201` com motivo → toggle `0` permite sem motivo) + Chrome E2E (`C81_MANDATORY_REASON`) | Backend bloqueia abertura sem motivo válido (`400`); modal em `DiagnosticDrawer` desabilita `Conectar agora` até `>= 5` caracteres; configurável em `Configurações → Acesso Remoto` (desativar dispara alerta anti-sabotagem) | **APROVADO** |
+| **CA-205** | RBAC estrito `ADMIN_N2`, zero regressão, build limpo e layout sem overflow em notebook (`1280×760`) | `npm --prefix backend test` (`41/41`) + `vite build` + Chrome E2E + inspeção visual | `TECH_N1`/`VIEWER` bloqueados (`403`) em todos os novos endpoints forenses; **41/41 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0`, `QA_CICLO81_ALL_PASS` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/23_audit_forensic_integrity.sql` *(novo)*
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/config/env.js`
+- `backend/src/services/auditChain.js` *(novo)*
+- `backend/src/services/remoteAccess.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/components/MonitoringAuditView.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/RemoteAccessSettingsSection.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`41/41` + `QA_CICLO81_ALL_PASS`)**.

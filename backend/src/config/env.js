@@ -53,6 +53,7 @@ const env = {
   dashboardPublicUrl: process.env.DASHBOARD_PUBLIC_URL || 'http://localhost:5173',
   recordingsDir: process.env.RECORDINGS_DIR || '',
   recordingEncryptionKey: process.env.RECORDING_ENCRYPTION_KEY || '',
+  auditChainKey: process.env.AUDIT_CHAIN_KEY || '',
 };
 
 function isWeakPlaceholder(value) {
