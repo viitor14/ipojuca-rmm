@@ -56,6 +56,10 @@ services:
       # Conecta ao container n8n ja existente na VPS (porta 5678) sem duplicar container
       N8N_WEBHOOK_URL: "${N8N_WEBHOOK_URL:-http://host.docker.internal:5678/webhook/rmm-alert}"
       DASHBOARD_PUBLIC_URL: "${DASHBOARD_PUBLIC_URL:-http://31.97.86.253:8095}"
+      # Ciclo #78: Volume persistente para gravacoes criptografadas AES-256-GCM de sessoes remotas
+      RECORDINGS_DIR: "${RECORDINGS_DIR:-/var/lib/pulso-rmm/recordings}"
+    volumes:
+      - recordings_data:/var/lib/pulso-rmm/recordings
     # Porta 4000 ja ocupada por api-chamados-node -> Usa 4005 externa
     ports:
       - "${BACKEND_PORT:-4005}:4000"
@@ -78,6 +82,7 @@ services:
 
 volumes:
   mysql_data:
+  recordings_data:
 
 networks:
   rmm_net:

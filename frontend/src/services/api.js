@@ -388,6 +388,43 @@ export const rmmApi = {
       token,
     });
   },
+  // Ciclo #78: Gravação Auditável de Sessões Remotas (PAM / LGPD)
+  getRemoteRecordingStorage(token) {
+    return request('/api/remote/recordings/storage', { token });
+  },
+  getRemoteSessionRecording(token, sessionUuid) {
+    return request(`/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording`, { token });
+  },
+  async fetchRemoteRecordingFrameBlob(token, sessionUuid, seq) {
+    const res = await fetch(
+      `${API_BASE}/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording/frames/${Number(seq)}`,
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }
+    );
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data.error || `Falha ao carregar quadro #${seq} (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return res.blob();
+  },
+  verifyRemoteSessionRecording(token, sessionUuid) {
+    return request(`/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording/verify`, {
+      method: 'POST',
+      token,
+    });
+  },
+  auditRemoteRecordingExport(token, sessionUuid, format = 'webm') {
+    return request(`/api/remote/sessions/${encodeURIComponent(sessionUuid)}/recording/audit-export`, {
+      method: 'POST',
+      token,
+      body: { format },
+    });
+  },
   // Ciclo #72: Monitoramento e Controle de Ativos de Rede via Sonda Local
   getNetworkDevices(token, { unitId, type, status, search } = {}) {
     const qs = new URLSearchParams();

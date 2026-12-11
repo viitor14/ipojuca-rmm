@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.12.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.13.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.12.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.13.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -414,7 +414,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const pollNewerVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.12.0-native-exe&idle_seconds=420',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.13.0-native-exe&idle_seconds=420',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -3833,4 +3833,206 @@ test('37. Ciclo #77: Auditoria Persistente (Filtro/Paginação no Servidor >300 
   }
   const afterHuman = repository.auditLogs.filter((l) => l.action_type === 'REMOTE_SESSION_STARTED').length;
   assert.equal(afterHuman - beforeHuman, 3, 'Ações humanas / acessos remotos nunca devem sofrer anti-flood');
+});
+
+test('38. Ciclo #78: Gravação Auditável de Sessões Remotas (AES-256-GCM, SHA-256 Anti-Adulteração, Timeline, Retenção 30d/5GB e RBAC)', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const recordingVault = require('../src/services/recordingVault');
+
+  const tmpRecDir = path.join(os.tmpdir(), `pulso-rmm-c78-test-${Date.now()}`);
+  process.env.RECORDINGS_DIR = tmpRecDir;
+
+  try {
+    repository.resetMemoryStore();
+    const pc1 = await repository.enrollNewAgentMachine({
+      agentUuid: 'agt-c78-pc1',
+      agentToken: 'tok-c78-pc1-secret',
+      unitId: 1,
+      sectorId: 1,
+      inventory: {
+        hostname: 'DESKTOP-GRAV01',
+        ip_address: '10.200.33.71',
+      },
+    });
+    const pc2 = await repository.enrollNewAgentMachine({
+      agentUuid: 'agt-c78-pc2',
+      agentToken: 'tok-c78-pc2-secret',
+      unitId: 1,
+      sectorId: 1,
+      inventory: {
+        hostname: 'DESKTOP-OUTRO02',
+        ip_address: '10.200.33.72',
+      },
+    });
+
+    const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+    const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+    const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+    const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+    const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+    const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+    const ag1Hdr = { 'X-Agent-Uuid': 'agt-c78-pc1', 'X-Agent-Token': 'tok-c78-pc1-secret' };
+    const ag2Hdr = { 'X-Agent-Uuid': 'agt-c78-pc2', 'X-Agent-Token': 'tok-c78-pc2-secret' };
+
+    // 1. Verifica padrão 30 dias / 5 GB (5120 MB) e ativa acesso remoto
+    const cfg0 = await requestJson('GET', '/api/remote/config', { headers: adminHdr });
+    assert.equal(cfg0.status, 200);
+    assert.equal(cfg0.data.config.recording_enabled, 1);
+    assert.equal(cfg0.data.config.recording_retention_days, 30);
+    assert.equal(cfg0.data.config.recording_max_storage_mb, 5120);
+
+    const cfgUpd = await requestJson('PUT', '/api/remote/config', {
+      headers: adminHdr,
+      body: {
+        is_enabled: true,
+        server_host: '31.97.86.253',
+        public_key: 'TestEd25519PubKeyC78==',
+        recording_enabled: true,
+        recording_fps: 1,
+        recording_retention_days: 30,
+        recording_max_storage_mb: 5120,
+        recording_show_banner: true,
+      },
+    });
+    assert.equal(cfgUpd.status, 200);
+
+    // Provisiona pc1 pronto para acesso remoto
+    const stRes = await requestJson('POST', '/api/agent/remote-status', {
+      headers: ag1Hdr,
+      body: { rustdesk_id: '789456123', password: 'StrongRemotePass2026!', unattended_ready: true, rustdesk_installed: true },
+    });
+    assert.equal(stRes.status, 200);
+
+    // 2. Inicia sessão remota -> agente pc1 recebe active_remote_recording no polling
+    const startRes = await requestJson('POST', `/api/machines/${pc1.id}/remote-sessions`, {
+      headers: adminHdr,
+      body: { reason: 'Auditoria de configuração de impressora' },
+    });
+    assert.equal(startRes.status, 201);
+    const sessionUuid = startRes.data.session.session_uuid;
+
+    const poll1 = await requestJson('GET', '/api/agent/pending', { headers: ag1Hdr });
+    assert.equal(poll1.status, 200);
+    assert.ok(poll1.data.active_remote_recording, 'Polling deve enviar active_remote_recording durante sessão ativa');
+    assert.equal(poll1.data.active_remote_recording.session_uuid, sessionUuid);
+    assert.equal(poll1.data.active_remote_recording.fps, 1);
+    assert.equal(poll1.data.active_remote_recording.show_banner, true);
+
+    // 3. Segurança anti-spoof: pc2 tentando gravar na sessão de pc1 recebe 403 + SECURITY_BLOCKED_RECORDING_SPOOF
+    const fakeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(180, 0x42), Buffer.from([0xff, 0xd9])]);
+    const spoofRes = await requestJson('POST', `/api/agent/remote-sessions/${sessionUuid}/recording-chunk`, {
+      headers: ag2Hdr,
+      body: { frames: [{ offset_ms: 0, width: 1280, height: 720, jpeg_base64: fakeJpeg.toString('base64') }] },
+    });
+    assert.equal(spoofRes.status, 403);
+    assert.ok(repository.auditLogs.some((l) => l.action_type === 'SECURITY_BLOCKED_RECORDING_SPOOF'));
+
+    // Payload não-JPEG é rejeitado com 400
+    const badRes = await requestJson('POST', `/api/agent/remote-sessions/${sessionUuid}/recording-chunk`, {
+      headers: ag1Hdr,
+      body: { frames: [{ offset_ms: 0, width: 1280, height: 720, jpeg_base64: Buffer.from('<script>alert(1)</script>').toString('base64') }] },
+    });
+    assert.equal(badRes.status, 400);
+
+    // 4. Agente pc1 envia 3 quadros JPEG válidos + timeline de 2 janelas ativas
+    const jpeg1 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(220, 0x11), Buffer.from([0xff, 0xd9])]);
+    const jpeg2 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(240, 0x22), Buffer.from([0xff, 0xd9])]);
+    const jpeg3 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(260, 0x33), Buffer.from([0xff, 0xd9])]);
+
+    const upRes = await requestJson('POST', `/api/agent/remote-sessions/${sessionUuid}/recording-chunk`, {
+      headers: ag1Hdr,
+      body: {
+        frames: [
+          { offset_ms: 0, width: 1280, height: 720, jpeg_base64: jpeg1.toString('base64') },
+          { offset_ms: 2000, width: 1280, height: 720, jpeg_base64: jpeg2.toString('base64') },
+          { offset_ms: 5000, width: 1280, height: 720, jpeg_base64: jpeg3.toString('base64') },
+        ],
+        window_events: [
+          { offset_ms: 0, process_name: 'control.exe', window_title: 'Dispositivos e Impressoras' },
+          { offset_ms: 3000, process_name: 'spoolsv.exe', window_title: 'Fila de Impressão HP' },
+        ],
+      },
+    });
+    assert.equal(upRes.status, 200);
+    assert.equal(upRes.data.recording.frame_count, 3);
+
+    // 5. Encerra sessão -> finaliza gravação com SHA-256 (64 hex) e encerra active_remote_recording no polling
+    const endRes = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/end`, { headers: adminHdr });
+    assert.equal(endRes.status, 200);
+    const pollAfterEnd = await requestJson('GET', '/api/agent/pending', { headers: ag1Hdr });
+    assert.equal(pollAfterEnd.data.active_remote_recording, null);
+
+    // 6. RBAC: VIEWER e TECH_N1 bloqueados (403) em todos os endpoints de gravação
+    assert.equal((await requestJson('GET', `/api/remote/sessions/${sessionUuid}/recording`, { headers: viewerHdr })).status, 403);
+    assert.equal((await requestJson('GET', `/api/remote/sessions/${sessionUuid}/recording`, { headers: techHdr })).status, 403);
+    assert.equal((await requestJson('POST', `/api/remote/sessions/${sessionUuid}/recording/verify`, { headers: techHdr })).status, 403);
+    assert.equal((await requestJson('GET', '/api/remote/recordings/storage', { headers: techHdr })).status, 403);
+
+    // 7. ADMIN_N2 visualiza gravação (gera REMOTE_RECORDING_VIEWED) e verifica quadro decifrado idêntico
+    const viewRes = await requestJson('GET', `/api/remote/sessions/${sessionUuid}/recording`, { headers: adminHdr });
+    assert.equal(viewRes.status, 200);
+    assert.equal(viewRes.data.recording.status, 'READY');
+    assert.match(viewRes.data.recording.sha256_hash, /^[a-f0-9]{64}$/);
+    assert.equal(viewRes.data.frames.length, 3);
+    assert.equal(viewRes.data.window_events.length, 2);
+    assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_RECORDING_VIEWED'));
+
+    const decFrame1 = recordingVault.readDecryptedFrame(sessionUuid, 1);
+    assert.ok(Buffer.compare(decFrame1.buffer, jpeg1) === 0, 'Quadro decifrado AES-256-GCM deve coincidir bit a bit com o JPEG original');
+
+    // Audit trail e listRemoteSessions já retornam has_recording = true
+    const auditRemote = await requestJson('GET', '/api/audit-logs?category=REMOTE', { headers: adminHdr });
+    assert.ok(auditRemote.data.logs.some((l) => l.action_type === 'REMOTE_SESSION_ENDED' && l.has_recording === true));
+
+    // 8. Verificação de integridade SHA-256 + detecção de adulteração de 1 único byte
+    const verOk = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/recording/verify`, { headers: adminHdr });
+    assert.equal(verOk.status, 200);
+    assert.equal(verOk.data.verification.valid, true);
+    assert.equal(verOk.data.verification.verified_frames, 3);
+    assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_RECORDING_VERIFIED'));
+
+    // Adultera 1 único byte no arquivo criptografado .prmm.enc -> deve acusar valid=false!
+    const { packPath } = recordingVault.getSessionPaths(sessionUuid);
+    const origPack = fs.readFileSync(packPath);
+    const tampered = Buffer.from(origPack);
+    tampered[0] = tampered[0] ^ 0xff;
+    fs.writeFileSync(packPath, tampered);
+
+    const verTampered = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/recording/verify`, { headers: adminHdr });
+    assert.equal(verTampered.status, 200);
+    assert.equal(verTampered.data.verification.valid, false, 'Adulteração de 1 byte deve falhar na verificação SHA-256/GCM');
+    fs.writeFileSync(packPath, origPack); // restaura
+
+    // 9. Auditoria de exportação .webm
+    const expRes = await requestJson('POST', `/api/remote/sessions/${sessionUuid}/recording/audit-export`, {
+      headers: adminHdr,
+      body: { format: 'webm' },
+    });
+    assert.equal(expRes.status, 200);
+    assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_RECORDING_EXPORTED'));
+
+    // 10. Storage summary + Janitor de retenção (30 dias) expurga arquivo preservando selo SHA-256
+    const stSummary = await requestJson('GET', '/api/remote/recordings/storage', { headers: adminHdr });
+    assert.equal(stSummary.status, 200);
+    assert.equal(stSummary.data.active_recordings_count, 1);
+    assert.ok(stSummary.data.used_bytes > 0);
+    assert.equal(stSummary.data.retention_days, 30);
+    assert.equal(stSummary.data.quota_mb, 5120);
+
+    const savedHash = viewRes.data.recording.sha256_hash;
+    const future31d = new Date(Date.now() + 31 * 86400 * 1000);
+    const janRes = await repository.runRecordingRetentionJanitor({ nowDate: future31d });
+    assert.equal(janRes.purged_count, 1);
+    assert.equal(fs.existsSync(packPath), false, 'Arquivo criptografado deve ser removido após vencimento de 30 dias');
+
+    const afterPurge = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    assert.equal(afterPurge.status, 'EXPIRED_PURGED');
+    assert.equal(afterPurge.sha256_hash, savedHash, 'Selo SHA-256 deve permanecer preservado no banco após expurgo');
+    assert.ok(repository.auditLogs.some((l) => l.action_type === 'REMOTE_RECORDING_PURGED'));
+  } finally {
+    delete process.env.RECORDINGS_DIR;
+    try { fs.rmSync(tmpRecDir, { recursive: true, force: true }); } catch {}
+  }
 });

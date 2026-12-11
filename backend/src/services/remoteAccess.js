@@ -62,6 +62,13 @@ function getDefaultRemoteConfig() {
     auto_install_client: 0,
     default_access_mode: 'UNATTENDED',
     rotate_password_after_session: 1,
+    recording_enabled: 1,
+    recording_fps: 1,
+    recording_quality: 55,
+    recording_max_width: 1280,
+    recording_retention_days: 30,
+    recording_max_storage_mb: 5120,
+    recording_show_banner: 1,
     updated_by_user_id: null,
     updated_at: null,
   };
@@ -69,6 +76,11 @@ function getDefaultRemoteConfig() {
 
 function normalizeStoredRemoteConfig(row) {
   if (!row) return getDefaultRemoteConfig();
+  const fpsRaw = Number(row.recording_fps ?? 1);
+  const qualityRaw = Number(row.recording_quality ?? 55);
+  const widthRaw = Number(row.recording_max_width ?? 1280);
+  const retRaw = Number(row.recording_retention_days ?? 30);
+  const maxMbRaw = Number(row.recording_max_storage_mb ?? 5120);
   return {
     id: 1,
     is_enabled: Number(row.is_enabled ?? 0) ? 1 : 0,
@@ -84,6 +96,13 @@ function normalizeStoredRemoteConfig(row) {
         ? 'DISABLED'
         : 'UNATTENDED',
     rotate_password_after_session: Number(row.rotate_password_after_session ?? 1) ? 1 : 0,
+    recording_enabled: Number(row.recording_enabled ?? 1) ? 1 : 0,
+    recording_fps: fpsRaw >= 2 ? 2 : 1,
+    recording_quality: Math.min(80, Math.max(35, Math.round(Number.isFinite(qualityRaw) ? qualityRaw : 55))),
+    recording_max_width: [960, 1280, 1920].includes(widthRaw) ? widthRaw : 1280,
+    recording_retention_days: Math.min(365, Math.max(7, Math.round(Number.isFinite(retRaw) ? retRaw : 30))),
+    recording_max_storage_mb: Math.min(102400, Math.max(512, Math.round(Number.isFinite(maxMbRaw) ? maxMbRaw : 5120))),
+    recording_show_banner: Number(row.recording_show_banner ?? 1) ? 1 : 0,
     updated_by_user_id: row.updated_by_user_id ? Number(row.updated_by_user_id) : null,
     updated_at: row.updated_at || null,
   };
@@ -129,6 +148,56 @@ function validateRemoteConfigPayload(body = {}, existing = null) {
         : 0
       : base.rotate_password_after_session;
 
+  const recordingEnabled =
+    body.recording_enabled !== undefined
+      ? body.recording_enabled === true || Number(body.recording_enabled) === 1
+        ? 1
+        : 0
+      : base.recording_enabled;
+  const recordingFpsRaw =
+    body.recording_fps !== undefined ? Number(body.recording_fps) : base.recording_fps;
+  if (![1, 2].includes(recordingFpsRaw)) {
+    throw createRemoteError('FPS de gravação inválido. Utilize 1 ou 2 FPS.');
+  }
+  const recordingQualityRaw =
+    body.recording_quality !== undefined ? Number(body.recording_quality) : base.recording_quality;
+  if (!Number.isFinite(recordingQualityRaw) || recordingQualityRaw < 35 || recordingQualityRaw > 80) {
+    throw createRemoteError('Qualidade JPEG de gravação deve estar entre 35 e 80.');
+  }
+  const recordingMaxWidthRaw =
+    body.recording_max_width !== undefined ? Number(body.recording_max_width) : base.recording_max_width;
+  if (![960, 1280, 1920].includes(recordingMaxWidthRaw)) {
+    throw createRemoteError('Resolução máxima de gravação inválida (use 960, 1280 ou 1920).');
+  }
+  const recordingRetentionDaysRaw =
+    body.recording_retention_days !== undefined
+      ? Number(body.recording_retention_days)
+      : base.recording_retention_days;
+  if (
+    !Number.isFinite(recordingRetentionDaysRaw) ||
+    recordingRetentionDaysRaw < 7 ||
+    recordingRetentionDaysRaw > 365
+  ) {
+    throw createRemoteError('Retenção de gravações deve estar entre 7 e 365 dias.');
+  }
+  const recordingMaxStorageMbRaw =
+    body.recording_max_storage_mb !== undefined
+      ? Number(body.recording_max_storage_mb)
+      : base.recording_max_storage_mb;
+  if (
+    !Number.isFinite(recordingMaxStorageMbRaw) ||
+    recordingMaxStorageMbRaw < 512 ||
+    recordingMaxStorageMbRaw > 102400
+  ) {
+    throw createRemoteError('Limite de armazenamento deve estar entre 512 MB (0,5 GB) e 102400 MB (100 GB).');
+  }
+  const recordingShowBanner =
+    body.recording_show_banner !== undefined
+      ? body.recording_show_banner === true || Number(body.recording_show_banner) === 1
+        ? 1
+        : 0
+      : base.recording_show_banner;
+
   if (!['UNATTENDED', 'DISABLED'].includes(defaultAccessMode)) {
     throw createRemoteError('Modo de acesso inválido. Use UNATTENDED ou DISABLED.');
   }
@@ -169,6 +238,13 @@ function validateRemoteConfigPayload(body = {}, existing = null) {
     auto_install_client: autoInstallClient,
     default_access_mode: defaultAccessMode,
     rotate_password_after_session: rotatePasswordAfterSession,
+    recording_enabled: recordingEnabled,
+    recording_fps: Math.trunc(recordingFpsRaw),
+    recording_quality: Math.round(recordingQualityRaw),
+    recording_max_width: Math.trunc(recordingMaxWidthRaw),
+    recording_retention_days: Math.round(recordingRetentionDaysRaw),
+    recording_max_storage_mb: Math.round(recordingMaxStorageMbRaw),
+    recording_show_banner: recordingShowBanner,
   };
 }
 

@@ -25,6 +25,7 @@ const {
   validateAgentRemoteStatusPayload,
   sanitizeMachineRemoteRecord,
 } = require('../services/remoteAccess');
+const recordingVault = require('../services/recordingVault');
 const {
   createNetworkError,
   decryptSnmpCommunity,
@@ -238,6 +239,7 @@ const AUDIT_ANTIFLOOD_COOLDOWN_MS = Object.freeze({
 
 const AUDIT_CATEGORY_SQL_CASE = `CASE
   WHEN l.action_type LIKE 'REMOTE_SESSION%'
+    OR l.action_type LIKE 'REMOTE_RECORDING%'
     OR l.action_type IN ('REMOTE_PASSWORD_ROTATED', 'REMOTE_CONFIG_UPDATED') THEN 'REMOTE'
   WHEN l.action_type LIKE 'SECURITY_%'
     OR l.action_type LIKE 'ENDPOINT_POLICY%'
@@ -270,6 +272,11 @@ const AUDIT_PTBR_LABEL_MAP = Object.freeze({
   REMOTE_SESSION_ENDED: 'acesso remoto encerrado',
   REMOTE_PASSWORD_ROTATED: 'senha remota rotacionada',
   REMOTE_CONFIG_UPDATED: 'configuracao de acesso remoto atualizada',
+  REMOTE_RECORDING_VIEWED: 'gravacao remota visualizada assistida',
+  REMOTE_RECORDING_EXPORTED: 'gravacao remota exportada video',
+  REMOTE_RECORDING_VERIFIED: 'integridade sha256 gravacao verificada',
+  REMOTE_RECORDING_PURGED: 'gravacao expurgada retencao',
+  SECURITY_BLOCKED_RECORDING_SPOOF: 'spoof gravacao remota bloqueado',
   REMOTE_TASK_DISPATCHED: 'acao remota enviada tarefa',
   REMOTE_TASK_RESULT: 'retorno de acao remota tarefa',
   REMOTE_TASK_DISPATCH_ERROR: 'erro ao despachar acao',
@@ -325,6 +332,7 @@ function classifyAuditCategory(actionType = '') {
   const act = String(actionType || '').toUpperCase();
   if (
     act.startsWith('REMOTE_SESSION') ||
+    act.startsWith('REMOTE_RECORDING') ||
     act === 'REMOTE_PASSWORD_ROTATED' ||
     act === 'REMOTE_CONFIG_UPDATED'
   ) {
@@ -508,6 +516,8 @@ class RmmRepository {
     this.machineRemoteAccess = new Map();
     this.remoteSessions = [];
     this.nextRemoteSessionId = 1;
+    this.remoteSessionRecordings = new Map();
+    this.nextRemoteRecordingId = 1;
     // Ciclo #72: Monitoramento de Ativos de Rede via Sonda Local
     this.unitProbeSettings = new Map();
     this.networkDevices = [];
@@ -3152,7 +3162,7 @@ class RmmRepository {
 
       if (safeCategory === 'REMOTE') {
         whereClauses.push(
-          `(l.action_type LIKE 'REMOTE_SESSION%' OR l.action_type IN ('REMOTE_PASSWORD_ROTATED', 'REMOTE_CONFIG_UPDATED'))`
+          `(l.action_type LIKE 'REMOTE_SESSION%' OR l.action_type LIKE 'REMOTE_RECORDING%' OR l.action_type IN ('REMOTE_PASSWORD_ROTATED', 'REMOTE_CONFIG_UPDATED'))`
         );
       } else if (safeCategory === 'TASKS') {
         whereClauses.push(`(${AUDIT_CATEGORY_SQL_CASE}) IN ('TASKS', 'REMOTE')`);
@@ -3238,7 +3248,7 @@ class RmmRepository {
       }
 
       const total = Number(countRows?.[0]?.total || 0);
-      const enriched = (rows || []).map(enrichAuditRow);
+      const enriched = await this.attachRecordingMetaToAuditRows((rows || []).map(enrichAuditRow));
       return {
         logs: enriched,
         total,
@@ -3313,7 +3323,9 @@ class RmmRepository {
       return true;
     });
 
-    const page = filtered.slice(safeOffset, safeOffset + safeLimit);
+    const page = await this.attachRecordingMetaToAuditRows(
+      filtered.slice(safeOffset, safeOffset + safeLimit)
+    );
     return {
       logs: page,
       total: filtered.length,
@@ -5133,8 +5145,11 @@ class RmmRepository {
         `INSERT INTO remote_access_config (
            id, is_enabled, provider, server_host, relay_host, public_key,
            client_download_url, client_sha256, auto_install_client,
-           default_access_mode, rotate_password_after_session, updated_by_user_id
-         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           default_access_mode, rotate_password_after_session,
+           recording_enabled, recording_fps, recording_quality,
+           recording_max_width, recording_retention_days, recording_max_storage_mb,
+           recording_show_banner, updated_by_user_id
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            is_enabled = VALUES(is_enabled),
            provider = VALUES(provider),
@@ -5146,6 +5161,13 @@ class RmmRepository {
            auto_install_client = VALUES(auto_install_client),
            default_access_mode = VALUES(default_access_mode),
            rotate_password_after_session = VALUES(rotate_password_after_session),
+           recording_enabled = VALUES(recording_enabled),
+           recording_fps = VALUES(recording_fps),
+           recording_quality = VALUES(recording_quality),
+           recording_max_width = VALUES(recording_max_width),
+           recording_retention_days = VALUES(recording_retention_days),
+           recording_max_storage_mb = VALUES(recording_max_storage_mb),
+           recording_show_banner = VALUES(recording_show_banner),
            updated_by_user_id = VALUES(updated_by_user_id),
            updated_at = NOW()`,
         [
@@ -5159,6 +5181,13 @@ class RmmRepository {
           data.auto_install_client,
           data.default_access_mode,
           data.rotate_password_after_session,
+          data.recording_enabled,
+          data.recording_fps,
+          data.recording_quality,
+          data.recording_max_width,
+          data.recording_retention_days,
+          data.recording_max_storage_mb,
+          data.recording_show_banner,
           cleanUserId,
         ]
       );
@@ -5399,31 +5428,52 @@ class RmmRepository {
   async listRemoteSessions({ machineId = null, limit = 30 } = {}) {
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 30));
     if (this.mode === 'mysql') {
+      const baseSelect = `
+        SELECT rs.*,
+               m.hostname,
+               m.ip_address AS machine_ip,
+               u.name AS unit_name,
+               s.name AS sector_name,
+               rec.status AS recording_status,
+               COALESCE(rec.frame_count, 0) AS recording_frame_count,
+               COALESCE(rec.file_size_bytes, 0) AS recording_file_size_bytes,
+               COALESCE(rec.duration_seconds, 0) AS recording_duration_seconds,
+               rec.sha256_hash AS recording_sha256
+          FROM remote_sessions rs
+          JOIN machines m ON m.id = rs.machine_id
+          JOIN health_units u ON u.id = m.unit_id
+          JOIN sectors s ON s.id = m.sector_id
+          LEFT JOIN remote_session_recordings rec ON rec.session_uuid = rs.session_uuid
+      `;
       if (machineId) {
         const [rows] = await this.pool.query(
-          `SELECT rs.*, m.hostname, u.name AS unit_name, s.name AS sector_name
-             FROM remote_sessions rs
-             JOIN machines m ON m.id = rs.machine_id
-             JOIN health_units u ON u.id = m.unit_id
-             JOIN sectors s ON s.id = m.sector_id
+          `${baseSelect}
             WHERE rs.machine_id = ?
             ORDER BY rs.started_at DESC, rs.id DESC
             LIMIT ?`,
           [Number(machineId), safeLimit]
         );
-        return rows;
+        return rows.map((r) => ({
+          ...r,
+          has_recording: Boolean(
+            (r.recording_status === 'READY' || r.recording_status === 'RECORDING') &&
+              Number(r.recording_frame_count || 0) > 0
+          ),
+        }));
       }
       const [rows] = await this.pool.query(
-        `SELECT rs.*, m.hostname, u.name AS unit_name, s.name AS sector_name
-           FROM remote_sessions rs
-           JOIN machines m ON m.id = rs.machine_id
-           JOIN health_units u ON u.id = m.unit_id
-           JOIN sectors s ON s.id = m.sector_id
+        `${baseSelect}
           ORDER BY rs.started_at DESC, rs.id DESC
           LIMIT ?`,
         [safeLimit]
       );
-      return rows;
+      return rows.map((r) => ({
+        ...r,
+        has_recording: Boolean(
+          (r.recording_status === 'READY' || r.recording_status === 'RECORDING') &&
+            Number(r.recording_frame_count || 0) > 0
+        ),
+      }));
     }
 
     const list = machineId
@@ -5433,13 +5483,460 @@ class RmmRepository {
       const m = this.machines.find((x) => Number(x.id) === Number(rs.machine_id));
       const u = this.units.find((x) => Number(x.id) === Number(m?.unit_id));
       const s = this.sectors.find((x) => Number(x.id) === Number(m?.sector_id));
+      const rec = this.remoteSessionRecordings?.get(rs.session_uuid) || null;
       return {
         ...rs,
         hostname: m?.hostname || 'Estação',
+        machine_ip: m?.ip_address || null,
         unit_name: u?.name || 'Unidade',
         sector_name: s?.name || 'Setor',
+        recording_status: rec?.status || null,
+        recording_frame_count: Number(rec?.frame_count || 0),
+        recording_file_size_bytes: Number(rec?.file_size_bytes || 0),
+        recording_duration_seconds: Number(rec?.duration_seconds || 0),
+        recording_sha256: rec?.sha256_hash || null,
+        has_recording: Boolean(
+          rec && (rec.status === 'READY' || rec.status === 'RECORDING') && Number(rec.frame_count || 0) > 0
+        ),
       };
     });
+  }
+
+  // =========================================================================
+  // CICLO #78: GRAVAÇÃO AUDITÁVEL DE SESSÕES REMOTAS (PAM / LGPD)
+  // =========================================================================
+  async attachRecordingMetaToAuditRows(rows = []) {
+    if (!Array.isArray(rows) || rows.length === 0) return rows;
+    const sessionUuids = new Set();
+    const uuidByRowIdx = new Map();
+
+    rows.forEach((row, idx) => {
+      const detailsObj =
+        typeof row.details_json === 'string'
+          ? parseJsonSafe(row.details_json, {})
+          : row.details_json && typeof row.details_json === 'object'
+            ? row.details_json
+            : {};
+      const suuid = String(detailsObj?.session_uuid || '').trim();
+      if (suuid) {
+        sessionUuids.add(suuid);
+        uuidByRowIdx.set(idx, suuid);
+      }
+    });
+
+    if (sessionUuids.size === 0) return rows;
+
+    const recMap = new Map();
+    const uuidList = Array.from(sessionUuids);
+    if (this.mode === 'mysql') {
+      try {
+        const placeholders = uuidList.map(() => '?').join(', ');
+        const [recRows] = await this.pool.query(
+          `SELECT session_uuid, status, frame_count, duration_seconds, file_size_bytes, sha256_hash
+             FROM remote_session_recordings
+            WHERE session_uuid IN (${placeholders})`,
+          uuidList
+        );
+        for (const r of recRows || []) {
+          recMap.set(r.session_uuid, r);
+        }
+      } catch {
+        // Caso migration 21 ainda nao tenha rodado, nunca falha a trilha de auditoria
+      }
+    } else if (this.remoteSessionRecordings) {
+      for (const suuid of uuidList) {
+        const rec = this.remoteSessionRecordings.get(suuid);
+        if (rec) recMap.set(suuid, rec);
+      }
+    }
+
+    return rows.map((row, idx) => {
+      const suuid = uuidByRowIdx.get(idx);
+      const rec = suuid ? recMap.get(suuid) : null;
+      if (!rec) return row;
+      const frameCount = Number(rec.frame_count || 0);
+      return {
+        ...row,
+        recording_session_uuid: suuid,
+        recording_status: rec.status || null,
+        recording_frame_count: frameCount,
+        recording_duration_seconds: Number(rec.duration_seconds || 0),
+        recording_file_size_bytes: Number(rec.file_size_bytes || 0),
+        recording_sha256: rec.sha256_hash || null,
+        has_recording: Boolean(
+          (rec.status === 'READY' || rec.status === 'RECORDING') && frameCount > 0
+        ),
+      };
+    });
+  }
+
+  async getActiveRemoteSessionForMachine(machineId) {
+    const id = Number(machineId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        `SELECT * FROM remote_sessions
+          WHERE machine_id = ? AND status = 'ACTIVE'
+          ORDER BY started_at DESC, id DESC LIMIT 1`,
+        [id]
+      );
+      return rows[0] || null;
+    }
+    return this.remoteSessions.find((s) => Number(s.machine_id) === id && s.status === 'ACTIVE') || null;
+  }
+
+  async ensureSessionRecordingRow(session, { fps = 1, hostname = null, machineIp = null, retentionDays = 30 } = {}) {
+    if (!session || !session.session_uuid) return null;
+    const existing = await this.getRemoteSessionRecordingByUuid(session.session_uuid);
+    if (existing) return existing;
+
+    const nowMs = Date.now();
+    const safeRetDays = Math.min(365, Math.max(7, Math.round(Number(retentionDays) || 30)));
+    const retentionUntilIso = new Date(nowMs + safeRetDays * 86400 * 1000).toISOString();
+    const retentionMysql = retentionUntilIso.slice(0, 19).replace('T', ' ');
+    const safeFps = Number(fps) >= 2 ? 2 : 1;
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT IGNORE INTO remote_session_recordings (
+           session_uuid, machine_id, user_id, operator_name, hostname, machine_ip,
+           status, fps, encryption_algo, storage_driver, retention_until
+         ) VALUES (?, ?, ?, ?, ?, ?, 'RECORDING', ?, 'AES-256-GCM', 'LOCAL_ENC', ?)`,
+        [
+          session.session_uuid,
+          Number(session.machine_id),
+          session.user_id ? Number(session.user_id) : null,
+          String(session.user_name || 'Operador TI').slice(0, 120),
+          hostname ? String(hostname).slice(0, 120) : null,
+          machineIp ? String(machineIp).slice(0, 45) : null,
+          safeFps,
+          retentionMysql,
+        ]
+      );
+      return this.getRemoteSessionRecordingByUuid(session.session_uuid);
+    }
+
+    const row = {
+      id: this.nextRemoteRecordingId++,
+      session_uuid: session.session_uuid,
+      machine_id: Number(session.machine_id),
+      user_id: session.user_id ? Number(session.user_id) : null,
+      operator_name: String(session.user_name || 'Operador TI').slice(0, 120),
+      hostname: hostname ? String(hostname).slice(0, 120) : null,
+      machine_ip: machineIp ? String(machineIp).slice(0, 45) : null,
+      status: 'RECORDING',
+      fps: safeFps,
+      frame_count: 0,
+      duration_seconds: 0,
+      file_size_bytes: 0,
+      encryption_algo: 'AES-256-GCM',
+      sha256_hash: null,
+      storage_driver: 'LOCAL_ENC',
+      storage_key: null,
+      window_events_json: [],
+      started_at: new Date(nowMs).toISOString(),
+      finalized_at: null,
+      retention_until: retentionUntilIso,
+      purged_at: null,
+    };
+    this.remoteSessionRecordings.set(session.session_uuid, row);
+    return row;
+  }
+
+  async getRemoteSessionRecordingByUuid(sessionUuid) {
+    const clean = String(sessionUuid || '').trim();
+    if (!clean) return null;
+    let row = null;
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        'SELECT * FROM remote_session_recordings WHERE session_uuid = ? LIMIT 1',
+        [clean]
+      );
+      row = rows[0] || null;
+    } else {
+      row = this.remoteSessionRecordings?.get(clean) || null;
+    }
+    if (!row) return null;
+    const winEvents =
+      typeof row.window_events_json === 'string'
+        ? parseJsonSafe(row.window_events_json, [])
+        : Array.isArray(row.window_events_json)
+          ? row.window_events_json
+          : [];
+    return {
+      ...row,
+      frame_count: Number(row.frame_count || 0),
+      duration_seconds: Number(row.duration_seconds || 0),
+      file_size_bytes: Number(row.file_size_bytes || 0),
+      fps: Number(row.fps || 1),
+      window_events: winEvents,
+    };
+  }
+
+  async recordRemoteSessionChunk(session, { frames = [], windowEvents = [], isFinal = false } = {}) {
+    const cfg = await this.getRemoteAccessConfig();
+    const machine = await this.findMachineById(session.machine_id).catch(() => null);
+    await this.ensureSessionRecordingRow(session, {
+      fps: cfg.recording_fps,
+      hostname: machine?.hostname || null,
+      machineIp: machine?.ip_address || null,
+      retentionDays: cfg.recording_retention_days,
+    });
+
+    const outcome = recordingVault.appendRecordingChunk(session.session_uuid, {
+      frames,
+      windowEvents,
+    });
+
+    const shouldFinalize = Boolean(isFinal || session.status !== 'ACTIVE');
+    if (shouldFinalize) {
+      return this.finalizeRemoteSessionRecording(session.session_uuid);
+    }
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE remote_session_recordings
+            SET frame_count = ?,
+                duration_seconds = ?,
+                file_size_bytes = ?,
+                storage_key = ?,
+                window_events_json = ?,
+                status = 'RECORDING'
+          WHERE session_uuid = ?`,
+        [
+          outcome.frame_count,
+          outcome.duration_seconds,
+          outcome.file_size_bytes,
+          outcome.storage_key,
+          JSON.stringify(outcome.window_events || []),
+          session.session_uuid,
+        ]
+      );
+      return this.getRemoteSessionRecordingByUuid(session.session_uuid);
+    }
+
+    const row = this.remoteSessionRecordings.get(session.session_uuid);
+    if (row) {
+      row.frame_count = outcome.frame_count;
+      row.duration_seconds = outcome.duration_seconds;
+      row.file_size_bytes = outcome.file_size_bytes;
+      row.storage_key = outcome.storage_key;
+      row.window_events_json = outcome.window_events || [];
+      row.status = 'RECORDING';
+    }
+    return this.getRemoteSessionRecordingByUuid(session.session_uuid);
+  }
+
+  async finalizeRemoteSessionRecording(sessionUuid) {
+    const existing = await this.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!existing) return null;
+    if (existing.status === 'EXPIRED_PURGED') return existing;
+
+    const cfg = await this.getRemoteAccessConfig();
+    const fin = recordingVault.finalizeRecordingVault(sessionUuid);
+    const nextStatus = fin.has_frames ? 'READY' : 'EMPTY';
+    const nowIso = new Date().toISOString();
+    const retentionUntilIso = new Date(
+      Date.now() + Math.max(7, Number(cfg.recording_retention_days || 30)) * 86400 * 1000
+    ).toISOString();
+    const retentionMysql = retentionUntilIso.slice(0, 19).replace('T', ' ');
+
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `UPDATE remote_session_recordings
+            SET status = ?,
+                frame_count = ?,
+                duration_seconds = ?,
+                file_size_bytes = ?,
+                sha256_hash = ?,
+                storage_key = ?,
+                window_events_json = ?,
+                finalized_at = NOW(),
+                retention_until = ?
+          WHERE session_uuid = ?`,
+        [
+          nextStatus,
+          fin.frame_count,
+          fin.duration_seconds,
+          fin.file_size_bytes,
+          fin.sha256_hash,
+          fin.storage_key,
+          JSON.stringify(fin.window_events || existing.window_events || []),
+          retentionMysql,
+          sessionUuid,
+        ]
+      );
+      return this.getRemoteSessionRecordingByUuid(sessionUuid);
+    }
+
+    const row = this.remoteSessionRecordings.get(sessionUuid);
+    if (row) {
+      row.status = nextStatus;
+      row.frame_count = fin.frame_count;
+      row.duration_seconds = fin.duration_seconds;
+      row.file_size_bytes = fin.file_size_bytes;
+      row.sha256_hash = fin.sha256_hash;
+      row.storage_key = fin.storage_key;
+      row.window_events_json = fin.window_events || existing.window_events || [];
+      row.finalized_at = nowIso;
+      row.retention_until = retentionUntilIso;
+    }
+    return this.getRemoteSessionRecordingByUuid(sessionUuid);
+  }
+
+  async getRemoteRecordingStorageSummary() {
+    const cfg = await this.getRemoteAccessConfig();
+    const quotaMb = Math.max(512, Number(cfg.recording_max_storage_mb || 5120));
+    const quotaBytes = quotaMb * 1024 * 1024;
+
+    let usedBytes = 0;
+    let activeCount = 0;
+    let totalCount = 0;
+    let purgedCount = 0;
+
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query(
+        `SELECT status, COUNT(*) AS cnt, COALESCE(SUM(file_size_bytes), 0) AS bytes
+           FROM remote_session_recordings
+          GROUP BY status`
+      );
+      for (const r of rows || []) {
+        const cnt = Number(r.cnt || 0);
+        const bytes = Number(r.bytes || 0);
+        totalCount += cnt;
+        if (r.status === 'READY' || r.status === 'RECORDING') {
+          activeCount += cnt;
+          usedBytes += bytes;
+        } else if (r.status === 'EXPIRED_PURGED') {
+          purgedCount += cnt;
+        }
+      }
+    } else {
+      for (const rec of this.remoteSessionRecordings?.values() || []) {
+        totalCount += 1;
+        if (rec.status === 'READY' || rec.status === 'RECORDING') {
+          activeCount += 1;
+          usedBytes += Number(rec.file_size_bytes || 0);
+        } else if (rec.status === 'EXPIRED_PURGED') {
+          purgedCount += 1;
+        }
+      }
+    }
+
+    const usagePct = quotaBytes > 0 ? Math.min(100, Number(((usedBytes / quotaBytes) * 100).toFixed(2))) : 0;
+    return {
+      recording_enabled: Boolean(cfg.recording_enabled),
+      retention_days: Number(cfg.recording_retention_days || 30),
+      quota_mb: quotaMb,
+      quota_bytes: quotaBytes,
+      used_bytes: usedBytes,
+      used_mb: Number((usedBytes / (1024 * 1024)).toFixed(2)),
+      usage_pct: usagePct,
+      active_recordings_count: activeCount,
+      total_recordings_count: totalCount,
+      purged_count: purgedCount,
+      encryption_algo: 'AES-256-GCM',
+      storage_driver: 'LOCAL_ENC',
+    };
+  }
+
+  async runRecordingRetentionJanitor({ nowDate = new Date(), maxStorageBytesOverride = null } = {}) {
+    const cfg = await this.getRemoteAccessConfig();
+    const nowMs = nowDate instanceof Date ? nowDate.getTime() : Date.now();
+    const quotaBytes =
+      maxStorageBytesOverride !== null && Number.isFinite(Number(maxStorageBytesOverride))
+        ? Math.max(0, Number(maxStorageBytesOverride))
+        : Math.max(512, Number(cfg.recording_max_storage_mb || 5120)) * 1024 * 1024;
+
+    const purged = [];
+    const purgeRecord = async (rec, reason) => {
+      const freed = recordingVault.deleteSessionRecordingFiles(rec.session_uuid);
+      const nowIso = new Date(nowMs).toISOString();
+      if (this.mode === 'mysql') {
+        await this.pool.execute(
+          `UPDATE remote_session_recordings
+              SET status = 'EXPIRED_PURGED',
+                  file_size_bytes = 0,
+                  storage_key = NULL,
+                  purged_at = NOW()
+            WHERE session_uuid = ?`,
+          [rec.session_uuid]
+        );
+      } else {
+        const memRow = this.remoteSessionRecordings?.get(rec.session_uuid);
+        if (memRow) {
+          memRow.status = 'EXPIRED_PURGED';
+          memRow.file_size_bytes = 0;
+          memRow.storage_key = null;
+          memRow.purged_at = nowIso;
+        }
+      }
+      purged.push({
+        session_uuid: rec.session_uuid,
+        machine_id: rec.machine_id,
+        reason,
+        freed_bytes: Math.max(freed, Number(rec.file_size_bytes || 0)),
+        sha256_preserved: rec.sha256_hash || null,
+      });
+      await this.recordAuditLog({
+        userId: null,
+        machineId: rec.machine_id,
+        actionType: 'REMOTE_RECORDING_PURGED',
+        ipAddress: '127.0.0.1',
+        details: {
+          session_uuid: rec.session_uuid,
+          hostname: rec.hostname || null,
+          machine_ip: rec.machine_ip || null,
+          reason,
+          sha256_hash: rec.sha256_hash || null,
+        },
+      });
+    };
+
+    // 1. Lista gravações READY ordenadas da mais antiga para a mais nova
+    let readyList = [];
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query(
+        `SELECT * FROM remote_session_recordings
+          WHERE status = 'READY'
+          ORDER BY started_at ASC, id ASC`
+      );
+      readyList = rows || [];
+    } else {
+      readyList = Array.from(this.remoteSessionRecordings?.values() || [])
+        .filter((r) => r.status === 'READY')
+        .sort((a, b) => Date.parse(a.started_at || 0) - Date.parse(b.started_at || 0));
+    }
+
+    // 2. Expurgo por prazo de retenção (retention_until <= now)
+    const remaining = [];
+    for (const rec of readyList) {
+      const retMs = rec.retention_until ? Date.parse(rec.retention_until) : Number.POSITIVE_INFINITY;
+      if (Number.isFinite(retMs) && retMs <= nowMs) {
+        await purgeRecord(rec, 'RETENTION_EXPIRED');
+      } else {
+        remaining.push(rec);
+      }
+    }
+
+    // 3. Expurgo FIFO caso uso total ultrapasse a quota máxima configurada (ex.: 5 GB)
+    let totalBytes = remaining.reduce((sum, r) => sum + Number(r.file_size_bytes || 0), 0);
+    const targetBytes = Math.floor(quotaBytes * 0.9);
+    if (totalBytes > quotaBytes) {
+      for (const rec of remaining) {
+        if (totalBytes <= targetBytes) break;
+        const size = Number(rec.file_size_bytes || 0);
+        await purgeRecord(rec, 'STORAGE_QUOTA_FIFO');
+        totalBytes = Math.max(0, totalBytes - size);
+      }
+    }
+
+    return {
+      purged_count: purged.length,
+      purged,
+      remaining_bytes: totalBytes,
+      quota_bytes: quotaBytes,
+    };
   }
 
   async getMachineRemoteStatusView(machineOrId) {

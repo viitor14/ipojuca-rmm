@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
+import { RemoteRecordingPlayerModal } from './RemoteRecordingPlayerModal';
 import {
   IconTv,
   IconShieldCheck,
@@ -12,6 +13,7 @@ import {
   IconClock,
   IconTerminal,
   IconPower,
+  IconPlay,
 } from './Icons';
 
 const Stack = styled.div`
@@ -445,6 +447,8 @@ export function RemoteAccessSettingsSection({
   const [showVpsGuide, setShowVpsGuide] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const [recordingStorage, setRecordingStorage] = useState(null);
+  const [recordingModalUuid, setRecordingModalUuid] = useState(null);
 
   const [summary, setSummary] = useState({
     total_machines: 0,
@@ -465,6 +469,13 @@ export function RemoteAccessSettingsSection({
     client_sha256: '',
     auto_install_client: false,
     rotate_password_after_session: true,
+    recording_enabled: true,
+    recording_fps: 1,
+    recording_quality: 55,
+    recording_max_width: 1280,
+    recording_retention_days: 30,
+    recording_max_storage_mb: 5120,
+    recording_show_banner: true,
   });
   const formDirtyRef = useRef(false);
   const requestSeqRef = useRef(0);
@@ -490,6 +501,17 @@ export function RemoteAccessSettingsSection({
           cfg.rotate_password_after_session !== undefined
             ? Boolean(Number(cfg.rotate_password_after_session))
             : true,
+        recording_enabled:
+          cfg.recording_enabled !== undefined ? Boolean(Number(cfg.recording_enabled)) : true,
+        recording_fps: Number(cfg.recording_fps || 1) >= 2 ? 2 : 1,
+        recording_quality: Number(cfg.recording_quality || 55),
+        recording_max_width: [960, 1280, 1920].includes(Number(cfg.recording_max_width))
+          ? Number(cfg.recording_max_width)
+          : 1280,
+        recording_retention_days: Number(cfg.recording_retention_days || 30),
+        recording_max_storage_mb: Number(cfg.recording_max_storage_mb || 5120),
+        recording_show_banner:
+          cfg.recording_show_banner !== undefined ? Boolean(Number(cfg.recording_show_banner)) : true,
       });
       if (forceForm) formDirtyRef.current = false;
     }
@@ -503,9 +525,13 @@ export function RemoteAccessSettingsSection({
       const seq = ++requestSeqRef.current;
       setLoading(true);
       try {
-        const data = await rmmApi.getRemoteConfig(token);
+        const [data, storageData] = await Promise.all([
+          rmmApi.getRemoteConfig(token),
+          isAdmin ? rmmApi.getRemoteRecordingStorage(token).catch(() => null) : Promise.resolve(null),
+        ]);
         if (seq !== requestSeqRef.current) return;
         hydrateFromOverview(data, { forceForm });
+        if (storageData) setRecordingStorage(storageData);
       } catch (err) {
         if (seq === requestSeqRef.current) {
           setFeedback({ type: 'error', text: err.message });
@@ -514,7 +540,7 @@ export function RemoteAccessSettingsSection({
         if (seq === requestSeqRef.current) setLoading(false);
       }
     },
-    [token, hydrateFromOverview]
+    [token, isAdmin, hydrateFromOverview]
   );
 
   useEffect(() => {
@@ -537,10 +563,20 @@ export function RemoteAccessSettingsSection({
         client_sha256: form.client_sha256.trim(),
         auto_install_client: form.auto_install_client,
         rotate_password_after_session: form.rotate_password_after_session,
+        recording_enabled: form.recording_enabled,
+        recording_fps: Number(form.recording_fps || 1),
+        recording_quality: Number(form.recording_quality || 55),
+        recording_max_width: Number(form.recording_max_width || 1280),
+        recording_retention_days: Number(form.recording_retention_days || 30),
+        recording_max_storage_mb: Number(form.recording_max_storage_mb || 5120),
+        recording_show_banner: form.recording_show_banner,
         default_access_mode: 'UNATTENDED',
       });
       if (seq >= requestSeqRef.current) {
         hydrateFromOverview(updated, { forceForm: true });
+        if (isAdmin) {
+          rmmApi.getRemoteRecordingStorage(token).then(setRecordingStorage).catch(() => {});
+        }
       }
       setFeedback({
         type: 'ok',
@@ -805,6 +841,158 @@ export function RemoteAccessSettingsSection({
               </ToggleRow>
             </div>
 
+            <div
+              data-remote-recording-config="true"
+              style={{
+                border: '1px solid rgba(15, 118, 110, 0.24)',
+                background: 'rgba(15, 118, 110, 0.03)',
+                borderRadius: 10,
+                padding: '14px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0F172A', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <IconShieldCheck size={15} />
+                    <span>Gravação Auditável de Sessões (PAM / LGPD)</span>
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#5B655F', marginTop: 2 }}>
+                    Captura inteligente de quadros + linha do tempo de janelas (zero keylogger), cifrada em AES-256-GCM na VPS com selo SHA-256.
+                  </div>
+                </div>
+                {isAdmin && recordingStorage && (
+                  <div
+                    data-remote-recording-storage="true"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-end',
+                      gap: 4,
+                      minWidth: 190,
+                    }}
+                  >
+                    <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#0F766E', fontFamily: 'monospace' }}>
+                      {recordingStorage.used_mb.toFixed(1)} MB / {(recordingStorage.quota_mb / 1024).toFixed(1)} GB ({recordingStorage.usage_pct}%)
+                    </div>
+                    <div style={{ width: 190, height: 6, borderRadius: 999, background: '#E2E8F0', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.min(100, Math.max(0, Number(recordingStorage.usage_pct || 0)))}%`,
+                          height: '100%',
+                          background: recordingStorage.usage_pct > 85 ? '#DC2626' : '#0F766E',
+                          transition: 'width 0.3s ease',
+                        }}
+                      />
+                    </div>
+                    <div style={{ fontSize: '0.66rem', color: '#64748B' }}>
+                      {recordingStorage.active_recordings_count} gravação(ões) ativa(s) · retenção {recordingStorage.retention_days}d
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                <ToggleRow $checked={form.recording_enabled} $disabled={!isAdmin}>
+                  <input
+                    id="remote-recording-enabled-toggle"
+                    type="checkbox"
+                    checked={form.recording_enabled}
+                    disabled={!isAdmin}
+                    onChange={(e) => patchForm((p) => ({ ...p, recording_enabled: e.target.checked }))}
+                  />
+                  <span className="tg-copy">
+                    <span className="tg-title">Gravar tela automaticamente ao acessar</span>
+                    <span className="tg-desc">
+                      Inicia gravação criptografada assim que qualquer sessão remota abre (agentes v2.13.0+).
+                    </span>
+                  </span>
+                </ToggleRow>
+
+                <ToggleRow $checked={form.recording_show_banner} $disabled={!isAdmin || !form.recording_enabled}>
+                  <input
+                    id="remote-recording-banner-toggle"
+                    type="checkbox"
+                    checked={form.recording_show_banner}
+                    disabled={!isAdmin || !form.recording_enabled}
+                    onChange={(e) => patchForm((p) => ({ ...p, recording_show_banner: e.target.checked }))}
+                  />
+                  <span className="tg-copy">
+                    <span className="tg-title">Exibir banner de transparência LGPD na estação</span>
+                    <span className="tg-desc">
+                      Aviso discreto no topo da tela informando ao usuário que o suporte está gravado para auditoria.
+                    </span>
+                  </span>
+                </ToggleRow>
+              </div>
+
+              <FormGrid>
+                <FieldGroup>
+                  <label htmlFor="remote-recording-fps">Taxa de captura (Smart Frames)</label>
+                  <select
+                    id="remote-recording-fps"
+                    disabled={!isAdmin || !form.recording_enabled}
+                    value={form.recording_fps}
+                    onChange={(e) => patchForm((p) => ({ ...p, recording_fps: Number(e.target.value) }))}
+                  >
+                    <option value={1}>1 FPS (Econômico — recomendado, ~5 MB / 10 min)</option>
+                    <option value={2}>2 FPS (Alta fluidez — ~10 MB / 10 min)</option>
+                  </select>
+                </FieldGroup>
+
+                <FieldGroup>
+                  <label htmlFor="remote-recording-width">Resolução máxima</label>
+                  <select
+                    id="remote-recording-width"
+                    disabled={!isAdmin || !form.recording_enabled}
+                    value={form.recording_max_width}
+                    onChange={(e) => patchForm((p) => ({ ...p, recording_max_width: Number(e.target.value) }))}
+                  >
+                    <option value={960}>960px (Ultra-econômico)</option>
+                    <option value={1280}>1280px HD (Recomendado)</option>
+                    <option value={1920}>1920px Full HD</option>
+                  </select>
+                </FieldGroup>
+
+                <FieldGroup>
+                  <label htmlFor="remote-recording-retention">Retenção automática na VPS</label>
+                  <select
+                    id="remote-recording-retention"
+                    disabled={!isAdmin}
+                    value={form.recording_retention_days}
+                    onChange={(e) => patchForm((p) => ({ ...p, recording_retention_days: Number(e.target.value) }))}
+                  >
+                    <option value={7}>7 dias</option>
+                    <option value={15}>15 dias</option>
+                    <option value={30}>30 dias (Padrão econômico)</option>
+                    <option value={60}>60 dias</option>
+                    <option value={90}>90 dias</option>
+                    <option value={180}>180 dias (Auditoria estendida)</option>
+                    <option value={365}>365 dias</option>
+                  </select>
+                </FieldGroup>
+
+                <FieldGroup>
+                  <label htmlFor="remote-recording-quota">Limite máximo de disco (expurgo FIFO)</label>
+                  <select
+                    id="remote-recording-quota"
+                    disabled={!isAdmin}
+                    value={form.recording_max_storage_mb}
+                    onChange={(e) => patchForm((p) => ({ ...p, recording_max_storage_mb: Number(e.target.value) }))}
+                  >
+                    <option value={1024}>1 GB</option>
+                    <option value={2048}>2 GB</option>
+                    <option value={5120}>5 GB (Padrão VPS)</option>
+                    <option value={10240}>10 GB</option>
+                    <option value={20480}>20 GB</option>
+                    <option value={51200}>50 GB</option>
+                  </select>
+                </FieldGroup>
+              </FormGrid>
+            </div>
+
             {isAdmin && (
               <ActionBar>
                 <span style={{ fontSize: '0.73rem', color: '#5B655F', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -885,13 +1073,14 @@ export function RemoteAccessSettingsSection({
                 <th>Início</th>
                 <th>Duração</th>
                 <th>Status</th>
+                {isAdmin && <th>Gravação</th>}
                 {canOperate && <th>Ação</th>}
               </tr>
             </thead>
             <tbody>
               {sessions.length === 0 ? (
                 <tr>
-                  <td colSpan={canOperate ? 7 : 6} style={{ textAlign: 'center', padding: '24px', color: '#5B655F' }}>
+                  <td colSpan={6 + (isAdmin ? 1 : 0) + (canOperate ? 1 : 0)} style={{ textAlign: 'center', padding: '24px', color: '#5B655F' }}>
                     Nenhuma sessão remota registrada ainda.
                   </td>
                 </tr>
@@ -919,6 +1108,31 @@ export function RemoteAccessSettingsSection({
                           {isActive ? 'Ativa' : 'Encerrada'}
                         </Badge>
                       </td>
+                      {isAdmin && (
+                        <td>
+                          {s.has_recording ? (
+                            <MiniBtn
+                              type="button"
+                              data-settings-watch-recording={s.session_uuid}
+                              onClick={() => setRecordingModalUuid(s.session_uuid)}
+                              title={`Assistir gravação criptografada (${s.recording_frame_count || 0} quadros)`}
+                            >
+                              <IconPlay size={11} />
+                              <span>Assistir ({s.recording_frame_count || 0}q)</span>
+                            </MiniBtn>
+                          ) : s.recording_status === 'RECORDING' ? (
+                            <Badge $bg="rgba(220, 38, 38, 0.10)" $color="#B91C1C">
+                              ● Gravando
+                            </Badge>
+                          ) : s.recording_status === 'EXPIRED_PURGED' ? (
+                            <Badge $bg="rgba(100, 116, 139, 0.12)" $color="#475569">
+                              Expurgada
+                            </Badge>
+                          ) : (
+                            <span style={{ fontSize: '0.72rem', color: '#94A3B8' }}>—</span>
+                          )}
+                        </td>
+                      )}
                       {canOperate && (
                         <td>
                           {isActive ? (
@@ -944,6 +1158,14 @@ export function RemoteAccessSettingsSection({
           </StyledTable>
         </TableScroller>
       </SurfaceCard>
+
+      {isAdmin && recordingModalUuid && (
+        <RemoteRecordingPlayerModal
+          token={token}
+          sessionUuid={recordingModalUuid}
+          onClose={() => setRecordingModalUuid(null)}
+        />
+      )}
     </Stack>
   );
 }

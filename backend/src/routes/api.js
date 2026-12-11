@@ -30,6 +30,7 @@ const {
   buildTechnicianSetupScript,
   verifyRemoteSessionCallback,
 } = require("../services/remoteAccess");
+const recordingVault = require("../services/recordingVault");
 const { buildExecutiveReportWorkbook } = require("../services/executiveReports");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
@@ -48,7 +49,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.12.0-native-exe";
+const LATEST_AGENT_VERSION = "2.13.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -1613,16 +1614,29 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
   let remoteConfigHash = null;
   let remoteRotateRequested = false;
   let remoteNotice = null;
+  let activeRemoteRecording = null;
   try {
-    const [remoteCfg, machineRemote] = await Promise.all([
+    const [remoteCfg, machineRemote, activeSession] = await Promise.all([
       repository.getRemoteAccessConfig(),
       repository.getMachineRemoteAccessRaw(machine.id),
+      repository.getActiveRemoteSessionForMachine(machine.id),
     ]);
     remoteConfigHash = remoteCfg?.config_hash || null;
     remoteRotateRequested = Boolean(Number(machineRemote?.rotate_requested || 0));
     if (pendingRemoteNoticeByAgent.has(agentUuid)) {
       remoteNotice = pendingRemoteNoticeByAgent.get(agentUuid);
       pendingRemoteNoticeByAgent.delete(agentUuid);
+    }
+    if (activeSession && Number(remoteCfg?.recording_enabled ?? 1) === 1) {
+      activeRemoteRecording = {
+        session_uuid: activeSession.session_uuid,
+        operator_name: activeSession.user_name || "Operador TI",
+        fps: Number(remoteCfg.recording_fps || 1),
+        jpeg_quality: Number(remoteCfg.recording_quality || 55),
+        max_width: Number(remoteCfg.recording_max_width || 1280),
+        show_banner: Boolean(Number(remoteCfg.recording_show_banner ?? 1)),
+        capture_windows: true,
+      };
     }
   } catch {
     // Nunca interrompe polling se cálculo remoto falhar
@@ -1658,6 +1672,7 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     remote_config_hash: remoteConfigHash,
     remote_rotate_requested: remoteRotateRequested,
     remote_notice: remoteNotice,
+    active_remote_recording: activeRemoteRecording,
     network_probe_jobs: networkProbeJobs,
     network_discovery_job: networkDiscoveryJob,
     power_schedule_hash: powerScheduleHash,
@@ -2307,6 +2322,10 @@ router.put(
         auto_install_client: updated.auto_install_client,
         default_access_mode: updated.default_access_mode,
         rotate_password_after_session: updated.rotate_password_after_session,
+        recording_enabled: updated.recording_enabled,
+        recording_fps: updated.recording_fps,
+        recording_retention_days: updated.recording_retention_days,
+        recording_max_storage_mb: updated.recording_max_storage_mb,
       },
     });
     const overview = await repository.getRemoteAccessOverview();
@@ -2403,15 +2422,31 @@ router.post(
       ipAddress: req.ip,
     });
 
+    const recordingEnabled = Boolean(Number(cfg.recording_enabled ?? 1));
+    if (recordingEnabled) {
+      await repository
+        .ensureSessionRecordingRow(session, {
+          fps: cfg.recording_fps,
+          hostname: machine.hostname,
+          machineIp: machine.ip_address || null,
+          retentionDays: cfg.recording_retention_days,
+        })
+        .catch(() => null);
+    }
+
     // Transparência LGPD (@security): aviso discreto exibido na bandeja do usuário sem pedir código nem aceite
     if (machine.agent_uuid) {
+      const recLabel = recordingEnabled
+        ? "Sessão sendo gravada para auditoria e segurança."
+        : "Sessão auditada.";
       const noticeText = reason
-        ? `Suporte de TI conectado (${operatorName}) — ${reason}`
-        : `Suporte de TI conectado (${operatorName}) — Sessão auditada.`;
+        ? `Suporte de TI conectado (${operatorName}) — ${reason}. ${recLabel}`
+        : `Suporte de TI conectado (${operatorName}) — ${recLabel}`;
       pendingRemoteNoticeByAgent.set(machine.agent_uuid, {
         session_uuid: session.session_uuid,
         operator: operatorName,
         message: noticeText,
+        recording_enabled: recordingEnabled,
         issued_at: new Date().toISOString(),
       });
     }
@@ -2481,6 +2516,11 @@ router.post(
       return res.status(404).json({ error: "Sessão remota não encontrada." });
     }
 
+    const finalizedRec = await repository
+      .finalizeRemoteSessionRecording(ended.session_uuid)
+      .catch(() => null);
+    repository.runRecordingRetentionJanitor().catch(() => {});
+
     const targetMachine = ended.machine_id
       ? await repository.findMachineById(ended.machine_id).catch(() => null)
       : null;
@@ -2499,6 +2539,8 @@ router.post(
         operator_name: req.user?.name || req.user?.email || "Operador TI",
         duration_seconds: ended.duration_seconds,
         password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+        recording_status: finalizedRec?.status || null,
+        recording_frame_count: finalizedRec?.frame_count || 0,
         ended_by: "DASHBOARD_OPERATOR",
       },
     });
@@ -2537,6 +2579,11 @@ router.post(
       rotatePassword: Boolean(cfg.rotate_password_after_session),
     });
 
+    const finalizedRec = await repository
+      .finalizeRemoteSessionRecording(ended.session_uuid)
+      .catch(() => null);
+    repository.runRecordingRetentionJanitor().catch(() => {});
+
     if (before.status === "ACTIVE") {
       const targetMachine = ended.machine_id
         ? await repository.findMachineById(ended.machine_id).catch(() => null)
@@ -2555,6 +2602,8 @@ router.post(
           operator_name: before.user_name || null,
           duration_seconds: ended.duration_seconds,
           password_rotation_requested: Boolean(cfg.rotate_password_after_session),
+          recording_status: finalizedRec?.status || null,
+          recording_frame_count: finalizedRec?.frame_count || 0,
           ended_by: "RUSTDESK_CLOSED",
         },
       });
@@ -2649,6 +2698,230 @@ router.post(
       status: "ok",
       remote: sanitized,
     });
+  }),
+);
+
+// 16.10 Agente envia lote de quadros criptografados + eventos de janela da sessão remota (Ciclo #78)
+router.post(
+  "/agent/remote-sessions/:sessionUuid/recording-chunk",
+  agentPendingLimiter,
+  requireAgentAuth,
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const session = await repository.findRemoteSessionByUuid(sessionUuid);
+    if (!session) {
+      return res.status(404).json({ error: "Sessão remota não encontrada para gravação." });
+    }
+    if (Number(session.machine_id) !== Number(req.machine.id)) {
+      await repository.recordAuditLog({
+        machineId: req.machine.id,
+        actionType: "SECURITY_BLOCKED_RECORDING_SPOOF",
+        ipAddress: req.ip,
+        details: {
+          session_uuid: sessionUuid,
+          owner_machine_id: session.machine_id,
+          attacker_hostname: req.machine.hostname,
+        },
+      });
+      return res.status(403).json({
+        error: "Acesso negado: tentativa de envio de gravação para sessão de outra estação.",
+      });
+    }
+
+    // Permite envio enquanto ACTIVE ou durante 45s de carência após encerramento (flush final dos últimos quadros)
+    if (session.status !== "ACTIVE") {
+      const endedMs = session.ended_at ? Date.parse(session.ended_at) : 0;
+      const elapsedAfterEnd = endedMs ? Date.now() - endedMs : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(elapsedAfterEnd) || elapsedAfterEnd > 45000) {
+        return res.status(409).json({
+          error: "Sessão remota já encerrada e selada; novos quadros não são mais aceitos.",
+        });
+      }
+    }
+
+    const frames = Array.isArray(req.body?.frames) ? req.body.frames : [];
+    const windowEvents = Array.isArray(req.body?.window_events) ? req.body.window_events : [];
+    const isFinal = Boolean(req.body?.is_final);
+
+    const updatedRec = await repository.recordRemoteSessionChunk(session, {
+      frames,
+      windowEvents,
+      isFinal,
+    });
+
+    socketHub.broadcastToDashboard("remote:recording_updated", {
+      machine_id: Number(session.machine_id),
+      session_uuid: session.session_uuid,
+      status: updatedRec?.status || "RECORDING",
+      frame_count: Number(updatedRec?.frame_count || 0),
+      duration_seconds: Number(updatedRec?.duration_seconds || 0),
+      file_size_bytes: Number(updatedRec?.file_size_bytes || 0),
+    });
+
+    return res.json({
+      status: "ok",
+      recording: updatedRec,
+    });
+  }),
+);
+
+// 16.11 Resumo de uso de disco, quota (5 GB padrão) e retenção (30 dias) das gravações (ADMIN_N2)
+router.get(
+  "/remote/recordings/storage",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const summary = await repository.getRemoteRecordingStorageSummary();
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(summary);
+  }),
+);
+
+// 16.12 Metadados, índice de quadros e timeline de janelas da gravação (ADMIN_N2, auditado!)
+router.get(
+  "/remote/sessions/:sessionUuid/recording",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const rec = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!rec) {
+      return res.status(404).json({ error: "Gravação não encontrada para esta sessão remota." });
+    }
+
+    const session = await repository.findRemoteSessionByUuid(sessionUuid).catch(() => null);
+    let playback = null;
+    if (rec.status === "READY" || rec.status === "RECORDING") {
+      try {
+        playback = recordingVault.readRecordingPlaybackIndex(sessionUuid);
+      } catch {
+        playback = null;
+      }
+    }
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: rec.machine_id,
+      actionType: "REMOTE_RECORDING_VIEWED",
+      ipAddress: req.ip,
+      details: {
+        session_uuid: rec.session_uuid,
+        hostname: rec.hostname || null,
+        machine_ip: rec.machine_ip || null,
+        operator_name: req.user.name || req.user.email,
+        session_operator_name: rec.operator_name,
+        recording_status: rec.status,
+        frame_count: rec.frame_count,
+      },
+    });
+
+    res.setHeader("Cache-Control", "private, no-store, no-cache");
+    return res.json({
+      recording: {
+        ...rec,
+        reason: session?.reason || null,
+        session_status: session?.status || null,
+        session_started_at: session?.started_at || rec.started_at,
+        session_ended_at: session?.ended_at || rec.finalized_at,
+      },
+      frames: playback?.frames || [],
+      window_events: playback?.window_events || rec.window_events || [],
+    });
+  }),
+);
+
+// 16.13 Entrega de quadro JPEG decifrado sob demanda em AES-256-GCM (ADMIN_N2, sem cache)
+router.get(
+  "/remote/sessions/:sessionUuid/recording/frames/:seq",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const seq = Number(req.params.seq || 0);
+    const rec = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!rec) {
+      return res.status(404).json({ error: "Gravação não encontrada." });
+    }
+    if (rec.status === "EXPIRED_PURGED") {
+      return res.status(410).json({ error: "Arquivo desta gravação já foi expurgado pela política de retenção." });
+    }
+    const { buffer } = recordingVault.readDecryptedFrame(sessionUuid, seq);
+    res.setHeader("Content-Type", "image/jpeg");
+    res.setHeader("Cache-Control", "private, no-store, max-age=0");
+    if (typeof res.send === "function") {
+      return res.send(buffer);
+    }
+    return res.end(buffer);
+  }),
+);
+
+// 16.14 Verificação criptográfica de integridade (SHA-256 + tags AES-256-GCM de todos os quadros)
+router.post(
+  "/remote/sessions/:sessionUuid/recording/verify",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const rec = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!rec) {
+      return res.status(404).json({ error: "Gravação não encontrada." });
+    }
+
+    const verification = recordingVault.verifyRecordingIntegrity(sessionUuid, rec.sha256_hash);
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: rec.machine_id,
+      actionType: "REMOTE_RECORDING_VERIFIED",
+      ipAddress: req.ip,
+      details: {
+        session_uuid: rec.session_uuid,
+        hostname: rec.hostname || null,
+        machine_ip: rec.machine_ip || null,
+        operator_name: req.user.name || req.user.email,
+        valid: verification.valid,
+        verified_frames: verification.verified_frames,
+        total_frames: verification.total_frames,
+        sha256_hash: verification.computed_sha256 || rec.sha256_hash || null,
+      },
+    });
+
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({
+      verification,
+      recording: rec,
+    });
+  }),
+);
+
+// 16.15 Auditoria explícita de exportação de vídeo (.webm) ou comprovante forense (ADMIN_N2)
+router.post(
+  "/remote/sessions/:sessionUuid/recording/audit-export",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const sessionUuid = String(req.params.sessionUuid || "").trim();
+    const rec = await repository.getRemoteSessionRecordingByUuid(sessionUuid);
+    if (!rec) {
+      return res.status(404).json({ error: "Gravação não encontrada." });
+    }
+    const format = String(req.body?.format || "webm").trim().toLowerCase().slice(0, 24);
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: rec.machine_id,
+      actionType: "REMOTE_RECORDING_EXPORTED",
+      ipAddress: req.ip,
+      details: {
+        session_uuid: rec.session_uuid,
+        hostname: rec.hostname || null,
+        machine_ip: rec.machine_ip || null,
+        operator_name: req.user.name || req.user.email,
+        format,
+        frame_count: rec.frame_count,
+        sha256_hash: rec.sha256_hash || null,
+      },
+    });
+    return res.json({ status: "ok" });
   }),
 );
 

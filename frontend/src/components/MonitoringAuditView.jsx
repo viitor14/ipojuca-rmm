@@ -4,7 +4,8 @@ import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
 import { EnergyMonitoringView } from './EnergyMonitoringView';
 import { ExecutiveReportsView } from './ExecutiveReportsView';
-import { IconRefresh, IconSearch, IconMapPin, IconDownload, IconPower, IconClipboardList } from './Icons';
+import { RemoteRecordingPlayerModal } from './RemoteRecordingPlayerModal';
+import { IconRefresh, IconSearch, IconMapPin, IconDownload, IconPower, IconClipboardList, IconPlay } from './Icons';
 
 const PageContainer = styled.div`
   max-width: 1380px;
@@ -448,6 +449,11 @@ const ACTION_LABELS = {
   REMOTE_SESSION_ENDED: 'Acesso remoto encerrado',
   REMOTE_PASSWORD_ROTATED: 'Senha remota rotacionada',
   REMOTE_CONFIG_UPDATED: 'Config. de acesso remoto atualizada',
+  REMOTE_RECORDING_VIEWED: 'Gravação remota assistida',
+  REMOTE_RECORDING_EXPORTED: 'Gravação remota exportada',
+  REMOTE_RECORDING_VERIFIED: 'Integridade SHA-256 verificada',
+  REMOTE_RECORDING_PURGED: 'Gravação expurgada (retenção)',
+  SECURITY_BLOCKED_RECORDING_SPOOF: 'Spoof de gravação bloqueado',
   REMOTE_TASK_DISPATCHED: 'Ação remota enviada',
   REMOTE_TASK_RESULT: 'Retorno de ação remota',
   REMOTE_TASK_DISPATCH_ERROR: 'Erro ao despachar ação',
@@ -584,6 +590,7 @@ function classifyAuditAction(actionType = '') {
   const act = String(actionType).toUpperCase();
   if (
     act.startsWith('REMOTE_SESSION') ||
+    act.startsWith('REMOTE_RECORDING') ||
     act === 'REMOTE_PASSWORD_ROTATED' ||
     act === 'REMOTE_CONFIG_UPDATED'
   ) {
@@ -674,8 +681,44 @@ function summarizeAuditDetails(raw, actionType = '') {
     if (obj.default_access_mode) {
       parts.push(`Modo: ${obj.default_access_mode === 'UNATTENDED' ? 'Desassistido' : obj.default_access_mode}`);
     }
+    if (obj.recording_enabled !== undefined) {
+      parts.push(
+        Number(obj.recording_enabled) || obj.recording_enabled === true
+          ? `Gravação ativa (${obj.recording_retention_days || 30}d)`
+          : 'Gravação desativada'
+      );
+    }
     parts.push(Number(obj.is_enabled) || obj.is_enabled === true ? 'Acesso ativo' : 'Acesso desativado');
     return parts.join(' · ');
+  }
+  if (act === 'REMOTE_RECORDING_VIEWED') {
+    const parts = ['Reprodução auditada no player'];
+    if (obj.session_operator_name) parts.push(`Sessão de ${obj.session_operator_name}`);
+    if (obj.frame_count) parts.push(`${obj.frame_count} quadro(s)`);
+    if (obj.session_uuid) parts.push(`Sessão ${String(obj.session_uuid).slice(0, 8)}`);
+    return parts.join(' · ');
+  }
+  if (act === 'REMOTE_RECORDING_EXPORTED') {
+    const parts = [`Exportação ${String(obj.format || 'webm').toUpperCase()}`];
+    if (obj.frame_count) parts.push(`${obj.frame_count} quadro(s)`);
+    if (obj.session_uuid) parts.push(`Sessão ${String(obj.session_uuid).slice(0, 8)}`);
+    return parts.join(' · ');
+  }
+  if (act === 'REMOTE_RECORDING_VERIFIED') {
+    const ok = obj.valid === true || Number(obj.valid) === 1;
+    const parts = [ok ? 'Selo SHA-256 + AES-256-GCM íntegro' : 'Divergência de integridade detectada'];
+    if (obj.total_frames) parts.push(`${obj.verified_frames || 0}/${obj.total_frames} quadros`);
+    if (obj.session_uuid) parts.push(`Sessão ${String(obj.session_uuid).slice(0, 8)}`);
+    return parts.join(' · ');
+  }
+  if (act === 'REMOTE_RECORDING_PURGED') {
+    const reasonText =
+      obj.reason === 'STORAGE_QUOTA_FIFO'
+        ? 'Limite de armazenamento (FIFO)'
+        : 'Prazo de retenção vencido';
+    return `${reasonText} · Metadados e selo SHA-256 preservados${
+      obj.session_uuid ? ` · Sessão ${String(obj.session_uuid).slice(0, 8)}` : ''
+    }`;
   }
   if (obj.task_title && obj.output_summary) {
     return `${obj.task_title} (${obj.status || 'OK'}): ${String(obj.output_summary).slice(0, 160)}`;
@@ -728,6 +771,7 @@ export function MonitoringAuditView({
   const [debouncedAuditSearch, setDebouncedAuditSearch] = useState('');
   const [auditCategory, setAuditCategory] = useState('ALL');
   const [unseenLiveAuditIds, setUnseenLiveAuditIds] = useState([]);
+  const [recordingModalUuid, setRecordingModalUuid] = useState(null);
 
   const auditReqSeqRef = useRef(0);
   const processedLiveAuditIdsRef = useRef(new Set());
@@ -1560,12 +1604,38 @@ export function MonitoringAuditView({
                           </td>
                           <td
                             style={{
-                              maxWidth: '340px',
+                              maxWidth: '360px',
                               fontSize: '0.74rem',
                               color: '#5B655F',
                             }}
                           >
-                            {fixTextEncoding(summarizeAuditDetails(log.details_json, log.action_type))}
+                            <div>{fixTextEncoding(summarizeAuditDetails(log.details_json, log.action_type))}</div>
+                            {isAdmin &&
+                              (log.action_type === 'REMOTE_SESSION_STARTED' ||
+                                log.action_type === 'REMOTE_SESSION_ENDED') &&
+                              log.has_recording &&
+                              log.recording_session_uuid && (
+                                <div style={{ marginTop: 6 }}>
+                                  <MiniBtn
+                                    type="button"
+                                    data-audit-watch-recording={log.recording_session_uuid}
+                                    onClick={() => setRecordingModalUuid(log.recording_session_uuid)}
+                                    title={`Assistir gravação criptografada AES-256-GCM (${log.recording_frame_count || 0} quadros)`}
+                                  >
+                                    <IconPlay size={11} />
+                                    <span>
+                                      Assistir gravação ({log.recording_frame_count || 0}q)
+                                    </span>
+                                  </MiniBtn>
+                                </div>
+                              )}
+                            {isAdmin &&
+                              log.action_type === 'REMOTE_SESSION_ENDED' &&
+                              log.recording_status === 'EXPIRED_PURGED' && (
+                                <div className="sub" style={{ fontSize: '0.66rem', color: '#64748B' }}>
+                                  Gravação expurgada (selo SHA-256 preservado)
+                                </div>
+                              )}
                           </td>
                         </tr>
                       );
@@ -1612,6 +1682,17 @@ export function MonitoringAuditView({
             )}
           </TableCard>
         </>
+      )}
+
+      {isAdmin && recordingModalUuid && (
+        <RemoteRecordingPlayerModal
+          token={token}
+          sessionUuid={recordingModalUuid}
+          onClose={() => {
+            setRecordingModalUuid(null);
+            loadAuditLogs({ silent: true, append: false, offset: 0 });
+          }}
+        />
       )}
     </PageContainer>
   );

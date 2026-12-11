@@ -107,6 +107,19 @@ async function startServer() {
   }, 60000);
   energyTimer.unref();
 
+  // Worker periódico de expurgo/retenção de gravações de sessões remotas (Ciclo #78 — 30 dias / 5 GB)
+  const runRecordingJanitorSafe = async () => {
+    try {
+      await repository.runRecordingRetentionJanitor();
+    } catch {
+      // Falha silenciosa para não interromper o servidor
+    }
+  };
+  const recordingJanitorStartup = setTimeout(runRecordingJanitorSafe, 15000);
+  recordingJanitorStartup.unref();
+  const recordingJanitorTimer = setInterval(runRecordingJanitorSafe, 60 * 60 * 1000);
+  recordingJanitorTimer.unref();
+
   return new Promise((resolve) => {
     server.listen(env.port, () => {
       console.log(

@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
@@ -30,14 +31,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.12.0.0")]
+[assembly: AssemblyVersion("2.13.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.12.0-native-exe";
-        public const string DISPLAY_VERSION = "2.12.0";
+        public const string CURRENT_VERSION = "2.13.0-native-exe";
+        public const string DISPLAY_VERSION = "2.13.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -437,6 +438,7 @@ namespace IpojucaRMM
             bool isTestPolicy = false;
             bool isTestRemote = false;
             bool isTestProbe = false;
+            bool isTestRecording = false;
             string openRemoteUri = null;
             string customUrl = null;
             string customEnrollKey = null;
@@ -453,6 +455,8 @@ namespace IpojucaRMM
                     isTestRemote = true;
                 else if (arg.Equals("--test-probe", StringComparison.OrdinalIgnoreCase))
                     isTestProbe = true;
+                else if (arg.Equals("--test-recording", StringComparison.OrdinalIgnoreCase))
+                    isTestRecording = true;
                 else if (arg.Equals("--open-remote", StringComparison.OrdinalIgnoreCase) && argIdx + 1 < args.Length)
                     openRemoteUri = args[++argIdx];
                 else if (arg.StartsWith("--open-remote=", StringComparison.OrdinalIgnoreCase))
@@ -510,6 +514,14 @@ namespace IpojucaRMM
             if (isTestProbe)
             {
                 int testExit = NetworkProbeEngine.RunIsolatedSelfTest();
+                Environment.Exit(testExit);
+                return;
+            }
+
+            // 1.26 Modo de auto-teste isolado da Gravacao Auditavel de Sessao Remota (Ciclo #78)
+            if (isTestRecording)
+            {
+                int testExit = ScreenSessionRecorder.RunIsolatedSelfTest();
                 Environment.Exit(testExit);
                 return;
             }
@@ -1350,6 +1362,9 @@ namespace IpojucaRMM
         private string _policyNoticeText = "";
         private long _remoteNoticeSeq = 0;
         private string _remoteNoticeText = "";
+        private RemoteRecordingDirective _activeRecording = new RemoteRecordingDirective();
+        private string _lastRecordingSessionUuid = "";
+        private DateTime _lastRecordingEndedUtc = DateTime.MinValue;
         private long _reportedIdleSeconds = 0;
         private DateTime _reportedIdleAtUtc = DateTime.MinValue;
         private DateTime _lastSyncTime = DateTime.MinValue;
@@ -1559,6 +1574,88 @@ namespace IpojucaRMM
             {
                 noticeSeq = _remoteNoticeSeq;
                 noticeText = _remoteNoticeText;
+            }
+        }
+
+        public RemoteRecordingDirective GetActiveRecordingSnapshot()
+        {
+            lock (_remoteLock)
+            {
+                return _activeRecording.Clone();
+            }
+        }
+
+        public bool IsRecordingSessionAuthorizedForUpload(string sessionUuid)
+        {
+            if (string.IsNullOrWhiteSpace(sessionUuid)) return false;
+            string clean = sessionUuid.Trim();
+            lock (_remoteLock)
+            {
+                if (_activeRecording.Active &&
+                    string.Equals(_activeRecording.SessionUuid, clean, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                if (!string.IsNullOrEmpty(_lastRecordingSessionUuid) &&
+                    string.Equals(_lastRecordingSessionUuid, clean, StringComparison.OrdinalIgnoreCase) &&
+                    (DateTime.UtcNow - _lastRecordingEndedUtc).TotalSeconds <= 45.0)
+                {
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        public void UploadRemoteRecordingChunkAsync(string sessionUuid, object framesObj, object windowEventsObj, bool isFinal)
+        {
+            if (string.IsNullOrWhiteSpace(sessionUuid) || _stopped) return;
+            string cleanUuid = sessionUuid.Trim();
+            if (!Regex.IsMatch(cleanUuid, "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+            {
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(_ => UploadRemoteRecordingChunkSync(cleanUuid, framesObj, windowEventsObj, isFinal));
+        }
+
+        public bool UploadRemoteRecordingChunkSync(string sessionUuid, object framesObj, object windowEventsObj, bool isFinal)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_config.AgentUuid) || string.IsNullOrEmpty(_config.AgentToken)) return false;
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = 4 * 1024 * 1024;
+                Dictionary<string, object> payload = new Dictionary<string, object>
+                {
+                    { "frames", framesObj ?? new List<object>() },
+                    { "window_events", windowEventsObj ?? new List<object>() },
+                    { "is_final", isFinal }
+                };
+                string json = serializer.Serialize(payload);
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(
+                    _config.BackendUrl.TrimEnd('/') + "/api/agent/remote-sessions/" + Uri.EscapeDataString(sessionUuid) + "/recording-chunk"
+                );
+                req.Method = "POST";
+                req.ContentType = "application/json; charset=utf-8";
+                req.Timeout = 15000;
+                req.Headers["X-Agent-UUID"] = _config.AgentUuid;
+                req.Headers["X-Agent-Token"] = _config.AgentToken;
+                req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
+                req.ContentLength = bytes.Length;
+                using (Stream st = req.GetRequestStream())
+                {
+                    st.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return (int)resp.StatusCode >= 200 && (int)resp.StatusCode < 300;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[RECORDING AVISO] Falha ao enviar lote da sessao " + sessionUuid + ": " + ex.Message);
+                return false;
             }
         }
 
@@ -2450,6 +2547,54 @@ namespace IpojucaRMM
                             }
                         }
 
+                        // Ciclo #78: Diretiva de gravacao auditavel da sessao remota ativa
+                        if (result.ContainsKey("active_remote_recording") && result["active_remote_recording"] is Dictionary<string, object>)
+                        {
+                            Dictionary<string, object> recDict = (Dictionary<string, object>)result["active_remote_recording"];
+                            string recUuid = recDict.ContainsKey("session_uuid") && recDict["session_uuid"] != null
+                                ? recDict["session_uuid"].ToString().Trim()
+                                : "";
+                            string recOp = recDict.ContainsKey("operator_name") && recDict["operator_name"] != null
+                                ? recDict["operator_name"].ToString().Trim()
+                                : "Operador TI";
+                            int recFps = recDict.ContainsKey("fps") && recDict["fps"] != null
+                                ? Convert.ToInt32(recDict["fps"], CultureInfo.InvariantCulture)
+                                : 1;
+                            int recQuality = recDict.ContainsKey("jpeg_quality") && recDict["jpeg_quality"] != null
+                                ? Convert.ToInt32(recDict["jpeg_quality"], CultureInfo.InvariantCulture)
+                                : 55;
+                            int recMaxWidth = recDict.ContainsKey("max_width") && recDict["max_width"] != null
+                                ? Convert.ToInt32(recDict["max_width"], CultureInfo.InvariantCulture)
+                                : 1280;
+                            bool recShowBanner = !recDict.ContainsKey("show_banner") || recDict["show_banner"] == null ||
+                                Convert.ToBoolean(recDict["show_banner"]);
+                            lock (_remoteLock)
+                            {
+                                if (!string.IsNullOrEmpty(recUuid))
+                                {
+                                    _activeRecording.Active = true;
+                                    _activeRecording.SessionUuid = recUuid;
+                                    _activeRecording.OperatorName = recOp;
+                                    _activeRecording.Fps = recFps >= 2 ? 2 : 1;
+                                    _activeRecording.JpegQuality = Math.Max(35, Math.Min(80, recQuality));
+                                    _activeRecording.MaxWidth = recMaxWidth >= 960 && recMaxWidth <= 1920 ? recMaxWidth : 1280;
+                                    _activeRecording.ShowBanner = recShowBanner;
+                                }
+                            }
+                        }
+                        else if (result.ContainsKey("active_remote_recording"))
+                        {
+                            lock (_remoteLock)
+                            {
+                                if (_activeRecording.Active && !string.IsNullOrEmpty(_activeRecording.SessionUuid))
+                                {
+                                    _lastRecordingSessionUuid = _activeRecording.SessionUuid;
+                                    _lastRecordingEndedUtc = DateTime.UtcNow;
+                                }
+                                _activeRecording = new RemoteRecordingDirective();
+                            }
+                        }
+
                         bool remoteRotateRequested = result.ContainsKey("remote_rotate_requested") &&
                             result["remote_rotate_requested"] != null &&
                             Convert.ToBoolean(result["remote_rotate_requested"]);
@@ -2864,12 +3009,12 @@ namespace IpojucaRMM
     }
 
     /// <summary>
-    /// Servidor Named Pipe local (\.\pipe\PulsoRMM_IPC_v1) com lista branca estrita de 6 operacoes,
-    /// limite de 8 KB por requisicao e isolamento total do AgentToken (@security).
+    /// Servidor Named Pipe local (\.\pipe\PulsoRMM_IPC_v1) com lista branca estrita de operacoes,
+    /// limite controlado por requisicao e isolamento total do AgentToken (@security).
     /// </summary>
     public class AgentIpcServer
     {
-        public const int MaxPayloadBytes = 8192;
+        public const int MaxPayloadBytes = 1572864; // 1.5 MB para lotes de gravacao de sessao remota (Ciclo #78)
         private readonly AgentEngine _engine;
         private readonly string _pipeName;
         private readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
@@ -3032,6 +3177,7 @@ namespace IpojucaRMM
         private string ProcessRequestJson(string rawJson)
         {
             JavaScriptSerializer serializer = new JavaScriptSerializer();
+            serializer.MaxJsonLength = 2 * 1024 * 1024;
             if (string.IsNullOrEmpty(rawJson))
             {
                 return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "Payload IPC vazio ou acima do limite." } });
@@ -3087,6 +3233,7 @@ namespace IpojucaRMM
                     string remoteNoticeText;
                     _engine.GetRemoteNoticeState(out remoteNoticeSeq, out remoteNoticeText);
                     PowerWarningSnapshot pwSnap = _engine.GetPowerWarningSnapshot();
+                    RemoteRecordingDirective recSnap = _engine.GetActiveRecordingSnapshot();
                     return serializer.Serialize(new Dictionary<string, object>
                     {
                         { "ok", true },
@@ -3116,7 +3263,14 @@ namespace IpojucaRMM
                         { "power_warn_remaining_sec", pwSnap.RemainingSeconds },
                         { "power_warn_can_defer", pwSnap.CanDefer },
                         { "power_warn_defer_minutes", pwSnap.DeferMinutes },
-                        { "power_warn_defers_remaining", pwSnap.DefersRemaining }
+                        { "power_warn_defers_remaining", pwSnap.DefersRemaining },
+                        { "rec_active", recSnap.Active },
+                        { "rec_session_uuid", recSnap.SessionUuid },
+                        { "rec_operator_name", recSnap.OperatorName },
+                        { "rec_fps", recSnap.Fps },
+                        { "rec_quality", recSnap.JpegQuality },
+                        { "rec_max_width", recSnap.MaxWidth },
+                        { "rec_show_banner", recSnap.ShowBanner }
                     });
 
                 case "SYNC_NOW":
@@ -3163,6 +3317,18 @@ namespace IpojucaRMM
                     bool deferred = _engine.DeferScheduledShutdown(deferUser);
                     return serializer.Serialize(new Dictionary<string, object> { { "ok", deferred } });
 
+                case "UPLOAD_RECORDING_CHUNK":
+                    string recSessionUuid = req.ContainsKey("session_uuid") && req["session_uuid"] != null ? req["session_uuid"].ToString().Trim() : "";
+                    if (!_engine.IsRecordingSessionAuthorizedForUpload(recSessionUuid))
+                    {
+                        return serializer.Serialize(new Dictionary<string, object> { { "ok", false }, { "error", "Sessao de gravacao nao autorizada." } });
+                    }
+                    object framesObj = req.ContainsKey("frames") ? req["frames"] : null;
+                    object winEventsObj = req.ContainsKey("window_events") ? req["window_events"] : null;
+                    bool isFinalChunk = req.ContainsKey("is_final") && req["is_final"] != null && Convert.ToBoolean(req["is_final"]);
+                    _engine.UploadRemoteRecordingChunkAsync(recSessionUuid, framesObj, winEventsObj, isFinalChunk);
+                    return serializer.Serialize(new Dictionary<string, object> { { "ok", true } });
+
                 default:
                     return serializer.Serialize(new Dictionary<string, object>
                     {
@@ -3185,6 +3351,7 @@ namespace IpojucaRMM
         public Dictionary<string, object> SendRequest(Dictionary<string, object> payload, int timeoutMs)
         {
             JavaScriptSerializer serializer = new JavaScriptSerializer();
+            serializer.MaxJsonLength = 2 * 1024 * 1024;
             string reqJson = serializer.Serialize(payload);
             byte[] reqBytes = Encoding.UTF8.GetBytes(reqJson + "\n");
 
@@ -3228,6 +3395,8 @@ namespace IpojucaRMM
         private List<ChatEntry> _chatHistory = new List<ChatEntry>();
         private SuperAgentForm _statusForm;
         private PowerShutdownWarningForm _powerWarnForm;
+        private RecordingBannerForm _recordingBannerForm;
+        private ScreenSessionRecorder _sessionRecorder;
         private long _dismissedPowerWarnSeq = 0;
         private long _lastSyncedChatSeq = 0;
         private long _seenAdminMsgSeq = 0;
@@ -3521,11 +3690,23 @@ namespace IpojucaRMM
                     int pwDeferMin = res.ContainsKey("power_warn_defer_minutes") && res["power_warn_defer_minutes"] != null ? Convert.ToInt32(res["power_warn_defer_minutes"], CultureInfo.InvariantCulture) : 60;
                     int pwDefersRem = res.ContainsKey("power_warn_defers_remaining") && res["power_warn_defers_remaining"] != null ? Convert.ToInt32(res["power_warn_defers_remaining"], CultureInfo.InvariantCulture) : 0;
 
+                    // Ciclo #78: Sincroniza estado da gravacao auditavel da sessao remota na sessao grafica do usuario
+                    RemoteRecordingDirective recDir = new RemoteRecordingDirective();
+                    recDir.Active = res.ContainsKey("rec_active") && res["rec_active"] != null && Convert.ToBoolean(res["rec_active"]);
+                    recDir.SessionUuid = res.ContainsKey("rec_session_uuid") && res["rec_session_uuid"] != null ? res["rec_session_uuid"].ToString() : "";
+                    recDir.OperatorName = res.ContainsKey("rec_operator_name") && res["rec_operator_name"] != null ? res["rec_operator_name"].ToString() : "Operador TI";
+                    recDir.Fps = res.ContainsKey("rec_fps") && res["rec_fps"] != null ? Convert.ToInt32(res["rec_fps"], CultureInfo.InvariantCulture) : 1;
+                    recDir.JpegQuality = res.ContainsKey("rec_quality") && res["rec_quality"] != null ? Convert.ToInt32(res["rec_quality"], CultureInfo.InvariantCulture) : 55;
+                    recDir.MaxWidth = res.ContainsKey("rec_max_width") && res["rec_max_width"] != null ? Convert.ToInt32(res["rec_max_width"], CultureInfo.InvariantCulture) : 1280;
+                    recDir.ShowBanner = !res.ContainsKey("rec_show_banner") || res["rec_show_banner"] == null || Convert.ToBoolean(res["rec_show_banner"]);
+
                     if (_uiDispatcher != null && !_uiDispatcher.IsDisposed)
                     {
                         _uiDispatcher.BeginInvoke((Action)(() =>
-                            UpdatePowerWarningUi(pwActive, pwSeq, pwName, pwAction, pwRemSec, pwCanDefer, pwDeferMin, pwDefersRem)
-                        ));
+                        {
+                            UpdatePowerWarningUi(pwActive, pwSeq, pwName, pwAction, pwRemSec, pwCanDefer, pwDeferMin, pwDefersRem);
+                            UpdateRemoteRecordingState(recDir);
+                        }));
                     }
                 }
                 catch
@@ -3619,6 +3800,74 @@ namespace IpojucaRMM
             });
         }
 
+        private void UpdateRemoteRecordingState(RemoteRecordingDirective recDir)
+        {
+            try
+            {
+                if (recDir == null || !recDir.Active || string.IsNullOrEmpty(recDir.SessionUuid))
+                {
+                    if (_sessionRecorder != null)
+                    {
+                        try { _sessionRecorder.StopAndFlush(); } catch { }
+                        _sessionRecorder = null;
+                    }
+                    if (_recordingBannerForm != null && !_recordingBannerForm.IsDisposed)
+                    {
+                        try { _recordingBannerForm.Close(); } catch { }
+                        _recordingBannerForm = null;
+                    }
+                    return;
+                }
+
+                if (_sessionRecorder == null || !string.Equals(_sessionRecorder.SessionUuid, recDir.SessionUuid, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_sessionRecorder != null)
+                    {
+                        try { _sessionRecorder.StopAndFlush(); } catch { }
+                        _sessionRecorder = null;
+                    }
+                    _sessionRecorder = new ScreenSessionRecorder(
+                        recDir,
+                        (suuid, frames, winEvents, isFinal) =>
+                        {
+                            try
+                            {
+                                _ipcClient.SendRequest(new Dictionary<string, object>
+                                {
+                                    { "op", "UPLOAD_RECORDING_CHUNK" },
+                                    { "session_uuid", suuid },
+                                    { "frames", frames },
+                                    { "window_events", winEvents },
+                                    { "is_final", isFinal }
+                                }, 5000);
+                            }
+                            catch { }
+                        }
+                    );
+                    _sessionRecorder.Start();
+                }
+
+                if (recDir.ShowBanner)
+                {
+                    if (_recordingBannerForm == null || _recordingBannerForm.IsDisposed)
+                    {
+                        _recordingBannerForm = new RecordingBannerForm(recDir.OperatorName);
+                        _recordingBannerForm.Show();
+                    }
+                    else
+                    {
+                        _recordingBannerForm.UpdateOperator(recDir.OperatorName);
+                    }
+                }
+                else if (_recordingBannerForm != null && !_recordingBannerForm.IsDisposed)
+                {
+                    try { _recordingBannerForm.Close(); } catch { }
+                    _recordingBannerForm = null;
+                }
+            }
+            catch { }
+        }
+
         private void ScheduleSilentTraySelfRestart(int delayMs)
         {
             if (_restartingForOta) return;
@@ -3708,6 +3957,8 @@ namespace IpojucaRMM
         private readonly Icon _appIcon;
         private SuperAgentForm _statusForm;
         private PowerShutdownWarningForm _powerWarnForm;
+        private RecordingBannerForm _recordingBannerForm;
+        private ScreenSessionRecorder _sessionRecorder;
         private long _dismissedPowerWarnSeq = 0;
         private readonly System.Windows.Forms.Timer _powerUiTimer;
         private readonly Control _uiDispatcher;
@@ -3794,6 +4045,7 @@ namespace IpojucaRMM
         {
             try
             {
+                UpdateLegacyRemoteRecordingState();
                 PowerWarningSnapshot pw = _engine.GetPowerWarningSnapshot();
                 if (!pw.Active)
                 {
@@ -3832,6 +4084,64 @@ namespace IpojucaRMM
                 {
                     _powerWarnForm.Show();
                     _powerWarnForm.BringToFront();
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateLegacyRemoteRecordingState()
+        {
+            try
+            {
+                RemoteRecordingDirective recDir = _engine.GetActiveRecordingSnapshot();
+                if (recDir == null || !recDir.Active || string.IsNullOrEmpty(recDir.SessionUuid))
+                {
+                    if (_sessionRecorder != null)
+                    {
+                        try { _sessionRecorder.StopAndFlush(); } catch { }
+                        _sessionRecorder = null;
+                    }
+                    if (_recordingBannerForm != null && !_recordingBannerForm.IsDisposed)
+                    {
+                        try { _recordingBannerForm.Close(); } catch { }
+                        _recordingBannerForm = null;
+                    }
+                    return;
+                }
+
+                if (_sessionRecorder == null || !string.Equals(_sessionRecorder.SessionUuid, recDir.SessionUuid, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_sessionRecorder != null)
+                    {
+                        try { _sessionRecorder.StopAndFlush(); } catch { }
+                        _sessionRecorder = null;
+                    }
+                    _sessionRecorder = new ScreenSessionRecorder(
+                        recDir,
+                        (suuid, frames, winEvents, isFinal) =>
+                        {
+                            _engine.UploadRemoteRecordingChunkAsync(suuid, frames, winEvents, isFinal);
+                        }
+                    );
+                    _sessionRecorder.Start();
+                }
+
+                if (recDir.ShowBanner)
+                {
+                    if (_recordingBannerForm == null || _recordingBannerForm.IsDisposed)
+                    {
+                        _recordingBannerForm = new RecordingBannerForm(recDir.OperatorName);
+                        _recordingBannerForm.Show();
+                    }
+                    else
+                    {
+                        _recordingBannerForm.UpdateOperator(recDir.OperatorName);
+                    }
+                }
+                else if (_recordingBannerForm != null && !_recordingBannerForm.IsDisposed)
+                {
+                    try { _recordingBannerForm.Close(); } catch { }
+                    _recordingBannerForm = null;
                 }
             }
             catch { }
@@ -12511,6 +12821,535 @@ namespace IpojucaRMM
                 _btnDefer.Enabled = false;
                 _btnDefer.BackColor = Color.FromArgb(156, 163, 175);
                 _btnDefer.Text = "Adiamento indisponível";
+            }
+        }
+    }
+
+    // =========================================================================
+    // CICLO #78: GRAVACAO AUDITAVEL DE SESSAO REMOTA (PAM / LGPD)
+    // Smart Frames 1-2 FPS + Timeline de Janelas Ativas (Zero Keylogger) +
+    // Marca d'agua Forense + Banner Transparente LGPD + Auto-teste --test-recording
+    // =========================================================================
+    public class RemoteRecordingDirective
+    {
+        public bool Active = false;
+        public string SessionUuid = "";
+        public string OperatorName = "Operador TI";
+        public int Fps = 1;
+        public int JpegQuality = 55;
+        public int MaxWidth = 1280;
+        public bool ShowBanner = true;
+
+        public RemoteRecordingDirective Clone()
+        {
+            return new RemoteRecordingDirective
+            {
+                Active = this.Active,
+                SessionUuid = this.SessionUuid,
+                OperatorName = this.OperatorName,
+                Fps = this.Fps,
+                JpegQuality = this.JpegQuality,
+                MaxWidth = this.MaxWidth,
+                ShowBanner = this.ShowBanner
+            };
+        }
+    }
+
+    public class RecordingBannerForm : Form
+    {
+        private readonly Label _lblText;
+        private readonly Panel _dotPanel;
+        private readonly System.Windows.Forms.Timer _pulseTimer;
+        private bool _dotBright = true;
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW
+                cp.ExStyle |= 0x00000008; // WS_EX_TOPMOST
+                return cp;
+            }
+        }
+
+        public RecordingBannerForm(string operatorName)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            ShowInTaskbar = false;
+            BackColor = Color.FromArgb(20, 83, 45);
+            ForeColor = Color.White;
+            Height = 30;
+            Width = 360;
+            Opacity = 0.92;
+
+            _dotPanel = new Panel();
+            _dotPanel.Size = new Size(10, 10);
+            _dotPanel.Location = new Point(12, 10);
+            _dotPanel.BackColor = Color.FromArgb(239, 68, 68);
+            Controls.Add(_dotPanel);
+
+            _lblText = new Label();
+            _lblText.AutoSize = false;
+            _lblText.Location = new Point(28, 0);
+            _lblText.Size = new Size(324, 30);
+            _lblText.TextAlign = ContentAlignment.MiddleLeft;
+            _lblText.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _lblText.ForeColor = Color.White;
+            Controls.Add(_lblText);
+
+            UpdateOperator(operatorName);
+            PositionTopRight();
+
+            _pulseTimer = new System.Windows.Forms.Timer();
+            _pulseTimer.Interval = 800;
+            _pulseTimer.Tick += (s, e) =>
+            {
+                _dotBright = !_dotBright;
+                _dotPanel.BackColor = _dotBright ? Color.FromArgb(239, 68, 68) : Color.FromArgb(153, 27, 27);
+            };
+            _pulseTimer.Start();
+        }
+
+        public void UpdateOperator(string operatorName)
+        {
+            string cleanOp = string.IsNullOrWhiteSpace(operatorName) ? "Suporte TI" : operatorName.Trim();
+            if (cleanOp.Length > 28) cleanOp = cleanOp.Substring(0, 28);
+            _lblText.Text = "Auditoria ativa · Gravando tela (" + cleanOp + ")";
+        }
+
+        private void PositionTopRight()
+        {
+            try
+            {
+                Rectangle area = Screen.PrimaryScreen.WorkingArea;
+                Location = new Point(Math.Max(area.Left + 8, area.Right - Width - 14), area.Top + 10);
+            }
+            catch { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _pulseTimer != null)
+            {
+                try { _pulseTimer.Stop(); _pulseTimer.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    public class ScreenSessionRecorder
+    {
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        private readonly RemoteRecordingDirective _directive;
+        private readonly Action<string, List<Dictionary<string, object>>, List<Dictionary<string, object>>, bool> _onFlushChunk;
+        private readonly object _bufLock = new object();
+        private readonly List<Dictionary<string, object>> _pendingFrames = new List<Dictionary<string, object>>();
+        private readonly List<Dictionary<string, object>> _pendingWindows = new List<Dictionary<string, object>>();
+        private readonly Stopwatch _sessionWatch = new Stopwatch();
+        private readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
+        private Thread _workerThread;
+        private volatile bool _running = false;
+        private byte[] _lastSignature = null;
+        private long _lastCapturedMs = -100000;
+        private long _lastFlushMs = 0;
+        private string _lastWindowKey = "";
+
+        public string SessionUuid { get { return _directive.SessionUuid; } }
+
+        public ScreenSessionRecorder(
+            RemoteRecordingDirective directive,
+            Action<string, List<Dictionary<string, object>>, List<Dictionary<string, object>>, bool> onFlushChunk)
+        {
+            _directive = directive.Clone();
+            _onFlushChunk = onFlushChunk;
+        }
+
+        public void Start()
+        {
+            if (_running) return;
+            _running = true;
+            _stopEvent.Reset();
+            _sessionWatch.Restart();
+            _workerThread = new Thread(CaptureLoop);
+            _workerThread.IsBackground = true;
+            _workerThread.Start();
+        }
+
+        public void StopAndFlush()
+        {
+            _running = false;
+            try { _stopEvent.Set(); } catch { }
+            if (_workerThread != null && _workerThread.IsAlive)
+            {
+                try { _workerThread.Join(2500); } catch { }
+            }
+            FlushPending(true);
+        }
+
+        private void CaptureLoop()
+        {
+            int intervalMs = _directive.Fps >= 2 ? 500 : 1000;
+            while (_running)
+            {
+                long tickStart = _sessionWatch.ElapsedMilliseconds;
+                try
+                {
+                    CaptureTick(tickStart);
+                }
+                catch { }
+
+                int elapsed = (int)(_sessionWatch.ElapsedMilliseconds - tickStart);
+                int waitMs = Math.Max(80, intervalMs - elapsed);
+                if (_stopEvent.WaitOne(waitMs)) break;
+            }
+        }
+
+        private void CaptureTick(long offsetMs)
+        {
+            string procName;
+            string winTitle;
+            bool windowChanged = false;
+            if (TryGetForegroundWindowInfo(out procName, out winTitle))
+            {
+                string wKey = procName + "|" + winTitle;
+                if (!string.Equals(wKey, _lastWindowKey, StringComparison.Ordinal))
+                {
+                    _lastWindowKey = wKey;
+                    windowChanged = true;
+                    lock (_bufLock)
+                    {
+                        _pendingWindows.Add(new Dictionary<string, object>
+                        {
+                            { "offset_ms", offsetMs },
+                            { "process_name", procName },
+                            { "window_title", winTitle }
+                        });
+                    }
+                }
+            }
+
+            using (Bitmap raw = CapturePrimaryScreenSafe())
+            {
+                if (raw == null) return;
+                using (Bitmap scaled = ResizeWithWatermark(
+                    raw,
+                    _directive.MaxWidth,
+                    _directive.OperatorName,
+                    _directive.SessionUuid,
+                    Environment.MachineName))
+                {
+                    byte[] sig = ComputeFrameSignature(scaled);
+                    bool forceHeartbeat = (offsetMs - _lastCapturedMs) >= 10000;
+                    bool significant = _lastSignature == null || windowChanged || forceHeartbeat || IsFrameSignificantlyDifferent(_lastSignature, sig);
+                    if (significant)
+                    {
+                        byte[] jpeg = EncodeJpeg(scaled, _directive.JpegQuality);
+                        if (jpeg != null && jpeg.Length >= 64 && jpeg.Length <= 420 * 1024)
+                        {
+                            _lastSignature = sig;
+                            _lastCapturedMs = offsetMs;
+                            lock (_bufLock)
+                            {
+                                _pendingFrames.Add(new Dictionary<string, object>
+                                {
+                                    { "offset_ms", offsetMs },
+                                    { "width", scaled.Width },
+                                    { "height", scaled.Height },
+                                    { "jpeg_base64", Convert.ToBase64String(jpeg) }
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            bool shouldFlush = false;
+            lock (_bufLock)
+            {
+                if (_pendingFrames.Count >= 4 || ((_pendingFrames.Count > 0 || _pendingWindows.Count > 0) && (offsetMs - _lastFlushMs) >= 8000))
+                {
+                    shouldFlush = true;
+                }
+            }
+            if (shouldFlush)
+            {
+                FlushPending(false);
+            }
+        }
+
+        private void FlushPending(bool isFinal)
+        {
+            List<Dictionary<string, object>> framesToSend;
+            List<Dictionary<string, object>> winsToSend;
+            lock (_bufLock)
+            {
+                if (!isFinal && _pendingFrames.Count == 0 && _pendingWindows.Count == 0) return;
+                framesToSend = new List<Dictionary<string, object>>(_pendingFrames);
+                winsToSend = new List<Dictionary<string, object>>(_pendingWindows);
+                _pendingFrames.Clear();
+                _pendingWindows.Clear();
+                _lastFlushMs = _sessionWatch.ElapsedMilliseconds;
+            }
+            if (_onFlushChunk != null && (framesToSend.Count > 0 || winsToSend.Count > 0 || isFinal))
+            {
+                _onFlushChunk(_directive.SessionUuid, framesToSend, winsToSend, isFinal);
+            }
+        }
+
+        public static bool TryGetForegroundWindowInfo(out string processName, out string windowTitle)
+        {
+            processName = "";
+            windowTitle = "";
+            try
+            {
+                IntPtr hWnd = GetForegroundWindow();
+                if (hWnd == IntPtr.Zero) return false;
+                StringBuilder sb = new StringBuilder(256);
+                GetWindowText(hWnd, sb, sb.Capacity);
+                windowTitle = SanitizeTitle(sb.ToString(), 140);
+                uint pid = 0;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid > 0)
+                {
+                    try
+                    {
+                        using (Process p = Process.GetProcessById((int)pid))
+                        {
+                            processName = SanitizeTitle(p.ProcessName, 64);
+                        }
+                    }
+                    catch { }
+                }
+                return !string.IsNullOrEmpty(processName) || !string.IsNullOrEmpty(windowTitle);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string SanitizeTitle(string raw, int maxLen)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            StringBuilder sb = new StringBuilder(Math.Min(raw.Length, maxLen));
+            for (int i = 0; i < raw.Length && sb.Length < maxLen; i++)
+            {
+                char c = raw[i];
+                if (c >= 32 && c != 127 && c != '<' && c != '>') sb.Append(c);
+            }
+            return sb.ToString().Trim();
+        }
+
+        private static Bitmap CapturePrimaryScreenSafe()
+        {
+            try
+            {
+                Rectangle bounds = Screen.PrimaryScreen.Bounds;
+                if (bounds.Width <= 0 || bounds.Height <= 0) return null;
+                Bitmap bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+                }
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static Bitmap ResizeWithWatermark(Bitmap src, int maxWidth, string operatorName, string sessionUuid, string hostName)
+        {
+            int targetW = src.Width;
+            int targetH = src.Height;
+            if (targetW > maxWidth && maxWidth >= 320)
+            {
+                double scale = (double)maxWidth / (double)targetW;
+                targetW = maxWidth;
+                targetH = Math.Max(120, (int)Math.Round(targetH * scale));
+            }
+            Bitmap dst = new Bitmap(targetW, targetH, PixelFormat.Format24bppRgb);
+            using (Graphics g = Graphics.FromImage(dst))
+            {
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.CompositingQuality = CompositingQuality.HighSpeed;
+                g.DrawImage(src, 0, 0, targetW, targetH);
+
+                // Marca d'agua forense discreta no rodape (22px)
+                int barH = 22;
+                Rectangle barRect = new Rectangle(0, Math.Max(0, targetH - barH), targetW, barH);
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(195, 15, 23, 42)))
+                {
+                    g.FillRectangle(bg, barRect);
+                }
+                string shortUuid = string.IsNullOrEmpty(sessionUuid)
+                    ? "00000000"
+                    : (sessionUuid.Length > 8 ? sessionUuid.Substring(0, 8) : sessionUuid);
+                string stamp = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "PULSO RMM AUDITORIA | {0:dd/MM/yyyy HH:mm:ss} | Operador: {1} | Sessao: {2} | PC: {3}",
+                    DateTime.Now,
+                    string.IsNullOrWhiteSpace(operatorName) ? "TI" : operatorName.Trim(),
+                    shortUuid,
+                    string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName
+                );
+                using (Font f = new Font("Consolas", 8.5f, FontStyle.Bold))
+                using (SolidBrush fg = new SolidBrush(Color.FromArgb(241, 245, 249)))
+                {
+                    g.DrawString(stamp, f, fg, new PointF(8f, barRect.Top + 4f));
+                }
+            }
+            return dst;
+        }
+
+        public static byte[] ComputeFrameSignature(Bitmap bmp)
+        {
+            const int cols = 16;
+            const int rows = 9;
+            byte[] sig = new byte[cols * rows];
+            BitmapData data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                int totalBytes = stride * bmp.Height;
+                byte[] pixels = new byte[totalBytes];
+                Marshal.Copy(data.Scan0, pixels, 0, totalBytes);
+                int idx = 0;
+                for (int r = 0; r < rows; r++)
+                {
+                    int y = Math.Min(bmp.Height - 1, (r * bmp.Height) / rows + bmp.Height / (rows * 2));
+                    int rowStart = y * stride;
+                    for (int c = 0; c < cols; c++)
+                    {
+                        int x = Math.Min(bmp.Width - 1, (c * bmp.Width) / cols + bmp.Width / (cols * 2));
+                        int p = rowStart + x * 3;
+                        if (p + 2 < totalBytes)
+                        {
+                            int lum = (pixels[p] + pixels[p + 1] * 2 + pixels[p + 2]) / 4;
+                            sig[idx] = (byte)lum;
+                        }
+                        idx++;
+                    }
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
+            return sig;
+        }
+
+        public static bool IsFrameSignificantlyDifferent(byte[] prev, byte[] curr)
+        {
+            if (prev == null || curr == null || prev.Length != curr.Length) return true;
+            long sumDiff = 0;
+            for (int i = 0; i < prev.Length; i++)
+            {
+                sumDiff += Math.Abs((int)prev[i] - (int)curr[i]);
+            }
+            double meanDiff = (double)sumDiff / (double)prev.Length;
+            return meanDiff >= 3.2;
+        }
+
+        public static byte[] EncodeJpeg(Bitmap bmp, int quality)
+        {
+            int safeQ = Math.Max(35, Math.Min(80, quality));
+            ImageCodecInfo jpegCodec = null;
+            ImageCodecInfo[] codecs = ImageCodecInfo.GetImageEncoders();
+            for (int i = 0; i < codecs.Length; i++)
+            {
+                if (string.Equals(codecs[i].MimeType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
+                {
+                    jpegCodec = codecs[i];
+                    break;
+                }
+            }
+            using (MemoryStream ms = new MemoryStream())
+            {
+                if (jpegCodec != null)
+                {
+                    using (EncoderParameters ep = new EncoderParameters(1))
+                    {
+                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)safeQ);
+                        bmp.Save(ms, jpegCodec, ep);
+                    }
+                }
+                else
+                {
+                    bmp.Save(ms, ImageFormat.Jpeg);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        public static int RunIsolatedSelfTest()
+        {
+            try
+            {
+                using (Bitmap frame1 = new Bitmap(1600, 900, PixelFormat.Format24bppRgb))
+                using (Bitmap frame2 = new Bitmap(1600, 900, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics g1 = Graphics.FromImage(frame1))
+                    {
+                        g1.Clear(Color.FromArgb(240, 244, 242));
+                        g1.FillRectangle(Brushes.SeaGreen, 80, 80, 420, 200);
+                    }
+                    using (Graphics g2 = Graphics.FromImage(frame2))
+                    {
+                        g2.Clear(Color.FromArgb(30, 41, 59));
+                        g2.FillRectangle(Brushes.OrangeRed, 320, 180, 620, 340);
+                    }
+
+                    using (Bitmap wm1 = ResizeWithWatermark(frame1, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-78"))
+                    using (Bitmap wm1Dup = ResizeWithWatermark(frame1, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-78"))
+                    using (Bitmap wm2 = ResizeWithWatermark(frame2, 1280, "Operador QA", "11111111-2222-3333-4444-555555555555", "PC-QA-78"))
+                    {
+                        if (wm1.Width != 1280) throw new Exception("Expected resized width 1280, got " + wm1.Width);
+                        byte[] sig1 = ComputeFrameSignature(wm1);
+                        byte[] sig1Dup = ComputeFrameSignature(wm1Dup);
+                        byte[] sig2 = ComputeFrameSignature(wm2);
+                        if (IsFrameSignificantlyDifferent(sig1, sig1Dup))
+                        {
+                            throw new Exception("Identical frames should be deduplicated.");
+                        }
+                        if (!IsFrameSignificantlyDifferent(sig1, sig2))
+                        {
+                            throw new Exception("Changed frames must be detected.");
+                        }
+                        byte[] jpg = EncodeJpeg(wm1, 55);
+                        if (jpg == null || jpg.Length < 1000 || jpg[0] != 0xFF || jpg[1] != 0xD8 || jpg[2] != 0xFF)
+                        {
+                            throw new Exception("Invalid JPEG header or size.");
+                        }
+                        string pName, wTitle;
+                        TryGetForegroundWindowInfo(out pName, out wTitle);
+                        Console.WriteLine("RECORDING_SELFTEST_OK width=" + wm1.Width + " height=" + wm1.Height + " jpeg_bytes=" + jpg.Length);
+                        return 0;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("RECORDING_SELFTEST_FAIL: " + ex.Message);
+                return 1;
             }
         }
     }

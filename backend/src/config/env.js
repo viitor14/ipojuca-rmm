@@ -51,6 +51,8 @@ const env = {
   inactivityAlertSeconds: Number(process.env.INACTIVITY_ALERT_SECONDS || 86400),
   n8nWebhookUrl: process.env.N8N_WEBHOOK_URL || '',
   dashboardPublicUrl: process.env.DASHBOARD_PUBLIC_URL || 'http://localhost:5173',
+  recordingsDir: process.env.RECORDINGS_DIR || '',
+  recordingEncryptionKey: process.env.RECORDING_ENCRYPTION_KEY || '',
 };
 
 function isWeakPlaceholder(value) {

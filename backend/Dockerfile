@@ -8,6 +8,9 @@ RUN npm ci --omit=dev
 COPY src ./src
 COPY public ./public
 
+# Prepara diretorio de gravacoes criptografadas com permissao para o usuario nao-root node (Ciclo #78)
+RUN mkdir -p /var/lib/pulso-rmm/recordings && chown -R node:node /var/lib/pulso-rmm/recordings
+
 # Executa como usuario nao-root por seguranca (@security & @devops)
 USER node
 

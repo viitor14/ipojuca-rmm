@@ -1301,3 +1301,23 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MonitoringAuditView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`37/37` + `QA_CICLO77_ALL_PASS`)**.
+
+---
+
+## Ciclo #78 — Gravação Auditável de Sessões Remotas (PAM / LGPD / Enterprise) (`v2.13.0-native-exe`) (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-11  
+**Ambiente:** Agente C# `v2.13.0.0` (`csc.exe` + 4 self-tests), Suíte automatizada backend (`38/38` testes), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo78_recording_dvr.mjs`) com inspeção visual real (`ciclo78_dvr_player_modal.png`, `ciclo78_settings_recording_governance.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-183` a `CA-188`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-183** | Gravação automática criptografada AES-256-GCM + selo SHA-256 | Teste #38 (`api.test.js`) + Chrome E2E | `active_remote_recording` entregue no polling, frames JPEG validados e cifrados em `.prmm.enc`, selo `SHA-256` 64 hex gravado ao encerrar sessão | **APROVADO** |
+| **CA-184** | Verificação criptográfica de integridade e detecção de adulteração | Teste #38 (intacto + 1 byte corrompido) + Chrome E2E (`Verificar integridade`) | Íntegro: `valid: true` (`3/3` quadros); 1 byte adulterado no `.prmm.enc`: `valid: false` imediato; `REMOTE_RECORDING_VERIFIED` auditado | **APROVADO** |
+| **CA-185** | RBAC estrito (`ADMIN_N2`), anti-spoof de agente e auditoria de acesso | Teste #38 + Chrome E2E (`C78_AUDIT_AFTER_WATCH`) | `VIEWER`/`TECH_N1` recebem `403`; agente de outra máquina recebe `403` + `SECURITY_BLOCKED_RECORDING_SPOOF`; `REMOTE_RECORDING_VIEWED` e `REMOTE_RECORDING_EXPORTED` registrados | **APROVADO** |
+| **CA-186** | Retenção padrão 30 dias + quota 5 GB + expurgo FIFO preservando SHA-256 | Teste #38 (`runRecordingRetentionJanitor(+31d)`) + Settings Storage Meter | Arquivo `.prmm.enc` removido no vencimento, `status = EXPIRED_PURGED`, `sha256_hash` preservado no banco e `REMOTE_RECORDING_PURGED` gravado | **APROVADO** |
+| **CA-187** | Player DVR funcional na Trilha de Auditoria e em Configurações + Exportar `.webm` | Chrome E2E (`C78_PLAYER_CHECK`, `C78_SETTINGS_CHECK`) + inspeção visual | Canvas `1280×720` sem corte, salto pela timeline de janelas (`00:06 · mmc.exe`), velocidades `1×–8×`, medidor `0.1 MB / 5.0 GB`, `overflowX = 0` | **APROVADO** |
+| **CA-188** | Agente Windows `v2.13.0-native-exe` compilado e 4 self-tests aprovados | `csc.exe` + `--test-recording`, `--test-remote`, `--test-policy`, `--test-probe` | `275.456 B`, FileVersion `2.13.0.0`, SHA-256 `4354abe8c50419a67bdc7f07ba473fcb185a16208bc6bacba8782b6d8129f2dc`, **4/4 `EXIT=0`**, `38/38` backend PASS, `SECRET_SCAN_HITS=0` | **APROVADO** |
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`38/38` + 4/4 Agent Self-Tests + `QA_CICLO78_ALL_PASS`)**.

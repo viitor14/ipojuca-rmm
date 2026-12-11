@@ -35,7 +35,10 @@ app.use(
   })
 );
 
-// Limite de payload JSON para evitar abuso de memória (TM-05)
+// Limite dedicado de 2 MB exclusivamente para chunks de gravacao de sessao remota (Ciclo #78)
+app.use('/api/agent/remote-sessions', express.json({ limit: '2mb' }));
+
+// Limite global de payload JSON para evitar abuso de memória (TM-05)
 app.use(express.json({ limit: '100kb' }));
 
 app.use('/api', apiRouter);
