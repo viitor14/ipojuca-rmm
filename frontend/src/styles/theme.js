@@ -91,13 +91,17 @@ export function isAgentOutdated(version, minVersion = '2.3.0') {
  * Corrige automaticamente qualquer string corrompida por encoding UTF-8/Latin1
  * (ex: "Nossa Senhora do Ã“" -> "Nossa Senhora do Ó", "RecepÃ§Ã£o" -> "Recepção")
  */
+const MOJIBAKE_SEQ_RE = /Ã[\u0080-\u00BF]|Â[\u0080-\u00BF]/;
+
 export function fixTextEncoding(str) {
   if (!str || typeof str !== 'string') return str || '';
-  if (!str.includes('Ã') && !str.includes('Â')) return str;
+  if (!MOJIBAKE_SEQ_RE.test(str)) return str;
   try {
     const bytes = new Uint8Array(str.length);
     for (let i = 0; i < str.length; i++) {
-      bytes[i] = str.charCodeAt(i) & 0xff;
+      const code = str.charCodeAt(i);
+      if (code > 0xff) return str;
+      bytes[i] = code & 0xff;
     }
     const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
     if (!decoded.includes('\uFFFD')) {

@@ -1490,3 +1490,27 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/NetworkOverviewView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@designer`):** **100% APROVADO (`42/42` + `QA_CICLO84_ALL_PASS`)**.
+
+---
+
+## Ciclo #85 — Correção da Reversão de Nomes de Unidades e Setores no MySQL 8.0 (`@lead` + `@pm` + `@dba` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-14  
+**Ambiente:** Suíte automatizada backend (`43/43` testes, `fail 0`, `13,66s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless (`qa_ciclo85_unit_rename.mjs`) com inspeção visual real (`ciclo85_unit_rename_persisted.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-221` a `CA-224`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-221** | `ensureMysqlSeedData()` não sobrescreve `health_units.name` nem `sectors.name` em bancos povoados (fim do falso positivo `LIKE '%Ã%'` em `utf8mb4_0900_ai_ci`) | Teste #43 (`api.test.js` com pool MySQL simulado e `COUNT(*) = 3`) | Zero instruções `UPDATE health_units SET name` ou `UPDATE sectors SET name` executadas no boot | **APROVADO** |
+| **CA-222** | Edição via `PUT /api/units/:id` persiste integralmente e `GET /api/units` envia `Cache-Control: no-store` | Teste #43 + Chrome E2E (`Page.reload`) | `Cache-Control: no-store` verificado; nome atualizado persiste após F5 sem voltar ao valor original | **APROVADO** |
+| **CA-223** | `fixTextEncoding` preserva maiúsculas acentuadas legítimas (`UBS SÃO JOSÉ — CÂMARA CAMELA`) sem afetar reparo de mojibake real | Chrome E2E (`C85_RENAME_CHECK`) + inspeção visual | `hasRenamedUnit = true`, `hasOldNameGone = true`, acentuação `Ã`/`Â` intacta | **APROVADO** |
+| **CA-224** | Zero regressão, build limpo e layout sem overflow (`1280×760`) | `43/43` backend PASS + `vite build` + Chrome E2E | **43/43 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0`, `QA_CICLO85_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/styles/theme.js`
+
+**Parecer do Gate de Qualidade (`@qa` + `@dba`):** **100% APROVADO (`43/43` + `QA_CICLO85_ALL_PASS`)**.

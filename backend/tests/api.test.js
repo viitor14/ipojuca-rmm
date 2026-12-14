@@ -4942,3 +4942,106 @@ test('42. Ciclo #83: Compactação MP4 H.264 VFR (FFmpeg 8.0.1), Lock por Sessã
     }
   }
 });
+
+test('43. Ciclo #85 (CA-221 a CA-224): Edição de Unidade persiste sem reversão por ensureMysqlSeedData (utf8mb4_0900_ai_ci) e GET /api/units usa Cache-Control no-store', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // 1. Renomeia Unidade #1 (incluindo letras "a" e "Ã" maiúsculo: "UBS SÃO JOSÉ DE CAMELA")
+  const updRes = await requestJson('PUT', '/api/units/1', {
+    headers: adminHdr,
+    body: {
+      name: 'UBS SÃO JOSÉ DE CAMELA',
+      code: 'UBS-SJC',
+      unit_type: 'USF',
+      neighborhood: 'Camela',
+      address: 'Rua São José, Centro de Camela',
+    },
+  });
+  assert.equal(updRes.status, 200);
+  assert.equal(updRes.data.unit.name, 'UBS SÃO JOSÉ DE CAMELA');
+  assert.equal(updRes.data.unit.code, 'UBS-SJC');
+  assert.equal(updRes.data.unit.neighborhood, 'Camela');
+
+  // 2. Verifica GET /api/units com header Cache-Control: no-store e nome persistido
+  const listRaw = await new Promise((resolve, reject) => {
+    const req = {
+      method: 'GET',
+      url: '/api/units',
+      headers: { authorization: adminHdr.Authorization },
+      body: {},
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    const resHeaders = {};
+    const res = {
+      statusCode: 200,
+      headersSent: false,
+      writableEnded: false,
+      setHeader(k, v) {
+        resHeaders[k.toLowerCase()] = v;
+      },
+      json(payload) {
+        this.writableEnded = true;
+        this.headersSent = true;
+        resolve({ status: this.statusCode, headers: resHeaders, data: payload });
+      },
+      end(payload) {
+        this.writableEnded = true;
+        this.headersSent = true;
+        resolve({
+          status: this.statusCode,
+          headers: resHeaders,
+          data: payload ? JSON.parse(String(payload)) : {},
+        });
+      },
+    };
+    Promise.resolve(app(req, res)).catch(reject);
+  });
+  assert.equal(listRaw.status, 200);
+  assert.equal(listRaw.headers['cache-control'], 'no-store');
+  const u1 = listRaw.data.units.find((u) => Number(u.id) === 1);
+  assert.equal(u1.name, 'UBS SÃO JOSÉ DE CAMELA');
+
+  // 3. Simula reboot do backend em modo MySQL com banco já povoado (COUNT(*) = 3)
+  // Garante que NENHUM SQL "UPDATE health_units SET name" ou "UPDATE sectors SET name" seja disparado!
+  const executedSqls = [];
+  const prevMode = repository.mode;
+  const prevPool = repository.pool;
+  try {
+    repository.mode = 'mysql';
+    repository.pool = {
+      async query(sql) {
+        const s = String(sql);
+        executedSqls.push(s);
+        if (s.includes('SELECT COUNT(*) AS cnt FROM health_units')) {
+          return [[{ cnt: 3 }]];
+        }
+        if (s.includes('FROM health_units WHERE TRIM')) {
+          return [[]];
+        }
+        if (s.includes('SELECT * FROM machines')) {
+          return [[]];
+        }
+        return [[]];
+      },
+      async execute(sql) {
+        executedSqls.push(String(sql));
+        return [{ affectedRows: 0 }];
+      },
+    };
+    await repository.ensureMysqlSeedData();
+  } finally {
+    repository.mode = prevMode;
+    repository.pool = prevPool;
+  }
+
+  const overwroteUnitName = executedSqls.some((s) =>
+    /UPDATE\s+health_units\s+SET\s+name\s*=/i.test(s)
+  );
+  const overwroteSectorName = executedSqls.some((s) =>
+    /UPDATE\s+sectors\s+SET\s+name\s*=/i.test(s)
+  );
+  assert.equal(overwroteUnitName, false, 'ensureMysqlSeedData jamais deve sobrescrever health_units.name no boot');
+  assert.equal(overwroteSectorName, false, 'ensureMysqlSeedData jamais deve sobrescrever sectors.name no boot');
+});

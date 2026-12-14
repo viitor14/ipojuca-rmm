@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #84 — 2026-12-11)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #85 — 2026-12-14)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #84 — Redesign Editorial dos Cards de Unidade no Painel Rede (`design-taste-frontend`) + Ciclo #83 Compactação MP4 H.264 VFR FFmpeg 8.0.1 + Ciclo #82 UX Acesso Remoto + Ciclo #81 Auditoria Forense Blindada WORM publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #85 — Correção Definitiva da Persistência de Nomes de Unidades e Setores no Boot MySQL 8.0 + Ciclo #84 Cards Rede Editorial (`design-taste-frontend`) + Ciclo #83 Compactação MP4 H.264 VFR FFmpeg 8.0.1 + Ciclo #81 Auditoria Forense Blindada WORM publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -77,10 +77,10 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #84 — Cards Rede Editorial, Ciclo #83 MP4 VFR FFmpeg 8.0.1 & Ciclo #81 Auditoria Forense):**
-   - `npm --prefix backend test`: **42/42 aprovados** (`fail 0`, `8,56s`).
+6. **Qualidade & Segurança Verificados (Ciclo #85 — Persistência Unidades/Setores, Ciclo #84 Cards Rede Editorial & Ciclo #83 MP4 VFR FFmpeg 8.0.1):**
+   - `npm --prefix backend test`: **43/43 aprovados** (`fail 0`, `13,66s`), incluindo Teste #43 (garantia de zero `UPDATE health_units/sectors SET name` em `ensureMysqlSeedData()` e `Cache-Control: no-store` em `GET /api/units`).
    - `npm --prefix frontend run build`: **APROVADO** (`690` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless Ciclo #84 (`qa_ciclo84_network_cards.mjs`): **`QA_CICLO84_ALL_PASS`** em `1440×900`, `1280×760` e `390×844` (`overflowX = 0`, `camelaBarsLevelDiff = 0`, zero abreviações crípticas, percentual ancorado e separação nítida entre Estações, Ativos de Rede e Consumo Elétrico).
+   - E2E Chrome Headless Ciclo #85 (`qa_ciclo85_unit_rename.mjs`): **`QA_CICLO85_ALL_PASS`** (edição de unidade pelo modal, persistência após reload completo `F5`, preservação de maiúsculas acentuadas `Ã`/`Â` e `overflowX = 0`).
    - `IpojucaRMM-Setup.exe --test-recording`, `--test-remote`, `--test-policy` e `--test-probe`: **4/4 OK (`exit 0`)** (`v2.14.0.0`, `279.040 B`).
 
 ---

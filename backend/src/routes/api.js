@@ -664,6 +664,7 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
 // 4. Listagem de Unidades de Saúde e Setores (para o Dashboard e Digital Twin)
 router.get("/units", requireAuth, asyncHandler(async (req, res) => {
   const units = await repository.listUnitsWithSummary();
+  res.setHeader("Cache-Control", "no-store");
   res.json({ units });
 }));
 

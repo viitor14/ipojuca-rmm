@@ -1004,20 +1004,8 @@ class RmmRepository {
       // Ignora caso tabelas já estejam povoadas
     }
 
-    // Repara apenas acentuação corrompida (mojibake) sem sobrescrever edições manuais do operador
-    for (const unit of this.units) {
-      await this.pool.execute(
-        `UPDATE health_units SET name = ?, address = ?
-         WHERE id = ? AND (name LIKE '%Ã%' OR address LIKE '%Ã%')`,
-        [unit.name, unit.address, unit.id]
-      );
-    }
-    for (const sec of this.sectors) {
-      await this.pool.execute(
-        `UPDATE sectors SET name = ? WHERE id = ? AND name LIKE '%Ã%'`,
-        [sec.name, sec.id]
-      );
-    }
+    // Ciclo #85: removida rotina legada "WHERE name LIKE '%Ã%'" pois em collation utf8mb4_0900_ai_ci
+    // '%Ã%' casa com qualquer letra 'a'/'A', o que revertia nomes editados pelo operador a cada boot.
 
     for (const u of this.users) {
       await this.pool.execute(
