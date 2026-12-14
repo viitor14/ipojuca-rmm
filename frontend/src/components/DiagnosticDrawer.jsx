@@ -32,6 +32,7 @@ import {
   IconEye,
   IconEyeOff,
   IconKey,
+  IconSearch,
 } from "./Icons";
 
 const ACTION_GROUPS = [
@@ -433,10 +434,211 @@ const TabStrip = styled.div`
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 13px;
   padding: 0 16px;
   border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   background: ${({ theme }) => theme.colors.bgSurface};
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+`;
+
+const SoftwareToolbar = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+
+  .sw-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .sw-search svg {
+    position: absolute;
+    left: 10px;
+    color: ${({ theme }) => theme.colors.textMuted};
+    pointer-events: none;
+  }
+
+  .sw-search input {
+    width: 100%;
+    height: 32px;
+    padding: 0 28px 0 30px;
+    border-radius: ${({ theme }) => theme.radius.sm};
+    border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-size: 0.76rem;
+    outline: none;
+    transition: border-color 140ms ease;
+  }
+
+  .sw-search input:focus {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+
+  .sw-clear {
+    position: absolute;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    border: none;
+    background: transparent;
+    color: ${({ theme }) => theme.colors.textMuted};
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+  }
+
+  .sw-chips-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .sw-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .sw-meta {
+    font-size: 0.68rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+  }
+`;
+
+const SoftwareFilterChip = styled.button`
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : theme.colors.borderSubtle};
+  background: ${({ $active }) =>
+    $active ? "rgba(45, 106, 79, 0.11)" : "transparent"};
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textSecondary};
+  font-size: 0.7rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 500)};
+  cursor: pointer;
+  transition: all 140ms ease;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+`;
+
+const SoftwareListContainer = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`;
+
+const SoftwareRowCard = styled.div`
+  padding: 8px 10px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 140ms ease, background 140ms ease;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+    background: ${({ theme }) => theme.colors.bgSurfaceHover};
+  }
+
+  .sw-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sw-name {
+    font-size: 0.78rem;
+    font-weight: 650;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    line-height: 1.28;
+    word-break: break-word;
+  }
+
+  .sw-ver {
+    flex-shrink: 0;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    background: rgba(30, 36, 32, 0.05);
+    padding: 1px 6px;
+    border-radius: 4px;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sw-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .sw-pub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .sw-tags {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.66rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+
+  .sw-scope-pill {
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: ${({ theme }) => theme.fonts.sans};
+    font-size: 0.64rem;
+    font-weight: 600;
+  }
+
+  .sw-scope-pill.user {
+    background: rgba(180, 83, 9, 0.1);
+    color: #b45309;
+  }
+
+  .sw-scope-pill.machine {
+    background: rgba(45, 106, 79, 0.09);
+    color: #2d6a4f;
+  }
 `;
 
 const TabUnderlineBtn = styled.button`
@@ -2262,6 +2464,7 @@ export function DiagnosticDrawer({
   policySyncNonce = 0,
   remoteSyncNonce = 0,
   energySyncNonce = 0,
+  softwareSyncNonce = 0,
   onManageMachinePolicies = null,
   onOpenRemoteSettings = null,
   onOpenMachineAudit = null,
@@ -2305,7 +2508,16 @@ export function DiagnosticDrawer({
   const [lastExecution, setLastExecution] = useState(null);
   const [actionFilter, setActionFilter] = useState("ALL");
   const [collapsed, setCollapsed] = useState(false);
-  const [activeTab, setActiveTab] = useState("DIAG"); // 'DIAG' | 'ACTIONS' | 'CHAT'
+  const [activeTab, setActiveTab] = useState("DIAG"); // 'DIAG' | 'SOFTWARE' | 'ACTIONS' | 'CHAT'
+  const [softwareState, setSoftwareState] = useState({
+    loading: false,
+    items: [],
+    updatedAt: null,
+    loadedMachineId: null,
+    error: "",
+  });
+  const [softwareSearch, setSoftwareSearch] = useState("");
+  const [softwareScopeFilter, setSoftwareScopeFilter] = useState("ALL"); // 'ALL' | 'MACHINE' | 'USER'
   const [moveOpen, setMoveOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
   const [nowTimestamp, setNowTimestamp] = useState(Date.now());
@@ -2599,8 +2811,53 @@ export function DiagnosticDrawer({
   useEffect(() => {
     setMoveOpen(false);
     setLastExecution(null);
+    setSoftwareSearch("");
+    setSoftwareScopeFilter("ALL");
     lastAckKeyRef.current = "";
   }, [machineIdForReset]);
+
+  // Carrega softwares instalados da estação quando a aba Programas está aberta ou recebe atualização
+  useEffect(() => {
+    if (!token || !machineIdForReset || collapsed || activeTab !== "SOFTWARE") return undefined;
+    let cancelled = false;
+    setSoftwareState((prev) => ({
+      ...prev,
+      loading: prev.loadedMachineId !== machineIdForReset || prev.items.length === 0,
+      error: "",
+    }));
+    rmmApi
+      .getMachineSoftware(token, machineIdForReset)
+      .then((res) => {
+        if (cancelled) return;
+        setSoftwareState({
+          loading: false,
+          items: Array.isArray(res?.items) ? res.items : [],
+          updatedAt: res?.software_updated_at || null,
+          loadedMachineId: machineIdForReset,
+          error: "",
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSoftwareState((prev) => ({
+          ...prev,
+          loading: false,
+          loadedMachineId: machineIdForReset,
+          error: err?.message || "Não foi possível carregar os programas instalados.",
+        }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    token,
+    machineIdForReset,
+    activeTab,
+    collapsed,
+    softwareSyncNonce,
+    diagnostics?.machine?.software_count,
+    diagnostics?.machine?.software_updated_at,
+  ]);
 
   // Marca automaticamente como visualizado ao abrir a aba Chat com mensagens não lidas
   useEffect(() => {
@@ -2623,7 +2880,7 @@ export function DiagnosticDrawer({
 
   // Permite que o clique no indicador de mensagem do mapa 3D abra o drawer direto na aba Chat
   useEffect(() => {
-    if (requestedTab?.tab && ["DIAG", "ACTIONS", "CHAT"].includes(requestedTab.tab)) {
+    if (requestedTab?.tab && ["DIAG", "SOFTWARE", "ACTIONS", "CHAT"].includes(requestedTab.tab)) {
       setActiveTab(requestedTab.tab);
       setCollapsed(false);
     }
@@ -3158,6 +3415,27 @@ export function DiagnosticDrawer({
               onClick={() => setActiveTab("DIAG")}
             >
               <span>Visão geral</span>
+            </TabUnderlineBtn>
+            <TabUnderlineBtn
+              type="button"
+              role="tab"
+              data-drawer-software-tab="true"
+              aria-selected={activeTab === "SOFTWARE"}
+              $active={activeTab === "SOFTWARE"}
+              onClick={() => setActiveTab("SOFTWARE")}
+            >
+              <span>Programas</span>
+              {(() => {
+                const swBadge =
+                  softwareState.loadedMachineId === machine.id
+                    ? softwareState.items.length
+                    : Number(machine.software_count || 0);
+                return swBadge > 0 ? (
+                  <span className="tab-count" data-drawer-software-badge="true">
+                    {swBadge}
+                  </span>
+                ) : null;
+              })()}
             </TabUnderlineBtn>
             <TabUnderlineBtn
               type="button"
@@ -4018,10 +4296,155 @@ export function DiagnosticDrawer({
               )}
             </ChatConversation>
           )}
+
+          {/* ABA 4: PROGRAMAS INSTALADOS NA ESTAÇÃO (CICLO #86) */}
+          {!collapsed && activeTab === "SOFTWARE" && (() => {
+            const rawItems =
+              softwareState.loadedMachineId === machine.id ? softwareState.items : [];
+            const systemCount = rawItems.filter((it) => it.install_scope !== "USER").length;
+            const userCount = rawItems.filter((it) => it.install_scope === "USER").length;
+            const q = softwareSearch.trim().toLowerCase();
+            const visibleSoftware = rawItems.filter((it) => {
+              if (softwareScopeFilter === "MACHINE" && it.install_scope === "USER") return false;
+              if (softwareScopeFilter === "USER" && it.install_scope !== "USER") return false;
+              if (!q) return true;
+              const hay = `${it.software_name || ""} ${it.publisher || ""} ${it.version || ""}`.toLowerCase();
+              return hay.includes(q);
+            });
+            const updatedLabel = (() => {
+              const ts = softwareState.updatedAt || machine.software_updated_at;
+              if (!ts) return null;
+              const d = new Date(ts);
+              if (Number.isNaN(d.getTime())) return null;
+              return d.toLocaleString("pt-BR", {
+                day: "2-digit",
+                month: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+            })();
+
+            return (
+              <div data-drawer-software-panel="true">
+                <SoftwareToolbar>
+                  <div className="sw-search">
+                    <IconSearch size={13} />
+                    <input
+                      type="text"
+                      data-drawer-software-search="true"
+                      aria-label="Filtrar programas instalados na estação"
+                      placeholder="Buscar programa, fabricante ou versão..."
+                      value={softwareSearch}
+                      onChange={(e) => setSoftwareSearch(e.target.value)}
+                    />
+                    {softwareSearch && (
+                      <button
+                        type="button"
+                        className="sw-clear"
+                        aria-label="Limpar busca de programas"
+                        onClick={() => setSoftwareSearch("")}
+                      >
+                        <IconClose size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="sw-chips-row">
+                    <div className="sw-chips">
+                      <SoftwareFilterChip
+                        type="button"
+                        data-software-scope="ALL"
+                        $active={softwareScopeFilter === "ALL"}
+                        onClick={() => setSoftwareScopeFilter("ALL")}
+                      >
+                        Todos ({rawItems.length})
+                      </SoftwareFilterChip>
+                      <SoftwareFilterChip
+                        type="button"
+                        data-software-scope="MACHINE"
+                        $active={softwareScopeFilter === "MACHINE"}
+                        onClick={() => setSoftwareScopeFilter("MACHINE")}
+                      >
+                        Sistema ({systemCount})
+                      </SoftwareFilterChip>
+                      <SoftwareFilterChip
+                        type="button"
+                        data-software-scope="USER"
+                        $active={softwareScopeFilter === "USER"}
+                        onClick={() => setSoftwareScopeFilter("USER")}
+                      >
+                        Usuário ({userCount})
+                      </SoftwareFilterChip>
+                    </div>
+                    {updatedLabel && <span className="sw-meta">{updatedLabel}</span>}
+                  </div>
+                </SoftwareToolbar>
+
+                {softwareState.loading ? (
+                  <ChatEmptyState>Carregando lista de programas instalados...</ChatEmptyState>
+                ) : softwareState.error ? (
+                  <ChatEmptyState>{softwareState.error}</ChatEmptyState>
+                ) : rawItems.length === 0 ? (
+                  <ChatEmptyState>
+                    <div>
+                      Esta estação ainda não enviou a lista de softwares instalados (ou está aguardando a atualização automática para o agente v2.15.0).
+                    </div>
+                  </ChatEmptyState>
+                ) : visibleSoftware.length === 0 ? (
+                  <ChatEmptyState>
+                    Nenhum programa encontrado para o filtro informado.
+                  </ChatEmptyState>
+                ) : (
+                  <SoftwareListContainer>
+                    {visibleSoftware.map((sw, idx) => {
+                      const sizeMb =
+                        Number(sw.size_kb) > 0
+                          ? `${(Number(sw.size_kb) / 1024).toFixed(
+                              Number(sw.size_kb) >= 10240 ? 0 : 1
+                            )} MB`
+                          : null;
+                      const dateFmt =
+                        sw.install_date && /^\d{4}-\d{2}-\d{2}$/.test(sw.install_date)
+                          ? `${sw.install_date.slice(8, 10)}/${sw.install_date.slice(5, 7)}/${sw.install_date.slice(0, 4)}`
+                          : sw.install_date || null;
+                      const isUserScope = sw.install_scope === "USER";
+                      return (
+                        <SoftwareRowCard
+                          key={sw.id || `${sw.software_name}-${sw.version}-${idx}`}
+                          data-drawer-software-item="true"
+                        >
+                          <div className="sw-top">
+                            <span className="sw-name">{fixTextEncoding(sw.software_name)}</span>
+                            {sw.version && (
+                              <span className="sw-ver" title={`Versão ${sw.version}`}>
+                                v{fixTextEncoding(sw.version)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="sw-sub">
+                            <span className="sw-pub" title={fixTextEncoding(sw.publisher || "")}>
+                              {fixTextEncoding(sw.publisher || "Fabricante não informado")}
+                            </span>
+                            <span className="sw-tags">
+                              {sizeMb && <span>{sizeMb}</span>}
+                              {dateFmt && <span>{dateFmt}</span>}
+                              <span className={`sw-scope-pill ${isUserScope ? "user" : "machine"}`}>
+                                {isUserScope ? "Usuário" : "Sistema"}
+                              </span>
+                            </span>
+                          </div>
+                        </SoftwareRowCard>
+                      );
+                    })}
+                  </SoftwareListContainer>
+                )}
+              </div>
+            );
+          })()}
         </DrawerBody>
 
         {/* ZONA 4: RODAPÉ CONTEXTUAL FIXO */}
-        {!collapsed && activeTab === "DIAG" && (
+        {!collapsed && (activeTab === "DIAG" || activeTab === "SOFTWARE") && (
           <DrawerFooter>
             <PrimaryFooterBtn
               type="button"
@@ -4030,7 +4453,11 @@ export function DiagnosticDrawer({
             >
               <IconRefresh size={14} />
               <span>
-                {refreshingNow ? "Atualizando telemetria..." : "Atualizar telemetria agora"}
+                {refreshingNow
+                  ? "Sincronizando com o agente..."
+                  : activeTab === "SOFTWARE"
+                  ? "Sincronizar lista de programas"
+                  : "Atualizar telemetria agora"}
               </span>
             </PrimaryFooterBtn>
           </DrawerFooter>

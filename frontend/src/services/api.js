@@ -144,6 +144,18 @@ export const rmmApi = {
     const qs = params.toString();
     return request(`/api/inventory/changes${qs ? `?${qs}` : ''}`, { token });
   },
+  getMachineSoftware(token, machineId) {
+    return request(`/api/machines/${machineId}/software`, { token });
+  },
+  getFleetSoftware(token, { unitId = null, sectorId = null, scope = null, q = '' } = {}) {
+    const params = new URLSearchParams();
+    if (unitId && unitId !== 'ALL') params.set('unit_id', String(unitId));
+    if (sectorId && sectorId !== 'ALL') params.set('sector_id', String(sectorId));
+    if (scope && scope !== 'ALL') params.set('scope', String(scope));
+    if (q && String(q).trim()) params.set('q', String(q).trim());
+    const qs = params.toString();
+    return request(`/api/inventory/software${qs ? `?${qs}` : ''}`, { token });
+  },
   async downloadAgentInstaller(token) {
     const res = await fetch(`${API_BASE}/api/agent/download`, {
       method: 'GET',
@@ -739,6 +751,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onPowerSchedulesUpdated) {
     socket.on('power:schedules_updated', handlers.onPowerSchedulesUpdated);
+  }
+  if (handlers.onMachineSoftwareUpdated) {
+    socket.on('machine:software_updated', handlers.onMachineSoftwareUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

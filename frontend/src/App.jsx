@@ -1914,6 +1914,7 @@ function DashboardApp() {
   const [networkSyncNonce, setNetworkSyncNonce] = useState(0);
   const [energySyncNonce, setEnergySyncNonce] = useState(0);
   const [powerSyncNonce, setPowerSyncNonce] = useState(0);
+  const [softwareSyncNonce, setSoftwareSyncNonce] = useState(0);
   const [energyInitialSubTab, setEnergyInitialSubTab] = useState('TARIFF');
   const [energyByUnit, setEnergyByUnit] = useState({});
   const [latestDiscoveryEvent, setLatestDiscoveryEvent] = useState(null);
@@ -2208,6 +2209,39 @@ function DashboardApp() {
         setAllMachines((prev) => prev.filter((m) => m.id !== Number(id)));
         setDiagnostics((prev) => (prev?.machine?.id === Number(id) ? null : prev));
         rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+      },
+      onMachineSoftwareUpdated: (ev) => {
+        setSoftwareSyncNonce((n) => n + 1);
+        if (ev?.machine_id) {
+          const mid = Number(ev.machine_id);
+          setAllMachines((prev) =>
+            prev.map((m) =>
+              Number(m.id) === mid
+                ? {
+                    ...m,
+                    software_count:
+                      typeof ev.software_count === 'number' ? ev.software_count : m.software_count,
+                    software_updated_at: ev.software_updated_at || m.software_updated_at,
+                  }
+                : m
+            )
+          );
+          setDiagnostics((prev) =>
+            prev?.machine && Number(prev.machine.id) === mid
+              ? {
+                  ...prev,
+                  machine: {
+                    ...prev.machine,
+                    software_count:
+                      typeof ev.software_count === 'number'
+                        ? ev.software_count
+                        : prev.machine.software_count,
+                    software_updated_at: ev.software_updated_at || prev.machine.software_updated_at,
+                  },
+                }
+              : prev
+          );
+        }
       },
       onAlertTriggered: (newAlert) => {
         setAlerts((prev) => [newAlert, ...prev.filter((a) => a.id !== newAlert.id).slice(0, 99)]);
@@ -4087,6 +4121,7 @@ function DashboardApp() {
               policySyncNonce={policySyncNonce}
               remoteSyncNonce={remoteSyncNonce}
               energySyncNonce={energySyncNonce}
+              softwareSyncNonce={softwareSyncNonce}
               onManageMachinePolicies={(targetMachine) => {
                 setSettingsInitialSection('POLICIES');
                 setPolicyTargetMachine(targetMachine || null);
@@ -4167,9 +4202,10 @@ function DashboardApp() {
                   allMachines={allMachines}
                   networkDevices={networkDevices}
                   networkSyncNonce={networkSyncNonce}
+                  softwareSyncNonce={softwareSyncNonce}
                   latestDiscoveryEvent={latestDiscoveryEvent}
                   currentUser={auth.user}
-                  latestAgentVersion={agentInfo?.latest_version || '2.10.0-native-exe'}
+                  latestAgentVersion={agentInfo?.latest_version || '2.15.0-native-exe'}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onOpenUnitInMap={(unitId, netDevId) => {
                     const u = units.find((x) => Number(x.id) === Number(unitId));

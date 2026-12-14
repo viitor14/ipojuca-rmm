@@ -31,14 +31,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.14.0.0")]
+[assembly: AssemblyVersion("2.15.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.14.0-native-exe";
-        public const string DISPLAY_VERSION = "2.14.0";
+        public const string CURRENT_VERSION = "2.15.0-native-exe";
+        public const string DISPLAY_VERSION = "2.15.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -439,6 +439,7 @@ namespace IpojucaRMM
             bool isTestRemote = false;
             bool isTestProbe = false;
             bool isTestRecording = false;
+            bool isTestSoftware = false;
             string openRemoteUri = null;
             string customUrl = null;
             string customEnrollKey = null;
@@ -457,6 +458,8 @@ namespace IpojucaRMM
                     isTestProbe = true;
                 else if (arg.Equals("--test-recording", StringComparison.OrdinalIgnoreCase))
                     isTestRecording = true;
+                else if (arg.Equals("--test-software", StringComparison.OrdinalIgnoreCase))
+                    isTestSoftware = true;
                 else if (arg.Equals("--open-remote", StringComparison.OrdinalIgnoreCase) && argIdx + 1 < args.Length)
                     openRemoteUri = args[++argIdx];
                 else if (arg.StartsWith("--open-remote=", StringComparison.OrdinalIgnoreCase))
@@ -522,6 +525,14 @@ namespace IpojucaRMM
             if (isTestRecording)
             {
                 int testExit = ScreenSessionRecorder.RunIsolatedSelfTest();
+                Environment.Exit(testExit);
+                return;
+            }
+
+            // 1.27 Modo de auto-teste isolado do Inventario de Softwares Instalados (Ciclo #86)
+            if (isTestSoftware)
+            {
+                int testExit = InstalledSoftwareCollector.RunIsolatedSelfTest();
                 Environment.Exit(testExit);
                 return;
             }
@@ -1372,7 +1383,10 @@ namespace IpojucaRMM
         private DateTime _lastPollErrorLogUtc = DateTime.MinValue;
         private DateTime _lastPolicyEventFlushUtc = DateTime.MinValue;
         private DateTime _lastRemoteSyncAttemptUtc = DateTime.MinValue;
+        private DateTime _lastSoftwareCheckUtc = DateTime.MinValue;
         private string _lastDowngradeBlockedVersion = "";
+        private string _lastSentSoftwareHash = "";
+        private volatile bool _forceFullSoftwareSync = true;
         private volatile bool _isSending = false;
         private volatile bool _isPolling = false;
         private volatile bool _isUpdating = false;
@@ -2302,6 +2316,15 @@ namespace IpojucaRMM
                     }
                 }
 
+                bool forceSwRefresh = _forceFullSoftwareSync ||
+                    string.Equals(reason, "ON_DEMAND_DASHBOARD", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(reason, "SOFTWARE_RESYNC", StringComparison.OrdinalIgnoreCase);
+                string softwareHash = "";
+                List<Dictionary<string, object>> installedSoftware = InstalledSoftwareCollector.CollectInstalledSoftware(out softwareHash, forceSwRefresh);
+                bool sendFullSoftwareList = forceSwRefresh ||
+                    string.IsNullOrEmpty(_lastSentSoftwareHash) ||
+                    !string.Equals(_lastSentSoftwareHash, softwareHash, StringComparison.OrdinalIgnoreCase);
+
                 Dictionary<string, object> payload = new Dictionary<string, object>
                 {
                     { "agent_uuid", _config.AgentUuid },
@@ -2311,10 +2334,16 @@ namespace IpojucaRMM
                     { "trigger_reason", reason },
                     { "inventory", inventory },
                     { "metrics", metrics },
-                    { "printers", PrinterDiscovery.CollectPrinters() }
+                    { "printers", PrinterDiscovery.CollectPrinters() },
+                    { "software_hash", softwareHash }
                 };
+                if (sendFullSoftwareList)
+                {
+                    payload["installed_software"] = installedSoftware;
+                }
 
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = 4 * 1024 * 1024;
                 string jsonBody = serializer.Serialize(payload);
 
                 string url = _config.BackendUrl.TrimEnd('/') + "/api/heartbeat";
@@ -2347,6 +2376,19 @@ namespace IpojucaRMM
                         TrayAgentContext.SaveConfig(_configDir, _config, _isServiceMode);
                     }
                     _lastSyncTime = DateTime.Now;
+                    _lastSoftwareCheckUtc = DateTime.UtcNow;
+                    if (!string.IsNullOrEmpty(softwareHash))
+                    {
+                        _lastSentSoftwareHash = softwareHash;
+                    }
+                    _forceFullSoftwareSync = false;
+                    if (!string.IsNullOrEmpty(responseText) &&
+                        responseText.IndexOf("\"software_sync_requested\":true", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        !sendFullSoftwareList)
+                    {
+                        _forceFullSoftwareSync = true;
+                        TriggerHeartbeatAsync("SOFTWARE_RESYNC");
+                    }
                     string clock = _lastSyncTime.ToString("HH:mm:ss");
                     lock (_snapshotLock)
                     {
@@ -2498,10 +2540,37 @@ namespace IpojucaRMM
                         Dictionary<string, object> result = serializer.Deserialize<Dictionary<string, object>>(body);
                         if (result == null) return;
 
+                        bool didOnDemandHb = false;
+                        if (result.ContainsKey("software_sync_requested") && Convert.ToBoolean(result["software_sync_requested"]))
+                        {
+                            _forceFullSoftwareSync = true;
+                            AppendLog("[COMANDO] Sincronizacao completa da lista de softwares solicitada pelo servidor.");
+                            SendHeartbeat("ON_DEMAND_DASHBOARD");
+                            didOnDemandHb = true;
+                        }
+
                         if (result.ContainsKey("refresh_requested") && Convert.ToBoolean(result["refresh_requested"]))
                         {
                             AppendLog("[COMANDO] Coleta sob demanda solicitada pelo Dashboard!");
-                            SendHeartbeat("ON_DEMAND_DASHBOARD");
+                            if (!didOnDemandHb)
+                            {
+                                _forceFullSoftwareSync = true;
+                                SendHeartbeat("ON_DEMAND_DASHBOARD");
+                                didOnDemandHb = true;
+                            }
+                        }
+
+                        if (!didOnDemandHb && (DateTime.UtcNow - _lastSoftwareCheckUtc).TotalMinutes >= 30.0)
+                        {
+                            _lastSoftwareCheckUtc = DateTime.UtcNow;
+                            string liveSwHash;
+                            InstalledSoftwareCollector.CollectInstalledSoftware(out liveSwHash, true);
+                            if (!string.IsNullOrEmpty(liveSwHash) &&
+                                !string.Equals(liveSwHash, _lastSentSoftwareHash, StringComparison.OrdinalIgnoreCase))
+                            {
+                                AppendLog("[INVENTARIO] Alteracao de softwares instalados detectada localmente; sincronizando delta.");
+                                TriggerHeartbeatAsync("SOFTWARE_DELTA_DETECTED");
+                            }
                         }
 
                         if (result.ContainsKey("update_requested") && Convert.ToBoolean(result["update_requested"]))
@@ -13599,6 +13668,367 @@ namespace IpojucaRMM
             catch (Exception ex)
             {
                 Console.Error.WriteLine("RECORDING_SELFTEST_FAIL: " + ex.Message);
+                return 1;
+            }
+        }
+    }
+
+    // =========================================================================
+    // CICLO #86 — INVENTARIO DE SOFTWARES INSTALADOS (HKLM 64/32 + HKU SIDS)
+    // =========================================================================
+    public static class InstalledSoftwareCollector
+    {
+        private const int CacheTtlMs = 60 * 1000;
+        private const int MaxSoftwareItems = 500;
+        private const string UninstallSubKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        private static readonly Regex UserSidRegex = new Regex(@"^S-1-5-21-[\d-]+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex KbHotfixRegex = new Regex(@"^(?:Security Update|Update for|Hotfix for)\b|^KB\d{6,}\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static readonly object CacheLock = new object();
+        private static List<Dictionary<string, object>> _cachedItems = null;
+        private static string _cachedHash = "";
+        private static DateTime _cachedAtUtc = DateTime.MinValue;
+
+        public sealed class RawUninstallEntry
+        {
+            public string DisplayName;
+            public string DisplayVersion;
+            public string Publisher;
+            public string InstallDate;
+            public long EstimatedSizeKb;
+            public int SystemComponent;
+            public string ParentKeyName;
+            public string ReleaseType;
+            public string Scope;
+        }
+
+        public static List<Dictionary<string, object>> CollectInstalledSoftware(out string softwareHash, bool forceRefresh)
+        {
+            lock (CacheLock)
+            {
+                if (!forceRefresh &&
+                    _cachedItems != null &&
+                    !string.IsNullOrEmpty(_cachedHash) &&
+                    (DateTime.UtcNow - _cachedAtUtc).TotalMilliseconds < CacheTtlMs)
+                {
+                    softwareHash = _cachedHash;
+                    return _cachedItems;
+                }
+            }
+
+            List<RawUninstallEntry> rawEntries = new List<RawUninstallEntry>();
+            try
+            {
+                ReadUninstallHive(RegistryHive.LocalMachine, RegistryView.Registry64, UninstallSubKeyPath, "MACHINE", rawEntries);
+            }
+            catch { }
+
+            try
+            {
+                ReadUninstallHive(RegistryHive.LocalMachine, RegistryView.Registry32, UninstallSubKeyPath, "MACHINE", rawEntries);
+            }
+            catch { }
+
+            int userProfilesScanned = 0;
+            try
+            {
+                using (RegistryKey hku = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64))
+                {
+                    if (hku != null)
+                    {
+                        string[] sidNames = hku.GetSubKeyNames();
+                        for (int i = 0; i < sidNames.Length; i++)
+                        {
+                            string sid = sidNames[i];
+                            if (string.IsNullOrEmpty(sid) || !UserSidRegex.IsMatch(sid)) continue;
+                            userProfilesScanned++;
+                            string userUninstallPath = sid + @"\" + UninstallSubKeyPath;
+                            ReadUninstallSubKeyFromRoot(hku, userUninstallPath, "USER", rawEntries);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (userProfilesScanned == 0)
+            {
+                try
+                {
+                    ReadUninstallHive(RegistryHive.CurrentUser, RegistryView.Registry64, UninstallSubKeyPath, "USER", rawEntries);
+                }
+                catch { }
+            }
+
+            string computedHash;
+            List<Dictionary<string, object>> normalized = NormalizeAndHash(rawEntries, out computedHash);
+
+            lock (CacheLock)
+            {
+                _cachedItems = normalized;
+                _cachedHash = computedHash;
+                _cachedAtUtc = DateTime.UtcNow;
+            }
+
+            softwareHash = computedHash;
+            return normalized;
+        }
+
+        private static void ReadUninstallHive(
+            RegistryHive hive,
+            RegistryView view,
+            string subKeyPath,
+            string scope,
+            List<RawUninstallEntry> output)
+        {
+            using (RegistryKey baseKey = RegistryKey.OpenBaseKey(hive, view))
+            {
+                if (baseKey == null) return;
+                ReadUninstallSubKeyFromRoot(baseKey, subKeyPath, scope, output);
+            }
+        }
+
+        private static void ReadUninstallSubKeyFromRoot(
+            RegistryKey rootKey,
+            string subKeyPath,
+            string scope,
+            List<RawUninstallEntry> output)
+        {
+            using (RegistryKey uninstallRoot = rootKey.OpenSubKey(subKeyPath, false))
+            {
+                if (uninstallRoot == null) return;
+                string[] subNames;
+                try
+                {
+                    subNames = uninstallRoot.GetSubKeyNames();
+                }
+                catch
+                {
+                    return;
+                }
+
+                for (int i = 0; i < subNames.Length; i++)
+                {
+                    try
+                    {
+                        using (RegistryKey appKey = uninstallRoot.OpenSubKey(subNames[i], false))
+                        {
+                            if (appKey == null) continue;
+                            RawUninstallEntry entry = new RawUninstallEntry();
+                            entry.Scope = scope;
+                            entry.DisplayName = SafeRegString(appKey, "DisplayName");
+                            if (string.IsNullOrEmpty(entry.DisplayName)) continue;
+
+                            object sysCompObj = appKey.GetValue("SystemComponent");
+                            if (sysCompObj != null)
+                            {
+                                int sc;
+                                if (int.TryParse(sysCompObj.ToString(), out sc)) entry.SystemComponent = sc;
+                            }
+                            entry.ParentKeyName = SafeRegString(appKey, "ParentKeyName");
+                            entry.ReleaseType = SafeRegString(appKey, "ReleaseType");
+                            entry.DisplayVersion = SafeRegString(appKey, "DisplayVersion");
+                            entry.Publisher = SafeRegString(appKey, "Publisher");
+                            entry.InstallDate = SafeRegString(appKey, "InstallDate");
+
+                            object sizeObj = appKey.GetValue("EstimatedSize");
+                            if (sizeObj != null)
+                            {
+                                long sz;
+                                if (long.TryParse(sizeObj.ToString(), out sz) && sz > 0)
+                                {
+                                    entry.EstimatedSizeKb = sz;
+                                }
+                            }
+                            output.Add(entry);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignora chave individual sem permissao ou corrompida
+                    }
+                }
+            }
+        }
+
+        private static string SafeRegString(RegistryKey key, string valueName)
+        {
+            try
+            {
+                object val = key.GetValue(valueName);
+                if (val == null) return "";
+                string s = val.ToString();
+                if (string.IsNullOrEmpty(s)) return "";
+                s = Regex.Replace(s, @"[\u0000-\u001F\u007F]+", " ");
+                s = Regex.Replace(s, @"\s+", " ").Trim();
+                return s;
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        public static List<Dictionary<string, object>> NormalizeAndHash(
+            List<RawUninstallEntry> rawEntries,
+            out string softwareHash)
+        {
+            List<RawUninstallEntry> filtered = new List<RawUninstallEntry>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (rawEntries != null)
+            {
+                for (int i = 0; i < rawEntries.Count; i++)
+                {
+                    RawUninstallEntry r = rawEntries[i];
+                    if (r == null) continue;
+                    if (r.SystemComponent == 1) continue;
+                    if (!string.IsNullOrEmpty(r.ParentKeyName)) continue;
+
+                    string rel = (r.ReleaseType ?? "").Trim();
+                    if (rel.Equals("Security Update", StringComparison.OrdinalIgnoreCase) ||
+                        rel.Equals("Update", StringComparison.OrdinalIgnoreCase) ||
+                        rel.Equals("Hotfix", StringComparison.OrdinalIgnoreCase) ||
+                        rel.Equals("Update Rollup", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string name = (r.DisplayName ?? "").Trim();
+                    if (name.Length < 2 || KbHotfixRegex.IsMatch(name)) continue;
+                    if (name.Length > 220) name = name.Substring(0, 220).Trim();
+
+                    string ver = (r.DisplayVersion ?? "").Trim();
+                    if (ver.Length > 100) ver = ver.Substring(0, 100).Trim();
+
+                    string pub = (r.Publisher ?? "").Trim();
+                    if (pub.Length > 180) pub = pub.Substring(0, 180).Trim();
+
+                    string rawDate = (r.InstallDate ?? "").Trim();
+                    string normDate = "";
+                    if (rawDate.Length == 8 && Regex.IsMatch(rawDate, @"^\d{8}$"))
+                    {
+                        normDate = rawDate.Substring(0, 4) + "-" + rawDate.Substring(4, 2) + "-" + rawDate.Substring(6, 2);
+                    }
+                    else if (rawDate.Length > 0)
+                    {
+                        normDate = rawDate.Length > 32 ? rawDate.Substring(0, 32) : rawDate;
+                    }
+
+                    string scope = string.Equals(r.Scope, "USER", StringComparison.OrdinalIgnoreCase) ? "USER" : "MACHINE";
+                    string dedupKey = name.ToLowerInvariant() + "|" + ver.ToLowerInvariant() + "|" + scope;
+                    if (seen.Contains(dedupKey)) continue;
+                    seen.Add(dedupKey);
+
+                    RawUninstallEntry clean = new RawUninstallEntry();
+                    clean.DisplayName = name;
+                    clean.DisplayVersion = ver;
+                    clean.Publisher = pub;
+                    clean.InstallDate = normDate;
+                    clean.EstimatedSizeKb = r.EstimatedSizeKb > 0 ? Math.Min(2147483647L, r.EstimatedSizeKb) : 0;
+                    clean.Scope = scope;
+                    filtered.Add(clean);
+                }
+            }
+
+            filtered.Sort(delegate (RawUninstallEntry a, RawUninstallEntry b)
+            {
+                int cmp = string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0) return cmp;
+                cmp = string.Compare(a.DisplayVersion, b.DisplayVersion, StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0) return cmp;
+                return string.Compare(a.Scope, b.Scope, StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (filtered.Count > MaxSoftwareItems)
+            {
+                filtered = filtered.GetRange(0, MaxSoftwareItems);
+            }
+
+            StringBuilder canonical = new StringBuilder();
+            List<Dictionary<string, object>> result = new List<Dictionary<string, object>>(filtered.Count);
+
+            for (int i = 0; i < filtered.Count; i++)
+            {
+                RawUninstallEntry it = filtered[i];
+                if (i > 0) canonical.Append('\n');
+                canonical.Append(it.DisplayName.ToLowerInvariant())
+                    .Append('|')
+                    .Append((it.DisplayVersion ?? "").ToLowerInvariant())
+                    .Append('|')
+                    .Append((it.Publisher ?? "").ToLowerInvariant())
+                    .Append('|')
+                    .Append(it.Scope);
+
+                Dictionary<string, object> dict = new Dictionary<string, object>();
+                dict["software_name"] = it.DisplayName;
+                dict["version"] = string.IsNullOrEmpty(it.DisplayVersion) ? null : it.DisplayVersion;
+                dict["publisher"] = string.IsNullOrEmpty(it.Publisher) ? null : it.Publisher;
+                dict["install_date"] = string.IsNullOrEmpty(it.InstallDate) ? null : it.InstallDate;
+                dict["size_kb"] = it.EstimatedSizeKb > 0 ? (object)it.EstimatedSizeKb : null;
+                dict["install_scope"] = it.Scope;
+                result.Add(dict);
+            }
+
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hashBytes = sha.ComputeHash(Encoding.UTF8.GetBytes(canonical.ToString()));
+                StringBuilder hex = new StringBuilder(64);
+                for (int i = 0; i < hashBytes.Length; i++)
+                {
+                    hex.Append(hashBytes[i].ToString("x2"));
+                }
+                softwareHash = hex.ToString();
+            }
+
+            return result;
+        }
+
+        public static int RunIsolatedSelfTest()
+        {
+            try
+            {
+                List<RawUninstallEntry> mock = new List<RawUninstallEntry>
+                {
+                    new RawUninstallEntry { DisplayName = "Google Chrome", DisplayVersion = "131.0.6778.140", Publisher = "Google LLC", InstallDate = "20261120", EstimatedSizeKb = 312400, Scope = "MACHINE" },
+                    new RawUninstallEntry { DisplayName = "Google Chrome", DisplayVersion = "131.0.6778.140", Publisher = "Google LLC", InstallDate = "20261120", EstimatedSizeKb = 312400, Scope = "MACHINE" },
+                    new RawUninstallEntry { DisplayName = "Internal MSI Helper", SystemComponent = 1, Scope = "MACHINE" },
+                    new RawUninstallEntry { DisplayName = "Security Update for Windows (KB5034441)", ReleaseType = "Security Update", Scope = "MACHINE" },
+                    new RawUninstallEntry { DisplayName = "Microsoft Visual Studio Code (User)", DisplayVersion = "1.96.0", Publisher = "Microsoft Corporation", InstallDate = "20261201", EstimatedSizeKb = 398000, Scope = "USER" }
+                };
+
+                string h1, h2;
+                List<Dictionary<string, object>> norm1 = NormalizeAndHash(mock, out h1);
+                List<Dictionary<string, object>> norm2 = NormalizeAndHash(mock, out h2);
+                if (norm1.Count != 2)
+                {
+                    throw new Exception("Expected 2 filtered/deduped software items, got " + norm1.Count);
+                }
+                if (string.IsNullOrEmpty(h1) || h1.Length != 64 || h1 != h2)
+                {
+                    throw new Exception("Deterministic SHA-256 software_hash check failed.");
+                }
+                if (!string.Equals(Convert.ToString(norm1[0]["install_date"]), "2026-11-20", StringComparison.Ordinal))
+                {
+                    throw new Exception("Expected normalized install_date 2026-11-20.");
+                }
+
+                string hostHash;
+                List<Dictionary<string, object>> hostItems = CollectInstalledSoftware(out hostHash, true);
+                if (hostItems == null || hostItems.Count == 0 || string.IsNullOrEmpty(hostHash) || hostHash.Length != 64)
+                {
+                    throw new Exception("Live Registry software inventory returned 0 items.");
+                }
+
+                Console.WriteLine(
+                    "SOFTWARE_SELFTEST_OK mock_count=" + norm1.Count +
+                    " host_count=" + hostItems.Count +
+                    " hash=" + hostHash.Substring(0, 16)
+                );
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("SOFTWARE_SELFTEST_FAIL: " + ex.Message);
                 return 1;
             }
         }

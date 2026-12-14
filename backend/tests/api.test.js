@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.14.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.15.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.14.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.15.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -414,7 +414,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const pollNewerVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.14.0-native-exe&idle_seconds=420',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.99.0-native-exe&idle_seconds=420',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -5044,4 +5044,193 @@ test('43. Ciclo #85 (CA-221 a CA-224): Edição de Unidade persiste sem reversã
   );
   assert.equal(overwroteUnitName, false, 'ensureMysqlSeedData jamais deve sobrescrever health_units.name no boot');
   assert.equal(overwroteSectorName, false, 'ensureMysqlSeedData jamais deve sobrescrever sectors.name no boot');
+});
+
+test('44. Ciclo #86: Inventário de softwares instalados por máquina, delta hash SHA-256 e catálogo consolidado da frota (CA-225 a CA-231)', async () => {
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+
+  // 1. Provisiona 2 estações em unidades distintas via heartbeat v2.15.0 com lista de softwares
+  const swHash1 = 'a'.repeat(64);
+  const hb1 = await requestJson('POST', '/api/heartbeat', {
+    headers: {
+      'X-Agent-Uuid': 'agt-sw-c86-pc01',
+      'X-Agent-Token': 'tok-sw-c86-pc01-secret',
+      'X-Enrollment-Key': env.agentEnrollmentKey,
+    },
+    body: {
+      agent_uuid: 'agt-sw-c86-pc01',
+      agent_version: '2.15.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: {
+        hostname: 'PC-RECEPCAO-SW01',
+        ip_address: '10.86.1.11',
+        os_version: 'Windows 11 Pro',
+      },
+      metrics: { cpu_usage_pct: 18, ram_usage_pct: 42, disk_usage_pct: 36, temperature_c: 44 },
+      software_hash: swHash1,
+      installed_software: [
+        {
+          software_name: 'Google Chrome',
+          version: '131.0.6778.140',
+          publisher: 'Google LLC',
+          install_date: '20261115',
+          size_kb: 312400,
+          install_scope: 'MACHINE',
+        },
+        // Duplicata exata deve ser deduplicada
+        {
+          software_name: 'Google Chrome',
+          version: '131.0.6778.140',
+          publisher: 'Google LLC',
+          install_date: '20261115',
+          size_kb: 312400,
+          install_scope: 'MACHINE',
+        },
+        {
+          software_name: 'AnyDesk',
+          version: '8.0.10',
+          publisher: 'AnyDesk Software GmbH',
+          install_date: '20261202',
+          size_kb: 18400,
+          install_scope: 'USER',
+        },
+        {
+          software_name: 'LibreOffice 24.8',
+          version: '24.8.3.2',
+          publisher: 'The Document Foundation',
+          install_date: '20261010',
+          size_kb: 645000,
+          install_scope: 'MACHINE',
+        },
+      ],
+    },
+  });
+  assert.equal(hb1.status, 200);
+  assert.equal(hb1.data.software_sync_requested, false);
+  const pc1Id = hb1.data.machine_id;
+
+  const swHash2 = 'b'.repeat(64);
+  const hb2 = await requestJson('POST', '/api/heartbeat', {
+    headers: {
+      'X-Agent-Uuid': 'agt-sw-c86-pc02',
+      'X-Agent-Token': 'tok-sw-c86-pc02-secret',
+      'X-Enrollment-Key': env.agentEnrollmentKey,
+    },
+    body: {
+      agent_uuid: 'agt-sw-c86-pc02',
+      agent_version: '2.15.0-native-exe',
+      unit_id: 2,
+      sector_id: 4,
+      inventory: {
+        hostname: 'PC-FARMACIA-SW02',
+        ip_address: '10.86.2.22',
+        os_version: 'Windows 10 Pro',
+      },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 38, disk_usage_pct: 51, temperature_c: 41 },
+      software_hash: swHash2,
+      installed_software: [
+        {
+          software_name: 'Google Chrome',
+          version: '130.0.6723.92',
+          publisher: 'Google LLC',
+          install_date: '20260920',
+          size_kb: 308000,
+          install_scope: 'MACHINE',
+        },
+      ],
+    },
+  });
+  assert.equal(hb2.status, 200);
+
+  // 2. Consulta lista de softwares da Estação 1 (deduplicada = 3 itens, data YYYY-MM-DD)
+  const m1Sw = await requestJson('GET', `/api/machines/${pc1Id}/software`, {
+    headers: viewerHdr,
+  });
+  assert.equal(m1Sw.status, 200);
+  assert.equal(m1Sw.data.software_count, 3);
+  assert.equal(m1Sw.data.items.length, 3);
+  const chromeItem = m1Sw.data.items.find((i) => i.software_name === 'Google Chrome');
+  assert.ok(chromeItem);
+  assert.equal(chromeItem.install_date, '2026-11-15');
+  assert.equal(chromeItem.install_scope, 'MACHINE');
+  const anydeskItem = m1Sw.data.items.find((i) => i.software_name === 'AnyDesk');
+  assert.ok(anydeskItem);
+  assert.equal(anydeskItem.install_scope, 'USER');
+
+  // 3. Heartbeat delta (somente software_hash igual, sem installed_software) preserva os 3 itens intactos
+  const hbDeltaSame = await requestJson('POST', '/api/heartbeat', {
+    headers: {
+      'X-Agent-Uuid': 'agt-sw-c86-pc01',
+      'X-Agent-Token': 'tok-sw-c86-pc01-secret',
+    },
+    body: {
+      agent_uuid: 'agt-sw-c86-pc01',
+      agent_version: '2.15.0-native-exe',
+      inventory: { hostname: 'PC-RECEPCAO-SW01', ip_address: '10.86.1.11' },
+      metrics: { cpu_usage_pct: 15, ram_usage_pct: 40, disk_usage_pct: 36, temperature_c: 43 },
+      software_hash: swHash1,
+    },
+  });
+  assert.equal(hbDeltaSame.status, 200);
+  assert.equal(hbDeltaSame.data.software_sync_requested, false);
+
+  const m1SwAfterDelta = await requestJson('GET', `/api/machines/${pc1Id}/software`, {
+    headers: viewerHdr,
+  });
+  assert.equal(m1SwAfterDelta.data.items.length, 3, 'Heartbeat delta com mesmo hash não deve apagar softwares');
+
+  // 4. Auto-cura: se agente enviar apenas um hash desconhecido sem lista, servidor pede software_sync_requested: true
+  const hbUnknownHash = await requestJson('POST', '/api/heartbeat', {
+    headers: {
+      'X-Agent-Uuid': 'agt-sw-c86-pc01',
+      'X-Agent-Token': 'tok-sw-c86-pc01-secret',
+    },
+    body: {
+      agent_uuid: 'agt-sw-c86-pc01',
+      agent_version: '2.15.0-native-exe',
+      inventory: { hostname: 'PC-RECEPCAO-SW01', ip_address: '10.86.1.11' },
+      metrics: { cpu_usage_pct: 15, ram_usage_pct: 40, disk_usage_pct: 36, temperature_c: 43 },
+      software_hash: 'c'.repeat(64),
+    },
+  });
+  assert.equal(hbUnknownHash.status, 200);
+  assert.equal(hbUnknownHash.data.software_sync_requested, true);
+
+  const pendingSyncPoll = await requestJson(
+    'GET',
+    '/api/agent/pending?agent_uuid=agt-sw-c86-pc01&agent_version=2.15.0-native-exe',
+    {
+      headers: {
+        'X-Agent-Uuid': 'agt-sw-c86-pc01',
+        'X-Agent-Token': 'tok-sw-c86-pc01-secret',
+      },
+    }
+  );
+  assert.equal(pendingSyncPoll.status, 200);
+  assert.equal(pendingSyncPoll.data.software_sync_requested, true);
+
+  // 5. Catálogo consolidado da frota agrupa Google Chrome nas 2 estações com 2 versões distintas
+  const fleetSw = await requestJson('GET', '/api/inventory/software', {
+    headers: techHdr,
+  });
+  assert.equal(fleetSw.status, 200);
+  assert.ok(fleetSw.data.summary.distinct_titles >= 3);
+  const chromeGroup = fleetSw.data.catalog.find(
+    (g) => g.software_name === 'Google Chrome' && g.publisher === 'Google LLC'
+  );
+  assert.ok(chromeGroup, 'Google Chrome deve aparecer agrupado no catálogo da frota');
+  assert.equal(chromeGroup.machine_count, 2);
+  assert.equal(chromeGroup.versions.length, 2);
+
+  // Filtro por escopo USER retorna apenas AnyDesk
+  const userScopeSw = await requestJson('GET', '/api/inventory/software?scope=USER&q=AnyDesk', {
+    headers: viewerHdr,
+  });
+  assert.equal(userScopeSw.status, 200);
+  assert.equal(userScopeSw.data.catalog.length, 1);
+  assert.equal(userScopeSw.data.catalog[0].software_name, 'AnyDesk');
 });

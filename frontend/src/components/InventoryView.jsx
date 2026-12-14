@@ -23,6 +23,8 @@ import {
   IconBuilding,
   IconLayers,
   IconClose,
+  IconChevronDown,
+  IconChevronRight,
 } from './Icons';
 
 const PageContainer = styled.div`
@@ -416,12 +418,135 @@ const TabBar = styled.div`
     display: flex;
     align-items: center;
     gap: 20px;
+    max-width: 100%;
     overflow-x: auto;
     white-space: nowrap;
     scrollbar-width: none;
     &::-webkit-scrollbar {
       display: none;
     }
+  }
+`;
+
+const SoftwareKpiBand = styled(KpiBand)`
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+
+  @media (max-width: 900px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+`;
+
+const SoftwareExpandBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $open, theme }) =>
+      $open ? theme.colors.brandPrimary : theme.colors.borderStrong};
+  background: ${({ $open }) =>
+    $open ? 'rgba(45, 106, 79, 0.10)' : 'transparent'};
+  color: ${({ $open, theme }) =>
+    $open ? theme.colors.brandPrimary : theme.colors.textPrimary};
+  font-size: 0.73rem;
+  font-weight: 600;
+  font-family: ${({ theme }) => theme.fonts.sans};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 140ms ease;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+
+  .sw-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+`;
+
+const SoftwareMachinesBox = styled.div`
+  padding: 12px 16px;
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  border-top: 1px dashed ${({ theme }) => theme.colors.borderSubtle};
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .swm-head {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .swm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 8px;
+  }
+`;
+
+const SoftwareMachineCard = styled.div`
+  padding: 8px 11px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+
+  .swm-left {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .swm-host {
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    font-size: 0.77rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  .swm-loc {
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .swm-right {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+  }
+
+  .swm-ver {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textPrimary};
   }
 `;
 
@@ -825,6 +950,7 @@ export function InventoryView({
   allMachines = [],
   networkDevices = [],
   networkSyncNonce = 0,
+  softwareSyncNonce = 0,
   latestDiscoveryEvent = null,
   currentUser,
   latestAgentVersion = '2.10.0-native-exe',
@@ -846,6 +972,19 @@ export function InventoryView({
   const [changes, setChanges] = useState([]);
   const [changesLoading, setChangesLoading] = useState(false);
   const [changeSearch, setChangeSearch] = useState('');
+  const [softwareCatalog, setSoftwareCatalog] = useState([]);
+  const [softwareSummary, setSoftwareSummary] = useState({
+    distinct_titles: 0,
+    total_installations: 0,
+    inventoried_machines: 0,
+    total_machines: 0,
+    user_scope_installations: 0,
+  });
+  const [softwareLoading, setSoftwareLoading] = useState(false);
+  const [softwareSearch, setSoftwareSearch] = useState('');
+  const [softwareUnitFilter, setSoftwareUnitFilter] = useState('ALL');
+  const [softwareScopeFilter, setSoftwareScopeFilter] = useState('ALL');
+  const [expandedSoftwareKey, setExpandedSoftwareKey] = useState(null);
   const [moveModal, setMoveModal] = useState({
     open: false,
     machine: null,
@@ -875,6 +1014,40 @@ export function InventoryView({
   useEffect(() => {
     loadChanges();
   }, [token]);
+
+  const loadFleetSoftware = async () => {
+    if (!token) return;
+    setSoftwareLoading(true);
+    try {
+      const res = await rmmApi.getFleetSoftware(token, {
+        unitId: softwareUnitFilter !== 'ALL' ? softwareUnitFilter : null,
+        scope: softwareScopeFilter !== 'ALL' ? softwareScopeFilter : null,
+      });
+      setSoftwareCatalog(Array.isArray(res?.catalog) ? res.catalog : []);
+      if (res?.summary) {
+        setSoftwareSummary(res.summary);
+      }
+    } catch {
+      setSoftwareCatalog([]);
+    } finally {
+      setSoftwareLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadFleetSoftware();
+  }, [token, softwareUnitFilter, softwareScopeFilter, softwareSyncNonce]);
+
+  const filteredSoftwareCatalog = useMemo(() => {
+    const q = softwareSearch.trim().toLowerCase();
+    if (!q) return softwareCatalog;
+    return softwareCatalog.filter((item) => {
+      const versionsText = (item.versions || []).join(' ');
+      const hostsText = (item.machines || []).map((m) => m.hostname).join(' ');
+      const hay = `${item.software_name || ''} ${item.publisher || ''} ${versionsText} ${hostsText}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [softwareCatalog, softwareSearch]);
 
   // Bairros disponíveis para filtragem no Inventário
   const availableNeighborhoods = useMemo(() => {
@@ -1196,6 +1369,47 @@ export function InventoryView({
     setTimeout(() => window.URL.revokeObjectURL(url), 4000);
   }
 
+  function handleExportSoftwareCsv() {
+    const headers = [
+      'Programa',
+      'Fabricante',
+      'Versoes Detectadas',
+      'Escopo',
+      'Qtd Estacoes',
+      'Tamanho Medio (MB)',
+      'Estacoes Instaladas',
+    ];
+    const rows = filteredSoftwareCatalog.map((sw) => [
+      fixTextEncoding(sw.software_name || ''),
+      fixTextEncoding(sw.publisher || 'Nao informado'),
+      (sw.versions || []).join(' | ') || '—',
+      (sw.scopes || [])
+        .map((sc) => (sc === 'USER' ? 'Usuario' : 'Sistema'))
+        .join(' + ') || 'Sistema',
+      sw.machine_count || 0,
+      Number(sw.avg_size_kb) > 0 ? (Number(sw.avg_size_kb) / 1024).toFixed(1) : '',
+      (sw.machines || [])
+        .map((m) => `${m.hostname}${m.version ? ` [v${m.version}]` : ''}`)
+        .join(', '),
+    ]);
+    const csvLines = [
+      headers.map(sanitizeCsvCell).join(';'),
+      ...rows.map((r) => r.map(sanitizeCsvCell).join(';')),
+    ];
+    const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.download = `pulso-rmm-softwares-${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+  }
+
   function openMoveModal(machine) {
     setMoveModal({
       open: true,
@@ -1246,7 +1460,7 @@ export function InventoryView({
         <div className="head-copy">
           <h1>Inventário da frota</h1>
           <p>
-            Quantitativo de estações por unidade e setor, especificações de hardware e histórico de alterações.
+            Quantitativo de estações por unidade e setor, especificações de hardware, softwares instalados e histórico de alterações.
           </p>
         </div>
         <div className="head-actions">
@@ -1255,8 +1469,9 @@ export function InventoryView({
             onClick={() => {
               onRefreshFleet?.();
               loadChanges();
+              loadFleetSoftware();
             }}
-            title="Sincronizar inventário e histórico agora"
+            title="Sincronizar inventário, softwares e histórico agora"
           >
             <IconRefresh size={14} />
             <span>Atualizar</span>
@@ -1264,17 +1479,31 @@ export function InventoryView({
           <ActionBtn
             type="button"
             $primary
-            onClick={handleExportCsv}
-            disabled={filteredMachines.length === 0}
-            title="Exportar estações filtradas em CSV (compatível com Excel)"
+            onClick={activeTab === 'SOFTWARE' ? handleExportSoftwareCsv : handleExportCsv}
+            disabled={
+              activeTab === 'SOFTWARE'
+                ? filteredSoftwareCatalog.length === 0
+                : filteredMachines.length === 0
+            }
+            title={
+              activeTab === 'SOFTWARE'
+                ? 'Exportar catálogo de softwares filtrados em CSV (compatível com Excel)'
+                : 'Exportar estações filtradas em CSV (compatível com Excel)'
+            }
           >
             <IconDownload size={14} />
-            <span>Exportar CSV ({filteredMachines.length})</span>
+            <span>
+              Exportar CSV (
+              {activeTab === 'SOFTWARE'
+                ? filteredSoftwareCatalog.length
+                : filteredMachines.length}
+              )
+            </span>
           </ActionBtn>
         </div>
       </PageHeader>
 
-      {/* SUB-ABAS: COMPUTADORES, ATIVOS DE REDE E ALTERAÇÕES DE HARDWARE */}
+      {/* SUB-ABAS: COMPUTADORES, SOFTWARES, ATIVOS DE REDE E ALTERAÇÕES DE HARDWARE */}
       <TabBar>
         <div className="tabs-left">
           <TabBtn
@@ -1285,6 +1514,15 @@ export function InventoryView({
           >
             <span>Computadores</span>
             <span className="t-badge">{filteredMachines.length}</span>
+          </TabBtn>
+          <TabBtn
+            type="button"
+            data-inventory-tab="SOFTWARE"
+            $active={activeTab === 'SOFTWARE'}
+            onClick={() => setActiveTab('SOFTWARE')}
+          >
+            <span>Softwares</span>
+            <span className="t-badge">{softwareSummary.distinct_titles}</span>
           </TabBtn>
           <TabBtn
             type="button"
@@ -1308,7 +1546,7 @@ export function InventoryView({
       </TabBar>
 
       {/* FAIXA DE INDICADORES CONSOLIDADOS (ESTACOES) */}
-      {activeTab !== 'NETWORK_DEVICES' && (
+      {activeTab !== 'NETWORK_DEVICES' && activeTab !== 'SOFTWARE' && (
       <>
       <KpiBand aria-label="Resumo quantitativo da frota">
         <KpiCell $color="#1E2420">
@@ -1573,6 +1811,280 @@ export function InventoryView({
             if (m && onOpenMachineInMap) onOpenMachineInMap(m);
           }}
         />
+      ) : activeTab === 'SOFTWARE' ? (
+        <>
+          <SoftwareKpiBand aria-label="Resumo de softwares instalados na frota">
+            <KpiCell $color="#1E2420">
+              <span className="k-label">
+                <span className="k-dot" />
+                Programas distintos
+              </span>
+              <span className="k-val">{filteredSoftwareCatalog.length}</span>
+              <span className="k-sub">
+                Catálogo consolidado por título e fabricante
+              </span>
+            </KpiCell>
+            <KpiCell $color="#2D6A4F">
+              <span className="k-label">
+                <span className="k-dot" />
+                Total de instalações
+              </span>
+              <span className="k-val">{softwareSummary.total_installations}</span>
+              <span className="k-sub">
+                Ocorrências somadas nas estações filtradas
+              </span>
+            </KpiCell>
+            <KpiCell $color="#0F766E">
+              <span className="k-label">
+                <span className="k-dot" />
+                Estações sincronizadas
+              </span>
+              <span className="k-val">
+                {softwareSummary.inventoried_machines}/{softwareSummary.total_machines}
+              </span>
+              <span className="k-sub">
+                Máquinas com coleta de softwares ativa (v2.15+)
+              </span>
+            </KpiCell>
+            <KpiCell $color="#B45309">
+              <span className="k-label">
+                <span className="k-dot" />
+                Perfil do usuário
+              </span>
+              <span className="k-val">{softwareSummary.user_scope_installations}</span>
+              <span className="k-sub">
+                Instalados em AppData / perfil local (HKU)
+              </span>
+            </KpiCell>
+          </SoftwareKpiBand>
+
+          <FilterBar>
+            <div className="search-box">
+              <span className="search-ico">
+                <IconSearch size={14} />
+              </span>
+              <input
+                type="text"
+                data-fleet-software-search="true"
+                aria-label="Buscar software instalado na frota"
+                placeholder="Buscar por nome do programa, fabricante, versão ou hostname..."
+                value={softwareSearch}
+                onChange={(e) => setSoftwareSearch(e.target.value)}
+              />
+            </div>
+
+            <select
+              aria-label="Filtrar softwares por unidade"
+              data-fleet-software-unit="true"
+              value={softwareUnitFilter}
+              onChange={(e) => {
+                setSoftwareUnitFilter(e.target.value);
+                setExpandedSoftwareKey(null);
+              }}
+            >
+              <option value="ALL">Todas as unidades ({units.length})</option>
+              {units.map((u) => (
+                <option key={u.id} value={String(u.id)}>
+                  {fixTextEncoding(u.name)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrar softwares por escopo de instalação"
+              data-fleet-software-scope="true"
+              value={softwareScopeFilter}
+              onChange={(e) => {
+                setSoftwareScopeFilter(e.target.value);
+                setExpandedSoftwareKey(null);
+              }}
+            >
+              <option value="ALL">Todos os escopos</option>
+              <option value="MACHINE">Sistema (HKLM 64/32-bit)</option>
+              <option value="USER">Perfil do usuário (AppData)</option>
+            </select>
+
+            {(softwareSearch.trim() ||
+              softwareUnitFilter !== 'ALL' ||
+              softwareScopeFilter !== 'ALL') && (
+              <ActionBtn
+                type="button"
+                onClick={() => {
+                  setSoftwareSearch('');
+                  setSoftwareUnitFilter('ALL');
+                  setSoftwareScopeFilter('ALL');
+                  setExpandedSoftwareKey(null);
+                }}
+              >
+                <IconClose size={13} />
+                <span>Limpar filtros</span>
+              </ActionBtn>
+            )}
+          </FilterBar>
+
+          <TableCard data-fleet-software-table="true">
+            <TableScroller>
+              {softwareLoading ? (
+                <EmptyBox>Carregando catálogo de softwares instalados na frota...</EmptyBox>
+              ) : filteredSoftwareCatalog.length === 0 ? (
+                <EmptyBox>
+                  {softwareCatalog.length === 0
+                    ? 'Nenhum software inventariado ainda. Assim que as estações atualizarem automaticamente para o agente v2.15.0 (OTA), os programas aparecerão aqui.'
+                    : 'Nenhum software corresponde aos filtros selecionados.'}
+                </EmptyBox>
+              ) : (
+                <StyledTable>
+                  <thead>
+                    <tr>
+                      <th>Programa</th>
+                      <th>Fabricante</th>
+                      <th>Versões detectadas</th>
+                      <th>Escopo</th>
+                      <th>Tamanho médio</th>
+                      <th style={{ textAlign: 'right' }}>Estações</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSoftwareCatalog.map((sw) => {
+                      const isOpen = expandedSoftwareKey === sw.key;
+                      const versions = sw.versions || [];
+                      const versionSummary =
+                        versions.length === 0
+                          ? '—'
+                          : versions.length <= 2
+                          ? versions.map((v) => `v${v}`).join(', ')
+                          : `v${versions[0]} (+${versions.length - 1} versões)`;
+                      const hasUser = (sw.scopes || []).includes('USER');
+                      const hasMachine = (sw.scopes || []).includes('MACHINE');
+                      const avgMb =
+                        Number(sw.avg_size_kb) > 0
+                          ? `${(Number(sw.avg_size_kb) / 1024).toFixed(
+                              Number(sw.avg_size_kb) >= 10240 ? 0 : 1
+                            )} MB`
+                          : '—';
+
+                      return (
+                        <React.Fragment key={sw.key}>
+                          <tr
+                            data-fleet-software-row="true"
+                            onClick={() =>
+                              setExpandedSoftwareKey((prev) => (prev === sw.key ? null : sw.key))
+                            }
+                            style={{ cursor: 'pointer' }}
+                          >
+                            <td style={{ fontWeight: 700, color: '#1E2420' }}>
+                              {fixTextEncoding(sw.software_name)}
+                            </td>
+                            <td style={{ color: '#526058' }}>
+                              {fixTextEncoding(sw.publisher || 'Não informado')}
+                            </td>
+                            <td className="mono" title={versions.join(', ')}>
+                              {versionSummary}
+                            </td>
+                            <td>
+                              <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
+                                {hasMachine && (
+                                  <StatusBadge $bg="rgba(45,106,79,0.09)" $color="#2D6A4F">
+                                    Sistema
+                                  </StatusBadge>
+                                )}
+                                {hasUser && (
+                                  <StatusBadge $bg="rgba(180,83,9,0.10)" $color="#B45309">
+                                    Usuário
+                                  </StatusBadge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="mono">{avgMb}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <SoftwareExpandBtn
+                                type="button"
+                                data-software-expand-btn="true"
+                                $open={isOpen}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedSoftwareKey((prev) =>
+                                    prev === sw.key ? null : sw.key
+                                  );
+                                }}
+                              >
+                                {isOpen ? (
+                                  <IconChevronDown size={13} />
+                                ) : (
+                                  <IconChevronRight size={13} />
+                                )}
+                                <span className="sw-cnt">{sw.machine_count}</span>
+                                <span>{sw.machine_count === 1 ? 'estação' : 'estações'}</span>
+                              </SoftwareExpandBtn>
+                            </td>
+                          </tr>
+                          {isOpen && (
+                            <tr data-fleet-software-expanded="true">
+                              <td colSpan={6} style={{ padding: 0 }}>
+                                <SoftwareMachinesBox>
+                                  <div className="swm-head">
+                                    Instalado em {sw.machines.length}{' '}
+                                    {sw.machines.length === 1 ? 'estação' : 'estações'} — clique no hostname para abrir no Mapa 3D:
+                                  </div>
+                                  <div className="swm-grid">
+                                    {sw.machines.map((inst, idx) => {
+                                      const stMeta =
+                                        STATUS_META[inst.health_status] || STATUS_META.OFFLINE;
+                                      return (
+                                        <SoftwareMachineCard
+                                          key={`${inst.machine_id}-${idx}`}
+                                          data-software-machine-card="true"
+                                        >
+                                          <div className="swm-left">
+                                            <button
+                                              type="button"
+                                              className="swm-host"
+                                              onClick={() => {
+                                                const fullM =
+                                                  allMachines.find(
+                                                    (m) => Number(m.id) === Number(inst.machine_id)
+                                                  ) || {
+                                                    id: inst.machine_id,
+                                                    unit_id: inst.unit_id,
+                                                    sector_id: inst.sector_id,
+                                                    hostname: inst.hostname,
+                                                  };
+                                                onOpenMachineInMap?.(fullM);
+                                              }}
+                                              title={`Abrir ${inst.hostname} no Mapa 3D`}
+                                            >
+                                              {inst.hostname}
+                                            </button>
+                                            <span className="swm-loc">
+                                              {fixTextEncoding(inst.unit_name || 'Unidade')} ·{' '}
+                                              {fixTextEncoding(inst.sector_name || 'Setor')}
+                                            </span>
+                                          </div>
+                                          <div className="swm-right">
+                                            <span className="swm-ver">
+                                              {inst.version ? `v${inst.version}` : 'Sem versão'}
+                                            </span>
+                                            <StatusBadge $bg={stMeta.bg} $color={stMeta.color}>
+                                              {stMeta.label}
+                                            </StatusBadge>
+                                          </div>
+                                        </SoftwareMachineCard>
+                                      );
+                                    })}
+                                  </div>
+                                </SoftwareMachinesBox>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </StyledTable>
+              )}
+            </TableScroller>
+          </TableCard>
+        </>
       ) : activeTab === 'EQUIPMENT' ? (
         <>
           <FilterBar>

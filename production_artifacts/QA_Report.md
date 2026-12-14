@@ -1514,3 +1514,38 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/styles/theme.js`
 
 **Parecer do Gate de Qualidade (`@qa` + `@dba`):** **100% APROVADO (`43/43` + `QA_CICLO85_ALL_PASS`)**.
+
+---
+
+## Ciclo #86 — Inventário de Softwares Instalados nas Estações (`v2.15.0-native-exe`) (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-14  
+**Ambiente:** Agente C# `v2.15.0.0` (`csc.exe` + `5/5` self-tests incluindo `--test-software` lendo `42` programas reais no host Windows), Suíte automatizada backend (`44/44` testes, `fail 0`, `9,04s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless multi-viewport (`qa_ciclo86_installed_software.mjs`) em `1440×900`, `1280×760` e `390×844` com inspeção visual real (`ciclo86_fleet_software_1440.png`, `ciclo86_drawer_software_tab.png`, `ciclo86_fleet_software_390.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-225` a `CA-231`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-225** | Agente Windows `v2.15.0-native-exe` coleta softwares `HKLM` (64/32-bit) e `HKU` (perfis de usuário), filtra componentes/KBs internos e envia delta otimizado por `software_hash` SHA-256 | `csc.exe` + `IpojucaRMM-Setup.exe --test-software` (+ 4 self-tests existentes) | `286.720 B`, FileVersion `2.15.0.0`, SHA-256 `ea11417a490114e97a57ad8efeecfadbd36bf9f03859ee83cf7021171ddbda43`; `SOFTWARE_SELFTEST_OK mock_count=2 host_count=42` (`exit 0`) | **APROVADO** |
+| **CA-226** | Migration `24_installed_software_inventory.sql` cria `machine_installed_software` e colunas `software_count`/`software_hash`/`software_updated_at` em `machines` de forma idempotente | Revisão SQL UTF-8 LF + `deploy_rmm_update.sh` + auto-migration `ensureMysqlSeedData()` | FK `INT NOT NULL` compatível com `machines(id)`, `ON DELETE CASCADE` e índices otimizados | **APROVADO** |
+| **CA-227** | `POST /api/heartbeat` (`512kb` body limit) persiste `installed_software`, preserva registros em heartbeats delta com mesmo `software_hash` e solicita `software_sync_requested: true` para auto-cura de hash desconhecido | Teste #44 (`api.test.js`) | Deduplicação, normalização `YYYYMMDD → YYYY-MM-DD`, preservação em delta e auto-cura via `/api/agent/pending` validados | **APROVADO** |
+| **CA-228** | `GET /api/machines/:id/software` e `GET /api/inventory/software` retornam lista por máquina e catálogo agregado da frota com filtros `unit_id`, `scope` e `q` + `Cache-Control: no-store` | Teste #44 (`api.test.js`) | Agrupamento multi-versão (`Google Chrome` em 2 unidades com 2 versões) e filtro `scope=USER` aprovados | **APROVADO** |
+| **CA-229** | Inspetor Lateral (`DiagnosticDrawer.jsx`) exibe aba **`Programas`** com contador, busca instantânea, filtro `Todos`/`Sistema`/`Usuário` e botão `Sincronizar lista de programas` | Chrome E2E (`qa_ciclo86_installed_software.mjs`) + inspeção visual (`ciclo86_drawer_software_tab.png`) | Badge `6` exibido imediatamente, filtro `Usuário (2)` e busca textual `WhatsApp` (`1` item) validados | **APROVADO** |
+| **CA-230** | Tela de Inventário (`InventoryView.jsx`) exibe sub-aba **`Softwares`** com 4 KPIs, busca, filtros por unidade/escopo, expansão das estações com link direto ao Mapa 3D e exportação CSV protegida contra Formula Injection | Chrome E2E (`FLEET_1440`) + inspeção visual (`ciclo86_fleet_software_1440.png`) | `8` títulos consolidados, expansão de `3` estações no `Google Chrome`, drill-down direto para `DESKTOP-RECEPCAO01` no Mapa 3D | **APROVADO** |
+| **CA-231** | Zero regressão, build limpo e zero overflow horizontal em `1440×900`, `1280×760` e `390×844` | `44/44` backend PASS + `vite build` + Chrome E2E | **44/44 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0` nas 3 resoluções, `QA_CICLO86_ALL_PASS` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/24_installed_software_inventory.sql`
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `agent/native/IpojucaAgent.cs`
+- `backend/public/IpojucaRMM-Setup.exe`
+- `backend/src/app.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/App.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/InventoryView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`44/44` + `5/5` C# Self-Tests + `QA_CICLO86_ALL_PASS`)**.

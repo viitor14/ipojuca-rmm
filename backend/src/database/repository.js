@@ -582,6 +582,8 @@ class RmmRepository {
     this.nextPowerScheduleId = 1;
     this.powerShutdownEvents = [];
     this.nextPowerEventId = 1;
+    // Ciclo #86: Inventário de Softwares Instalados por Estação
+    this.machineInstalledSoftware = new Map();
 
     const seedUsers = [];
     if (env.seedPasswords?.admin) {
@@ -941,6 +943,24 @@ class RmmRepository {
       `ALTER TABLE audit_logs ADD INDEX idx_audit_user_created (user_id, created_at DESC, id DESC)`,
       `ALTER TABLE audit_logs ADD INDEX idx_audit_chain_seq (chain_seq)`,
       `ALTER TABLE remote_access_config ADD COLUMN require_session_reason TINYINT(1) NOT NULL DEFAULT 1 AFTER recording_show_banner`,
+      // Ciclo #86: inventário de softwares instalados nas estações
+      `ALTER TABLE machines ADD COLUMN software_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER spooler_running`,
+      `ALTER TABLE machines ADD COLUMN software_hash VARCHAR(64) NULL DEFAULT NULL AFTER software_count`,
+      `ALTER TABLE machines ADD COLUMN software_updated_at DATETIME NULL DEFAULT NULL AFTER software_hash`,
+      `CREATE TABLE IF NOT EXISTS machine_installed_software (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        machine_id INT NOT NULL,
+        software_name VARCHAR(220) NOT NULL,
+        version VARCHAR(100) NULL DEFAULT NULL,
+        publisher VARCHAR(180) NULL DEFAULT NULL,
+        install_date VARCHAR(32) NULL DEFAULT NULL,
+        size_kb INT UNSIGNED NULL DEFAULT NULL,
+        install_scope ENUM('MACHINE', 'USER') NOT NULL DEFAULT 'MACHINE',
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_mis_machine FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
+        INDEX idx_mis_machine (machine_id, software_name),
+        INDEX idx_mis_name_pub (software_name, publisher)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -10191,6 +10211,443 @@ class RmmRepository {
         critical_machines: criticalHardwareMachines.slice(0, 40),
         machines_summary: machinesSummary,
       },
+    };
+  }
+
+  // ===========================================================================
+  // CICLO #86 — INVENTÁRIO DE SOFTWARES INSTALADOS NAS ESTAÇÕES
+  // ===========================================================================
+
+  normalizeSoftwareItems(rawList = []) {
+    if (!Array.isArray(rawList)) return [];
+    const seen = new Set();
+    const cleaned = [];
+    for (const raw of rawList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const rawName = String(raw.software_name ?? raw.name ?? raw.display_name ?? '')
+        .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!rawName || rawName.length < 2) continue;
+      const softwareName = rawName.slice(0, 220);
+
+      const rawVersion = String(raw.version ?? raw.display_version ?? '')
+        .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const version = rawVersion ? rawVersion.slice(0, 100) : null;
+
+      const rawPublisher = String(raw.publisher ?? '')
+        .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const publisher = rawPublisher ? rawPublisher.slice(0, 180) : null;
+
+      let installDate = null;
+      const rawDate = String(raw.install_date ?? '')
+        .replace(/[\u0000-\u001F\u007F]+/g, '')
+        .trim();
+      if (/^\d{8}$/.test(rawDate)) {
+        installDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
+      } else if (rawDate) {
+        installDate = rawDate.slice(0, 32);
+      }
+
+      const rawSize = Number(raw.size_kb ?? raw.estimated_size_kb ?? 0);
+      const sizeKb =
+        Number.isFinite(rawSize) && rawSize > 0
+          ? Math.min(2147483647, Math.round(rawSize))
+          : null;
+
+      const scopeToken = String(raw.install_scope ?? raw.scope ?? 'MACHINE')
+        .trim()
+        .toUpperCase();
+      const installScope = scopeToken === 'USER' ? 'USER' : 'MACHINE';
+
+      const dedupKey = `${softwareName.toLowerCase()}|${(version || '').toLowerCase()}|${installScope}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+
+      cleaned.push({
+        software_name: softwareName,
+        version,
+        publisher,
+        install_date: installDate,
+        size_kb: sizeKb,
+        install_scope: installScope,
+      });
+    }
+
+    cleaned.sort(
+      (a, b) =>
+        a.software_name.localeCompare(b.software_name, 'pt-BR', { sensitivity: 'base' }) ||
+        String(a.version || '').localeCompare(String(b.version || '')) ||
+        a.install_scope.localeCompare(b.install_scope)
+    );
+
+    return cleaned.slice(0, 500);
+  }
+
+  computeSoftwareListHash(items = []) {
+    const canonical = items
+      .map(
+        (it) =>
+          `${it.software_name.toLowerCase()}|${(it.version || '').toLowerCase()}|${(
+            it.publisher || ''
+          ).toLowerCase()}|${it.install_scope}`
+      )
+      .join('\n');
+    return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+  }
+
+  async syncMachineInstalledSoftware(machineId, { installedSoftware, softwareHash } = {}) {
+    const id = Number(machineId);
+    if (!Number.isFinite(id) || id <= 0) {
+      return { synced: false, count: 0, software_hash: null, needs_full_sync: false };
+    }
+
+    const cleanProvidedHash = /^[a-f0-9]{64}$/i.test(String(softwareHash || '').trim())
+      ? String(softwareHash).trim().toLowerCase()
+      : null;
+
+    // Caso A: lista completa enviada pelo agente
+    if (Array.isArray(installedSoftware)) {
+      const items = this.normalizeSoftwareItems(installedSoftware);
+      const effectiveHash = cleanProvidedHash || this.computeSoftwareListHash(items);
+      const nowIso = new Date().toISOString();
+
+      if (this.mode === 'mysql') {
+        const [[currentRow]] = await this.pool.execute(
+          'SELECT software_hash, software_count FROM machines WHERE id = ? LIMIT 1',
+          [id]
+        );
+        const [[existingCountRow]] = await this.pool.execute(
+          'SELECT COUNT(*) AS cnt FROM machine_installed_software WHERE machine_id = ?',
+          [id]
+        );
+        const existingRowCount = Number(existingCountRow?.cnt || 0);
+
+        if (
+          currentRow &&
+          currentRow.software_hash === effectiveHash &&
+          existingRowCount === items.length
+        ) {
+          await this.pool.execute(
+            'UPDATE machines SET software_count = ?, software_updated_at = NOW() WHERE id = ?',
+            [items.length, id]
+          );
+          return {
+            synced: false,
+            unchanged: true,
+            count: items.length,
+            software_hash: effectiveHash,
+            software_updated_at: nowIso,
+            needs_full_sync: false,
+          };
+        }
+
+        const conn = await this.pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          await conn.execute('DELETE FROM machine_installed_software WHERE machine_id = ?', [id]);
+          const chunkSize = 100;
+          for (let i = 0; i < items.length; i += chunkSize) {
+            const slice = items.slice(i, i + chunkSize);
+            const placeholders = slice.map(() => '(?, ?, ?, ?, ?, ?, ?, NOW())').join(', ');
+            const params = [];
+            for (const item of slice) {
+              params.push(
+                id,
+                item.software_name,
+                item.version,
+                item.publisher,
+                item.install_date,
+                item.size_kb,
+                item.install_scope
+              );
+            }
+            await conn.execute(
+              `INSERT INTO machine_installed_software
+                 (machine_id, software_name, version, publisher, install_date, size_kb, install_scope, updated_at)
+               VALUES ${placeholders}`,
+              params
+            );
+          }
+          await conn.execute(
+            'UPDATE machines SET software_count = ?, software_hash = ?, software_updated_at = NOW() WHERE id = ?',
+            [items.length, effectiveHash, id]
+          );
+          await conn.commit();
+        } catch (err) {
+          await conn.rollback();
+          throw err;
+        } finally {
+          conn.release();
+        }
+
+        return {
+          synced: true,
+          unchanged: false,
+          count: items.length,
+          software_hash: effectiveHash,
+          software_updated_at: nowIso,
+          needs_full_sync: false,
+        };
+      }
+
+      // Modo memory
+      const rows = items.map((item, idx) => ({
+        id: idx + 1,
+        machine_id: id,
+        ...item,
+        updated_at: nowIso,
+      }));
+      this.machineInstalledSoftware.set(id, rows);
+      const memMachine = this.machines.find((m) => Number(m.id) === id);
+      if (memMachine) {
+        memMachine.software_count = rows.length;
+        memMachine.software_hash = effectiveHash;
+        memMachine.software_updated_at = nowIso;
+      }
+      return {
+        synced: true,
+        unchanged: false,
+        count: rows.length,
+        software_hash: effectiveHash,
+        software_updated_at: nowIso,
+        needs_full_sync: false,
+      };
+    }
+
+    // Caso B: heartbeat delta (apenas software_hash enviado sem lista completa)
+    if (cleanProvidedHash) {
+      if (this.mode === 'mysql') {
+        const [[currentRow]] = await this.pool.execute(
+          'SELECT software_hash, software_count, software_updated_at FROM machines WHERE id = ? LIMIT 1',
+          [id]
+        );
+        if (currentRow && currentRow.software_hash === cleanProvidedHash) {
+          return {
+            synced: false,
+            unchanged: true,
+            count: Number(currentRow.software_count || 0),
+            software_hash: cleanProvidedHash,
+            software_updated_at: currentRow.software_updated_at || null,
+            needs_full_sync: false,
+          };
+        }
+        return {
+          synced: false,
+          unchanged: false,
+          count: Number(currentRow?.software_count || 0),
+          software_hash: currentRow?.software_hash || null,
+          needs_full_sync: true,
+        };
+      }
+
+      const memMachine = this.machines.find((m) => Number(m.id) === id);
+      if (
+        memMachine &&
+        memMachine.software_hash === cleanProvidedHash &&
+        this.machineInstalledSoftware.has(id)
+      ) {
+        return {
+          synced: false,
+          unchanged: true,
+          count: Number(memMachine.software_count || 0),
+          software_hash: cleanProvidedHash,
+          software_updated_at: memMachine.software_updated_at || null,
+          needs_full_sync: false,
+        };
+      }
+      return {
+        synced: false,
+        unchanged: false,
+        count: Number(memMachine?.software_count || 0),
+        software_hash: memMachine?.software_hash || null,
+        needs_full_sync: true,
+      };
+    }
+
+    return { synced: false, unchanged: true, count: null, software_hash: null, needs_full_sync: false };
+  }
+
+  async listMachineInstalledSoftware(machineId) {
+    const id = Number(machineId);
+    const machine = await this.findMachineById(id);
+    if (!machine) return null;
+
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute(
+        `SELECT id, machine_id, software_name, version, publisher, install_date, size_kb, install_scope, updated_at
+           FROM machine_installed_software
+          WHERE machine_id = ?
+          ORDER BY software_name ASC, version DESC`,
+        [id]
+      );
+      return {
+        machine_id: id,
+        hostname: machine.hostname,
+        agent_version: machine.agent_version,
+        software_count: rows.length,
+        software_hash: machine.software_hash || null,
+        software_updated_at: machine.software_updated_at || (rows[0]?.updated_at ?? null),
+        items: rows,
+      };
+    }
+
+    const items = (this.machineInstalledSoftware.get(id) || []).slice();
+    return {
+      machine_id: id,
+      hostname: machine.hostname,
+      agent_version: machine.agent_version,
+      software_count: items.length,
+      software_hash: machine.software_hash || null,
+      software_updated_at: machine.software_updated_at || (items[0]?.updated_at ?? null),
+      items,
+    };
+  }
+
+  async listFleetInstalledSoftware({ unitId = null, sectorId = null, scope = null, search = '' } = {}) {
+    const machines = await this.listMachines({
+      unitId: unitId ? Number(unitId) : undefined,
+      sectorId: sectorId ? Number(sectorId) : undefined,
+    });
+    const machineById = new Map(machines.map((m) => [Number(m.id), m]));
+    const cleanScope =
+      scope && ['MACHINE', 'USER'].includes(String(scope).trim().toUpperCase())
+        ? String(scope).trim().toUpperCase()
+        : null;
+    const q = String(search || '').trim().toLowerCase();
+
+    let allRows = [];
+    if (machines.length > 0) {
+      if (this.mode === 'mysql') {
+        const ids = machines.map((m) => Number(m.id));
+        const placeholders = ids.map(() => '?').join(', ');
+        const params = [...ids];
+        let sql = `
+          SELECT id, machine_id, software_name, version, publisher, install_date, size_kb, install_scope, updated_at
+            FROM machine_installed_software
+           WHERE machine_id IN (${placeholders})
+        `;
+        if (cleanScope) {
+          sql += ' AND install_scope = ?';
+          params.push(cleanScope);
+        }
+        sql += ' ORDER BY software_name ASC';
+        const [rows] = await this.pool.execute(sql, params);
+        allRows = rows;
+      } else {
+        for (const m of machines) {
+          const rows = this.machineInstalledSoftware.get(Number(m.id)) || [];
+          for (const row of rows) {
+            if (cleanScope && row.install_scope !== cleanScope) continue;
+            allRows.push(row);
+          }
+        }
+      }
+    }
+
+    const inventoriedMachineIds = new Set();
+    let userScopeInstallations = 0;
+    const groups = new Map();
+
+    for (const row of allRows) {
+      const m = machineById.get(Number(row.machine_id));
+      if (!m) continue;
+      inventoriedMachineIds.add(Number(m.id));
+      if (row.install_scope === 'USER') userScopeInstallations += 1;
+
+      if (q) {
+        const hay = `${row.software_name || ''} ${row.publisher || ''} ${row.version || ''} ${m.hostname || ''}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+
+      const normName = String(row.software_name || '').trim().toLowerCase();
+      const normPub = String(row.publisher || '').trim().toLowerCase();
+      const groupKey = `${normName}||${normPub}`;
+
+      let group = groups.get(groupKey);
+      if (!group) {
+        group = {
+          key: groupKey,
+          software_name: row.software_name,
+          publisher: row.publisher || null,
+          install_count: 0,
+          machineIds: new Set(),
+          versionsSet: new Set(),
+          scopesSet: new Set(),
+          sizeSumKb: 0,
+          sizeCount: 0,
+          machines: [],
+        };
+        groups.set(groupKey, group);
+      }
+
+      group.install_count += 1;
+      group.machineIds.add(Number(m.id));
+      if (row.version) group.versionsSet.add(row.version);
+      group.scopesSet.add(row.install_scope || 'MACHINE');
+      if (Number(row.size_kb) > 0) {
+        group.sizeSumKb += Number(row.size_kb);
+        group.sizeCount += 1;
+      }
+
+      group.machines.push({
+        machine_id: Number(m.id),
+        hostname: m.hostname,
+        unit_id: m.unit_id,
+        unit_name: m.unit_name,
+        sector_id: m.sector_id,
+        sector_name: m.sector_name,
+        health_status: m.health_status,
+        ip_address: m.ip_address,
+        version: row.version || null,
+        install_scope: row.install_scope || 'MACHINE',
+        install_date: row.install_date || null,
+        size_kb: row.size_kb ? Number(row.size_kb) : null,
+      });
+    }
+
+    // Também contabiliza máquinas que já sincronizaram lista (mesmo filtrada por busca)
+    for (const m of machines) {
+      if (Number(m.software_count) > 0 || m.software_updated_at) {
+        inventoriedMachineIds.add(Number(m.id));
+      }
+    }
+
+    const catalog = [...groups.values()]
+      .map((g) => ({
+        key: g.key,
+        software_name: g.software_name,
+        publisher: g.publisher,
+        install_count: g.install_count,
+        machine_count: g.machineIds.size,
+        versions: [...g.versionsSet].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })),
+        scopes: [...g.scopesSet].sort(),
+        avg_size_kb: g.sizeCount > 0 ? Math.round(g.sizeSumKb / g.sizeCount) : null,
+        machines: g.machines.sort((a, b) =>
+          String(a.hostname || '').localeCompare(String(b.hostname || ''), 'pt-BR')
+        ),
+      }))
+      .sort(
+        (a, b) =>
+          b.machine_count - a.machine_count ||
+          a.software_name.localeCompare(b.software_name, 'pt-BR', { sensitivity: 'base' })
+      );
+
+    const totalInstallations = catalog.reduce((acc, item) => acc + item.install_count, 0);
+
+    return {
+      summary: {
+        distinct_titles: catalog.length,
+        total_installations: totalInstallations,
+        inventoried_machines: inventoriedMachineIds.size,
+        total_machines: machines.length,
+        user_scope_installations: userScopeInstallations,
+      },
+      catalog,
     };
   }
 }

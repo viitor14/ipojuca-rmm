@@ -65,13 +65,14 @@ repository.setRecordingTranscodeListener((rec) => {
 // Filas em memória para sinalização rápida de polling do Super Agente Nativo (.exe)
 // (Histórico de chat e tarefas ficam persistidos no banco/repositório)
 const pendingRefreshByAgent = new Set();
+const pendingSoftwareSyncByAgent = new Set();
 const pendingUpdateByAgent = new Set();
 const pendingTasksByAgent = new Map();
 const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.14.0-native-exe";
+const LATEST_AGENT_VERSION = "2.15.0-native-exe";
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -500,7 +501,14 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
       return res.status(401).json({ error: "Token do agente inválido." });
     }
 
-    const { agent_version, inventory = {}, metrics = {}, printers = [] } = req.body || {};
+    const {
+      agent_version,
+      inventory = {},
+      metrics = {},
+      printers = [],
+      installed_software,
+      software_hash,
+    } = req.body || {};
 
     const rawTemp = metrics.temperature_c;
     const sanitizedTemp =
@@ -551,6 +559,38 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
         );
       } catch {
         // Falha de descoberta nao invalida o heartbeat
+      }
+    }
+
+    // Inventário de softwares instalados na estação (Ciclo #86 - delta hash otimizado)
+    let softwareSync = { synced: false, needs_full_sync: false };
+    if (Array.isArray(installed_software) || software_hash) {
+      try {
+        softwareSync = await repository.syncMachineInstalledSoftware(updatedMachine.id, {
+          installedSoftware: installed_software,
+          softwareHash: software_hash,
+        });
+        if (typeof softwareSync.count === "number") {
+          updatedMachine.software_count = softwareSync.count;
+        }
+        if (softwareSync.software_hash) {
+          updatedMachine.software_hash = softwareSync.software_hash;
+        }
+        if (softwareSync.software_updated_at) {
+          updatedMachine.software_updated_at = softwareSync.software_updated_at;
+        }
+        if (softwareSync.needs_full_sync) {
+          pendingSoftwareSyncByAgent.add(String(agentUuid));
+        }
+        if (softwareSync.synced) {
+          socketHub.broadcastToDashboard("machine:software_updated", {
+            machine_id: updatedMachine.id,
+            software_count: softwareSync.count,
+            software_updated_at: softwareSync.software_updated_at,
+          });
+        }
+      } catch {
+        // Falha de sincronização de software nunca invalida o heartbeat
       }
     }
 
@@ -650,6 +690,7 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
       reason: evaluation.reason,
       alert: alertTriggered,
       inactivity_alert: inactivityAlert,
+      software_sync_requested: Boolean(softwareSync?.needs_full_sync),
       latest_agent_version: installerInfo.latest_version,
       server_time: new Date().toISOString(),
     });
@@ -1069,6 +1110,29 @@ router.get("/machines/:id/diagnostics", requireAuth, asyncHandler(async (req, re
   return res.json(data);
 }));
 
+// 6.0.1. Lista de Softwares Instalados em uma Estação (Ciclo #86)
+router.get("/machines/:id/software", requireAuth, asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = await repository.listMachineInstalledSoftware(req.params.id);
+  if (!data) {
+    return res.status(404).json({ error: "Computador não encontrado." });
+  }
+  return res.json(data);
+}));
+
+// 6.0.2. Catálogo Consolidado de Softwares Instalados na Frota (Ciclo #86)
+router.get("/inventory/software", requireAuth, asyncHandler(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { unit_id, sector_id, scope, q } = req.query;
+  const data = await repository.listFleetInstalledSoftware({
+    unitId: unit_id || null,
+    sectorId: sector_id || null,
+    scope: scope || null,
+    search: q || "",
+  });
+  return res.json(data);
+}));
+
 // 6.1. Coleta Manual de Telemetria Sob Demanda (Botão Manual do Operador)
 router.post("/machines/:id/refresh-telemetry", requireAuth, refreshLimiter, asyncHandler(async (req, res) => {
   try {
@@ -1079,6 +1143,7 @@ router.post("/machines/:id/refresh-telemetry", requireAuth, refreshLimiter, asyn
 
     const socketOutcome = socketHub.requestImmediateTelemetry(machine.id);
     pendingRefreshByAgent.add(machine.agent_uuid);
+    pendingSoftwareSyncByAgent.add(machine.agent_uuid);
 
     await repository.recordAuditLog({
       userId: req.user.id,
@@ -1756,6 +1821,11 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
     pendingRefreshByAgent.delete(agentUuid);
   }
 
+  const softwareSyncRequested = pendingSoftwareSyncByAgent.has(agentUuid);
+  if (softwareSyncRequested) {
+    pendingSoftwareSyncByAgent.delete(agentUuid);
+  }
+
   const updateRequested = pendingUpdateByAgent.has(agentUuid);
   if (updateRequested) {
     pendingUpdateByAgent.delete(agentUuid);
@@ -1845,6 +1915,7 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
 
   return res.json({
     refresh_requested: refreshRequested,
+    software_sync_requested: softwareSyncRequested,
     update_requested: updateRequested || autoUpdateAvailable,
     latest_version: installerInfo.latest_version,
     download_path: installerInfo.download_path,
