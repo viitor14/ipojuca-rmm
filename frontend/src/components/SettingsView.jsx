@@ -22,6 +22,7 @@ import {
   IconSearch,
   IconTv,
   IconPower,
+  IconActivity,
 } from './Icons';
 
 const ROLE_LABELS = {
@@ -308,6 +309,126 @@ const Banner = styled.div`
   color: ${({ $type }) => ($type === 'error' ? '#991B1B' : '#166534')};
 `;
 
+const ThresholdsList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`;
+
+const ThresholdMetricRow = styled.div`
+  display: grid;
+  grid-template-columns: minmax(170px, 1.4fr) repeat(2, minmax(120px, 1fr));
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+
+  .tm-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .tm-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .tm-sub {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .tm-input-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .tm-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .tm-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+
+  input[type='number'] {
+    width: 100%;
+    height: 36px;
+    border-radius: 7px;
+    border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 0 10px;
+
+    &:focus {
+      outline: none;
+      border-color: ${({ theme }) => theme.colors.brandPrimary};
+      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+    }
+
+    &:disabled {
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
+  }
+
+  @media (max-width: 720px) {
+    grid-template-columns: 1fr 1fr;
+    .tm-info {
+      grid-column: 1 / -1;
+    }
+  }
+`;
+
+const SpoolerToggleRow = styled.label`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: ${({ theme }) => theme.colors.textPrimary};
+  cursor: pointer;
+
+  input {
+    width: 16px;
+    height: 16px;
+    accent-color: ${({ theme }) => theme.colors.brandPrimary};
+    flex-shrink: 0;
+  }
+`;
+
+const DEFAULT_THRESHOLDS_CLIENT = {
+  cpu_warning_pct: 80,
+  cpu_critical_pct: 95,
+  ram_warning_pct: 85,
+  ram_critical_pct: 95,
+  disk_warning_pct: 85,
+  disk_critical_pct: 95,
+  temp_warning_c: 75,
+  temp_critical_c: 85,
+  alert_on_spooler_stopped: true,
+};
+
 const PrimaryBtn = styled.button`
   display: inline-flex;
   align-items: center;
@@ -546,6 +667,8 @@ export function SettingsView({
   powerSyncNonce = 0,
   policyTargetMachine = null,
   onClearPolicyTarget = null,
+  healthThresholds = null,
+  onHealthThresholdsUpdated = null,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
   const [section, setSection] = useState(initialSection || (isAdmin ? 'USERS' : 'ACCOUNT'));
@@ -584,6 +707,91 @@ export function SettingsView({
   const [agentSearch, setAgentSearch] = useState('');
   const [agentFilter, setAgentFilter] = useState('ALL');
   const [revokeBusyId, setRevokeBusyId] = useState(null);
+
+  // --- Limites configuráveis de Atenção / Criticidade (Ciclo #89) ---
+  const [thresholdsForm, setThresholdsForm] = useState(
+    () => healthThresholds || { ...DEFAULT_THRESHOLDS_CLIENT }
+  );
+  const [thresholdsDefaults, setThresholdsDefaults] = useState({ ...DEFAULT_THRESHOLDS_CLIENT });
+  const [thresholdsLoading, setThresholdsLoading] = useState(false);
+  const [thresholdsSaving, setThresholdsSaving] = useState(false);
+  const [thresholdsNotice, setThresholdsNotice] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    if (healthThresholds) {
+      setThresholdsForm(healthThresholds);
+    }
+  }, [healthThresholds]);
+
+  useEffect(() => {
+    if (!token || section !== 'ALERTS') return;
+    let cancelled = false;
+    setThresholdsLoading(true);
+    rmmApi
+      .getHealthThresholds(token)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.thresholds) setThresholdsForm(res.thresholds);
+        if (res?.defaults) setThresholdsDefaults(res.defaults);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setThresholdsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, section]);
+
+  async function saveThresholdsPayload(payload) {
+    if (!isAdmin) return;
+    const checks = [
+      ['cpu_warning_pct', 'cpu_critical_pct', 'CPU (%)', 10, 100],
+      ['ram_warning_pct', 'ram_critical_pct', 'Memória RAM (%)', 10, 100],
+      ['disk_warning_pct', 'disk_critical_pct', 'Disco (%)', 10, 100],
+      ['temp_warning_c', 'temp_critical_c', 'Temperatura (°C)', 40, 115],
+    ];
+    for (const [wKey, cKey, label, min, max] of checks) {
+      const wVal = Number(payload[wKey]);
+      const cVal = Number(payload[cKey]);
+      if (!Number.isFinite(wVal) || !Number.isFinite(cVal) || wVal < min || cVal > max || wVal < min || cVal < min) {
+        setThresholdsNotice({ type: 'error', text: `${label} deve estar entre ${min} e ${max}.` });
+        return;
+      }
+      if (wVal >= cVal) {
+        setThresholdsNotice({
+          type: 'error',
+          text: `Em ${label}, o nível de Atenção (${wVal}) precisa ser menor que o nível Crítico (${cVal}).`,
+        });
+        return;
+      }
+    }
+
+    setThresholdsSaving(true);
+    setThresholdsNotice({ type: '', text: '' });
+    try {
+      const res = await rmmApi.updateHealthThresholds(token, payload);
+      if (res?.thresholds) {
+        setThresholdsForm(res.thresholds);
+        onHealthThresholdsUpdated?.(res.thresholds);
+      }
+      const reeval = Number(res?.reevaluated_count || 0);
+      setThresholdsNotice({
+        type: 'success',
+        text:
+          reeval > 0
+            ? `Limites salvos! ${reeval} ${reeval === 1 ? 'estação online reavaliada' : 'estações online reavaliadas'} imediatamente.`
+            : 'Limites de criticidade e alertas salvos com sucesso.',
+      });
+    } catch (err) {
+      setThresholdsNotice({
+        type: 'error',
+        text: err?.message || 'Não foi possível salvar os limites de criticidade.',
+      });
+    } finally {
+      setThresholdsSaving(false);
+    }
+  }
   const [copiedSha, setCopiedSha] = useState(false);
 
   const loadUsers = useCallback(async () => {
@@ -817,6 +1025,15 @@ export function SettingsView({
           >
             <IconPower size={15} />
             <span>Energia e Tarifa</span>
+          </NavItem>
+          <NavItem
+            type="button"
+            data-settings-nav="ALERTS"
+            $active={section === 'ALERTS'}
+            onClick={() => setSection('ALERTS')}
+          >
+            <IconActivity size={15} />
+            <span>Alertas e limites</span>
           </NavItem>
         </SideNav>
 
@@ -1299,6 +1516,178 @@ export function SettingsView({
               initialSubTab={energyInitialSubTab}
               powerSyncNonce={powerSyncNonce}
             />
+          )}
+
+          {section === 'ALERTS' && (
+            <SurfaceCard data-settings-alerts-panel="true">
+              <CardHead>
+                <div>
+                  <h2>Alertas e limites de criticidade</h2>
+                  <p>
+                    Defina a partir de qual percentual de uso (ou temperatura) as estações entram em{' '}
+                    <strong>Atenção</strong> e <strong>Crítico</strong> no painel e no Mapa 3D.
+                  </p>
+                </div>
+              </CardHead>
+              <CardBody>
+                {!isAdmin && (
+                  <Banner $type="error" style={{ marginBottom: 14 }}>
+                    Modo somente leitura: apenas administradores (Admin N2) podem alterar os limites globais.
+                  </Banner>
+                )}
+
+                {thresholdsNotice.text && (
+                  <Banner
+                    $type={thresholdsNotice.type}
+                    data-thresholds-notice={thresholdsNotice.type}
+                    style={{ marginBottom: 14 }}
+                  >
+                    {thresholdsNotice.text}
+                  </Banner>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveThresholdsPayload(thresholdsForm);
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+                >
+                  <ThresholdsList>
+                    {[
+                      {
+                        title: 'Processador (CPU %)',
+                        sub: 'Uso sustentado do processador na coleta',
+                        warnKey: 'cpu_warning_pct',
+                        critKey: 'cpu_critical_pct',
+                        min: 10,
+                        max: 100,
+                      },
+                      {
+                        title: 'Memória RAM (%)',
+                        sub: 'Percentual de memória física ocupada',
+                        warnKey: 'ram_warning_pct',
+                        critKey: 'ram_critical_pct',
+                        min: 10,
+                        max: 100,
+                      },
+                      {
+                        title: 'Armazenamento / Disco (%)',
+                        sub: 'Ocupação da unidade principal do sistema',
+                        warnKey: 'disk_warning_pct',
+                        critKey: 'disk_critical_pct',
+                        min: 10,
+                        max: 100,
+                      },
+                      {
+                        title: 'Temperatura da CPU (°C)',
+                        sub: 'Quando o sensor térmico está disponível na estação',
+                        warnKey: 'temp_warning_c',
+                        critKey: 'temp_critical_c',
+                        min: 40,
+                        max: 115,
+                      },
+                    ].map((row) => (
+                      <ThresholdMetricRow key={row.warnKey}>
+                        <div className="tm-info">
+                          <span className="tm-title">{row.title}</span>
+                          <span className="tm-sub">{row.sub}</span>
+                        </div>
+                        <div className="tm-input-box">
+                          <span className="tm-label">
+                            <span className="tm-dot" style={{ background: '#B45309' }} />
+                            Atenção a partir de
+                          </span>
+                          <input
+                            type="number"
+                            min={row.min}
+                            max={row.max}
+                            disabled={!isAdmin || thresholdsSaving || thresholdsLoading}
+                            data-threshold-input={row.warnKey}
+                            aria-label={`${row.title} — Atenção`}
+                            value={thresholdsForm[row.warnKey]}
+                            onChange={(e) =>
+                              setThresholdsForm((prev) => ({
+                                ...prev,
+                                [row.warnKey]: e.target.value === '' ? '' : Number(e.target.value),
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="tm-input-box">
+                          <span className="tm-label">
+                            <span className="tm-dot" style={{ background: '#C81E1E' }} />
+                            Crítico a partir de
+                          </span>
+                          <input
+                            type="number"
+                            min={row.min}
+                            max={row.max}
+                            disabled={!isAdmin || thresholdsSaving || thresholdsLoading}
+                            data-threshold-input={row.critKey}
+                            aria-label={`${row.title} — Crítico`}
+                            value={thresholdsForm[row.critKey]}
+                            onChange={(e) =>
+                              setThresholdsForm((prev) => ({
+                                ...prev,
+                                [row.critKey]: e.target.value === '' ? '' : Number(e.target.value),
+                              }))
+                            }
+                          />
+                        </div>
+                      </ThresholdMetricRow>
+                    ))}
+                  </ThresholdsList>
+
+                  <SpoolerToggleRow>
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin || thresholdsSaving || thresholdsLoading}
+                      checked={Boolean(thresholdsForm.alert_on_spooler_stopped)}
+                      onChange={(e) =>
+                        setThresholdsForm((prev) => ({
+                          ...prev,
+                          alert_on_spooler_stopped: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span>
+                      Sinalizar estação em <strong>Atenção</strong> quando o serviço de Spooler de Impressão estiver parado
+                    </span>
+                  </SpoolerToggleRow>
+
+                  {isAdmin && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'flex-end',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        paddingTop: 6,
+                      }}
+                    >
+                      <SecondaryBtn
+                        type="button"
+                        disabled={thresholdsSaving || thresholdsLoading}
+                        onClick={() => {
+                          setThresholdsForm({ ...thresholdsDefaults });
+                          saveThresholdsPayload({ ...thresholdsDefaults });
+                        }}
+                      >
+                        Restaurar padrões
+                      </SecondaryBtn>
+                      <PrimaryBtn
+                        type="submit"
+                        data-save-thresholds-btn="true"
+                        disabled={thresholdsSaving || thresholdsLoading}
+                      >
+                        {thresholdsSaving ? 'Salvando e reavaliando...' : 'Salvar limites'}
+                      </PrimaryBtn>
+                    </div>
+                  )}
+                </form>
+              </CardBody>
+            </SurfaceCard>
           )}
         </ContentPanel>
       </SettingsGrid>

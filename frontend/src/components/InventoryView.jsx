@@ -479,9 +479,21 @@ const SoftwareMachinesBox = styled.div`
   gap: 8px;
 
   .swm-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
     font-size: 0.72rem;
     font-weight: 600;
     color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .swm-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
   }
 
   .swm-grid {
@@ -925,6 +937,76 @@ const ModalCard = styled.div`
   }
 `;
 
+const SoftwareSubTabBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, $warn, theme }) =>
+      $active
+        ? $warn
+          ? 'rgba(180, 83, 9, 0.45)'
+          : theme.colors.brandPrimary
+        : theme.colors.borderSubtle};
+  background: ${({ $active, $warn }) =>
+    $active
+      ? $warn
+        ? 'rgba(180, 83, 9, 0.11)'
+        : 'rgba(45, 106, 79, 0.10)'
+      : 'transparent'};
+  color: ${({ $active, $warn, theme }) =>
+    $active
+      ? $warn
+        ? '#B45309'
+        : theme.colors.brandPrimary
+      : theme.colors.textSecondary};
+  font-size: 0.71rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  transition: all 140ms ease;
+
+  &:hover {
+    border-color: ${({ $warn, theme }) => ($warn ? '#B45309' : theme.colors.brandPrimary)};
+    color: ${({ $warn, theme }) => ($warn ? '#B45309' : theme.colors.brandPrimary)};
+  }
+`;
+
+function matchesRamFilter(machine, ramFilter) {
+  if (!ramFilter || ramFilter === 'ALL') return true;
+  const mb = Number(machine?.ram_total_mb || 0);
+  const gb = mb > 0 ? mb / 1024 : 0;
+  if (ramFilter === 'LE_4') return gb > 0 && gb <= 5.2;
+  if (ramFilter === '4') return gb >= 2.8 && gb <= 5.2;
+  if (ramFilter === '8') return gb > 5.2 && gb <= 10.5;
+  if (ramFilter === '16') return gb > 10.5 && gb <= 20.5;
+  if (ramFilter === 'GE_32') return gb > 20.5;
+  return true;
+}
+
+function matchesDiskFilter(machine, diskFilter) {
+  if (!diskFilter || diskFilter === 'ALL') return true;
+  const dt = String(machine?.disk_type || '').toLowerCase();
+  if (diskFilter === 'HDD') return /\bhdd\b|\bhd\b|sata\s*hd|mecan/.test(dt);
+  if (diskFilter === 'NVME') return dt.includes('nvme');
+  if (diskFilter === 'SSD') return dt.includes('ssd') || dt.includes('nvme');
+  return true;
+}
+
+function matchesOsFilter(machine, osFilter) {
+  if (!osFilter || osFilter === 'ALL') return true;
+  const os = String(machine?.os_version || '').toLowerCase();
+  if (osFilter === 'WIN11') return /windows\s*11/.test(os);
+  if (osFilter === 'WIN10') return /windows\s*10/.test(os);
+  if (osFilter === 'SERVER') return /server/.test(os);
+  if (osFilter === 'OTHER') {
+    return !/windows\s*11/.test(os) && !/windows\s*10/.test(os) && !/server/.test(os);
+  }
+  return true;
+}
+
 const STATUS_META = {
   NORMAL: { label: 'Online', color: '#2D6A4F', bg: 'rgba(45, 106, 79, 0.11)' },
   WARNING: { label: 'Atenção', color: '#B45309', bg: 'rgba(180, 83, 9, 0.11)' },
@@ -994,12 +1076,16 @@ export function InventoryView({
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [chassisFilter, setChassisFilter] = useState('ALL');
+  const [ramFilter, setRamFilter] = useState('ALL');
+  const [diskTypeFilter, setDiskTypeFilter] = useState('ALL');
+  const [osFilter, setOsFilter] = useState('ALL');
   const [versionFilter, setVersionFilter] = useState('ALL');
   const [copiedKey, setCopiedKey] = useState('');
   const [changes, setChanges] = useState([]);
   const [changesLoading, setChangesLoading] = useState(false);
   const [changeSearch, setChangeSearch] = useState('');
   const [softwareCatalog, setSoftwareCatalog] = useState([]);
+  const [inventoriedMachinesList, setInventoriedMachinesList] = useState([]);
   const [softwareSummary, setSoftwareSummary] = useState({
     distinct_titles: 0,
     total_installations: 0,
@@ -1011,7 +1097,9 @@ export function InventoryView({
   const [softwareSearch, setSoftwareSearch] = useState('');
   const [softwareUnitFilter, setSoftwareUnitFilter] = useState('ALL');
   const [softwareScopeFilter, setSoftwareScopeFilter] = useState('ALL');
+  const [softwareSort, setSoftwareSort] = useState('ALPHA'); // 'ALPHA' | 'COUNT'
   const [expandedSoftwareKey, setExpandedSoftwareKey] = useState(null);
+  const [expandedSoftwareView, setExpandedSoftwareView] = useState('INSTALLED'); // 'INSTALLED' | 'MISSING'
   const [moveModal, setMoveModal] = useState({
     open: false,
     machine: null,
@@ -1057,11 +1145,15 @@ export function InventoryView({
         scope: softwareScopeFilter !== 'ALL' ? softwareScopeFilter : null,
       });
       setSoftwareCatalog(Array.isArray(res?.catalog) ? res.catalog : []);
+      setInventoriedMachinesList(
+        Array.isArray(res?.inventoried_machines_list) ? res.inventoried_machines_list : []
+      );
       if (res?.summary) {
         setSoftwareSummary(res.summary);
       }
     } catch {
       setSoftwareCatalog([]);
+      setInventoriedMachinesList([]);
     } finally {
       setSoftwareLoading(false);
     }
@@ -1073,14 +1165,26 @@ export function InventoryView({
 
   const filteredSoftwareCatalog = useMemo(() => {
     const q = softwareSearch.trim().toLowerCase();
-    if (!q) return softwareCatalog;
-    return softwareCatalog.filter((item) => {
-      const versionsText = (item.versions || []).join(' ');
-      const hostsText = (item.machines || []).map((m) => m.hostname).join(' ');
-      const hay = `${item.software_name || ''} ${item.publisher || ''} ${versionsText} ${hostsText}`.toLowerCase();
-      return hay.includes(q);
+    const list = !q
+      ? softwareCatalog
+      : softwareCatalog.filter((item) => {
+          const versionsText = (item.versions || []).join(' ');
+          const hostsText = (item.machines || []).map((m) => m.hostname).join(' ');
+          const hay = `${item.software_name || ''} ${item.publisher || ''} ${versionsText} ${hostsText}`.toLowerCase();
+          return hay.includes(q);
+        });
+    return [...list].sort((a, b) => {
+      if (softwareSort === 'COUNT') {
+        const diff = Number(b.machine_count || 0) - Number(a.machine_count || 0);
+        if (diff !== 0) return diff;
+      }
+      return fixTextEncoding(a.software_name || '').localeCompare(
+        fixTextEncoding(b.software_name || ''),
+        'pt-BR',
+        { numeric: true, sensitivity: 'base' }
+      );
     });
-  }, [softwareCatalog, softwareSearch]);
+  }, [softwareCatalog, softwareSearch, softwareSort]);
 
   // Bairros disponíveis para filtragem no Inventário
   const availableNeighborhoods = useMemo(() => {
@@ -1279,6 +1383,9 @@ export function InventoryView({
       if (chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) {
         return false;
       }
+      if (!matchesRamFilter(m, ramFilter)) return false;
+      if (!matchesDiskFilter(m, diskTypeFilter)) return false;
+      if (!matchesOsFilter(m, osFilter)) return false;
       if (versionFilter === 'OUTDATED') {
         if (!isAgentOutdated(m.agent_version, latestAgentVersion)) return false;
       } else if (versionFilter === 'CURRENT') {
@@ -1294,6 +1401,7 @@ export function InventoryView({
           m.cpu_model,
           m.model,
           m.hardware_model,
+          m.disk_type,
           m.os_version,
           m.unit_name,
           m.unit_neighborhood,
@@ -1314,6 +1422,9 @@ export function InventoryView({
     sectorFilter,
     statusFilter,
     chassisFilter,
+    ramFilter,
+    diskTypeFilter,
+    osFilter,
     versionFilter,
     search,
     latestAgentVersion,
@@ -1336,6 +1447,9 @@ export function InventoryView({
     sectorFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
     chassisFilter !== 'ALL' ||
+    ramFilter !== 'ALL' ||
+    diskTypeFilter !== 'ALL' ||
+    osFilter !== 'ALL' ||
     versionFilter !== 'ALL' ||
     search.trim().length > 0;
 
@@ -1450,6 +1564,39 @@ export function InventoryView({
     link.href = url;
     const stamp = new Date().toISOString().slice(0, 10);
     link.download = `pulso-rmm-softwares-${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+  }
+
+  function handleExportMissingSoftwareCsv(sw, missingList) {
+    const headers = ['Programa Ausente', 'Estacao', 'Unidade', 'Setor', 'IPv4', 'Status'];
+    const rows = (missingList || []).map((m) => [
+      fixTextEncoding(sw.software_name || ''),
+      m.hostname || '',
+      fixTextEncoding(m.unit_name || ''),
+      fixTextEncoding(m.sector_name || ''),
+      m.ip_address || '',
+      STATUS_META[m.health_status]?.label || m.health_status || '',
+    ]);
+    const csvLines = [
+      headers.map(sanitizeCsvCell).join(';'),
+      ...rows.map((r) => r.map(sanitizeCsvCell).join(';')),
+    ];
+    const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeSw = String(sw.software_name || 'software')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 32);
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.download = `pulso-rmm-sem-${safeSw || 'programa'}-${stamp}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1965,6 +2112,16 @@ export function InventoryView({
               <option value="USER">Perfil do usuário (AppData)</option>
             </select>
 
+            <select
+              aria-label="Ordenar lista de softwares"
+              data-fleet-software-sort="true"
+              value={softwareSort}
+              onChange={(e) => setSoftwareSort(e.target.value)}
+            >
+              <option value="ALPHA">Ordem alfabética (A → Z)</option>
+              <option value="COUNT">Mais instalados primeiro</option>
+            </select>
+
             {(softwareSearch.trim() ||
               softwareUnitFilter !== 'ALL' ||
               softwareScopeFilter !== 'ALL') && (
@@ -2023,14 +2180,26 @@ export function InventoryView({
                               Number(sw.avg_size_kb) >= 10240 ? 0 : 1
                             )} MB`
                           : '—';
+                      const installedIdSet = new Set(
+                        (sw.machines || []).map((inst) => Number(inst.machine_id))
+                      );
+                      const missingMachines = inventoriedMachinesList.filter(
+                        (im) => !installedIdSet.has(Number(im.machine_id))
+                      );
+
+                      const toggleExpandRow = () => {
+                        setExpandedSoftwareKey((prev) => {
+                          if (prev === sw.key) return null;
+                          setExpandedSoftwareView('INSTALLED');
+                          return sw.key;
+                        });
+                      };
 
                       return (
                         <React.Fragment key={sw.key}>
                           <tr
                             data-fleet-software-row="true"
-                            onClick={() =>
-                              setExpandedSoftwareKey((prev) => (prev === sw.key ? null : sw.key))
-                            }
+                            onClick={toggleExpandRow}
                             style={{ cursor: 'pointer' }}
                           >
                             <td style={{ fontWeight: 700, color: '#1E2420' }}>
@@ -2064,9 +2233,7 @@ export function InventoryView({
                                 $open={isOpen}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setExpandedSoftwareKey((prev) =>
-                                    prev === sw.key ? null : sw.key
-                                  );
+                                  toggleExpandRow();
                                 }}
                               >
                                 {isOpen ? (
@@ -2077,6 +2244,11 @@ export function InventoryView({
                                 <span className="sw-cnt">{sw.machine_count}</span>
                                 <span>{sw.machine_count === 1 ? 'estação' : 'estações'}</span>
                               </SoftwareExpandBtn>
+                              {missingMachines.length > 0 && (
+                                <div className="sub-line" style={{ maxWidth: 'none', textAlign: 'right' }}>
+                                  Falta em {missingMachines.length}
+                                </div>
+                              )}
                             </td>
                           </tr>
                           {isOpen && (
@@ -2084,55 +2256,135 @@ export function InventoryView({
                               <td colSpan={6} style={{ padding: 0 }}>
                                 <SoftwareMachinesBox>
                                   <div className="swm-head">
-                                    Instalado em {sw.machines.length}{' '}
-                                    {sw.machines.length === 1 ? 'estação' : 'estações'} — clique no hostname para abrir no Mapa 3D:
+                                    <div className="swm-tabs">
+                                      <SoftwareSubTabBtn
+                                        type="button"
+                                        data-software-view-installed="true"
+                                        $active={expandedSoftwareView === 'INSTALLED'}
+                                        onClick={() => setExpandedSoftwareView('INSTALLED')}
+                                      >
+                                        Instalado em ({sw.machines.length})
+                                      </SoftwareSubTabBtn>
+                                      <SoftwareSubTabBtn
+                                        type="button"
+                                        data-software-view-missing="true"
+                                        $warn
+                                        $active={expandedSoftwareView === 'MISSING'}
+                                        onClick={() => setExpandedSoftwareView('MISSING')}
+                                      >
+                                        Não instalado em ({missingMachines.length})
+                                      </SoftwareSubTabBtn>
+                                    </div>
+                                    {expandedSoftwareView === 'MISSING' && missingMachines.length > 0 && (
+                                      <MiniActionBtn
+                                        type="button"
+                                        onClick={() => handleExportMissingSoftwareCsv(sw, missingMachines)}
+                                        title="Exportar estações sem este programa em CSV"
+                                      >
+                                        <IconDownload size={12} />
+                                        <span>Exportar ausentes</span>
+                                      </MiniActionBtn>
+                                    )}
                                   </div>
-                                  <div className="swm-grid">
-                                    {sw.machines.map((inst, idx) => {
-                                      const stMeta =
-                                        STATUS_META[inst.health_status] || STATUS_META.OFFLINE;
-                                      return (
-                                        <SoftwareMachineCard
-                                          key={`${inst.machine_id}-${idx}`}
-                                          data-software-machine-card="true"
-                                        >
-                                          <div className="swm-left">
-                                            <button
-                                              type="button"
-                                              className="swm-host"
-                                              onClick={() => {
-                                                const fullM =
-                                                  allMachines.find(
-                                                    (m) => Number(m.id) === Number(inst.machine_id)
-                                                  ) || {
-                                                    id: inst.machine_id,
-                                                    unit_id: inst.unit_id,
-                                                    sector_id: inst.sector_id,
-                                                    hostname: inst.hostname,
-                                                  };
-                                                onOpenMachineInMap?.(fullM);
-                                              }}
-                                              title={`Abrir ${inst.hostname} no Mapa 3D`}
-                                            >
-                                              {inst.hostname}
-                                            </button>
-                                            <span className="swm-loc">
-                                              {fixTextEncoding(inst.unit_name || 'Unidade')} ·{' '}
-                                              {fixTextEncoding(inst.sector_name || 'Setor')}
-                                            </span>
-                                          </div>
-                                          <div className="swm-right">
-                                            <span className="swm-ver">
-                                              {inst.version ? `v${inst.version}` : 'Sem versão'}
-                                            </span>
-                                            <StatusBadge $bg={stMeta.bg} $color={stMeta.color}>
-                                              {stMeta.label}
-                                            </StatusBadge>
-                                          </div>
-                                        </SoftwareMachineCard>
-                                      );
-                                    })}
-                                  </div>
+                                  {expandedSoftwareView === 'INSTALLED' ? (
+                                    <div className="swm-grid">
+                                      {sw.machines.map((inst, idx) => {
+                                        const stMeta =
+                                          STATUS_META[inst.health_status] || STATUS_META.OFFLINE;
+                                        return (
+                                          <SoftwareMachineCard
+                                            key={`${inst.machine_id}-${idx}`}
+                                            data-software-machine-card="true"
+                                          >
+                                            <div className="swm-left">
+                                              <button
+                                                type="button"
+                                                className="swm-host"
+                                                onClick={() => {
+                                                  const fullM =
+                                                    allMachines.find(
+                                                      (m) => Number(m.id) === Number(inst.machine_id)
+                                                    ) || {
+                                                      id: inst.machine_id,
+                                                      unit_id: inst.unit_id,
+                                                      sector_id: inst.sector_id,
+                                                      hostname: inst.hostname,
+                                                    };
+                                                  onOpenMachineInMap?.(fullM);
+                                                }}
+                                                title={`Abrir ${inst.hostname} no Mapa 3D`}
+                                              >
+                                                {inst.hostname}
+                                              </button>
+                                              <span className="swm-loc">
+                                                {fixTextEncoding(inst.unit_name || 'Unidade')} ·{' '}
+                                                {fixTextEncoding(inst.sector_name || 'Setor')}
+                                              </span>
+                                            </div>
+                                            <div className="swm-right">
+                                              <span className="swm-ver">
+                                                {inst.version ? `v${inst.version}` : 'Sem versão'}
+                                              </span>
+                                              <StatusBadge $bg={stMeta.bg} $color={stMeta.color}>
+                                                {stMeta.label}
+                                              </StatusBadge>
+                                            </div>
+                                          </SoftwareMachineCard>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : missingMachines.length === 0 ? (
+                                    <div style={{ fontSize: '0.76rem', color: '#2D6A4F', fontWeight: 600 }}>
+                                      Todas as {inventoriedMachinesList.length} estações sincronizadas já possuem este programa instalado.
+                                    </div>
+                                  ) : (
+                                    <div className="swm-grid">
+                                      {missingMachines.map((m) => {
+                                        const stMeta =
+                                          STATUS_META[m.health_status] || STATUS_META.OFFLINE;
+                                        return (
+                                          <SoftwareMachineCard
+                                            key={`miss-${m.machine_id}`}
+                                            data-software-missing-card="true"
+                                          >
+                                            <div className="swm-left">
+                                              <button
+                                                type="button"
+                                                className="swm-host"
+                                                onClick={() => {
+                                                  const fullM =
+                                                    allMachines.find(
+                                                      (x) => Number(x.id) === Number(m.machine_id)
+                                                    ) || {
+                                                      id: m.machine_id,
+                                                      unit_id: m.unit_id,
+                                                      sector_id: m.sector_id,
+                                                      hostname: m.hostname,
+                                                    };
+                                                  onOpenMachineInMap?.(fullM);
+                                                }}
+                                                title={`Abrir ${m.hostname} no Mapa 3D`}
+                                              >
+                                                {m.hostname}
+                                              </button>
+                                              <span className="swm-loc">
+                                                {fixTextEncoding(m.unit_name || 'Unidade')} ·{' '}
+                                                {fixTextEncoding(m.sector_name || 'Setor')}
+                                              </span>
+                                            </div>
+                                            <div className="swm-right">
+                                              <span className="swm-ver" style={{ color: '#B45309' }}>
+                                                Ausente
+                                              </span>
+                                              <StatusBadge $bg={stMeta.bg} $color={stMeta.color}>
+                                                {stMeta.label}
+                                              </StatusBadge>
+                                            </div>
+                                          </SoftwareMachineCard>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
                                 </SoftwareMachinesBox>
                               </td>
                             </tr>
@@ -2252,6 +2504,45 @@ export function InventoryView({
             </select>
 
             <select
+              aria-label="Filtrar por memória RAM"
+              data-inventory-filter="ram"
+              value={ramFilter}
+              onChange={(e) => setRamFilter(e.target.value)}
+            >
+              <option value="ALL">Todas as RAMs</option>
+              <option value="LE_4">Até 4 GB RAM</option>
+              <option value="4">4 GB RAM</option>
+              <option value="8">8 GB RAM</option>
+              <option value="16">16 GB RAM</option>
+              <option value="GE_32">32 GB+ RAM</option>
+            </select>
+
+            <select
+              aria-label="Filtrar por tipo de disco"
+              data-inventory-filter="disk"
+              value={diskTypeFilter}
+              onChange={(e) => setDiskTypeFilter(e.target.value)}
+            >
+              <option value="ALL">Todos os discos</option>
+              <option value="HDD">HD / HDD</option>
+              <option value="SSD">SSD (todos)</option>
+              <option value="NVME">NVMe</option>
+            </select>
+
+            <select
+              aria-label="Filtrar por sistema operacional"
+              data-inventory-filter="os"
+              value={osFilter}
+              onChange={(e) => setOsFilter(e.target.value)}
+            >
+              <option value="ALL">Todos os sistemas</option>
+              <option value="WIN11">Windows 11</option>
+              <option value="WIN10">Windows 10</option>
+              <option value="SERVER">Windows Server</option>
+              <option value="OTHER">Legado / Outros</option>
+            </select>
+
+            <select
               aria-label="Filtrar por versão do agente"
               value={versionFilter}
               onChange={(e) => setVersionFilter(e.target.value)}
@@ -2271,6 +2562,9 @@ export function InventoryView({
                   setSectorFilter('ALL');
                   setStatusFilter('ALL');
                   setChassisFilter('ALL');
+                  setRamFilter('ALL');
+                  setDiskTypeFilter('ALL');
+                  setOsFilter('ALL');
                   setVersionFilter('ALL');
                 }}
               >

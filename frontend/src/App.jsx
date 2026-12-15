@@ -1915,6 +1915,7 @@ function DashboardApp() {
   const [energySyncNonce, setEnergySyncNonce] = useState(0);
   const [powerSyncNonce, setPowerSyncNonce] = useState(0);
   const [softwareSyncNonce, setSoftwareSyncNonce] = useState(0);
+  const [healthThresholds, setHealthThresholds] = useState(null);
   const [energyInitialSubTab, setEnergyInitialSubTab] = useState('TARIFF');
   const [energyByUnit, setEnergyByUnit] = useState({});
   const [latestDiscoveryEvent, setLatestDiscoveryEvent] = useState(null);
@@ -2113,13 +2114,14 @@ function DashboardApp() {
 
   const loadAllData = useCallback(async (token, unitId, machineId) => {
     try {
-      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes, energyRes] = await Promise.all([
+      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes, energyRes, thresholdsRes] = await Promise.all([
         rmmApi.getUnits(token),
         rmmApi.getMachines(token),
         rmmApi.getTaskCatalog(token),
         rmmApi.getAlerts(token),
         rmmApi.getNetworkDevices(token).catch(() => ({ devices: [], open_alerts: [] })),
         rmmApi.getEnergyOverview(token, { days: 30 }).catch(() => null),
+        rmmApi.getHealthThresholds(token).catch(() => null),
       ]);
       const loadedAll = machinesRes.machines || [];
       const loadedUnitMachines = loadedAll.filter(
@@ -2131,6 +2133,9 @@ function DashboardApp() {
       setAlerts(alertsRes.alerts || []);
       setNetworkDevices(netDevRes.devices || []);
       setNetworkAlerts(netDevRes.open_alerts || []);
+      if (thresholdsRes?.thresholds) {
+        setHealthThresholds(thresholdsRes.thresholds);
+      }
       if (energyRes?.by_unit) {
         const eMap = {};
         for (const u of energyRes.by_unit) eMap[Number(u.unit_id)] = u;
@@ -2456,6 +2461,11 @@ function DashboardApp() {
       },
       onPowerSchedulesUpdated: () => {
         setPowerSyncNonce((n) => n + 1);
+      },
+      onHealthThresholdsUpdated: (savedThresholds) => {
+        if (savedThresholds) setHealthThresholds(savedThresholds);
+        rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+        rmmApi.getMachines(token).then((mRes) => setAllMachines(mRes.machines || [])).catch(() => {});
       },
     });
 
@@ -3734,12 +3744,19 @@ function DashboardApp() {
                     ) : (
                       <SectorRowList>
                         {(isMultiFloorUnit ? unitFloors : [null]).map((floorGroup) => {
-                          const list =
+                          const rawList =
                             floorGroup === null
                               ? activeUnit?.sectors || []
                               : (activeUnit?.sectors || []).filter(
                                   (s) => getSectorFloorLevel(s) === floorGroup
                                 );
+                          const list = [...rawList].sort((a, b) =>
+                            fixTextEncoding(a.name || '').localeCompare(
+                              fixTextEncoding(b.name || ''),
+                              'pt-BR',
+                              { numeric: true, sensitivity: 'base' }
+                            )
+                          );
                           return (
                             <React.Fragment key={`rail-fl-${floorGroup ?? 'all'}`}>
                               {floorGroup !== null && (
@@ -4137,6 +4154,7 @@ function DashboardApp() {
               remoteSyncNonce={remoteSyncNonce}
               energySyncNonce={energySyncNonce}
               softwareSyncNonce={softwareSyncNonce}
+              healthThresholds={healthThresholds}
               onManageMachinePolicies={(targetMachine) => {
                 setSettingsInitialSection('POLICIES');
                 setPolicyTargetMachine(targetMachine || null);
@@ -4277,6 +4295,11 @@ function DashboardApp() {
                   powerSyncNonce={powerSyncNonce}
                   policyTargetMachine={policyTargetMachine}
                   onClearPolicyTarget={() => setPolicyTargetMachine(null)}
+                  healthThresholds={healthThresholds}
+                  onHealthThresholdsUpdated={(saved) => {
+                    if (saved) setHealthThresholds(saved);
+                    loadAllData(auth.token, selectedUnitId, selectedMachineId);
+                  }}
                 />
               )}
             </Suspense>

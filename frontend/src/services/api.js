@@ -573,6 +573,16 @@ export const rmmApi = {
   acknowledgeNetworkAlert(token, alertId) {
     return request(`/api/network/alerts/${alertId}/ack`, { method: 'POST', token });
   },
+  getHealthThresholds(token) {
+    return request('/api/settings/health-thresholds', { token });
+  },
+  updateHealthThresholds(token, payload) {
+    return request('/api/settings/health-thresholds', {
+      method: 'PUT',
+      token,
+      body: payload,
+    });
+  },
   // Ciclo #73: Monitoramento e Gestão de Consumo de Energia Elétrica
   getEnergyOverview(token, { days = 30, unitId = null, assetScope = 'ALL' } = {}) {
     const qs = new URLSearchParams();
@@ -754,6 +764,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onMachineSoftwareUpdated) {
     socket.on('machine:software_updated', handlers.onMachineSoftwareUpdated);
+  }
+  if (handlers.onHealthThresholdsUpdated) {
+    socket.on('settings:health_thresholds_updated', handlers.onHealthThresholdsUpdated);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

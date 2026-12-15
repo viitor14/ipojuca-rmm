@@ -18,7 +18,11 @@ const {
   createRateLimiter,
 } = require("../middlewares/auth");
 const { TASK_CATALOG, signTaskPayload } = require("../config/taskCatalog");
-const { evaluateMachineHealth } = require("../services/healthEvaluator");
+const {
+  DEFAULT_HEALTH_THRESHOLDS,
+  validateHealthThresholds,
+  evaluateMachineHealth,
+} = require("../services/healthEvaluator");
 const {
   triggerN8nIncidentWebhook,
   triggerN8nNetworkDeviceWebhook,
@@ -539,7 +543,8 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
           : Boolean(metrics.spooler_running),
     };
 
-    const evaluation = evaluateMachineHealth(sanitizedMetrics);
+    const healthThresholds = await repository.getHealthAlertThresholds();
+    const evaluation = evaluateMachineHealth(sanitizedMetrics, healthThresholds);
 
     const updatedMachine = await repository.upsertHeartbeat({
       agentUuid: String(agentUuid),
@@ -4223,6 +4228,66 @@ router.post(
     } catch (err) {
       return res.status(err.statusCode || 400).json({ error: err.message });
     }
+  }),
+);
+
+// =============================================================================
+// 21. LIMITES CONFIGURAVEIS DE ATENCAO E CRITICIDADE (CICLO #89)
+// =============================================================================
+
+router.get(
+  "/settings/health-thresholds",
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const thresholds = await repository.getHealthAlertThresholds();
+    return res.json({ thresholds, defaults: DEFAULT_HEALTH_THRESHOLDS });
+  }),
+);
+
+router.put(
+  "/settings/health-thresholds",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const validation = validateHealthThresholds(req.body || {});
+    if (!validation.ok) {
+      return res.status(400).json({ error: validation.error });
+    }
+    const saved = await repository.updateHealthAlertThresholds(validation.thresholds, req.user.id);
+    const changed = await repository.reevaluateOnlineMachinesHealth(saved);
+
+    for (const item of changed) {
+      const m = item.machine;
+      if (item.evaluation?.health_status === "CRITICAL") {
+        await repository.findOrCreateActiveAlert({
+          machineId: m.id,
+          severity: "CRITICAL",
+          metricName: item.evaluation.primary_metric,
+          message: item.evaluation.reason,
+        });
+      } else if (item.evaluation?.health_status === "NORMAL") {
+        await repository.resolveMachineAlertsIfHealthy(m.id);
+      }
+      socketHub.broadcastToDashboard("machine:updated", sanitizeMachine(m));
+    }
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      actionType: "HEALTH_THRESHOLDS_UPDATED",
+      ipAddress: req.ip,
+      details: {
+        thresholds: saved,
+        reevaluated_count: changed.length,
+      },
+    });
+
+    socketHub.broadcastToDashboard("settings:health_thresholds_updated", saved);
+    return res.json({
+      status: "updated",
+      thresholds: saved,
+      reevaluated_count: changed.length,
+    });
   }),
 );
 

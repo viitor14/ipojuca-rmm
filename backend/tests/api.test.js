@@ -5334,3 +5334,102 @@ test('45. Ciclo #87: Remoção reversível para Revogados, reativação pelo ADM
   });
   assert.equal(afterPermDiag.status, 404);
 });
+
+test('46. Ciclo #89: Limites configuráveis de criticidade (reavaliação imediata + RBAC), e lista de estações inventariadas em softwares (CA-242 a CA-249)', async () => {
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+
+  // 1. Consulta padrões iniciais via GET /api/settings/health-thresholds
+  const defRes = await requestJson('GET', '/api/settings/health-thresholds', { headers: techHdr });
+  assert.equal(defRes.status, 200);
+  assert.equal(defRes.data.thresholds.ram_critical_pct, 95);
+  assert.equal(defRes.data.thresholds.ram_warning_pct, 85);
+
+  // 2. Provisiona estação online com 88% de uso de RAM (no padrão 85/95 fica WARNING)
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    headers: {
+      'X-Agent-Uuid': 'agt-thresh-c89-01',
+      'X-Agent-Token': 'tok-thresh-c89-01-secret',
+      'X-Enrollment-Key': env.agentEnrollmentKey,
+    },
+    body: {
+      agent_uuid: 'agt-thresh-c89-01',
+      agent_version: '2.15.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: {
+        hostname: 'PC-RAM-88-C89',
+        ip_address: '10.89.1.15',
+        ram_total_mb: 4096,
+        disk_type: 'HDD',
+        os_version: 'Windows 10 Pro',
+      },
+      metrics: { cpu_usage_pct: 25, ram_usage_pct: 88, disk_usage_pct: 40, temperature_c: 45 },
+      installed_software: [
+        { software_name: 'Zoom Workplace', version: '6.2.0', publisher: 'Zoom Video Communications', install_scope: 'MACHINE' },
+      ],
+    },
+  });
+  assert.equal(hb.status, 200);
+  assert.equal(hb.data.health_status, 'WARNING');
+  const mId = hb.data.machine_id;
+
+  try {
+    // 3. TECH_N1 NÃO pode alterar limites (403)
+    const techPut = await requestJson('PUT', '/api/settings/health-thresholds', {
+      headers: techHdr,
+      body: { ...defRes.data.defaults, ram_warning_pct: 75, ram_critical_pct: 85 },
+    });
+    assert.equal(techPut.status, 403);
+
+    // 4. ADMIN_N2 enviando warning >= critical recebe 400
+    const badPut = await requestJson('PUT', '/api/settings/health-thresholds', {
+      headers: adminHdr,
+      body: { ...defRes.data.defaults, ram_warning_pct: 90, ram_critical_pct: 85 },
+    });
+    assert.equal(badPut.status, 400);
+
+    // 5. ADMIN_N2 altera limite crítico de RAM para 85% -> reavalia PC-RAM-88-C89 imediatamente para CRITICAL
+    const okPut = await requestJson('PUT', '/api/settings/health-thresholds', {
+      headers: adminHdr,
+      body: { ...defRes.data.defaults, ram_warning_pct: 75, ram_critical_pct: 85 },
+    });
+    assert.equal(okPut.status, 200);
+    assert.equal(okPut.data.thresholds.ram_critical_pct, 85);
+    assert.ok(okPut.data.reevaluated_count >= 1);
+
+    const afterDiag = await requestJson('GET', `/api/machines/${mId}/diagnostics`, { headers: adminHdr });
+    assert.equal(afterDiag.status, 200);
+    assert.equal(afterDiag.data.machine.health_status, 'CRITICAL');
+    assert.ok(repository.auditLogs.some((l) => l.action_type === 'HEALTH_THRESHOLDS_UPDATED'));
+
+    // 6. Heartbeat subsequente já aplica o limite salvo (85%) automaticamente
+    const hb2 = await requestJson('POST', '/api/heartbeat', {
+      headers: {
+        'X-Agent-Uuid': 'agt-thresh-c89-01',
+        'X-Agent-Token': 'tok-thresh-c89-01-secret',
+      },
+      body: {
+        agent_uuid: 'agt-thresh-c89-01',
+        agent_version: '2.15.0-native-exe',
+        inventory: { hostname: 'PC-RAM-88-C89', ip_address: '10.89.1.15' },
+        metrics: { cpu_usage_pct: 25, ram_usage_pct: 86, disk_usage_pct: 40, temperature_c: 45 },
+      },
+    });
+    assert.equal(hb2.status, 200);
+    assert.equal(hb2.data.health_status, 'CRITICAL');
+
+    // 7. GET /api/inventory/software expõe inventoried_machines_list com estações ativas sincronizadas
+    const fleetSw = await requestJson('GET', '/api/inventory/software', { headers: techHdr });
+    assert.equal(fleetSw.status, 200);
+    assert.ok(Array.isArray(fleetSw.data.inventoried_machines_list));
+    assert.ok(fleetSw.data.inventoried_machines_list.some((m) => m.hostname === 'PC-RAM-88-C89'));
+  } finally {
+    await requestJson('PUT', '/api/settings/health-thresholds', {
+      headers: adminHdr,
+      body: defRes.data.defaults,
+    });
+  }
+});

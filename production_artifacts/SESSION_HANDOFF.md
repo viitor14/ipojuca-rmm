@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #88 — 2026-12-15)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #89 — 2026-12-15)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #88 — Navegação Direta ao Clicar no Nome do PC na Trilha de Auditoria + Ciclo #87 Remoção Reversível para `Revogados` + Ciclo #86 Inventário de Softwares (`v2.15.0-native-exe` OTA) + Ciclo #85 Persistência Unidades/Setores publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #89 — Filtros de Especificações de Hardware + Limites Configuráveis de Criticidade (Migration #25) + Estações sem Software em `Inventário → Softwares` + Ordenação Alfabética de Programas e Setores no Mapa + Ciclo #88 Navegação Auditoria + Ciclo #87 Remoção Reversível para `Revogados` + Ciclo #86 Inventário de Softwares (`v2.15.0-native-exe` OTA) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -66,7 +66,7 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `24` (`14_remote_access_rustdesk.sql` a `24_installed_software_inventory.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations` e auto-migração idempotente no boot (`ensureMysqlSeedData()`). Volume persistente Docker `recordings_data:/var/lib/pulso-rmm/recordings` em `docker-compose.yml` e `ffmpeg` nativo no `backend/Dockerfile`.
+   - Migrations `02` a `25` (`14_remote_access_rustdesk.sql` a `25_health_alert_thresholds.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations` e auto-migração idempotente no boot (`ensureMysqlSeedData()`). Volume persistente Docker `recordings_data:/var/lib/pulso-rmm/recordings` em `docker-compose.yml` e `ffmpeg` nativo no `backend/Dockerfile`.
 5. **Frontend Multimódulo, Ativos de Rede & Sonda Local, Acesso Remoto 1 Clique, Políticas & Categorias Editáveis, Digital Twin 3D ArchViz PBR Otimizado, Painel NOC e Central de Mensagens (`frontend/src/` — Ciclo #72):**
    - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
    - **Monitoramento e Controle de Ativos de Rede (`Ciclo #72` — publicado em `origin/main`):** sub-aba **`Inventário → Ativos de Rede`** (`NetworkDevicesView.jsx`) com 5 KPIs, busca/filtros, descoberta assistida `/24` na LAN com promoção 1-clique, configurador de Sonda Local (`AUTO`/`PINNED`), **Drawer de Diagnóstico** (`NetworkDeviceDrawer.jsx` com barras de toner/páginas, grade visual de portas UP/DOWN do switch, painel elétrico do nobreak, histórico, `Testar agora`, `Abrir PC Sonda` e `Modo manutenção`), renderização no **Digital Twin 3D** (`NetworkDeviceModel.jsx`), badges no **Painel NOC** (`NetworkOverviewView.jsx`) e alertas em `MonitoringAuditView.jsx` + **n8n / WhatsApp**.
@@ -79,10 +79,10 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #88 — Navegação Direta na Auditoria, Ciclo #87 — Remoção Reversível para Revogados & Ciclo #86 — Softwares):**
-   - `npm --prefix backend test`: **45/45 aprovados** (`fail 0`, `11,80s`).
+6. **Qualidade & Segurança Verificados (Ciclo #89 — Filtros Hardware, Limites Configuráveis, Softwares Ausentes e Ordenação A→Z; Ciclo #88 — Auditoria):**
+   - `npm --prefix backend test`: **46/46 aprovados** (`fail 0`, `8,99s`), incluindo Teste #46 (limites configuráveis de CPU/RAM/Disco/Temp/Spooler com reavaliação imediata de estações online e RBAC `ADMIN_N2`, além de `inventoried_machines_list` em `GET /api/inventory/software`).
    - `npm --prefix frontend run build`: **APROVADO** (`690` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless Ciclo #88 (`qa_ciclo88_audit_host_click.mjs`): **`QA_CICLO88_ALL_PASS`** (botão `Filtrar`, aviso claro para estações revogadas/excluídas e clique direto no hostname ativo abrindo o Mapa 3D + Inspetor Lateral, `overflowX = 0` em `1440×900`, `1280×760` e `390×844`).
+   - E2E Chrome Headless Ciclo #89 (`qa_ciclo89_filters_thresholds_missing_sw.mjs`): **`QA_CICLO89_ALL_PASS`** (setores do Mapa em `A→Z`, filtros RAM `4GB` / `HDD` / `Windows 10`, lista de softwares `A→Z`, aba `Não instalado em (1)` e reconfiguração ao vivo de RAM crítica para `85%`, `overflowX = 0` em `1440×900`, `1280×760` e `390×844`).
    - `IpojucaRMM-Setup.exe --test-software`, `--test-recording`, `--test-remote`, `--test-policy` e `--test-probe`: **5/5 OK (`exit 0`)** (`v2.15.0.0`, `286.720 B`).
 
 ---

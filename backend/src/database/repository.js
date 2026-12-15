@@ -8,6 +8,11 @@ const {
   diffInventory,
 } = require('../services/hardwareIdentity');
 const {
+  DEFAULT_HEALTH_THRESHOLDS,
+  normalizeHealthThresholds,
+  evaluateMachineHealth,
+} = require('../services/healthEvaluator');
+const {
   POLICY_CATEGORY_MAP,
   getDefaultPolicyCategories,
   normalizeStoredCategoryRow,
@@ -584,6 +589,8 @@ class RmmRepository {
     this.nextPowerEventId = 1;
     // Ciclo #86: Inventário de Softwares Instalados por Estação
     this.machineInstalledSoftware = new Map();
+    // Ciclo #89: Limites Configuráveis de Atenção e Criticidade
+    this.healthThresholds = { ...DEFAULT_HEALTH_THRESHOLDS };
 
     const seedUsers = [];
     if (env.seedPasswords?.admin) {
@@ -961,6 +968,22 @@ class RmmRepository {
         INDEX idx_mis_machine (machine_id, software_name),
         INDEX idx_mis_name_pub (software_name, publisher)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      // Ciclo #89: limites configuráveis de criticidade e alertas de saúde
+      `CREATE TABLE IF NOT EXISTS health_alert_thresholds (
+        id TINYINT UNSIGNED PRIMARY KEY DEFAULT 1,
+        cpu_warning_pct TINYINT UNSIGNED NOT NULL DEFAULT 80,
+        cpu_critical_pct TINYINT UNSIGNED NOT NULL DEFAULT 95,
+        ram_warning_pct TINYINT UNSIGNED NOT NULL DEFAULT 85,
+        ram_critical_pct TINYINT UNSIGNED NOT NULL DEFAULT 95,
+        disk_warning_pct TINYINT UNSIGNED NOT NULL DEFAULT 85,
+        disk_critical_pct TINYINT UNSIGNED NOT NULL DEFAULT 95,
+        temp_warning_c TINYINT UNSIGNED NOT NULL DEFAULT 75,
+        temp_critical_c TINYINT UNSIGNED NOT NULL DEFAULT 85,
+        alert_on_spooler_stopped TINYINT(1) NOT NULL DEFAULT 1,
+        updated_by_user_id INT NULL DEFAULT NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `INSERT IGNORE INTO health_alert_thresholds (id) VALUES (1)`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -10509,10 +10532,11 @@ class RmmRepository {
   }
 
   async listFleetInstalledSoftware({ unitId = null, sectorId = null, scope = null, search = '' } = {}) {
-    const machines = await this.listMachines({
+    const allMatching = await this.listMachines({
       unitId: unitId ? Number(unitId) : undefined,
       sectorId: sectorId ? Number(sectorId) : undefined,
     });
+    const machines = allMatching.filter((m) => !Number(m.is_revoked));
     const machineById = new Map(machines.map((m) => [Number(m.id), m]));
     const cleanScope =
       scope && ['MACHINE', 'USER'].includes(String(scope).trim().toUpperCase())
@@ -10639,6 +10663,25 @@ class RmmRepository {
 
     const totalInstallations = catalog.reduce((acc, item) => acc + item.install_count, 0);
 
+    const inventoriedMachinesList = machines
+      .filter((m) => inventoriedMachineIds.has(Number(m.id)))
+      .map((m) => ({
+        machine_id: Number(m.id),
+        hostname: m.hostname,
+        unit_id: m.unit_id,
+        unit_name: m.unit_name,
+        sector_id: m.sector_id,
+        sector_name: m.sector_name,
+        health_status: m.health_status,
+        ip_address: m.ip_address,
+      }))
+      .sort((a, b) =>
+        String(a.hostname || '').localeCompare(String(b.hostname || ''), 'pt-BR', {
+          numeric: true,
+          sensitivity: 'base',
+        })
+      );
+
     return {
       summary: {
         distinct_titles: catalog.length,
@@ -10647,8 +10690,105 @@ class RmmRepository {
         total_machines: machines.length,
         user_scope_installations: userScopeInstallations,
       },
+      inventoried_machines_list: inventoriedMachinesList,
       catalog,
     };
+  }
+
+  // ===========================================================================
+  // CICLO #89 — LIMITES CONFIGURÁVEIS DE ATENÇÃO E CRITICIDADE (CPU/RAM/DISCO/TEMP)
+  // ===========================================================================
+
+  async getHealthAlertThresholds() {
+    if (this.mode === 'mysql') {
+      try {
+        const [[row]] = await this.pool.query(
+          'SELECT * FROM health_alert_thresholds WHERE id = 1 LIMIT 1'
+        );
+        if (row) return normalizeHealthThresholds(row);
+      } catch {
+        // Retorna padrão caso tabela ainda esteja pendente
+      }
+      return { ...DEFAULT_HEALTH_THRESHOLDS };
+    }
+    return normalizeHealthThresholds(this.healthThresholds);
+  }
+
+  async updateHealthAlertThresholds(payload = {}, userId = null) {
+    const normalized = normalizeHealthThresholds(payload);
+    if (this.mode === 'mysql') {
+      await this.pool.execute(
+        `INSERT INTO health_alert_thresholds
+           (id, cpu_warning_pct, cpu_critical_pct, ram_warning_pct, ram_critical_pct,
+            disk_warning_pct, disk_critical_pct, temp_warning_c, temp_critical_c,
+            alert_on_spooler_stopped, updated_by_user_id)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           cpu_warning_pct = VALUES(cpu_warning_pct),
+           cpu_critical_pct = VALUES(cpu_critical_pct),
+           ram_warning_pct = VALUES(ram_warning_pct),
+           ram_critical_pct = VALUES(ram_critical_pct),
+           disk_warning_pct = VALUES(disk_warning_pct),
+           disk_critical_pct = VALUES(disk_critical_pct),
+           temp_warning_c = VALUES(temp_warning_c),
+           temp_critical_c = VALUES(temp_critical_c),
+           alert_on_spooler_stopped = VALUES(alert_on_spooler_stopped),
+           updated_by_user_id = VALUES(updated_by_user_id),
+           updated_at = NOW()`,
+        [
+          normalized.cpu_warning_pct,
+          normalized.cpu_critical_pct,
+          normalized.ram_warning_pct,
+          normalized.ram_critical_pct,
+          normalized.disk_warning_pct,
+          normalized.disk_critical_pct,
+          normalized.temp_warning_c,
+          normalized.temp_critical_c,
+          normalized.alert_on_spooler_stopped ? 1 : 0,
+          userId ? Number(userId) : null,
+        ]
+      );
+      return this.getHealthAlertThresholds();
+    }
+    this.healthThresholds = { ...normalized };
+    return { ...this.healthThresholds };
+  }
+
+  async reevaluateOnlineMachinesHealth(thresholds) {
+    const t = normalizeHealthThresholds(thresholds);
+    const changed = [];
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.query(
+        `SELECT id, cpu_usage_pct, ram_usage_pct, disk_usage_pct, temperature_c,
+                spooler_running, health_status, is_revoked
+           FROM machines
+          WHERE COALESCE(is_revoked, 0) = 0 AND health_status <> 'OFFLINE'`
+      );
+      for (const m of rows) {
+        const evalRes = evaluateMachineHealth(m, t);
+        if (evalRes.health_status !== m.health_status) {
+          await this.pool.execute('UPDATE machines SET health_status = ? WHERE id = ?', [
+            evalRes.health_status,
+            m.id,
+          ]);
+          const refreshed = await this.findMachineById(m.id);
+          if (refreshed) changed.push({ machine: refreshed, evaluation: evalRes });
+        }
+      }
+      return changed;
+    }
+
+    for (const m of this.machines) {
+      if (Number(m.is_revoked) || m.health_status === 'OFFLINE') continue;
+      const evalRes = evaluateMachineHealth(m, t);
+      if (evalRes.health_status !== m.health_status) {
+        m.health_status = evalRes.health_status;
+        m.updated_at = new Date().toISOString();
+        const refreshed = await this.findMachineById(m.id);
+        if (refreshed) changed.push({ machine: refreshed, evaluation: evalRes });
+      }
+    }
+    return changed;
   }
 }
 

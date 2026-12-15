@@ -1599,3 +1599,38 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MonitoringAuditView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@designer`):** **100% APROVADO (`45/45` + `QA_CICLO88_ALL_PASS`)**.
+
+---
+
+## Ciclo #89 — Filtros de Especificações de Hardware, Limites Configuráveis de Criticidade, Softwares Ausentes e Ordenação Alfabética (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-15  
+**Ambiente:** Suíte automatizada backend (`46/46` testes, `fail 0`, `8,99s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless multi-viewport (`qa_ciclo89_filters_thresholds_missing_sw.mjs`) em `1440×900`, `1280×760` e `390×844` com inspeção visual real (`ciclo89_hardware_filters.png`, `ciclo89_software_missing.png`, `ciclo89_alert_thresholds.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-242` a `CA-249`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-242** | Filtros de hardware em `Inventário → Computadores` (Memória RAM `Até 4GB`/`4GB`/`8GB`/`16GB`/`32GB+`, Disco `HDD`/`SSD`/`NVMe` e Sistema `Win 11`/`Win 10`/`Server`) | Chrome E2E (`HW_FILTERS_CHECK`) + inspeção visual (`ciclo89_hardware_filters.png`) | Combinação `4 GB RAM + HD/HDD + Windows 10` isolou exatamente `PC-4GB-HDD-01` | **APROVADO** |
+| **CA-243** | Migration `25_health_alert_thresholds.sql` e tabela `health_alert_thresholds` com padrões compatíveis (`80/95` CPU, `85/95` RAM/Disco, `75/85` Temp, Spooler `1`) | Revisão SQL UTF-8 LF + `deploy_rmm_update.sh` + `ensureMysqlSeedData()` | Tabela criada de forma idempotente com registro `id = 1` | **APROVADO** |
+| **CA-244** | `GET/PUT /api/settings/health-thresholds` (`ADMIN_N2`) valida `Atenção < Crítico` (`400` inválido, `403` `TECH_N1`), persiste, audita `HEALTH_THRESHOLDS_UPDATED` e reavalia máquinas online na hora | Teste #46 (`api.test.js`) | Baixar RAM crítica para `85%` promoveu estação `88% RAM` de `WARNING` para `CRITICAL` imediatamente | **APROVADO** |
+| **CA-245** | Nova seção `Configurações → Alertas e limites` permite configurar limites, restaurar padrões e refletir cores dinâmicas no `DiagnosticDrawer` | Chrome E2E (`THRESHOLDS_SAVED`, `PC1_AFTER_THRESHOLD`) + `ciclo89_alert_thresholds.png` | Alteração para `75% / 85%` salvou em tempo real e atualizou `PC-4GB-HDD-01` para `Crítico` | **APROVADO** |
+| **CA-246** | Catálogo `Inventário → Softwares` exibe aba **`Não instalado em (Y)`** com estações ativas sincronizadas sem o programa e exportação CSV de ausentes | Teste #46 (`inventoried_machines_list`) + Chrome E2E (`SW_MISSING_CHECK`) + `ciclo89_software_missing.png` | `Google Chrome` expandido em `Não instalado em (1)` listou exatamente `PC-8GB-SSD-03` | **APROVADO** |
+| **CA-247** | Lista de programas (`Inventário → Softwares` e `Inspetor → Programas`) ordenada alfabeticamente (`A → Z`, `pt-BR`) por padrão | Chrome E2E (`SW_ALPHA_ORDER`) | `["7-Zip 24.08","Adobe Acrobat Reader","AnyDesk","Google Chrome","Zoom Workplace"]` | **APROVADO** |
+| **CA-248** | Lista lateral de **Setores** na aba `Mapa` ordenada alfabeticamente (`A → Z`, `pt-BR`), preservando agrupamento por pavimento | Chrome E2E (`MAP_SECTORS_ORDER`) | `["Consultório Médico 01","Coordenação / Enfermagem","Farmácia e Vacinação","Recepção e Triagem"]` | **APROVADO** |
+| **CA-249** | Zero regressão, build limpo e zero overflow horizontal em `1440×900`, `1280×760` e `390×844` | `46/46` backend PASS + `vite build` + Chrome E2E | **46/46 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0` nas 3 resoluções, `QA_CICLO89_ALL_PASS` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/25_health_alert_thresholds.sql`
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/services/healthEvaluator.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/App.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/SettingsView.jsx`
+- `frontend/src/components/InventoryView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@dba` + `@security`):** **100% APROVADO (`46/46` + `QA_CICLO89_ALL_PASS`)**.

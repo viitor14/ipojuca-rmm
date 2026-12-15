@@ -2465,6 +2465,7 @@ export function DiagnosticDrawer({
   remoteSyncNonce = 0,
   energySyncNonce = 0,
   softwareSyncNonce = 0,
+  healthThresholds = null,
   onManageMachinePolicies = null,
   onOpenRemoteSettings = null,
   onOpenMachineAudit = null,
@@ -3474,59 +3475,73 @@ export function DiagnosticDrawer({
           {(collapsed || activeTab === "DIAG") && (
             <>
               <MetricsStrip>
-                <MetricCell $tone={metricToneColor(displayCpu, 80, 92)}>
-                  <span className="m-lbl">CPU</span>
-                  <span className="m-val">{displayCpu.toFixed(0)}%</span>
-                  <div className="m-track">
-                    <i
-                      style={{
-                        width: `${Math.min(100, displayCpu)}%`,
-                        background: metricBarColor(displayCpu, 80, 92),
-                      }}
-                    />
-                  </div>
-                </MetricCell>
+                {(() => {
+                  const cpuWarn = healthThresholds?.cpu_warning_pct ?? 80;
+                  const cpuCrit = healthThresholds?.cpu_critical_pct ?? 95;
+                  const ramWarn = healthThresholds?.ram_warning_pct ?? 85;
+                  const ramCrit = healthThresholds?.ram_critical_pct ?? 95;
+                  const diskWarn = healthThresholds?.disk_warning_pct ?? 85;
+                  const diskCrit = healthThresholds?.disk_critical_pct ?? 95;
+                  const tempWarn = healthThresholds?.temp_warning_c ?? 75;
+                  const tempCrit = healthThresholds?.temp_critical_c ?? 85;
+                  return (
+                    <>
+                      <MetricCell $tone={metricToneColor(displayCpu, cpuWarn, cpuCrit)}>
+                        <span className="m-lbl">CPU</span>
+                        <span className="m-val">{displayCpu.toFixed(0)}%</span>
+                        <div className="m-track">
+                          <i
+                            style={{
+                              width: `${Math.min(100, displayCpu)}%`,
+                              background: metricBarColor(displayCpu, cpuWarn, cpuCrit),
+                            }}
+                          />
+                        </div>
+                      </MetricCell>
 
-                <MetricCell $tone={metricToneColor(displayRam, 80, 92)}>
-                  <span className="m-lbl">RAM</span>
-                  <span className="m-val">{displayRam.toFixed(0)}%</span>
-                  <div className="m-track">
-                    <i
-                      style={{
-                        width: `${Math.min(100, displayRam)}%`,
-                        background: metricBarColor(displayRam, 80, 92, theme.colors.brandPrimaryLight),
-                      }}
-                    />
-                  </div>
-                </MetricCell>
+                      <MetricCell $tone={metricToneColor(displayRam, ramWarn, ramCrit)}>
+                        <span className="m-lbl">RAM</span>
+                        <span className="m-val">{displayRam.toFixed(0)}%</span>
+                        <div className="m-track">
+                          <i
+                            style={{
+                              width: `${Math.min(100, displayRam)}%`,
+                              background: metricBarColor(displayRam, ramWarn, ramCrit, theme.colors.brandPrimaryLight),
+                            }}
+                          />
+                        </div>
+                      </MetricCell>
 
-                <MetricCell $tone={metricToneColor(displayDisk, 82, 92)}>
-                  <span className="m-lbl">Disco</span>
-                  <span className="m-val">{displayDisk.toFixed(0)}%</span>
-                  <div className="m-track">
-                    <i
-                      style={{
-                        width: `${Math.min(100, displayDisk)}%`,
-                        background: metricBarColor(displayDisk, 82, 92, theme.colors.status.OFFLINE),
-                      }}
-                    />
-                  </div>
-                </MetricCell>
+                      <MetricCell $tone={metricToneColor(displayDisk, diskWarn, diskCrit)}>
+                        <span className="m-lbl">Disco</span>
+                        <span className="m-val">{displayDisk.toFixed(0)}%</span>
+                        <div className="m-track">
+                          <i
+                            style={{
+                              width: `${Math.min(100, displayDisk)}%`,
+                              background: metricBarColor(displayDisk, diskWarn, diskCrit, theme.colors.status.OFFLINE),
+                            }}
+                          />
+                        </div>
+                      </MetricCell>
 
-                <MetricCell $tone={displayTemp > 0 ? metricToneColor(displayTemp, 75, 85) : theme.colors.textMuted}>
-                  <span className="m-lbl">Temp.</span>
-                  <span className="m-val">
-                    {displayTemp > 0 ? `${displayTemp.toFixed(0)}°C` : "N/D"}
-                  </span>
-                  <div className="m-track">
-                    <i
-                      style={{
-                        width: `${displayTemp > 0 ? Math.min(100, (displayTemp / 95) * 100) : 0}%`,
-                        background: metricBarColor(displayTemp, 75, 85, theme.colors.brandPrimaryLight),
-                      }}
-                    />
-                  </div>
-                </MetricCell>
+                      <MetricCell $tone={displayTemp > 0 ? metricToneColor(displayTemp, tempWarn, tempCrit) : theme.colors.textMuted}>
+                        <span className="m-lbl">Temp.</span>
+                        <span className="m-val">
+                          {displayTemp > 0 ? `${displayTemp.toFixed(0)}°C` : "N/D"}
+                        </span>
+                        <div className="m-track">
+                          <i
+                            style={{
+                              width: `${displayTemp > 0 ? Math.min(100, (displayTemp / 95) * 100) : 0}%`,
+                              background: metricBarColor(displayTemp, tempWarn, tempCrit, theme.colors.brandPrimaryLight),
+                            }}
+                          />
+                        </div>
+                      </MetricCell>
+                    </>
+                  );
+                })()}
               </MetricsStrip>
 
               {isOffline && (
@@ -4304,13 +4319,22 @@ export function DiagnosticDrawer({
             const systemCount = rawItems.filter((it) => it.install_scope !== "USER").length;
             const userCount = rawItems.filter((it) => it.install_scope === "USER").length;
             const q = softwareSearch.trim().toLowerCase();
-            const visibleSoftware = rawItems.filter((it) => {
-              if (softwareScopeFilter === "MACHINE" && it.install_scope === "USER") return false;
-              if (softwareScopeFilter === "USER" && it.install_scope !== "USER") return false;
-              if (!q) return true;
-              const hay = `${it.software_name || ""} ${it.publisher || ""} ${it.version || ""}`.toLowerCase();
-              return hay.includes(q);
-            });
+            const visibleSoftware = rawItems
+              .filter((it) => {
+                if (softwareScopeFilter === "MACHINE" && it.install_scope === "USER") return false;
+                if (softwareScopeFilter === "USER" && it.install_scope !== "USER") return false;
+                if (!q) return true;
+                const hay = `${it.software_name || ""} ${it.publisher || ""} ${it.version || ""}`.toLowerCase();
+                return hay.includes(q);
+              })
+              .slice()
+              .sort((a, b) =>
+                fixTextEncoding(a.software_name || "").localeCompare(
+                  fixTextEncoding(b.software_name || ""),
+                  "pt-BR",
+                  { numeric: true, sensitivity: "base" }
+                )
+              );
             const updatedLabel = (() => {
               const ts = softwareState.updatedAt || machine.software_updated_at;
               if (!ts) return null;
