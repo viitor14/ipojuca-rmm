@@ -1945,7 +1945,7 @@ class RmmRepository {
       );
       const [sectors] = await this.pool.query('SELECT * FROM sectors ORDER BY id ASC');
       const [machines] = await this.pool.query(
-        'SELECT id, unit_id, health_status, last_seen_at FROM machines'
+        'SELECT id, unit_id, health_status, last_seen_at FROM machines WHERE COALESCE(is_revoked, 0) = 0'
       );
 
       return units.map((u) => {
@@ -1960,7 +1960,7 @@ class RmmRepository {
     }
 
     return this.units.map((u) => {
-      const unitMachines = this.machines.filter((m) => m.unit_id === u.id);
+      const unitMachines = this.machines.filter((m) => m.unit_id === u.id && !Number(m.is_revoked));
       return {
         ...u,
         neighborhood: sanitizeNeighborhood(u.neighborhood),

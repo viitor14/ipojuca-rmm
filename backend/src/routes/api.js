@@ -2081,30 +2081,78 @@ router.post("/agent/disconnect", requireAgentAuth, asyncHandler(async (req, res)
   return res.json({ status: "offline", agent_uuid: req.machine.agent_uuid });
 }));
 
-// 12.2. Exclusão de Máquina Cadastrada (Limpeza administrativa de estações)
+// 12.2. Exclusão de Máquina Cadastrada (Padrão reversível para Revogados; definitiva restrita a ADMIN_N2 com ?permanent=true)
 router.delete(
   "/machines/:id",
   requireAuth,
   requireRole(["TECH_N1", "ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     const machineId = Number(req.params.id);
+    const permanent =
+      String(req.query?.permanent ?? req.body?.permanent ?? "").toLowerCase() === "true" ||
+      req.body?.permanent === true;
+
+    if (permanent) {
+      if (req.user.role !== "ADMIN_N2") {
+        return res.status(403).json({
+          error: "Exclusão definitiva de estação é restrita a administradores (Admin N2).",
+        });
+      }
+      const existing = await repository.findMachineById(machineId);
+      const removed = await repository.deleteMachineById(machineId);
+      if (!removed) {
+        return res.status(404).json({ error: "Computador não encontrado." });
+      }
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        machineId,
+        actionType: "MACHINE_DELETED",
+        ipAddress: req.ip,
+        details: {
+          hostname: existing?.hostname || null,
+          agent_uuid: existing?.agent_uuid || null,
+          permanent: true,
+        },
+      });
+      socketHub.broadcastToDashboard("machine:deleted", { id: machineId });
+      return res.json({ status: "deleted", permanent: true, id: machineId });
+    }
+
     const existing = await repository.findMachineById(machineId);
-    const removed = await repository.deleteMachineById(machineId);
-    if (!removed) {
+    if (!existing) {
       return res.status(404).json({ error: "Computador não encontrado." });
     }
+
+    const updated = await repository.setMachineRevoked(machineId, true);
+    if (!updated) {
+      return res.status(404).json({ error: "Computador não encontrado." });
+    }
+
+    socketHub.disconnectAgentByMachineId(machineId);
+    pendingTasksByAgent.delete(updated.agent_uuid);
+
     await repository.recordAuditLog({
       userId: req.user.id,
-      machineId,
-      actionType: "MACHINE_DELETED",
+      machineId: updated.id,
+      actionType: "MACHINE_REMOVED_TO_REVOKED",
       ipAddress: req.ip,
       details: {
-        hostname: existing?.hostname || null,
-        agent_uuid: existing?.agent_uuid || null,
+        hostname: updated.hostname,
+        agent_uuid: updated.agent_uuid,
+        reason: String(
+          req.body?.reason || "Removida do painel (enviada para Revogados)",
+        ).slice(0, 200),
       },
     });
-    socketHub.broadcastToDashboard("machine:deleted", { id: machineId });
-    return res.json({ status: "deleted", id: machineId });
+
+    const safeUpdated = sanitizeMachine(updated);
+    socketHub.broadcastToDashboard("machine:updated", safeUpdated);
+    return res.json({
+      status: "revoked",
+      permanent: false,
+      id: machineId,
+      machine: safeUpdated,
+    });
   }),
 );
 

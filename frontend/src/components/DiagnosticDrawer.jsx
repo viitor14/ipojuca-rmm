@@ -4912,15 +4912,15 @@ export function DiagnosticDrawer({
           >
             <ModalHead>
               <div className="mh-left">
-                <ModalIconTile $tone="danger">
+                <ModalIconTile $tone="warning">
                   <IconTrash size={18} />
                 </ModalIconTile>
                 <div className="mh-copy">
-                  <h3>Remover equipamento do painel</h3>
+                  <h3>Remover estação do painel</h3>
                   <div className="m-sub">
-                    <span>Ação permanente</span>
+                    <span>Remoção reversível</span>
                     <span>·</span>
-                    <span>Registrada na auditoria</span>
+                    <span>Movida para Inventário → Revogados</span>
                   </div>
                 </div>
               </div>
@@ -4950,9 +4950,10 @@ export function DiagnosticDrawer({
               </div>
             </TargetSummaryStrip>
 
-            <ModalNotice $tone="danger">
-              Esta ação remove permanentemente o cadastro, o histórico de telemetria e as mensagens
-              desta estação do painel.
+            <ModalNotice $tone="warning">
+              Esta estação sairá do Mapa 3D e do Painel Rede, mas permanecerá salva em{" "}
+              <strong>Inventário → Computadores → Revogados</strong>. Um Admin N2 poderá reativá-la a
+              qualquer momento ou excluí-la definitivamente.
             </ModalNotice>
 
             <ModalFooterRow>
@@ -4968,12 +4969,13 @@ export function DiagnosticDrawer({
                 <ModalBtn
                   type="button"
                   $variant="danger"
+                  data-drawer-confirm-remove="true"
                   onClick={async () => {
                     setDeleteConfirmOpen(false);
                     if (onDeleteMachine) await onDeleteMachine(machine.id);
                   }}
                 >
-                  Confirmar remoção
+                  Mover para Revogados
                 </ModalBtn>
               </div>
             </ModalFooterRow>

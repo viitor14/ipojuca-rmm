@@ -1549,3 +1549,32 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/InventoryView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`44/44` + `5/5` C# Self-Tests + `QA_CICLO86_ALL_PASS`)**.
+
+---
+
+## Ciclo #87 — Remoção Reversível de Estações para "Revogados" & Exclusão Definitiva Restrita ao `ADMIN_N2` (`@lead` + `@pm` + `@security` + `@dba` + `@designer` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-15  
+**Ambiente:** Suíte automatizada backend (`45/45` testes, `fail 0`, `17,83s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless multi-viewport (`qa_ciclo87_reversible_remove.mjs`) em `1440×900`, `1280×760` e `390×844` com inspeção visual real (`ciclo87_inventory_revoked.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-232` a `CA-237`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-232** | `DELETE /api/machines/:id` (sem `?permanent=true`) move a estação para quarentena (`is_revoked = 1`, `OFFLINE`), preserva histórico/softwares e grava auditoria `MACHINE_REMOVED_TO_REVOKED` | Teste #45 (`api.test.js`) | `status: "revoked"`, `permanent: false`, máquina preservada em `GET /api/machines` e auditoria registrada | **APROVADO** |
+| **CA-233** | Exclusão definitiva (`?permanent=true`) bloqueada para `TECH_N1` e `VIEWER` (`403 Forbidden`) e liberada apenas para `ADMIN_N2` com auditoria `MACHINE_DELETED` | Teste #45 (`api.test.js`) | `TECH_N1` / `VIEWER` recebem `403`; `ADMIN_N2` recebe `200` (`status: "deleted"`) e `GET` subsequente retorna `404` | **APROVADO** |
+| **CA-234** | Estações revogadas/removidas não aparecem no Mapa 3D, nos resumos de unidades (`GET /api/units` / Painel Rede) nem nos KPIs ativos do Inventário | Teste #45 + Chrome E2E (`MAP_AFTER_REMOVE`, `INV_ACTIVE`) | `summary.total` decrementado; máquina removida ocultada do Mapa 3D e da tabela ativa | **APROVADO** |
+| **CA-235** | Em `Inventário → Computadores`, o atalho/filtro `Revogados (N)` lista a estação removida com ações `Reativar` e `Excluir definitivamente` (exclusiva `ADMIN_N2`) | Chrome E2E (`INV_REVOKED_1440`) + inspeção visual (`ciclo87_inventory_revoked.png`) | Botão `Revogados (1)`, linha visível, `Reativar` e `Excluir definitivamente` operacionais | **APROVADO** |
+| **CA-236** | `Reativar` restaura a estação imediatamente para o Inventário ativo e Mapa 3D sem perda de cadastro; `Excluir definitivamente` remove após confirmação explícita | Chrome E2E (`qa_ciclo87_reversible_remove.mjs`) | Fluxo completo `Remover → Revogados → Reativar → Mapa 3D → Remover → Excluir definitivamente` aprovado | **APROVADO** |
+| **CA-237** | Zero regressão, build limpo e zero overflow horizontal em `1440×900`, `1280×760` e `390×844` | `45/45` backend PASS + `vite build` + Chrome E2E | **45/45 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0` nas 3 resoluções, `QA_CICLO87_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `backend/src/routes/api.js`
+- `backend/src/database/repository.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/App.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/InventoryView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`45/45` + `QA_CICLO87_ALL_PASS`)**.

@@ -2192,10 +2192,15 @@ function DashboardApp() {
           return [...prev, updatedMachine];
         });
 
+        if (Number(updatedMachine.is_revoked) === 1 && Number(selectedMachineIdRef.current) === Number(updatedMachine.id)) {
+          setSelectedMachineId(null);
+          setDrawerOpen(false);
+        }
+
         setDiagnostics((prev) => {
           if (!prev || !prev.machine) return prev;
           if (prev.machine.id === updatedMachine.id) {
-            if (!isForCurrentUnit) {
+            if (!isForCurrentUnit || Number(updatedMachine.is_revoked) === 1) {
               return null;
             }
             return { ...prev, machine: updatedMachine };
@@ -2477,9 +2482,14 @@ function DashboardApp() {
     }
   }, [units, selectedUnitId]);
 
+  const activeMachines = useMemo(
+    () => allMachines.filter((m) => !Number(m.is_revoked)),
+    [allMachines]
+  );
+
   const machines = useMemo(
-    () => allMachines.filter((m) => Number(m.unit_id) === Number(selectedUnitId)),
-    [allMachines, selectedUnitId]
+    () => activeMachines.filter((m) => Number(m.unit_id) === Number(selectedUnitId)),
+    [activeMachines, selectedUnitId]
   );
 
   const unitNetworkDevices = useMemo(
@@ -2870,10 +2880,15 @@ function DashboardApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeModule, cameraMode, managerModal.open, updateAllConfirm.open, handleExitToOverview]);
 
-  async function handleDeleteMachine(machineId) {
-    await rmmApi.deleteMachine(auth.token, machineId);
-    setSelectedMachineId(null);
-    await loadAllData(auth.token, selectedUnitId, null);
+  async function handleDeleteMachine(machineId, { permanent = false } = {}) {
+    await rmmApi.deleteMachine(auth.token, machineId, { permanent });
+    const isSelected = Number(selectedMachineIdRef.current) === Number(machineId);
+    if (isSelected) {
+      setSelectedMachineId(null);
+      setDrawerOpen(false);
+      setDiagnostics(null);
+    }
+    await loadAllData(auth.token, selectedUnitId, isSelected ? null : selectedMachineId);
   }
 
   async function handleCreateUnit(payload) {
@@ -4166,7 +4181,7 @@ function DashboardApp() {
               {activeModule === 'NETWORK' && (
                 <NetworkOverviewView
                   units={units}
-                  allMachines={allMachines}
+                  allMachines={activeMachines}
                   networkDevices={networkDevices}
                   energyByUnit={energyByUnit}
                   nowTimestamp={nowTimestamp}
@@ -4214,6 +4229,7 @@ function DashboardApp() {
                   }}
                   onUpdateLocation={handleUpdateLocation}
                   onRevokeMachine={handleRevokeMachine}
+                  onDeleteMachine={handleDeleteMachine}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
               )}

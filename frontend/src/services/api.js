@@ -265,8 +265,8 @@ export const rmmApi = {
       token,
     });
   },
-  deleteMachine(token, machineId) {
-    return request(`/api/machines/${machineId}`, {
+  deleteMachine(token, machineId, { permanent = false } = {}) {
+    return request(`/api/machines/${machineId}${permanent ? '?permanent=true' : ''}`, {
       method: 'DELETE',
       token,
     });

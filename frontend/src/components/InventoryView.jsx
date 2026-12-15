@@ -25,6 +25,7 @@ import {
   IconClose,
   IconChevronDown,
   IconChevronRight,
+  IconTrash,
 } from './Icons';
 
 const PageContainer = styled.div`
@@ -645,6 +646,31 @@ const FilterBar = styled.div`
   }
 `;
 
+const RevokedFilterBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid
+    ${({ $active }) =>
+      $active ? 'rgba(200, 30, 30, 0.48)' : 'rgba(200, 30, 30, 0.24)'};
+  background: ${({ $active }) =>
+    $active ? 'rgba(200, 30, 30, 0.13)' : 'rgba(200, 30, 30, 0.04)'};
+  color: #b91c1c;
+  font-size: 0.76rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 140ms ease;
+
+  &:hover {
+    background: rgba(200, 30, 30, 0.11);
+    border-color: rgba(200, 30, 30, 0.44);
+  }
+`;
+
 const TableCard = styled.div`
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
@@ -958,6 +984,7 @@ export function InventoryView({
   onOpenUnitInMap,
   onUpdateLocation,
   onRevokeMachine,
+  onDeleteMachine,
   onRefreshFleet,
 }) {
   const [activeTab, setActiveTab] = useState('EQUIPMENT');
@@ -994,6 +1021,12 @@ export function InventoryView({
     error: '',
   });
   const [revokeBusyId, setRevokeBusyId] = useState(null);
+  const [permDeleteModal, setPermDeleteModal] = useState({
+    open: false,
+    machine: null,
+    busy: false,
+    error: '',
+  });
 
   const isAdmin = currentUser?.role === 'ADMIN_N2';
   const canMove = isAdmin || currentUser?.role === 'TECH_N1';
@@ -1075,6 +1108,16 @@ export function InventoryView({
     [unitsInSelectedNeighborhood]
   );
 
+  const activeMachines = useMemo(
+    () => allMachines.filter((m) => !Number(m.is_revoked)),
+    [allMachines]
+  );
+
+  const revokedMachines = useMemo(
+    () => allMachines.filter((m) => Number(m.is_revoked)),
+    [allMachines]
+  );
+
   // Quantitativo por Unidade (respeita filtro de bairro e inclui unidades com 0 PCs)
   const unitCounts = useMemo(() => {
     const map = new Map();
@@ -1091,7 +1134,7 @@ export function InventoryView({
         offline: 0,
       });
     }
-    for (const m of allMachines) {
+    for (const m of activeMachines) {
       const uid = Number(m.unit_id);
       if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(uid)) continue;
       if (!map.has(uid)) {
@@ -1117,7 +1160,7 @@ export function InventoryView({
     return Array.from(map.values()).sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
-  }, [unitsInSelectedNeighborhood, allMachines, neighborhoodFilter, allowedUnitIdSet]);
+  }, [unitsInSelectedNeighborhood, activeMachines, neighborhoodFilter, allowedUnitIdSet]);
 
   // Quantitativo por Setor (respeita bairro e unidade clicada)
   const sectorCounts = useMemo(() => {
@@ -1144,7 +1187,7 @@ export function InventoryView({
       }
     }
 
-    for (const m of allMachines) {
+    for (const m of activeMachines) {
       if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) continue;
       if (unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) continue;
       const sid = Number(m.sector_id);
@@ -1173,7 +1216,7 @@ export function InventoryView({
     return Array.from(map.values()).sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
-  }, [unitsInSelectedNeighborhood, allMachines, unitFilter, neighborhoodFilter, allowedUnitIdSet]);
+  }, [unitsInSelectedNeighborhood, activeMachines, unitFilter, neighborhoodFilter, allowedUnitIdSet]);
 
   const maxUnitTotal = Math.max(1, ...unitCounts.map((u) => u.total));
   const maxSectorTotal = Math.max(1, ...sectorCounts.map((s) => s.total));
@@ -1185,7 +1228,7 @@ export function InventoryView({
     let outdated = 0;
     let desktops = 0;
     let laptops = 0;
-    for (const m of allMachines) {
+    for (const m of activeMachines) {
       const ch = resolveMachineChassis(m);
       if (ch === 'LAPTOP') laptops += 1;
       else if (ch === 'DESKTOP') desktops += 1;
@@ -1200,8 +1243,8 @@ export function InventoryView({
         outdated += 1;
       }
     }
-    return { total: allMachines.length, online, attention, offline, outdated, desktops, laptops };
-  }, [allMachines, latestAgentVersion]);
+    return { total: activeMachines.length, online, attention, offline, outdated, desktops, laptops };
+  }, [activeMachines, latestAgentVersion]);
 
   const availableSectorsForDropdown = useMemo(() => {
     if (unitFilter === 'ALL') {
@@ -1227,8 +1270,11 @@ export function InventoryView({
       if (sectorFilter !== 'ALL' && Number(m.sector_id) !== Number(sectorFilter)) return false;
       if (statusFilter === 'REVOKED') {
         if (!Number(m.is_revoked)) return false;
-      } else if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
-        return false;
+      } else {
+        if (Number(m.is_revoked)) return false;
+        if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
+          return false;
+        }
       }
       if (chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) {
         return false;
@@ -1438,6 +1484,21 @@ export function InventoryView({
         ...p,
         busy: false,
         error: err.message || 'Não foi possível mover a estação.',
+      }));
+    }
+  }
+
+  async function handleConfirmPermanentDelete() {
+    if (!permDeleteModal.machine || !onDeleteMachine) return;
+    setPermDeleteModal((p) => ({ ...p, busy: true, error: '' }));
+    try {
+      await onDeleteMachine(permDeleteModal.machine.id, { permanent: true });
+      setPermDeleteModal({ open: false, machine: null, busy: false, error: '' });
+    } catch (err) {
+      setPermDeleteModal((p) => ({
+        ...p,
+        busy: false,
+        error: err.message || 'Não foi possível excluir definitivamente a estação.',
       }));
     }
   }
@@ -2151,6 +2212,7 @@ export function InventoryView({
 
             <select
               aria-label="Filtrar por status"
+              data-inventory-filter="status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
             >
@@ -2159,8 +2221,21 @@ export function InventoryView({
               <option value="WARNING">Atenção</option>
               <option value="CRITICAL">Crítico</option>
               <option value="OFFLINE">Offline</option>
-              <option value="REVOKED">Revogados</option>
+              <option value="REVOKED">Revogados ({revokedMachines.length})</option>
             </select>
+
+            <RevokedFilterBtn
+              type="button"
+              data-inventory-revoked-btn="true"
+              $active={statusFilter === 'REVOKED'}
+              onClick={() =>
+                setStatusFilter((prev) => (prev === 'REVOKED' ? 'ALL' : 'REVOKED'))
+              }
+              title="Exibir estações removidas do painel ou com credencial revogada"
+            >
+              <IconBan size={13} />
+              <span>Revogados ({revokedMachines.length})</span>
+            </RevokedFilterBtn>
 
             <select
               aria-label="Filtrar por tipo de equipamento"
@@ -2208,7 +2283,9 @@ export function InventoryView({
             <TableScroller>
               {filteredMachines.length === 0 ? (
                 <EmptyBox>
-                  Nenhuma estação corresponde aos filtros atuais.
+                  {statusFilter === 'REVOKED' && revokedMachines.length === 0
+                    ? 'Nenhuma estação removida ou revogada no momento.'
+                    : 'Nenhuma estação corresponde aos filtros atuais.'}
                 </EmptyBox>
               ) : (
                 <StyledTable>
@@ -2238,8 +2315,13 @@ export function InventoryView({
                             <button
                               type="button"
                               className="host-btn"
-                              onClick={() => onOpenMachineInMap?.(m)}
-                              title="Abrir esta estação no mapa"
+                              onClick={() => !revoked && onOpenMachineInMap?.(m)}
+                              style={revoked ? { cursor: 'default' } : undefined}
+                              title={
+                                revoked
+                                  ? 'Estação revogada (clique em Reativar para voltar ao Mapa 3D)'
+                                  : 'Abrir esta estação no mapa'
+                              }
                             >
                               <span>{m.hostname}</span>
                               <StatusBadge
@@ -2355,16 +2437,18 @@ export function InventoryView({
                           </td>
                           <td>
                             <RowActions>
-                              <MiniActionBtn
-                                type="button"
-                                $accent
-                                onClick={() => onOpenMachineInMap?.(m)}
-                                title="Focar estação no mapa"
-                              >
-                                <IconMapPin size={12} />
-                                <span>Mapa</span>
-                              </MiniActionBtn>
-                              {canMove && (
+                              {!revoked && (
+                                <MiniActionBtn
+                                  type="button"
+                                  $accent
+                                  onClick={() => onOpenMachineInMap?.(m)}
+                                  title="Focar estação no mapa"
+                                >
+                                  <IconMapPin size={12} />
+                                  <span>Mapa</span>
+                                </MiniActionBtn>
+                              )}
+                              {!revoked && canMove && (
                                 <MiniActionBtn
                                   type="button"
                                   onClick={() => openMoveModal(m)}
@@ -2377,18 +2461,38 @@ export function InventoryView({
                               {isAdmin && (
                                 <MiniActionBtn
                                   type="button"
+                                  data-inventory-reactivate-btn={revoked ? 'true' : undefined}
                                   $danger={!revoked}
                                   $accent={revoked}
                                   disabled={revokeBusyId === m.id}
                                   onClick={() => handleToggleRevoke(m)}
                                   title={
                                     revoked
-                                      ? 'Reativar comunicação do agente'
+                                      ? 'Reativar comunicação do agente e restaurar no Mapa 3D'
                                       : 'Revogar credencial do agente'
                                   }
                                 >
                                   {revoked ? <IconShieldCheck size={12} /> : <IconBan size={12} />}
                                   <span>{revoked ? 'Reativar' : 'Revogar'}</span>
+                                </MiniActionBtn>
+                              )}
+                              {revoked && isAdmin && onDeleteMachine && (
+                                <MiniActionBtn
+                                  type="button"
+                                  data-inventory-perm-delete-btn="true"
+                                  $danger
+                                  onClick={() =>
+                                    setPermDeleteModal({
+                                      open: true,
+                                      machine: m,
+                                      busy: false,
+                                      error: '',
+                                    })
+                                  }
+                                  title="Excluir definitivamente esta estação e todo o histórico do banco"
+                                >
+                                  <IconTrash size={12} />
+                                  <span>Excluir definitivamente</span>
                                 </MiniActionBtn>
                               )}
                             </RowActions>
@@ -2543,6 +2647,67 @@ export function InventoryView({
                 onClick={handleConfirmMove}
               >
                 {moveModal.busy ? 'Movendo...' : 'Salvar localização'}
+              </ActionBtn>
+            </div>
+          </ModalCard>
+        </ModalBackdrop>
+      )}
+
+      {permDeleteModal.open && permDeleteModal.machine && (
+        <ModalBackdrop
+          onClick={() =>
+            !permDeleteModal.busy &&
+            setPermDeleteModal({ open: false, machine: null, busy: false, error: '' })
+          }
+        >
+          <ModalCard
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmar exclusão definitiva de estação"
+          >
+            <div className="m-head">
+              <h3>Excluir definitivamente {permDeleteModal.machine.hostname}?</h3>
+              <MiniActionBtn
+                type="button"
+                onClick={() =>
+                  !permDeleteModal.busy &&
+                  setPermDeleteModal({ open: false, machine: null, busy: false, error: '' })
+                }
+                aria-label="Fechar"
+              >
+                <IconClose size={13} />
+              </MiniActionBtn>
+            </div>
+            <p style={{ fontSize: '0.8rem', color: '#526058', lineHeight: 1.45 }}>
+              Esta ação apaga permanentemente o cadastro de{' '}
+              <strong>{permDeleteModal.machine.hostname}</strong>, telemetria, mensagens e lista de
+              softwares do banco de dados. Se não tiver certeza, clique em <strong>Reativar</strong>{' '}
+              para restaurar a estação.
+            </p>
+            {permDeleteModal.error && <div className="m-err">{permDeleteModal.error}</div>}
+            <div className="m-foot">
+              <ActionBtn
+                type="button"
+                disabled={permDeleteModal.busy}
+                onClick={() =>
+                  setPermDeleteModal({ open: false, machine: null, busy: false, error: '' })
+                }
+              >
+                Cancelar
+              </ActionBtn>
+              <ActionBtn
+                type="button"
+                data-inventory-confirm-perm-delete="true"
+                style={{
+                  background: '#C81E1E',
+                  borderColor: '#C81E1E',
+                  color: '#FFFFFF',
+                }}
+                disabled={permDeleteModal.busy}
+                onClick={handleConfirmPermanentDelete}
+              >
+                {permDeleteModal.busy ? 'Excluindo...' : 'Excluir definitivamente'}
               </ActionBtn>
             </div>
           </ModalCard>

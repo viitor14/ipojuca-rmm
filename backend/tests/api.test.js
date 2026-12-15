@@ -1215,13 +1215,13 @@ test('16. Ciclo #48: Chat Persistido (machine_messages), RBAC de Mensagens e Aud
   assert.equal(moveRes.status, 200);
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'MACHINE_RELOCATED'));
 
-  const delFirst = await requestJson('DELETE', `/api/machines/${m.id}`, {
+  const delFirst = await requestJson('DELETE', `/api/machines/${m.id}?permanent=true`, {
     headers: { Authorization: `Bearer ${adminLogin.data.token}` },
   });
   assert.equal(delFirst.status, 200);
   assert.ok(repository.auditLogs.some((l) => l.action_type === 'MACHINE_DELETED'));
 
-  const delAgain = await requestJson('DELETE', `/api/machines/${m.id}`, {
+  const delAgain = await requestJson('DELETE', `/api/machines/${m.id}?permanent=true`, {
     headers: { Authorization: `Bearer ${adminLogin.data.token}` },
   });
   assert.equal(delAgain.status, 404);
@@ -5233,4 +5233,104 @@ test('44. Ciclo #86: Inventário de softwares instalados por máquina, delta has
   assert.equal(userScopeSw.status, 200);
   assert.equal(userScopeSw.data.catalog.length, 1);
   assert.equal(userScopeSw.data.catalog[0].software_name, 'AnyDesk');
+});
+
+test('45. Ciclo #87: Remoção reversível para Revogados, reativação pelo ADMIN_N2 e exclusão definitiva restrita (CA-232 a CA-237)', async () => {
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  // 1. Provisiona estação na Unidade 1
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    headers: {
+      'X-Agent-Uuid': 'agt-rev-c87-01',
+      'X-Agent-Token': 'tok-rev-c87-01-secret',
+      'X-Enrollment-Key': env.agentEnrollmentKey,
+    },
+    body: {
+      agent_uuid: 'agt-rev-c87-01',
+      agent_version: '2.15.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: {
+        hostname: 'PC-REVOGAR-C87',
+        ip_address: '10.87.1.50',
+        os_version: 'Windows 11 Pro',
+      },
+      metrics: { cpu_usage_pct: 20, ram_usage_pct: 40, disk_usage_pct: 30, temperature_c: 42 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const machineId = hb.data.machine_id;
+
+  const unitsBefore = await requestJson('GET', '/api/units', { headers: adminHdr });
+  const unit1Before = unitsBefore.data.units.find((u) => Number(u.id) === 1);
+  const totalBefore = Number(unit1Before.summary.total);
+
+  // 2. TECH_N1 remove estação (sem ?permanent=true) -> move para Revogados (is_revoked=1, OFFLINE)
+  const softDelRes = await requestJson('DELETE', `/api/machines/${machineId}`, {
+    headers: techHdr,
+  });
+  assert.equal(softDelRes.status, 200);
+  assert.equal(softDelRes.data.status, 'revoked');
+  assert.equal(softDelRes.data.permanent, false);
+  assert.equal(Number(softDelRes.data.machine.is_revoked), 1);
+  assert.equal(softDelRes.data.machine.health_status, 'OFFLINE');
+
+  // Máquina continua em GET /api/machines com is_revoked=1, mas sai do summary de unidades ativas
+  const machinesRes = await requestJson('GET', '/api/machines', { headers: adminHdr });
+  const revokedRow = machinesRes.data.machines.find((m) => Number(m.id) === Number(machineId));
+  assert.ok(revokedRow, 'Estação removida deve permanecer listável no filtro Revogados');
+  assert.equal(Number(revokedRow.is_revoked), 1);
+
+  const unitsAfterRemove = await requestJson('GET', '/api/units', { headers: adminHdr });
+  const unit1AfterRemove = unitsAfterRemove.data.units.find((u) => Number(u.id) === 1);
+  assert.equal(Number(unit1AfterRemove.summary.total), totalBefore - 1);
+
+  // Auditoria registra MACHINE_REMOVED_TO_REVOKED
+  assert.ok(
+    repository.auditLogs.some(
+      (l) => l.action_type === 'MACHINE_REMOVED_TO_REVOKED' && Number(l.machine_id) === Number(machineId)
+    )
+  );
+
+  // 3. TECH_N1 e VIEWER NÃO podem executar exclusão definitiva (?permanent=true -> 403)
+  const techPerm = await requestJson('DELETE', `/api/machines/${machineId}?permanent=true`, {
+    headers: techHdr,
+  });
+  assert.equal(techPerm.status, 403);
+
+  const viewerPerm = await requestJson('DELETE', `/api/machines/${machineId}?permanent=true`, {
+    headers: viewerHdr,
+  });
+  assert.equal(viewerPerm.status, 403);
+
+  // 4. ADMIN_N2 reativa a estação -> is_revoked=0 e volta para summary da unidade
+  const reactivateRes = await requestJson('POST', `/api/machines/${machineId}/revoke`, {
+    headers: adminHdr,
+    body: { revoked: false, reason: 'Restaurada pelo Admin N2' },
+  });
+  assert.equal(reactivateRes.status, 200);
+  assert.equal(reactivateRes.data.status, 'active');
+  assert.equal(Number(reactivateRes.data.machine.is_revoked), 0);
+
+  const unitsAfterReactivate = await requestJson('GET', '/api/units', { headers: adminHdr });
+  const unit1AfterReactivate = unitsAfterReactivate.data.units.find((u) => Number(u.id) === 1);
+  assert.equal(Number(unit1AfterReactivate.summary.total), totalBefore);
+
+  // 5. ADMIN_N2 exclui definitivamente (?permanent=true) -> 200 e próximo GET retorna 404
+  const permDelRes = await requestJson('DELETE', `/api/machines/${machineId}?permanent=true`, {
+    headers: adminHdr,
+  });
+  assert.equal(permDelRes.status, 200);
+  assert.equal(permDelRes.data.status, 'deleted');
+  assert.equal(permDelRes.data.permanent, true);
+
+  const afterPermDiag = await requestJson('GET', `/api/machines/${machineId}/diagnostics`, {
+    headers: adminHdr,
+  });
+  assert.equal(afterPermDiag.status, 404);
 });

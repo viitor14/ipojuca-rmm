@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #86 — 2026-12-14)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #87 — 2026-12-15)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #86 — Inventário de Softwares Instalados nas Estações (`v2.15.0-native-exe` OTA + Catálogo da Frota + Aba Programas no Inspetor) + Ciclo #85 Persistência Unidades/Setores + Ciclo #84 Cards Rede Editorial + Ciclo #83 Compactação MP4 H.264 VFR publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #87 — Remoção Reversível de Estações para `Revogados` + Exclusão Definitiva Restrita ao `ADMIN_N2` + Ciclo #86 Inventário de Softwares (`v2.15.0-native-exe` OTA) + Ciclo #85 Persistência Unidades/Setores + Ciclo #84 Cards Rede Editorial publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -79,10 +79,10 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #86 — Inventário de Softwares Instalados, Ciclo #85 Persistência Unidades/Setores & Ciclo #84 Cards Rede):**
-   - `npm --prefix backend test`: **44/44 aprovados** (`fail 0`, `9,04s`), incluindo Teste #44 (ingestão de softwares no heartbeat, deduplicação, delta `software_hash`, auto-cura `software_sync_requested`, listagem por máquina e catálogo consolidado da frota).
+6. **Qualidade & Segurança Verificados (Ciclo #87 — Remoção Reversível para Revogados & Ciclo #86 — Inventário de Softwares Instalados):**
+   - `npm --prefix backend test`: **45/45 aprovados** (`fail 0`, `17,83s`), incluindo Teste #45 (remoção reversível para `is_revoked=1`, `MACHINE_REMOVED_TO_REVOKED`, ocultação no resumo de unidades `GET /api/units`, bloqueio `403` para `TECH_N1`/`VIEWER` em `?permanent=true`, reativação pelo `ADMIN_N2` e exclusão definitiva).
    - `npm --prefix frontend run build`: **APROVADO** (`690` módulos, `SECRET_SCAN_HITS = 0`).
-   - E2E Chrome Headless Ciclo #86 (`qa_ciclo86_installed_software.mjs`): **`QA_CICLO86_ALL_PASS`** (catálogo da frota em `1440×900`, `1280×760` e `390×844` com `overflowX = 0`, expansão de estações, salto direto para o Mapa 3D e aba `Programas` no `DiagnosticDrawer`).
+   - E2E Chrome Headless Ciclo #87 (`qa_ciclo87_reversible_remove.mjs`): **`QA_CICLO87_ALL_PASS`** (fluxo `Remover → Revogados (1) → Reativar → Mapa 3D → Excluir definitivamente` validado sem overflow em `1440×900`, `1280×760` e `390×844`).
    - `IpojucaRMM-Setup.exe --test-software`, `--test-recording`, `--test-remote`, `--test-policy` e `--test-probe`: **5/5 OK (`exit 0`)** (`v2.15.0.0`, `286.720 B`).
 
 ---
