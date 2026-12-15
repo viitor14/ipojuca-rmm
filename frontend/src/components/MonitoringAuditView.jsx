@@ -335,17 +335,65 @@ const HostFilterBtn = styled.button`
   background: transparent;
   padding: 0;
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-family: ${({ theme }) => theme.fonts.mono};
   font-size: inherit;
-  font-weight: 600;
-  color: ${({ theme }) => theme.colors.textPrimary};
+  font-weight: 700;
+  color: ${({ $muted, theme }) =>
+    $muted ? theme.colors.textSecondary : theme.colors.brandPrimary};
   cursor: pointer;
   text-align: left;
 
   &:hover {
-    color: ${({ theme }) => theme.colors.brandPrimary};
+    color: ${({ theme }) => theme.colors.brandPrimaryHover || theme.colors.brandPrimary};
     text-decoration: underline;
   }
+`;
+
+const HostActionsInline = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+`;
+
+const HostFilterChipBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  color: ${({ theme }) => theme.colors.textSecondary};
+  font-family: ${({ theme }) => theme.fonts.sans};
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 140ms ease;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+    background: rgba(45, 106, 79, 0.08);
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+`;
+
+const AuditHostNotice = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid rgba(180, 83, 9, 0.28);
+  background: rgba(180, 83, 9, 0.08);
+  color: #92400e;
+  font-size: 0.78rem;
+  font-weight: 600;
 `;
 
 const AuditDateRow = styled.div`
@@ -651,6 +699,7 @@ const ACTION_LABELS = {
   NETWORK_DISCOVERY_COMPLETED: 'Varredura de rede concluída',
   UNIT_PROBE_UPDATED: 'Sonda local da unidade atualizada',
   MACHINE_RELOCATED: 'Estação movida',
+  MACHINE_REMOVED_TO_REVOKED: 'Estação movida para Revogados',
   MACHINE_DELETED: 'Estação removida',
   UNIT_CREATED: 'Unidade criada',
   UNIT_UPDATED: 'Unidade editada',
@@ -986,11 +1035,13 @@ export function MonitoringAuditView({
   const [chainResult, setChainResult] = useState(null);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [exportToast, setExportToast] = useState('');
+  const [auditHostNotice, setAuditHostNotice] = useState('');
   const [unseenLiveAuditIds, setUnseenLiveAuditIds] = useState([]);
   const [recordingModalUuid, setRecordingModalUuid] = useState(null);
 
   const auditReqSeqRef = useRef(0);
   const processedLiveAuditIdsRef = useRef(new Set());
+  const auditBannerRef = useRef(null);
   const AUDIT_PAGE_SIZE = 100;
 
   const parseActorFilter = useCallback((key) => {
@@ -1099,8 +1150,89 @@ export function MonitoringAuditView({
 
   const selectedAuditMachineLive = useMemo(() => {
     if (auditMachineId === 'ALL') return null;
-    return (allMachines || []).find((m) => Number(m.id) === Number(auditMachineId)) || null;
+    return (
+      (allMachines || []).find(
+        (m) => Number(m.id) === Number(auditMachineId) && !Number(m.is_revoked)
+      ) || null
+    );
   }, [auditMachineId, allMachines]);
+
+  const selectedAuditMachineRevoked = Boolean(
+    selectedAuditMachine && Number(selectedAuditMachine.is_revoked)
+  );
+
+  const resolveAuditLogMachine = useCallback(
+    (log, hostLabel) => {
+      const list = allMachines || [];
+      let machine = log?.machine_id
+        ? list.find((m) => Number(m.id) === Number(log.machine_id)) || null
+        : null;
+      if (!machine && hostLabel && hostLabel !== '—') {
+        const target = String(hostLabel).trim().toLowerCase();
+        machine =
+          list.find(
+            (m) =>
+              !Number(m.is_revoked) && String(m.hostname || '').trim().toLowerCase() === target
+          ) ||
+          list.find((m) => String(m.hostname || '').trim().toLowerCase() === target) ||
+          null;
+      }
+      const isRevoked = Boolean(machine && Number(machine.is_revoked));
+      const isActive = Boolean(machine && !isRevoked);
+      return { machine, isActive, isRevoked };
+    },
+    [allMachines]
+  );
+
+  const handleFilterByAuditHost = useCallback((log, hostLabel) => {
+    setAuditHostNotice('');
+    if (log?.machine_id) {
+      setAuditMachineId(String(log.machine_id));
+      setAuditMachineFallbackMeta({
+        machineId: Number(log.machine_id),
+        hostname: hostLabel && hostLabel !== '—' ? hostLabel : `Estação #${log.machine_id}`,
+      });
+    } else if (hostLabel && hostLabel !== '—') {
+      setAuditMachineId('ALL');
+      setAuditMachineFallbackMeta(null);
+      setAuditSearch(hostLabel);
+    }
+    auditBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, []);
+
+  const handleClickAuditHostname = useCallback(
+    (log, hostLabel) => {
+      const { machine, isActive, isRevoked } = resolveAuditLogMachine(log, hostLabel);
+      if (isActive && onOpenMachineInMap) {
+        setAuditHostNotice('');
+        onOpenMachineInMap(machine);
+        return;
+      }
+      const safeName = fixTextEncoding(hostLabel || `Estação #${log?.machine_id || ''}`);
+      if (isRevoked) {
+        setAuditHostNotice(
+          `A estação ${safeName} está em Inventário → Revogados (oculta do Mapa 3D). Exibindo os logs dela abaixo.`
+        );
+      } else {
+        setAuditHostNotice(
+          `A estação ${safeName} não está mais cadastrada no painel. Exibindo os logs históricos abaixo.`
+        );
+      }
+      if (log?.machine_id) {
+        setAuditMachineId(String(log.machine_id));
+        setAuditMachineFallbackMeta({
+          machineId: Number(log.machine_id),
+          hostname: safeName,
+        });
+      } else if (hostLabel && hostLabel !== '—') {
+        setAuditMachineId('ALL');
+        setAuditMachineFallbackMeta(null);
+        setAuditSearch(hostLabel);
+      }
+      auditBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    },
+    [resolveAuditLogMachine, onOpenMachineInMap]
+  );
 
   // Debounce suave na busca textual para consultas no servidor
   useEffect(() => {
@@ -2176,53 +2308,70 @@ export function MonitoringAuditView({
             </ChainBanner>
           )}
 
-          {selectedAuditMachine && (
-            <AuditMachineBanner data-audit-machine-banner="true">
-              <div className="amb-info">
-                <span className="amb-ico">
-                  <IconShieldCheck size={15} />
-                </span>
-                <span>Filtrando auditoria da estação:</span>
-                <span className="amb-host">{fixTextEncoding(selectedAuditMachine.hostname)}</span>
-                {selectedAuditMachine.ip_address && (
-                  <LanIpBadge>LAN {selectedAuditMachine.ip_address}</LanIpBadge>
-                )}
-                {(selectedAuditMachine.unit_name || selectedAuditMachine.sector_name) && (
-                  <span className="amb-meta">
-                    · {fixTextEncoding(selectedAuditMachine.unit_name || '')}
-                    {selectedAuditMachine.sector_name
-                      ? ` · ${fixTextEncoding(selectedAuditMachine.sector_name)}`
-                      : ''}
+          <div ref={auditBannerRef} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {auditHostNotice && (
+              <AuditHostNotice data-audit-host-notice="true" role="status">
+                <span>{auditHostNotice}</span>
+                <MiniBtn type="button" onClick={() => setAuditHostNotice('')} aria-label="Fechar aviso">
+                  <IconClose size={11} />
+                </MiniBtn>
+              </AuditHostNotice>
+            )}
+
+            {selectedAuditMachine && (
+              <AuditMachineBanner data-audit-machine-banner="true">
+                <div className="amb-info">
+                  <span className="amb-ico">
+                    <IconShieldCheck size={15} />
                   </span>
-                )}
-              </div>
-              <div className="amb-actions">
-                {selectedAuditMachineLive && onOpenMachineInMap && (
+                  <span>Filtrando auditoria da estação:</span>
+                  <span className="amb-host">{fixTextEncoding(selectedAuditMachine.hostname)}</span>
+                  {selectedAuditMachineRevoked && (
+                    <Pill $bg="rgba(200,30,30,0.10)" $color="#C81E1E">
+                      Revogada
+                    </Pill>
+                  )}
+                  {selectedAuditMachine.ip_address && (
+                    <LanIpBadge>LAN {selectedAuditMachine.ip_address}</LanIpBadge>
+                  )}
+                  {(selectedAuditMachine.unit_name || selectedAuditMachine.sector_name) && (
+                    <span className="amb-meta">
+                      · {fixTextEncoding(selectedAuditMachine.unit_name || '')}
+                      {selectedAuditMachine.sector_name
+                        ? ` · ${fixTextEncoding(selectedAuditMachine.sector_name)}`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="amb-actions">
+                  {selectedAuditMachineLive && onOpenMachineInMap && (
+                    <MiniBtn
+                      type="button"
+                      data-audit-open-in-map="true"
+                      onClick={() => onOpenMachineInMap(selectedAuditMachineLive)}
+                      title="Voltar para esta estação no Mapa 3D"
+                    >
+                      <IconMapPin size={12} />
+                      <span>Abrir no mapa</span>
+                    </MiniBtn>
+                  )}
                   <MiniBtn
                     type="button"
-                    data-audit-open-in-map="true"
-                    onClick={() => onOpenMachineInMap(selectedAuditMachineLive)}
-                    title="Voltar para esta estação no Mapa 3D"
+                    data-audit-clear-machine="true"
+                    onClick={() => {
+                      setAuditMachineId('ALL');
+                      setAuditMachineFallbackMeta(null);
+                      setAuditHostNotice('');
+                    }}
+                    title="Remover filtro de estação e ver todos os computadores"
                   >
-                    <IconMapPin size={12} />
-                    <span>Abrir no mapa</span>
+                    <IconClose size={12} />
+                    <span>Ver todos os PCs</span>
                   </MiniBtn>
-                )}
-                <MiniBtn
-                  type="button"
-                  data-audit-clear-machine="true"
-                  onClick={() => {
-                    setAuditMachineId('ALL');
-                    setAuditMachineFallbackMeta(null);
-                  }}
-                  title="Remover filtro de estação e ver todos os computadores"
-                >
-                  <IconClose size={12} />
-                  <span>Ver todos os PCs</span>
-                </MiniBtn>
-              </div>
-            </AuditMachineBanner>
-          )}
+                </div>
+              </AuditMachineBanner>
+            )}
+          </div>
 
           {auditError && (
             <div
@@ -2293,25 +2442,58 @@ export function MonitoringAuditView({
                             {log.user_email && <div className="sub">{log.user_email}</div>}
                           </td>
                           <td>
-                            {log.machine_id ? (
-                              <HostFilterBtn
-                                type="button"
-                                data-audit-filter-host={log.machine_id}
-                                title={`Filtrar trilha somente por ${hostLabel}`}
-                                onClick={() => setAuditMachineId(String(log.machine_id))}
-                              >
-                                {hostLabel}
-                              </HostFilterBtn>
-                            ) : (
-                              <div className="mono" style={{ fontWeight: 600 }}>
-                                {hostLabel}
-                              </div>
-                            )}
-                            {lanIp && (
-                              <LanIpBadge data-audit-lan-ip={lanIp} title="IP local (LAN) da estação monitorada">
-                                LAN {lanIp}
-                              </LanIpBadge>
-                            )}
+                            {(() => {
+                              const resolvedHost = resolveAuditLogMachine(log, hostLabel);
+                              const canOpenHost = hostLabel && hostLabel !== '—';
+                              return (
+                                <>
+                                  {canOpenHost ? (
+                                    <HostFilterBtn
+                                      type="button"
+                                      $muted={!resolvedHost.isActive}
+                                      data-audit-open-host={log.machine_id || hostLabel}
+                                      title={
+                                        resolvedHost.isActive
+                                          ? `Abrir ${hostLabel} no Mapa 3D`
+                                          : resolvedHost.isRevoked
+                                            ? `${hostLabel} está em Revogados — ver logs`
+                                            : `${hostLabel} não está mais cadastrada — ver histórico`
+                                      }
+                                      onClick={() => handleClickAuditHostname(log, hostLabel)}
+                                    >
+                                      <span>{hostLabel}</span>
+                                    </HostFilterBtn>
+                                  ) : (
+                                    <div className="mono" style={{ fontWeight: 600 }}>
+                                      {hostLabel}
+                                    </div>
+                                  )}
+                                  {(lanIp || canOpenHost) && (
+                                    <HostActionsInline>
+                                      {lanIp && (
+                                        <LanIpBadge
+                                          data-audit-lan-ip={lanIp}
+                                          title="IP local (LAN) da estação monitorada"
+                                          style={{ marginTop: 0 }}
+                                        >
+                                          LAN {lanIp}
+                                        </LanIpBadge>
+                                      )}
+                                      {canOpenHost && (
+                                        <HostFilterChipBtn
+                                          type="button"
+                                          data-audit-filter-host={log.machine_id || hostLabel}
+                                          title={`Filtrar trilha somente por ${hostLabel}`}
+                                          onClick={() => handleFilterByAuditHost(log, hostLabel)}
+                                        >
+                                          Filtrar
+                                        </HostFilterChipBtn>
+                                      )}
+                                    </HostActionsInline>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </td>
                           <td
                             title="IP público de saída da internet (NAT) visto pelo servidor VPS na nuvem"

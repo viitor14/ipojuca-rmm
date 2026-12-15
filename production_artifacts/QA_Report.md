@@ -1578,3 +1578,24 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/InventoryView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`45/45` + `QA_CICLO87_ALL_PASS`)**.
+
+---
+
+## Ciclo #88 — Navegação Direta ao Clicar no Nome do PC na Trilha de Auditoria (`@lead` + `@pm` + `@designer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-15  
+**Ambiente:** Suíte automatizada backend (`45/45` testes, `fail 0`, `11,80s`), Build produção Vite (`690` módulos, `SECRET_SCAN_HITS=0`) + E2E Chrome Headless multi-viewport (`qa_ciclo88_audit_host_click.mjs`) em `1440×900`, `1280×760` e `390×844` com inspeção visual real (`ciclo88_audit_revoked_notice.png`, `ciclo88_audit_open_map.png`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-238` a `CA-241`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-238** | Clicar no nome de uma estação ativa na Trilha de Auditoria abre o **Mapa 3D** focado nela e o **Inspetor Lateral** (`onOpenMachineInMap`) | Chrome E2E (`OPENED_MAP_CHECK`) + inspeção visual (`ciclo88_audit_open_map.png`) | Clique em `DESKTOP-C88-ATIVA` navegou imediatamente para o Mapa 3D com `DiagnosticDrawer` aberto na estação | **APROVADO** |
+| **CA-239** | Botão discreto `Filtrar` na linha da tabela isola os logs daquela estação e exibe o banner superior de filtro ativo | Chrome E2E (`[data-audit-filter-host]`) | Clique em `Filtrar` exibiu `Filtrando auditoria da estação: DESKTOP-C88-ATIVA` e filtrou corretamente | **APROVADO** |
+| **CA-240** | Clicar em estação revogada ou excluída exibe aviso claro (`data-audit-host-notice`), badge `Revogada` no banner e filtra o histórico sem erro no console | Chrome E2E (`AUDIT_REVOKED_CLICK`) + inspeção visual (`ciclo88_audit_revoked_notice.png`) | Aviso âmbar `Inventário → Revogados (oculta do Mapa 3D)`, badge `Revogada` e `0` erros no console | **APROVADO** |
+| **CA-241** | Zero regressão, build limpo e zero overflow horizontal em `1440×900`, `1280×760` e `390×844` | `45/45` backend PASS + `vite build` + Chrome E2E | **45/45 PASS**, `SECRET_SCAN_HITS = 0`, `overflowX = 0` nas 3 resoluções, `QA_CICLO88_ALL_PASS` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `frontend/src/components/MonitoringAuditView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@designer`):** **100% APROVADO (`45/45` + `QA_CICLO88_ALL_PASS`)**.
