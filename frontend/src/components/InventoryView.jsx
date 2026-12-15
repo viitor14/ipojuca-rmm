@@ -974,16 +974,21 @@ const SoftwareSubTabBtn = styled.button`
   }
 `;
 
+function getMachineRamGb(machine) {
+  const mb = Number(machine?.ram_total_mb || 0);
+  if (mb > 0) return Math.round(mb / 1024);
+  const gb = Number(machine?.ram_total_gb || 0);
+  if (gb > 0) return Math.round(gb);
+  return 0;
+}
+
 function matchesRamFilter(machine, ramFilter) {
   if (!ramFilter || ramFilter === 'ALL') return true;
-  const mb = Number(machine?.ram_total_mb || 0);
-  const gb = mb > 0 ? mb / 1024 : 0;
-  if (ramFilter === 'LE_4') return gb > 0 && gb <= 5.2;
-  if (ramFilter === '4') return gb >= 2.8 && gb <= 5.2;
-  if (ramFilter === '8') return gb > 5.2 && gb <= 10.5;
-  if (ramFilter === '16') return gb > 10.5 && gb <= 20.5;
-  if (ramFilter === 'GE_32') return gb > 20.5;
-  return true;
+  const ramGb = getMachineRamGb(machine);
+  if (ramFilter === 'UNKNOWN') return ramGb <= 0;
+  const target = Number(ramFilter);
+  if (!Number.isFinite(target) || target <= 0) return true;
+  return ramGb === target;
 }
 
 function matchesDiskFilter(machine, diskFilter) {
@@ -1365,6 +1370,24 @@ export function InventoryView({
       unitName: fixTextEncoding(u.name),
     }));
   }, [unitsInSelectedNeighborhood, unitFilter]);
+
+  const { availableRamOptions, hasUnknownRam } = useMemo(() => {
+    const pool = statusFilter === 'REVOKED' ? revokedMachines : activeMachines;
+    const counts = new Map();
+    let unknown = false;
+    for (const m of pool) {
+      const gb = getMachineRamGb(m);
+      if (gb > 0) {
+        counts.set(gb, (counts.get(gb) || 0) + 1);
+      } else {
+        unknown = true;
+      }
+    }
+    const options = Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([gb, count]) => ({ gb, count }));
+    return { availableRamOptions: options, hasUnknownRam: unknown };
+  }, [activeMachines, revokedMachines, statusFilter]);
 
   const filteredMachines = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -2510,11 +2533,14 @@ export function InventoryView({
               onChange={(e) => setRamFilter(e.target.value)}
             >
               <option value="ALL">Todas as RAMs</option>
-              <option value="LE_4">Até 4 GB RAM</option>
-              <option value="4">4 GB RAM</option>
-              <option value="8">8 GB RAM</option>
-              <option value="16">16 GB RAM</option>
-              <option value="GE_32">32 GB+ RAM</option>
+              {availableRamOptions.map((opt) => (
+                <option key={opt.gb} value={String(opt.gb)}>
+                  {opt.gb} GB RAM ({opt.count})
+                </option>
+              ))}
+              {hasUnknownRam && (
+                <option value="UNKNOWN">RAM não informada</option>
+              )}
             </select>
 
             <select
@@ -2683,9 +2709,7 @@ export function InventoryView({
                           </td>
                           <td>
                             {(() => {
-                              const ramGb = m.ram_total_mb
-                                ? Math.round(Number(m.ram_total_mb) / 1024)
-                                : m.ram_total_gb || null;
+                              const ramGb = getMachineRamGb(m) || null;
                               const hwMain =
                                 m.model || m.hardware_model || m.cpu_model || '—';
                               const hwSub = [
