@@ -1897,7 +1897,7 @@ export function InventoryView({
                     <span className="qr-breakdown">
                       {u.total === 0
                         ? 'Sem estações'
-                        : `${onlineCount} on · ${u.offline} off`}
+                        : `${onlineCount} ${onlineCount === 1 ? 'ligado' : 'ligados'} · ${u.offline} ${u.offline === 1 ? 'desligado' : 'desligados'}`}
                     </span>
                   </div>
                 </QuantRow>
@@ -1993,7 +1993,7 @@ export function InventoryView({
                       <span className="qr-breakdown">
                         {s.total === 0
                           ? 'Vazio'
-                          : `${onlineCount} on · ${s.offline} off`}
+                          : `${onlineCount} ${onlineCount === 1 ? 'ligado' : 'ligados'} · ${s.offline} ${s.offline === 1 ? 'desligado' : 'desligados'}`}
                       </span>
                     </div>
                   </QuantRow>
