@@ -121,6 +121,18 @@ export function formatChassisLabel(chassisOrMachine) {
   return CHASSIS_LABELS[key] || 'Desktop';
 }
 
+const NOMINAL_RAM_STEPS_GB = [2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+
+export function resolveNominalRamGb(machine = {}) {
+  const mb = Number(machine?.ram_total_mb || 0);
+  const rawGb = mb > 0 ? mb / 1024 : Number(machine?.ram_total_gb || 0);
+  if (!Number.isFinite(rawGb) || rawGb <= 0) return 0;
+  for (const step of NOMINAL_RAM_STEPS_GB) {
+    if (rawGb <= step + 0.25) return step;
+  }
+  return Math.ceil(rawGb / 2) * 2;
+}
+
 /**
  * Formata tempo offline curto para etiquetas (ex.: 45M, 2H, 26H, 2D).
  * Mantém horas até 47h (ex.: 26H) e dias a partir de 48h (ex.: 2D).

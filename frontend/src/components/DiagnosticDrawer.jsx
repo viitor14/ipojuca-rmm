@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import styled, { keyframes } from "styled-components";
 import { RISK_LABELS, fixTextEncoding, isAgentOutdated, theme } from "../styles/theme";
-import { CHASSIS_OPTIONS, formatChassisLabel, resolveMachineChassis } from "../utils/machineState";
+import { CHASSIS_OPTIONS, formatChassisLabel, resolveMachineChassis, resolveNominalRamGb } from "../utils/machineState";
 import { rmmApi } from "../services/api";
 import {
   IconCrosshair,
@@ -3699,7 +3699,7 @@ export function DiagnosticDrawer({
                     <SpecRow>
                       <dt>Memória e disco</dt>
                       <dd className="mono">
-                        {(Number(machine.ram_total_mb || 8192) / 1024).toFixed(0)} GB ·{" "}
+                        {resolveNominalRamGb(machine) || 8} GB ·{" "}
                         {machine.disk_total_gb || 0} GB {machine.disk_type || "N/D"}
                       </dd>
                     </SpecRow>

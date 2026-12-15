@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
-import { formatChassisLabel, resolveMachineChassis } from '../utils/machineState';
+import { formatChassisLabel, resolveMachineChassis, resolveNominalRamGb } from '../utils/machineState';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import {
@@ -974,17 +974,9 @@ const SoftwareSubTabBtn = styled.button`
   }
 `;
 
-function getMachineRamGb(machine) {
-  const mb = Number(machine?.ram_total_mb || 0);
-  if (mb > 0) return Math.round(mb / 1024);
-  const gb = Number(machine?.ram_total_gb || 0);
-  if (gb > 0) return Math.round(gb);
-  return 0;
-}
-
 function matchesRamFilter(machine, ramFilter) {
   if (!ramFilter || ramFilter === 'ALL') return true;
-  const ramGb = getMachineRamGb(machine);
+  const ramGb = resolveNominalRamGb(machine);
   if (ramFilter === 'UNKNOWN') return ramGb <= 0;
   const target = Number(ramFilter);
   if (!Number.isFinite(target) || target <= 0) return true;
@@ -1376,7 +1368,7 @@ export function InventoryView({
     const counts = new Map();
     let unknown = false;
     for (const m of pool) {
-      const gb = getMachineRamGb(m);
+      const gb = resolveNominalRamGb(m);
       if (gb > 0) {
         counts.set(gb, (counts.get(gb) || 0) + 1);
       } else {
@@ -1525,7 +1517,7 @@ export function InventoryView({
       m.model || m.hardware_model || '',
       m.serial_number || '',
       m.cpu_model || '',
-      m.ram_total_mb ? Math.round(Number(m.ram_total_mb) / 1024) : m.ram_total_gb || '',
+      resolveNominalRamGb(m) || '',
       m.disk_total_gb || '',
       Number(m.cpu_usage_pct || 0).toFixed(1),
       Number(m.ram_usage_pct || 0).toFixed(1),
@@ -2709,7 +2701,7 @@ export function InventoryView({
                           </td>
                           <td>
                             {(() => {
-                              const ramGb = getMachineRamGb(m) || null;
+                              const ramGb = resolveNominalRamGb(m) || null;
                               const hwMain =
                                 m.model || m.hardware_model || m.cpu_model || '—';
                               const hwSub = [
