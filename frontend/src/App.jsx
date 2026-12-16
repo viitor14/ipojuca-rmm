@@ -1794,6 +1794,78 @@ const StageFallback = styled.div`
   color: ${({ theme }) => theme.colors.textSecondary};
 `;
 
+const HardwareAlertToast = styled.aside`
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1200;
+  width: min(390px, calc(100vw - 24px));
+  background: #ffffff;
+  border: 1px solid rgba(30, 36, 32, 0.14);
+  border-left: 4px solid ${({ $downgrade }) => ($downgrade ? '#B91C1C' : '#B45309')};
+  border-radius: 12px;
+  box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.24);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .toast-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .toast-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: ${({ $downgrade }) => ($downgrade ? '#B91C1C' : '#B45309')};
+  }
+
+  .toast-host {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .toast-msg {
+    font-size: 0.79rem;
+    line-height: 1.4;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .toast-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .toast-btn {
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid rgba(30, 36, 32, 0.14);
+    background: #f8faf9;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .toast-btn.primary {
+    border-color: ${({ $downgrade }) => ($downgrade ? '#B91C1C' : '#2D6A4F')};
+    background: ${({ $downgrade }) => ($downgrade ? '#B91C1C' : '#2D6A4F')};
+    color: #ffffff;
+  }
+`;
+
 const INACTIVITY_ALERT_SECONDS = 86400; // 24 horas
 
 function getInactivityInfo(machine, nowMs) {
@@ -1933,6 +2005,10 @@ function DashboardApp() {
   const [energySyncNonce, setEnergySyncNonce] = useState(0);
   const [powerSyncNonce, setPowerSyncNonce] = useState(0);
   const [softwareSyncNonce, setSoftwareSyncNonce] = useState(0);
+  const [hardwareSyncNonce, setHardwareSyncNonce] = useState(0);
+  const [inventoryInitialTab, setInventoryInitialTab] = useState(null);
+  const [hardwareChangeToast, setHardwareChangeToast] = useState(null);
+  const [hardwareChangesSnapshot, setHardwareChangesSnapshot] = useState({ latestId: 0, ids: [] });
   const [healthThresholds, setHealthThresholds] = useState(null);
   const [energyInitialSubTab, setEnergyInitialSubTab] = useState('TARIFF');
   const [energyByUnit, setEnergyByUnit] = useState({});
@@ -1981,6 +2057,11 @@ function DashboardApp() {
   const selectedUnitIdRef = useRef(selectedUnitId);
   const selectedMachineIdRef = useRef(selectedMachineId);
   const diagnosticsMachineIdRef = useRef(null);
+  const authRoleRef = useRef(auth.user?.role || null);
+
+  useEffect(() => {
+    authRoleRef.current = auth.user?.role || null;
+  }, [auth.user?.role]);
 
   useEffect(() => {
     selectedUnitIdRef.current = selectedUnitId;
@@ -2132,7 +2213,7 @@ function DashboardApp() {
 
   const loadAllData = useCallback(async (token, unitId, machineId) => {
     try {
-      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes, energyRes, thresholdsRes] = await Promise.all([
+      const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes, energyRes, thresholdsRes, hwChangesRes] = await Promise.all([
         rmmApi.getUnits(token),
         rmmApi.getMachines(token),
         rmmApi.getTaskCatalog(token),
@@ -2140,6 +2221,9 @@ function DashboardApp() {
         rmmApi.getNetworkDevices(token).catch(() => ({ devices: [], open_alerts: [] })),
         rmmApi.getEnergyOverview(token, { days: 30 }).catch(() => null),
         rmmApi.getHealthThresholds(token).catch(() => null),
+        authRoleRef.current === 'ADMIN_N2'
+          ? rmmApi.getInventoryChanges(token, { category: 'HARDWARE', limit: 200 }).catch(() => null)
+          : Promise.resolve(null),
       ]);
       const loadedAll = machinesRes.machines || [];
       const loadedUnitMachines = loadedAll.filter(
@@ -2151,6 +2235,16 @@ function DashboardApp() {
       setAlerts(alertsRes.alerts || []);
       setNetworkDevices(netDevRes.devices || []);
       setNetworkAlerts(netDevRes.open_alerts || []);
+      if (hwChangesRes) {
+        const hwIds = (hwChangesRes.changes || [])
+          .map((c) => Number(c.id || 0))
+          .filter((id) => id > 0);
+        const latestId = Math.max(
+          Number(hwChangesRes.latest_hardware_change_id || 0),
+          hwIds.length > 0 ? Math.max(...hwIds) : 0
+        );
+        setHardwareChangesSnapshot({ latestId, ids: hwIds });
+      }
       if (thresholdsRes?.thresholds) {
         setHealthThresholds(thresholdsRes.thresholds);
       }
@@ -2485,6 +2579,22 @@ function DashboardApp() {
         rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
         rmmApi.getMachines(token).then((mRes) => setAllMachines(mRes.machines || [])).catch(() => {});
       },
+      onHardwareChanged: (ev) => {
+        setHardwareSyncNonce((n) => n + 1);
+        const evIds = Array.isArray(ev?.changes)
+          ? ev.changes.map((c) => Number(c.id || 0)).filter((id) => id > 0)
+          : [];
+        if (evIds.length > 0) {
+          setHardwareChangesSnapshot((prev) => {
+            const merged = Array.from(new Set([...evIds, ...(prev.ids || [])])).slice(0, 200);
+            const nextLatest = Math.max(Number(prev.latestId || 0), ...evIds);
+            return { latestId: nextLatest, ids: merged };
+          });
+        }
+        if (authRoleRef.current === 'ADMIN_N2' && ev) {
+          setHardwareChangeToast(ev);
+        }
+      },
     });
 
     return () => {
@@ -2637,6 +2747,69 @@ function DashboardApp() {
         0
       ),
     [allMachines]
+  );
+
+  const seenHwChangeStorageKey = auth.user?.id
+    ? `rmm.seenHwChangeId.${auth.user.id}`
+    : 'rmm.seenHwChangeId.anon';
+
+  const [seenHwChangeId, setSeenHwChangeId] = useState(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(seenHwChangeStorageKey);
+      if (raw === null) {
+        setSeenHwChangeId(null);
+      } else {
+        const parsed = Number(raw);
+        setSeenHwChangeId(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+      }
+    } catch {
+      setSeenHwChangeId(0);
+    }
+  }, [seenHwChangeStorageKey]);
+
+  useEffect(() => {
+    if (seenHwChangeId !== null) return;
+    if (!hardwareChangesSnapshot || hardwareChangesSnapshot.latestId === undefined) return;
+    if (auth.user?.role !== 'ADMIN_N2') return;
+    const baseline = Number(hardwareChangesSnapshot.latestId || 0);
+    if (baseline === 0 && (hardwareChangesSnapshot.ids || []).length === 0) return;
+    setSeenHwChangeId(baseline);
+    try {
+      window.localStorage.setItem(seenHwChangeStorageKey, String(baseline));
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [seenHwChangeId, hardwareChangesSnapshot, seenHwChangeStorageKey, auth.user?.role]);
+
+  const unseenHardwareChangesCount = useMemo(() => {
+    if (auth.user?.role !== 'ADMIN_N2') return 0;
+    if (seenHwChangeId === null) return 0;
+    const ids = hardwareChangesSnapshot.ids || [];
+    if (ids.length === 0) {
+      return Number(hardwareChangesSnapshot.latestId || 0) > seenHwChangeId ? 1 : 0;
+    }
+    return ids.filter((id) => Number(id) > Number(seenHwChangeId)).length;
+  }, [auth.user?.role, seenHwChangeId, hardwareChangesSnapshot]);
+
+  const handleMarkHardwareChangesSeen = useCallback(
+    (latestId = 0) => {
+      if (auth.user?.role !== 'ADMIN_N2') return;
+      const target = Math.max(
+        Number(seenHwChangeId || 0),
+        Number(latestId || 0),
+        Number(hardwareChangesSnapshot.latestId || 0)
+      );
+      if (seenHwChangeId !== null && target <= seenHwChangeId) return;
+      setSeenHwChangeId(target);
+      try {
+        window.localStorage.setItem(seenHwChangeStorageKey, String(target));
+      } catch {
+        /* armazenamento indisponível */
+      }
+    },
+    [auth.user?.role, seenHwChangeId, hardwareChangesSnapshot.latestId, seenHwChangeStorageKey]
   );
 
   useEffect(() => {
@@ -3151,6 +3324,11 @@ function DashboardApp() {
             >
               <IconClipboardList size={13} />
               <span>Inventário</span>
+              {auth.user?.role === 'ADMIN_N2' && unseenHardwareChangesCount > 0 && (
+                <span className="m-badge" data-testid="nav-inventory-badge">
+                  {unseenHardwareChangesCount}
+                </span>
+              )}
             </ModuleTabBtn>
             <ModuleTabBtn
               type="button"
@@ -4286,9 +4464,16 @@ function DashboardApp() {
                   networkDevices={networkDevices}
                   networkSyncNonce={networkSyncNonce}
                   softwareSyncNonce={softwareSyncNonce}
+                  hardwareSyncNonce={hardwareSyncNonce}
+                  initialTab={inventoryInitialTab}
+                  onConsumeInitialTab={() => setInventoryInitialTab(null)}
+                  unseenHardwareCount={
+                    auth.user?.role === 'ADMIN_N2' ? unseenHardwareChangesCount : 0
+                  }
+                  onMarkHardwareChangesSeen={handleMarkHardwareChangesSeen}
                   latestDiscoveryEvent={latestDiscoveryEvent}
                   currentUser={auth.user}
-                  latestAgentVersion={agentInfo?.latest_version || '2.15.0-native-exe'}
+                  latestAgentVersion={agentInfo?.latest_version || '2.18.0-native-exe'}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onOpenUnitInMap={(unitId, netDevId) => {
                     const u = units.find((x) => Number(x.id) === Number(unitId));
@@ -4707,6 +4892,50 @@ function DashboardApp() {
             </div>
           </ConfirmCard>
         </ConfirmBackdrop>
+      )}
+
+      {auth.user?.role === 'ADMIN_N2' && hardwareChangeToast && (
+        <HardwareAlertToast
+          role="status"
+          aria-live="polite"
+          $downgrade={Boolean(hardwareChangeToast.has_downgrade)}
+        >
+          <div className="toast-head">
+            <span className="toast-badge">
+              <IconAlertTriangle size={13} />
+              {hardwareChangeToast.has_downgrade
+                ? 'REDUÇÃO / REMOÇÃO DE HARDWARE'
+                : 'ALTERAÇÃO DE HARDWARE'}
+            </span>
+            <span className="toast-host">
+              {hardwareChangeToast.hostname || `PC #${hardwareChangeToast.machine_id || ''}`}
+            </span>
+          </div>
+          <div className="toast-msg">
+            {hardwareChangeToast.summary ||
+              'Alteração física de hardware detectada pela telemetria.'}
+          </div>
+          <div className="toast-actions">
+            <button
+              type="button"
+              className="toast-btn"
+              onClick={() => setHardwareChangeToast(null)}
+            >
+              Fechar
+            </button>
+            <button
+              type="button"
+              className="toast-btn primary"
+              onClick={() => {
+                setInventoryInitialTab('CHANGES');
+                setActiveModule('INVENTORY');
+                setHardwareChangeToast(null);
+              }}
+            >
+              Ver alterações
+            </button>
+          </div>
+        </HardwareAlertToast>
       )}
     </ThemeProvider>
   );

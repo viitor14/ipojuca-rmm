@@ -5620,3 +5620,94 @@ test('48. Ciclo #92: Desligamento sob demanda (ADMIN_N2), lote seguro, agenda po
 
   await requestJson('DELETE', `/api/power/schedules/${schedRes.data.schedule.id}`, { headers: adminHdr });
 });
+
+test('49. Ciclo #93: Classificação de alterações (RAM, SSD, IP), alerta patrimonial de redução para Admin e contadores reais', async () => {
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const agentHdr = {
+    'X-Agent-Uuid': 'agt-hw-c93-01',
+    'X-Agent-Token': 'tok-hw-c93-secret',
+  };
+
+  // 1. Auto-enroll com 8 GB RAM + SSD 240 GB + IP 10.93.1.10
+  const hb1 = await requestJson('POST', '/api/heartbeat', {
+    headers: agentHdr,
+    body: {
+      agent_uuid: 'agt-hw-c93-01',
+      agent_token: 'tok-hw-c93-secret',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.18.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: {
+        hostname: 'PC-HW-C93',
+        ip_address: '10.93.1.10',
+        ram_total_mb: 8192,
+        disk_type: 'SSD',
+        disk_total_gb: 240,
+        serial_number: 'SN-C93-001',
+      },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 30, disk_usage_pct: 25, temperature_c: 42 },
+    },
+  });
+  assert.equal(hb1.status, 200);
+  const mId = hb1.data.machine_id;
+
+  // 2. Troca rotineira apenas de IP (DHCP via polling): deve aparecer em NETWORK, NÃO em HARDWARE, e NÃO gerar alerta HARDWARE_CHANGE
+  const pollIp = await requestJson(
+    'GET',
+    '/api/agent/pending?agent_version=2.18.0-native-exe&ip_address=10.93.1.20',
+    { headers: agentHdr },
+  );
+  assert.equal(pollIp.status, 200);
+  assert.equal(
+    repository.alerts.some((a) => a.machine_id === mId && a.metric_name === 'HARDWARE_CHANGE'),
+    false,
+  );
+
+  // 3. Redução de Memória RAM (8 GB -> 4 GB): deve gerar alerta CRITICAL HARDWARE_CHANGE, auditoria HARDWARE_CHANGE_DETECTED e direção DOWNGRADE
+  const hbRamDrop = await requestJson('POST', '/api/heartbeat', {
+    headers: agentHdr,
+    body: {
+      agent_uuid: 'agt-hw-c93-01',
+      agent_version: '2.18.0-native-exe',
+      inventory: {
+        hostname: 'PC-HW-C93',
+        ip_address: '10.93.1.20',
+        ram_total_mb: 4096,
+        disk_type: 'SSD',
+        disk_total_gb: 240,
+        serial_number: 'SN-C93-001',
+      },
+      metrics: { cpu_usage_pct: 15, ram_usage_pct: 48, disk_usage_pct: 25, temperature_c: 43 },
+    },
+  });
+  assert.equal(hbRamDrop.status, 200);
+
+  const hwAlert = repository.alerts.find(
+    (a) => a.machine_id === mId && a.metric_name === 'HARDWARE_CHANGE',
+  );
+  assert.ok(hwAlert, 'Alerta HARDWARE_CHANGE deve ser criado ao reduzir RAM');
+  assert.equal(hwAlert.severity, 'CRITICAL');
+  assert.ok(hwAlert.message.includes('8 GB'));
+  assert.ok(hwAlert.message.includes('4 GB'));
+  assert.ok(
+    repository.auditLogs.some(
+      (l) => l.machine_id === mId && l.action_type === 'HARDWARE_CHANGE_DETECTED',
+    ),
+  );
+
+  // 4. Consulta segmentada por categoria em GET /api/inventory/changes
+  const memChanges = await requestJson(
+    'GET',
+    `/api/inventory/changes?machine_id=${mId}&category=MEMORY`,
+    { headers: adminHdr },
+  );
+  assert.equal(memChanges.status, 200);
+  assert.equal(memChanges.data.changes.length, 1);
+  assert.equal(memChanges.data.changes[0].change_category, 'MEMORY');
+  assert.equal(memChanges.data.changes[0].direction, 'DOWNGRADE');
+  assert.ok(memChanges.data.counts.NETWORK >= 1);
+  assert.ok(memChanges.data.counts.MEMORY >= 1);
+  assert.ok(memChanges.data.latest_hardware_change_id > 0);
+});

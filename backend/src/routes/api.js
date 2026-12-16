@@ -38,6 +38,10 @@ const {
 const recordingVault = require("../services/recordingVault");
 const { buildForensicAuditCsv } = require("../services/auditChain");
 const { buildExecutiveReportWorkbook } = require("../services/executiveReports");
+const {
+  classifyInventoryChange,
+  formatHardwareChangeSummary,
+} = require("../services/hardwareChanges");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
 const path = require("path");
@@ -692,6 +696,87 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
       alertTriggered = alert;
     } else if (evaluation.health_status === "NORMAL") {
       await repository.resolveMachineAlertsIfHealthy(updatedMachine.id);
+    }
+
+    // Alerta patrimonial e trilha para alterações físicas de hardware (Ciclo #93)
+    const rawDiffChanges = repository.consumeLastInventoryChanges(updatedMachine.id);
+    if (Array.isArray(rawDiffChanges) && rawDiffChanges.length > 0) {
+      const classifiedDiff = rawDiffChanges.map(classifyInventoryChange);
+      const physicalChanges = classifiedDiff.filter((c) => c.is_hardware_physical);
+      if (physicalChanges.length > 0) {
+        try {
+          const hwSeverity = physicalChanges.some((c) => c.direction === "DOWNGRADE")
+            ? "CRITICAL"
+            : "WARNING";
+          const hwMessage = formatHardwareChangeSummary(
+            updatedMachine.hostname,
+            physicalChanges,
+          );
+          const hwAlertRes = await repository.findOrCreateActiveAlert({
+            machineId: updatedMachine.id,
+            severity: hwSeverity,
+            metricName: "HARDWARE_CHANGE",
+            message: hwMessage,
+          });
+          await repository.recordAuditLog({
+            machineId: updatedMachine.id,
+            actionType: "HARDWARE_CHANGE_DETECTED",
+            ipAddress: updatedMachine.ip_address || req.ip,
+            details: {
+              hostname: updatedMachine.hostname,
+              severity: hwSeverity,
+              summary: hwMessage,
+              changes: physicalChanges.map((c) => ({
+                field_name: c.field_name,
+                category: c.change_category,
+                direction: c.direction,
+                old_value: c.old_value,
+                new_value: c.new_value,
+              })),
+            },
+          });
+          socketHub.broadcastToDashboard("inventory:hardware_changed", {
+            machine_id: updatedMachine.id,
+            hostname: updatedMachine.hostname,
+            unit_id: updatedMachine.unit_id,
+            unit_name: updatedMachine.unit_name,
+            sector_id: updatedMachine.sector_id,
+            sector_name: updatedMachine.sector_name,
+            severity: hwSeverity,
+            message: hwMessage,
+            changes: physicalChanges,
+            changed_at: new Date().toISOString(),
+          });
+          if (hwAlertRes?.isNew && hwAlertRes.alert) {
+            const whOut = await triggerN8nIncidentWebhook({
+              alert: hwAlertRes.alert,
+              machine: updatedMachine,
+              unit: {
+                id: updatedMachine.unit_id,
+                code: updatedMachine.unit_code,
+                name: updatedMachine.unit_name,
+                unit_type: updatedMachine.unit_type,
+              },
+              sector: {
+                id: updatedMachine.sector_id,
+                name: updatedMachine.sector_name,
+              },
+            });
+            await repository.markAlertNotified(
+              hwAlertRes.alert.id,
+              whOut.external_ticket_id,
+            );
+            socketHub.broadcastToDashboard("alert:triggered", {
+              ...hwAlertRes.alert,
+              hostname: updatedMachine.hostname,
+              unit_name: updatedMachine.unit_name,
+              sector_name: updatedMachine.sector_name,
+            });
+          }
+        } catch {
+          // Falha no alerta patrimonial não invalida o heartbeat
+        }
+      }
     }
 
     let inactivityAlert = null;
@@ -1513,12 +1598,19 @@ router.get("/alerts", requireAuth, asyncHandler(async (req, res) => {
   res.json({ alerts });
 }));
 
-// 9.1. Histórico Consolidado de Alterações de Hardware (Ciclo #59)
+// 9.1. Histórico Consolidado de Alterações de Hardware (Ciclos #59 e #93)
 router.get("/inventory/changes", requireAuth, asyncHandler(async (req, res) => {
   const machineId = Number(req.query.machine_id) || null;
-  const limit = Number(req.query.limit) || 120;
-  const changes = await repository.listAllInventoryChanges({ machineId, limit });
-  res.json({ changes });
+  const category = String(req.query.category || "ALL").trim().toUpperCase();
+  const limit = Number(req.query.limit) || 150;
+  const payload = await repository.listAllInventoryChanges({
+    machineId,
+    category,
+    limit,
+    returnMeta: true,
+  });
+  res.setHeader("Cache-Control", "no-store");
+  res.json(payload);
 }));
 
 // 10. Listagem de Trilha de Auditoria (Restrito a ADMIN_N2, filtros completos no servidor, sem cache — Ciclos #77/#80/#81)

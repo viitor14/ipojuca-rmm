@@ -683,6 +683,71 @@ const RevokedFilterBtn = styled.button`
   }
 `;
 
+const CategoryPillRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+`;
+
+const CategoryPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, $warn }) =>
+      $active
+        ? $warn
+          ? 'rgba(185, 28, 28, 0.45)'
+          : 'rgba(45, 106, 79, 0.45)'
+        : 'rgba(30, 36, 32, 0.12)'};
+  background: ${({ $active, $warn }) =>
+    $active
+      ? $warn
+        ? 'rgba(185, 28, 28, 0.1)'
+        : 'rgba(45, 106, 79, 0.1)'
+      : '#FFFFFF'};
+  color: ${({ $active, $warn, theme }) =>
+    $active ? ($warn ? '#B91C1C' : theme.colors.brandPrimary) : theme.colors.textSecondary};
+  font-size: 0.74rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  transition: all 140ms ease;
+
+  .p-count {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.69rem;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(30, 36, 32, 0.06);
+    color: inherit;
+  }
+
+  &:hover {
+    border-color: rgba(45, 106, 79, 0.35);
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const HostLinkBtn = styled.button`
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: ${({ theme }) => theme.colors.brandPrimary};
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    text-decoration: underline;
+  }
+`;
+
 const TableCard = styled.div`
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
@@ -1013,9 +1078,9 @@ const STATUS_META = {
 
 const FIELD_LABELS = {
   hostname: 'Hostname',
-  ram_total_mb: 'Memória RAM (MB)',
-  ram_total_gb: 'Memória RAM (GB)',
-  disk_total_gb: 'Disco total (GB)',
+  ram_total_mb: 'Memória RAM',
+  ram_total_gb: 'Memória RAM',
+  disk_total_gb: 'Disco total',
   disk_type: 'Tipo de disco',
   cpu_model: 'Processador',
   manufacturer: 'Fabricante',
@@ -1023,9 +1088,52 @@ const FIELD_LABELS = {
   hardware_model: 'Modelo do equipamento',
   serial_number: 'Número de série',
   mac_address: 'Endereço MAC',
+  ip_address: 'Endereço IP',
   os_version: 'Sistema Operacional',
   agent_uuid: 'Rebind de agente',
 };
+
+const CHANGE_CATEGORY_OPTIONS = [
+  { key: 'HARDWARE', label: 'Peças físicas' },
+  { key: 'MEMORY', label: 'Memória RAM' },
+  { key: 'STORAGE', label: 'Disco / SSD' },
+  { key: 'CPU', label: 'Processador' },
+  { key: 'IDENTITY', label: 'Modelo / Serial' },
+  { key: 'NETWORK', label: 'IP / Rede' },
+  { key: 'SYSTEM', label: 'Sistema / Host' },
+  { key: 'ALL', label: 'Todas' },
+];
+
+function formatChangeValue(fieldName, val) {
+  if (val === null || val === undefined || val === '') return '—';
+  const f = String(fieldName || '').toLowerCase();
+  if (f === 'ram_total_mb') {
+    const mb = Number(val);
+    if (Number.isFinite(mb) && mb > 0) {
+      const gb = resolveNominalRamGb({ ram_total_mb: mb });
+      return gb ? `${gb} GB (${mb} MB)` : `${mb} MB`;
+    }
+  }
+  if (f === 'ram_total_gb' || f === 'disk_total_gb') {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return `${num} GB`;
+  }
+  return String(val);
+}
+
+function getDirectionBadge(row) {
+  if (!row) return { label: 'Troca', bg: 'rgba(180, 83, 9, 0.1)', color: '#B45309' };
+  if (row.is_hardware === false) {
+    return { label: 'Rotina', bg: 'rgba(100, 116, 139, 0.1)', color: '#475569' };
+  }
+  if (row.direction === 'DOWNGRADE') {
+    return { label: 'Redução / Remoção', bg: 'rgba(185, 28, 28, 0.12)', color: '#B91C1C' };
+  }
+  if (row.direction === 'UPGRADE') {
+    return { label: 'Upgrade', bg: 'rgba(45, 106, 79, 0.11)', color: '#2D6A4F' };
+  }
+  return { label: 'Troca física', bg: 'rgba(180, 83, 9, 0.1)', color: '#B45309' };
+}
 
 function sanitizeCsvCell(value) {
   let str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
@@ -1056,6 +1164,11 @@ export function InventoryView({
   networkDevices = [],
   networkSyncNonce = 0,
   softwareSyncNonce = 0,
+  hardwareSyncNonce = 0,
+  initialTab = null,
+  onConsumeInitialTab = null,
+  unseenHardwareCount = 0,
+  onMarkHardwareChangesSeen = null,
   latestDiscoveryEvent = null,
   currentUser,
   latestAgentVersion = '2.10.0-native-exe',
@@ -1079,6 +1192,19 @@ export function InventoryView({
   const [versionFilter, setVersionFilter] = useState('ALL');
   const [copiedKey, setCopiedKey] = useState('');
   const [changes, setChanges] = useState([]);
+  const [changeCategory, setChangeCategory] = useState('HARDWARE');
+  const [changeCounts, setChangeCounts] = useState({
+    ALL: 0,
+    HARDWARE: 0,
+    MEMORY: 0,
+    STORAGE: 0,
+    CPU: 0,
+    IDENTITY: 0,
+    NETWORK: 0,
+    SYSTEM: 0,
+    DOWNGRADE: 0,
+  });
+  const [latestHwChangeId, setLatestHwChangeId] = useState(0);
   const [changesLoading, setChangesLoading] = useState(false);
   const [changeSearch, setChangeSearch] = useState('');
   const [softwareCatalog, setSoftwareCatalog] = useState([]);
@@ -1120,8 +1246,17 @@ export function InventoryView({
     if (!token) return;
     setChangesLoading(true);
     try {
-      const res = await rmmApi.getInventoryChanges(token, { limit: 150 });
+      const res = await rmmApi.getInventoryChanges(token, {
+        category: changeCategory,
+        limit: 200,
+      });
       setChanges(res.changes || []);
+      if (res.counts) {
+        setChangeCounts((prev) => ({ ...prev, ...res.counts }));
+      }
+      if (typeof res.latest_hardware_change_id === 'number') {
+        setLatestHwChangeId(res.latest_hardware_change_id);
+      }
     } catch {
       setChanges([]);
     } finally {
@@ -1131,7 +1266,20 @@ export function InventoryView({
 
   useEffect(() => {
     loadChanges();
-  }, [token]);
+  }, [token, changeCategory, hardwareSyncNonce]);
+
+  useEffect(() => {
+    if (initialTab === 'CHANGES') {
+      setActiveTab('CHANGES');
+      onConsumeInitialTab?.();
+    }
+  }, [initialTab, onConsumeInitialTab]);
+
+  useEffect(() => {
+    if (activeTab === 'CHANGES' && onMarkHardwareChangesSeen) {
+      onMarkHardwareChangesSeen(latestHwChangeId);
+    }
+  }, [activeTab, latestHwChangeId, onMarkHardwareChangesSeen]);
 
   const loadFleetSoftware = async () => {
     if (!token) return;
@@ -1453,7 +1601,18 @@ export function InventoryView({
     const q = changeSearch.trim().toLowerCase();
     if (!q) return changes;
     return changes.filter((c) =>
-      [c.hostname, c.unit_name, c.sector_name, c.field_name, c.old_value, c.new_value]
+      [
+        c.hostname,
+        c.unit_name,
+        c.sector_name,
+        c.field_name,
+        FIELD_LABELS[c.field_name],
+        c.category_label,
+        c.old_value,
+        c.new_value,
+        formatChangeValue(c.field_name, c.old_value),
+        formatChangeValue(c.field_name, c.new_value),
+      ]
         .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
         .join(' ')
         .includes(q)
@@ -1769,7 +1928,7 @@ export function InventoryView({
             onClick={() => setActiveTab('CHANGES')}
           >
             <span>Alterações de hardware</span>
-            <span className="t-badge">{changes.length}</span>
+            {unseenHardwareCount > 0 && <span className="t-badge">{unseenHardwareCount}</span>}
           </TabBtn>
         </div>
       </TabBar>
@@ -2827,6 +2986,23 @@ export function InventoryView({
         </>
       ) : (
         <>
+          <CategoryPillRow role="tablist" aria-label="Categorias de alterações de hardware">
+            {CHANGE_CATEGORY_OPTIONS.map((opt) => (
+              <CategoryPill
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={changeCategory === opt.key}
+                $active={changeCategory === opt.key}
+                $warn={opt.key === 'HARDWARE' && Number(changeCounts.DOWNGRADE || 0) > 0}
+                onClick={() => setChangeCategory(opt.key)}
+              >
+                <span>{opt.label}</span>
+                <span className="p-count">{Number(changeCounts[opt.key] || 0)}</span>
+              </CategoryPill>
+            ))}
+          </CategoryPillRow>
+
           <FilterBar>
             <div className="search-box">
               <span className="search-ico">
@@ -2848,7 +3024,7 @@ export function InventoryView({
                 <EmptyBox>Carregando histórico de alterações de hardware...</EmptyBox>
               ) : filteredChanges.length === 0 ? (
                 <EmptyBox>
-                  Nenhuma troca de componente ou alteração de hardware registrada até o momento.
+                  Nenhuma alteração encontrada nesta categoria até o momento.
                 </EmptyBox>
               ) : (
                 <StyledTable>
@@ -2857,33 +3033,61 @@ export function InventoryView({
                       <th>Data / Hora</th>
                       <th>Estação</th>
                       <th>Unidade / Setor</th>
-                      <th>Campo alterado</th>
+                      <th>Componente / Campo</th>
+                      <th>Classificação</th>
                       <th>Antes → Depois</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredChanges.map((c) => (
-                      <tr key={c.id}>
-                        <td className="mono">{formatDateTime(c.changed_at)}</td>
-                        <td style={{ fontWeight: 700 }}>{c.hostname || `PC #${c.machine_id}`}</td>
-                        <td>
-                          {fixTextEncoding(c.unit_name || '—')}
-                          {c.sector_name ? ` · ${fixTextEncoding(c.sector_name)}` : ''}
-                        </td>
-                        <td>
-                          <StatusBadge $bg="rgba(45,106,79,0.09)" $color="#2D6A4F">
-                            {FIELD_LABELS[c.field_name] || c.field_name}
-                          </StatusBadge>
-                        </td>
-                        <td className="mono">
-                          <span style={{ color: '#64748B' }}>{c.old_value || '—'}</span>
-                          {' → '}
-                          <span style={{ color: '#1E2420', fontWeight: 700 }}>
-                            {c.new_value || '—'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredChanges.map((c) => {
+                      const dir = getDirectionBadge(c);
+                      const targetMachine = allMachines.find(
+                        (m) => Number(m.id) === Number(c.machine_id)
+                      );
+                      return (
+                        <tr key={c.id}>
+                          <td className="mono">{formatDateTime(c.changed_at)}</td>
+                          <td>
+                            {targetMachine && onOpenMachineInMap ? (
+                              <HostLinkBtn
+                                type="button"
+                                title="Abrir estação no mapa 3D"
+                                onClick={() => onOpenMachineInMap(targetMachine)}
+                              >
+                                {c.hostname || `PC #${c.machine_id}`}
+                              </HostLinkBtn>
+                            ) : (
+                              <span style={{ fontWeight: 700 }}>
+                                {c.hostname || `PC #${c.machine_id}`}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {fixTextEncoding(c.unit_name || '—')}
+                            {c.sector_name ? ` · ${fixTextEncoding(c.sector_name)}` : ''}
+                          </td>
+                          <td>
+                            <StatusBadge $bg="rgba(45,106,79,0.09)" $color="#2D6A4F">
+                              {FIELD_LABELS[c.field_name] || c.field_name}
+                            </StatusBadge>
+                          </td>
+                          <td>
+                            <StatusBadge $bg={dir.bg} $color={dir.color}>
+                              {dir.label}
+                            </StatusBadge>
+                          </td>
+                          <td className="mono">
+                            <span style={{ color: '#64748B' }}>
+                              {formatChangeValue(c.field_name, c.old_value)}
+                            </span>
+                            {' → '}
+                            <span style={{ color: '#1E2420', fontWeight: 700 }}>
+                              {formatChangeValue(c.field_name, c.new_value)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </StyledTable>
               )}

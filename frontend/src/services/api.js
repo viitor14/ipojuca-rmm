@@ -137,9 +137,10 @@ export const rmmApi = {
   auditReportPrint(token, payload) {
     return request('/api/audit-logs/audit-report-print', { method: 'POST', token, body: payload });
   },
-  getInventoryChanges(token, { machineId, limit = 120 } = {}) {
+  getInventoryChanges(token, { machineId, category, limit = 200 } = {}) {
     const params = new URLSearchParams();
     if (machineId) params.set('machine_id', machineId);
+    if (category && category !== 'ALL') params.set('category', category);
     if (limit) params.set('limit', limit);
     const qs = params.toString();
     return request(`/api/inventory/changes${qs ? `?${qs}` : ''}`, { token });
@@ -774,6 +775,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onHealthThresholdsUpdated) {
     socket.on('settings:health_thresholds_updated', handlers.onHealthThresholdsUpdated);
+  }
+  if (handlers.onHardwareChanged) {
+    socket.on('inventory:hardware_changed', handlers.onHardwareChanged);
   }
   if (handlers.onConnect) {
     socket.on('connect', handlers.onConnect);

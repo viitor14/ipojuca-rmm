@@ -1723,3 +1723,33 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/PowerSchedulesSection.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security` + `@dba`):** **100% APROVADO (`48/48` + build limpo)**.
+
+---
+
+## Ciclo #93 — Alertas Patrimoniais de Alteração de Hardware, Separação por Categoria e Badge Real (`@lead` + `@pm` + `@security` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-16  
+**Ambiente:** Suíte automatizada backend (`49/49` testes, `fail 0`, `8,65s`), Build produção Vite (`692` módulos em `8,64s`, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-266` a `CA-272`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-266** | Classificador [hardwareChanges.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/services/hardwareChanges.js) separa alterações físicas (`MEMORY`, `STORAGE`, `CPU`, `IDENTITY`) de alterações rotineiras (`NETWORK`, `SYSTEM`) e identifica direção (`DOWNGRADE`, `UPGRADE`, `CHANGED`) | Teste #49 (`api.test.js`) | `ram_total_mb` `8192 → 4096` classificado como `MEMORY` + `DOWNGRADE`; `ip_address` como `NETWORK` (`is_hardware=false`) | **APROVADO** |
+| **CA-267** | `POST /api/heartbeat` emite alerta patrimonial `HARDWARE_CHANGE` (`CRITICAL` em reduções/remoções, `WARNING` nas demais peças físicas), auditoria `HARDWARE_CHANGE_DETECTED` e `inventory:hardware_changed` via Socket.io (sem disparar para IP DHCP) | Teste #49 (`api.test.js`) | Redução de RAM gerou alerta `HARDWARE_CHANGE` `CRITICAL` e resumo em GB nominais; troca de IP não criou alerta patrimonial | **APROVADO** |
+| **CA-268** | `resolveMachineAlertsIfHealthy` preserva alertas `HARDWARE_CHANGE` abertos mesmo após heartbeats com CPU/RAM dentro do limite, exigindo ciência/resolução pelo gestor | Revisão `repository.js` + Teste #49 | Alerta `HARDWARE_CHANGE` permanece `OPEN` após heartbeat saudável seguinte | **APROVADO** |
+| **CA-269** | `GET /api/inventory/changes` aceita filtro `category` (`HARDWARE`, `MEMORY`, `STORAGE`, `CPU`, `IDENTITY`, `NETWORK`, `SYSTEM`, `ALL`), retorna `counts`, `latest_change_id` e `latest_hardware_change_id` com `Cache-Control: no-store` | Teste #49 (`api.test.js`) | Contadores reais retornados por categoria e filtragem isolada validada | **APROVADO** |
+| **CA-270** | Removido o contador artificial `changes.length` (`150`) na aba **`Alterações de hardware`**; badge na `TopBar` (`Inventário`) e na aba conta apenas alterações físicas novas não vistas pelo `ADMIN_N2` (`localStorage` por usuário) e zera ao abrir | Revisão [App.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/App.jsx) e [InventoryView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/InventoryView.jsx) + `vite build` | Zero dependência de `limit=150`/`changes.length` no badge; Toast em tempo real com atalho `Ver alterações` para `ADMIN_N2` | **APROVADO** |
+| **CA-271** | Aba `Alterações de hardware` exibe filtros em pílulas com contadores reais, formatação nominal de RAM/Disco (`8 GB → 4 GB`), selo visual (`Redução / Remoção`, `Upgrade`, `Troca física`, `Rotina`) e hostname clicável para abrir o PC no mapa | Revisão `InventoryView.jsx` + `vite build` | Build limpo (`692` módulos), sem regressão de layout | **APROVADO** |
+| **CA-272** | Zero regressão nos 49 testes backend, build Vite limpo e `SECRET_SCAN_HITS = 0` | `npm --prefix backend test` (`49/49 PASS`) + `npm --prefix frontend run build` + `Select-String` | **49/49 PASS**, `SECRET_SCAN_HITS = 0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `backend/src/services/hardwareChanges.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/App.jsx`
+- `frontend/src/components/InventoryView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`49/49` + build limpo)**.

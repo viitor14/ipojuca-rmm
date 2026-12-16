@@ -77,6 +77,10 @@ const {
   validateAgentPowerEvent,
 } = require('../services/powerSchedules');
 const { resolveReportPeriod } = require('../services/executiveReports');
+const {
+  classifyInventoryChange,
+  matchesInventoryCategory,
+} = require('../services/hardwareChanges');
 const crypto = require('crypto');
 
 const ALLOWED_UNIT_TYPES = new Set([
@@ -577,6 +581,7 @@ class RmmRepository {
     this.lastDiscoveryRequestByUnit = new Map();
     this.lastBroadcastedIdleByMachine = new Map();
     this.lastPresenceWriteByMachine = new Map();
+    this.lastInventoryChangesByMachine = new Map();
     // Ciclo #73: Monitoramento e Gestão de Consumo de Energia Elétrica
     this.energySettings = { ...DEFAULT_ENERGY_SETTINGS };
     this.unitEnergySettings = new Map();
@@ -1396,6 +1401,13 @@ class RmmRepository {
     }
   }
 
+  consumeLastInventoryChanges(machineId) {
+    const id = Number(machineId);
+    const items = this.lastInventoryChangesByMachine.get(id) || [];
+    this.lastInventoryChangesByMachine.delete(id);
+    return items;
+  }
+
   async listInventoryChanges(machineId, limit = 50) {
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
     if (this.mode === 'mysql') {
@@ -1411,8 +1423,10 @@ class RmmRepository {
       .reverse();
   }
 
-  async listAllInventoryChanges({ machineId = null, limit = 100 } = {}) {
-    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 100));
+  async listAllInventoryChanges({ machineId = null, category = 'ALL', limit = 150, returnMeta = false } = {}) {
+    const safeLimit = Math.min(300, Math.max(1, Number(limit) || 150));
+    const fetchWindow = 500;
+    let baseRows = [];
     if (this.mode === 'mysql') {
       const hasMachine = Number(machineId) > 0;
       const sql = hasMachine
@@ -1433,29 +1447,72 @@ class RmmRepository {
              JOIN sectors s ON s.id = m.sector_id
             ORDER BY c.changed_at DESC, c.id DESC
             LIMIT ?`;
-      const params = hasMachine ? [Number(machineId), safeLimit] : [safeLimit];
+      const params = hasMachine ? [Number(machineId), fetchWindow] : [fetchWindow];
       const [rows] = await this.pool.query(sql, params);
-      return rows;
+      baseRows = rows;
+    } else {
+      baseRows = this.inventoryChanges
+        .filter((c) => !machineId || c.machine_id === Number(machineId))
+        .slice(-fetchWindow)
+        .reverse()
+        .map((c) => {
+          const m = this.machines.find((x) => x.id === c.machine_id);
+          const u = this.units.find((x) => x.id === m?.unit_id);
+          const s = this.sectors.find((x) => x.id === m?.sector_id);
+          return {
+            ...c,
+            hostname: m?.hostname || `PC #${c.machine_id}`,
+            ip_address: m?.ip_address || '0.0.0.0',
+            unit_id: m?.unit_id || null,
+            sector_id: m?.sector_id || null,
+            unit_name: u?.name || 'Unidade',
+            sector_name: s?.name || 'Setor',
+          };
+        });
     }
 
-    return this.inventoryChanges
-      .filter((c) => !machineId || c.machine_id === Number(machineId))
-      .slice(-safeLimit)
-      .reverse()
-      .map((c) => {
-        const m = this.machines.find((x) => x.id === c.machine_id);
-        const u = this.units.find((x) => x.id === m?.unit_id);
-        const s = this.sectors.find((x) => x.id === m?.sector_id);
-        return {
-          ...c,
-          hostname: m?.hostname || `PC #${c.machine_id}`,
-          ip_address: m?.ip_address || '0.0.0.0',
-          unit_id: m?.unit_id || null,
-          sector_id: m?.sector_id || null,
-          unit_name: u?.name || 'Unidade',
-          sector_name: s?.name || 'Setor',
-        };
-      });
+    const enriched = baseRows.map(classifyInventoryChange);
+    const counts = {
+      ALL: enriched.length,
+      HARDWARE: 0,
+      MEMORY: 0,
+      STORAGE: 0,
+      CPU: 0,
+      IDENTITY: 0,
+      NETWORK: 0,
+      SYSTEM: 0,
+      DOWNGRADE: 0,
+    };
+    let latestChangeId = 0;
+    let latestHardwareChangeId = 0;
+    for (const item of enriched) {
+      const cid = Number(item.id || 0);
+      if (cid > latestChangeId) latestChangeId = cid;
+      if (item.is_hardware_physical) {
+        counts.HARDWARE += 1;
+        if (cid > latestHardwareChangeId) latestHardwareChangeId = cid;
+      }
+      if (item.change_category && counts[item.change_category] !== undefined) {
+        counts[item.change_category] += 1;
+      }
+      if (item.direction === 'DOWNGRADE') {
+        counts.DOWNGRADE += 1;
+      }
+    }
+
+    const filtered = enriched
+      .filter((item) => matchesInventoryCategory(item, category))
+      .slice(0, safeLimit);
+
+    if (returnMeta) {
+      return {
+        changes: filtered,
+        counts,
+        latest_change_id: latestChangeId,
+        latest_hardware_change_id: latestHardwareChangeId,
+      };
+    }
+    return filtered;
   }
 
   async listApprovedPrinters({ unitId = null } = {}) {
@@ -2284,6 +2341,11 @@ class RmmRepository {
     }
 
     await this.recordInventoryChanges(machine.id, inventoryDiff);
+    if (inventoryDiff.length > 0) {
+      this.lastInventoryChangesByMachine.set(Number(machine.id), inventoryDiff);
+    } else {
+      this.lastInventoryChangesByMachine.delete(Number(machine.id));
+    }
     return this.findMachineById(machine.id);
   }
 
@@ -2358,7 +2420,7 @@ class RmmRepository {
       await this.pool.execute(
         `UPDATE alerts SET status = 'RESOLVED', resolved_at = NOW()
           WHERE machine_id = ?
-            AND metric_name <> 'INACTIVITY_24H'
+            AND metric_name NOT IN ('INACTIVITY_24H', 'HARDWARE_CHANGE')
             AND status IN ('OPEN', 'ACKNOWLEDGED')`,
         [machineId]
       );
@@ -2368,6 +2430,7 @@ class RmmRepository {
       if (
         a.machine_id === Number(machineId) &&
         a.metric_name !== 'INACTIVITY_24H' &&
+        a.metric_name !== 'HARDWARE_CHANGE' &&
         a.status !== 'RESOLVED'
       ) {
         a.status = 'RESOLVED';

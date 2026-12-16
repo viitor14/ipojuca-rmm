@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #92 — 2026-12-16)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #93 — 2026-12-16)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #92 — Desligamento Sob Demanda (`SHUTDOWN_WORKSTATION` `ADMIN_N2`), Proteções Usuário Ativo/Servidor, Lote Imediato, Agenda Pontual (Migration #27) e Wake-on-LAN (`v2.17.0-native-exe` OTA) + Ciclo #91 Usuário Logado Windows/AD (`vitor.franca`) + Ciclo #90 Alinhamento Filtro `Online` + Ciclo #89 Filtros Hardware/Limites/Softwares Ausentes + Ciclo #88 Auditoria + Ciclo #87 `Revogados` + Ciclo #86 Softwares publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #93 — Alertas Patrimoniais de Alteração de Hardware (`ADMIN_N2`), Separação por Categorias (`MEMORY`, `STORAGE`, `CPU`, `IDENTITY`, `NETWORK`, `SYSTEM`) e Badge Real de Não Lidas + Ciclo #92 Desligamento Sob Demanda (`v2.17.0`–`v2.18.0-native-exe`) + Ciclo #91 Usuário Logado Windows/AD publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -84,8 +84,8 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #92 — Desligamento `ADMIN_N2`, Lote, Pontual e Wake-on-LAN `v2.17.0`; Ciclo #91 — Usuário Logado):**
-   - `npm --prefix backend test`: **48/48 aprovados** (`fail 0`, `9,17s`), incluindo Teste #48 (`SHUTDOWN_WORKSTATION`, `POST /api/power/bulk-shutdown`, `one_time_date` e `POST /api/machines/:id/wake`).
+6. **Qualidade & Segurança Verificados (Ciclo #93 — Alertas Patrimoniais de Hardware & Categorias; Ciclo #92 — `v2.18.0`):**
+   - `npm --prefix backend test`: **49/49 aprovados** (`fail 0`, `8,65s`), incluindo Teste #49 (`classifyInventoryChange`, alerta patrimonial `HARDWARE_CHANGE` `CRITICAL`/`WARNING`, preservação contra auto-resolução e contadores por categoria em `/api/inventory/changes`).
    - `npm --prefix frontend run build`: **APROVADO** (`692` módulos, `SECRET_SCAN_HITS = 0`).
    - `IpojucaRMM-Setup.exe` (`v2.18.0.0`, `294.400 B`, `SHA-256 0b5af15f44efdb825ed257e7b4e9abc285e9201be5586777e453c0dd86c869c7`): compilado limpo em `.NET Framework 4`.
 
