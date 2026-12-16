@@ -4208,62 +4208,6 @@ export function DiagnosticDrawer({
                   </RemoteAccessCard>
                 )}
 
-                {isOffline && (
-                  <RemoteAccessCard data-machine-wol-card="true">
-                    <div className="ra-top">
-                      <span className="ra-title">
-                        <IconPower size={13} />
-                        <span>Ligar estação remotamente (Wake-on-LAN)</span>
-                      </span>
-                      <span
-                        className="ra-pill"
-                        style={{
-                          background: machine.mac_address
-                            ? "rgba(45, 106, 79, 0.12)"
-                            : "rgba(180, 83, 9, 0.12)",
-                          color: machine.mac_address ? "#1B4332" : "#B45309",
-                        }}
-                      >
-                        {machine.mac_address ? "MAC pronto" : "Sem MAC"}
-                      </span>
-                    </div>
-                    <div className="ra-meta">
-                      <span>
-                        MAC alvo: <span className="ra-id">{machine.mac_address || "—"}</span>
-                      </span>
-                      <span>Via estação online da unidade</span>
-                    </div>
-                    {wakeState.okText && (
-                      <div style={{ fontSize: "0.71rem", color: "#1B4332", fontWeight: 600 }}>
-                        {wakeState.okText}
-                      </div>
-                    )}
-                    {wakeState.errText && (
-                      <div className="ra-error">{wakeState.errText}</div>
-                    )}
-                    <div className="ra-actions">
-                      {currentUser?.role === "TECH_N1" || currentUser?.role === "ADMIN_N2" ? (
-                        <button
-                          type="button"
-                          className="ra-connect-btn"
-                          data-drawer-wol-btn="true"
-                          disabled={wakeState.busy || !machine.mac_address}
-                          onClick={handleSendWakeOnLan}
-                        >
-                          <IconPower size={13} />
-                          <span>
-                            {wakeState.busy ? "Enviando pacote..." : "Ligar estação (Wake-on-LAN)"}
-                          </span>
-                        </button>
-                      ) : (
-                        <span style={{ fontSize: "0.69rem", color: theme.colors.textMuted }}>
-                          Somente Suporte N1 / Admin N2 pode ligar estações.
-                        </span>
-                      )}
-                    </div>
-                  </RemoteAccessCard>
-                )}
-
                 {effectivePolicy && (
                   <PolicySummaryCard data-machine-policy-card="true">
                     <div className="ps-top">
