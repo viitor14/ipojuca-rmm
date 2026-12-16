@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.17.0.0")]
-[assembly: AssemblyFileVersion("2.17.0.0")]
+[assembly: AssemblyVersion("2.18.0.0")]
+[assembly: AssemblyFileVersion("2.18.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.17.0-native-exe";
-        public const string DISPLAY_VERSION = "2.17.0";
+        public const string CURRENT_VERSION = "2.18.0-native-exe";
+        public const string DISPLAY_VERSION = "2.18.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -13074,79 +13074,150 @@ namespace IpojucaRMM
 
     public class PowerShutdownWarningForm : Form
     {
+        private const int WM_NCLBUTTONDOWN = 0x00A1;
+        private const int HTCAPTION = 0x0002;
+        private const int CS_DROPSHADOW = 0x00020000;
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
         private readonly Label _lblSchedule;
-        private readonly Label _lblCountdown;
         private readonly Label _lblDetail;
-        private readonly Button _btnDefer;
-        private readonly Button _btnHide;
+        private readonly Label _lblCountdown;
+        private readonly Label _lblCounterSub;
+        private readonly PulsoStatusPill _statusPill;
+        private readonly PulsoButton _btnDefer;
+        private readonly PulsoButton _btnHide;
         private readonly Action _onDefer;
         private readonly Action _onDismiss;
+
+        private int _initialTotalSeconds = 300;
+        private int _lastRemainingSeconds = 300;
+        private long _lastSeenSeq = -1;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= CS_DROPSHADOW;
+                return cp;
+            }
+        }
+
+        private void BeginWindowDrag(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(this.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            }
+        }
 
         public PowerShutdownWarningForm(Icon appIcon, Action onDefer, Action onDismiss)
         {
             _onDefer = onDefer;
             _onDismiss = onDismiss;
 
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint |
+                ControlStyles.ResizeRedraw,
+                true
+            );
+
             Text = "Pulso RMM — Desligamento Programado";
             Icon = appIcon;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            FormBorderStyle = FormBorderStyle.None;
             MaximizeBox = false;
             MinimizeBox = false;
             TopMost = true;
             ShowInTaskbar = true;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(440, 260);
-            BackColor = Color.FromArgb(248, 250, 248);
+            ClientSize = new Size(468, 304);
+            BackColor = Color.White;
+            MouseDown += BeginWindowDrag;
 
-            Panel header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 46;
-            header.BackColor = Color.FromArgb(45, 106, 79);
+            Label lblBrand = new Label();
+            lblBrand.Text = "Pulso RMM";
+            lblBrand.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            lblBrand.ForeColor = Color.FromArgb(24, 34, 28);
+            lblBrand.Location = new Point(64, 18);
+            lblBrand.Size = new Size(150, 18);
+            lblBrand.BackColor = Color.Transparent;
+            lblBrand.MouseDown += BeginWindowDrag;
+            Controls.Add(lblBrand);
 
-            Label lblHead = new Label();
-            lblHead.Text = "PULSO RMM · ECONOMIA DE ENERGIA";
-            lblHead.ForeColor = Color.White;
-            lblHead.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            lblHead.AutoSize = false;
-            lblHead.Dock = DockStyle.Fill;
-            lblHead.TextAlign = ContentAlignment.MiddleLeft;
-            lblHead.Padding = new Padding(16, 0, 12, 0);
-            header.Controls.Add(lblHead);
-            Controls.Add(header);
+            Label lblSub = new Label();
+            lblSub.Text = "Gestão de Energia · TI";
+            lblSub.Font = new Font("Segoe UI", 8.25f, FontStyle.Regular);
+            lblSub.ForeColor = Color.FromArgb(94, 109, 99);
+            lblSub.Location = new Point(64, 36);
+            lblSub.Size = new Size(165, 16);
+            lblSub.BackColor = Color.Transparent;
+            lblSub.MouseDown += BeginWindowDrag;
+            Controls.Add(lblSub);
+
+            _statusPill = new PulsoStatusPill();
+            _statusPill.Location = new Point(268, 22);
+            _statusPill.Size = new Size(176, 26);
+            _statusPill.SetState(
+                "Desligamento programado",
+                Color.FromArgb(180, 83, 9),
+                Color.FromArgb(254, 243, 199)
+            );
+            Controls.Add(_statusPill);
 
             _lblSchedule = new Label();
-            _lblSchedule.Location = new Point(18, 58);
-            _lblSchedule.Size = new Size(404, 24);
-            _lblSchedule.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            _lblSchedule.Location = new Point(24, 78);
+            _lblSchedule.Size = new Size(420, 24);
+            _lblSchedule.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
             _lblSchedule.ForeColor = Color.FromArgb(24, 34, 28);
+            _lblSchedule.AutoEllipsis = true;
+            _lblSchedule.BackColor = Color.Transparent;
+            _lblSchedule.MouseDown += BeginWindowDrag;
             Controls.Add(_lblSchedule);
 
-            _lblCountdown = new Label();
-            _lblCountdown.Location = new Point(18, 86);
-            _lblCountdown.Size = new Size(404, 52);
-            _lblCountdown.Font = new Font("Consolas", 28f, FontStyle.Bold);
-            _lblCountdown.ForeColor = Color.FromArgb(180, 83, 9);
-            _lblCountdown.TextAlign = ContentAlignment.MiddleCenter;
-            _lblCountdown.Text = "05:00";
-            Controls.Add(_lblCountdown);
-
             _lblDetail = new Label();
-            _lblDetail.Location = new Point(18, 144);
-            _lblDetail.Size = new Size(404, 48);
+            _lblDetail.Location = new Point(24, 104);
+            _lblDetail.Size = new Size(420, 34);
             _lblDetail.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
-            _lblDetail.ForeColor = Color.FromArgb(74, 85, 78);
-            _lblDetail.Text = "Salve seus arquivos. Esta estacao sera desligada automaticamente fora do expediente.";
+            _lblDetail.ForeColor = Color.FromArgb(82, 96, 86);
+            _lblDetail.Text = "Salve seus arquivos. Esta estação será desligada fora do expediente.";
+            _lblDetail.BackColor = Color.Transparent;
+            _lblDetail.MouseDown += BeginWindowDrag;
             Controls.Add(_lblDetail);
 
-            _btnDefer = new Button();
-            _btnDefer.Location = new Point(18, 204);
-            _btnDefer.Size = new Size(276, 38);
-            _btnDefer.FlatStyle = FlatStyle.Flat;
-            _btnDefer.FlatAppearance.BorderSize = 0;
-            _btnDefer.BackColor = Color.FromArgb(45, 106, 79);
-            _btnDefer.ForeColor = Color.White;
-            _btnDefer.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            _btnDefer.Cursor = Cursors.Hand;
+            _lblCountdown = new Label();
+            _lblCountdown.Location = new Point(42, 152);
+            _lblCountdown.Size = new Size(210, 44);
+            _lblCountdown.Font = new Font("Consolas", 28f, FontStyle.Bold);
+            _lblCountdown.ForeColor = Color.FromArgb(24, 34, 28);
+            _lblCountdown.TextAlign = ContentAlignment.MiddleLeft;
+            _lblCountdown.Text = "05:00";
+            _lblCountdown.BackColor = Color.FromArgb(246, 248, 246);
+            Controls.Add(_lblCountdown);
+
+            _lblCounterSub = new Label();
+            _lblCounterSub.Location = new Point(260, 166);
+            _lblCounterSub.Size = new Size(166, 22);
+            _lblCounterSub.Font = new Font("Segoe UI", 8.75f, FontStyle.Regular);
+            _lblCounterSub.ForeColor = Color.FromArgb(94, 109, 99);
+            _lblCounterSub.TextAlign = ContentAlignment.MiddleRight;
+            _lblCounterSub.Text = "tempo restante";
+            _lblCounterSub.BackColor = Color.FromArgb(246, 248, 246);
+            Controls.Add(_lblCounterSub);
+
+            _btnDefer = new PulsoButton();
+            _btnDefer.IsPrimary = true;
+            _btnDefer.CornerRadius = 7f;
+            _btnDefer.Location = new Point(24, 247);
+            _btnDefer.Size = new Size(292, 38);
+            _btnDefer.Font = new Font("Segoe UI", 9.25f, FontStyle.Bold);
             _btnDefer.Text = "Adiar 60 min (em atendimento)";
             _btnDefer.Click += (s, e) =>
             {
@@ -13156,16 +13227,13 @@ namespace IpojucaRMM
             };
             Controls.Add(_btnDefer);
 
-            _btnHide = new Button();
-            _btnHide.Location = new Point(304, 204);
-            _btnHide.Size = new Size(118, 38);
-            _btnHide.FlatStyle = FlatStyle.Flat;
-            _btnHide.FlatAppearance.BorderColor = Color.FromArgb(209, 217, 211);
-            _btnHide.BackColor = Color.White;
-            _btnHide.ForeColor = Color.FromArgb(55, 65, 58);
-            _btnHide.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
-            _btnHide.Cursor = Cursors.Hand;
-            _btnHide.Text = "Ocultar aviso";
+            _btnHide = new PulsoButton();
+            _btnHide.IsPrimary = false;
+            _btnHide.CornerRadius = 7f;
+            _btnHide.Location = new Point(328, 247);
+            _btnHide.Size = new Size(116, 38);
+            _btnHide.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            _btnHide.Text = "Ocultar";
             _btnHide.Click += (s, e) =>
             {
                 if (_onDismiss != null) _onDismiss();
@@ -13182,34 +13250,132 @@ namespace IpojucaRMM
             };
         }
 
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            // Marca editorial no cabeçalho branco (mesma linguagem do app principal)
+            PulsoGraphics.DrawBrandMark(g, 24f, 19f, 30f);
+
+            // Divisória sutil entre cabeçalho e corpo
+            using (Pen p = new Pen(Color.FromArgb(234, 239, 235), 1f))
+            {
+                g.DrawLine(p, 24, 64, Width - 24, 64);
+            }
+
+            // Cartão interno do contador (24px margens iguais esquerda/direita)
+            RectangleF cardRect = new RectangleF(24f, 144f, Width - 48f, 76f);
+            using (GraphicsPath cardPath = PulsoGraphics.CreateRoundedRect(cardRect, 10f))
+            using (SolidBrush cardFill = new SolidBrush(Color.FromArgb(246, 248, 246)))
+            using (Pen cardBorder = new Pen(Color.FromArgb(226, 232, 227), 1f))
+            {
+                g.FillPath(cardFill, cardPath);
+                g.DrawPath(cardBorder, cardPath);
+            }
+
+            // Barra de progresso ao vivo dentro do cartão
+            float trackX = 42f;
+            float trackY = 203f;
+            float trackW = Width - 84f;
+            float trackH = 6f;
+            RectangleF trackRect = new RectangleF(trackX, trackY, trackW, trackH);
+            using (GraphicsPath trackPath = PulsoGraphics.CreateRoundedRect(trackRect, 3f))
+            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(224, 231, 226)))
+            {
+                g.FillPath(trackBrush, trackPath);
+            }
+
+            double ratio = _initialTotalSeconds > 0
+                ? Math.Max(0.0, Math.Min(1.0, (double)_lastRemainingSeconds / (double)_initialTotalSeconds))
+                : 0.0;
+            float fillW = (float)Math.Max(6.0, trackW * ratio);
+            Color barColor = _lastRemainingSeconds <= 60
+                ? Color.FromArgb(200, 30, 30)
+                : _lastRemainingSeconds <= 120
+                    ? Color.FromArgb(180, 83, 9)
+                    : Color.FromArgb(45, 106, 79);
+            RectangleF fillRect = new RectangleF(trackX, trackY, Math.Min(trackW, fillW), trackH);
+            using (GraphicsPath fillPath = PulsoGraphics.CreateRoundedRect(fillRect, 3f))
+            using (SolidBrush fillBrush = new SolidBrush(barColor))
+            {
+                g.FillPath(fillBrush, fillPath);
+            }
+
+            // Faixa do rodapé + divisória
+            using (SolidBrush footBrush = new SolidBrush(Color.FromArgb(248, 250, 248)))
+            {
+                g.FillRectangle(footBrush, 1, 233, Width - 2, Height - 234);
+            }
+            using (Pen footLine = new Pen(Color.FromArgb(229, 235, 230), 1f))
+            {
+                g.DrawLine(footLine, 1, 233, Width - 2, 233);
+            }
+
+            // Borda externa 1px discreta
+            using (Pen outer = new Pen(Color.FromArgb(212, 220, 214), 1f))
+            {
+                g.DrawRectangle(outer, 0, 0, Width - 1, Height - 1);
+            }
+        }
+
         public void UpdateCountdown(string scheduleName, string actionType, int remainingSeconds, bool canDefer, int deferMinutes, int defersRemaining)
         {
-            string verb = string.Equals(actionType, "HIBERNATE", StringComparison.OrdinalIgnoreCase)
-                ? "hibernada"
-                : "desligada";
-            _lblSchedule.Text = string.IsNullOrEmpty(scheduleName) ? "Desligamento automático programado" : scheduleName;
+            int cleanRem = Math.Max(0, remainingSeconds);
+            if (_lastSeenSeq < 0 || cleanRem > _initialTotalSeconds)
+            {
+                _initialTotalSeconds = Math.Max(60, cleanRem);
+                _lastSeenSeq = 1;
+            }
+            _lastRemainingSeconds = cleanRem;
 
-            int mins = Math.Max(0, remainingSeconds) / 60;
-            int secs = Math.Max(0, remainingSeconds) % 60;
+            bool isHibernate = string.Equals(actionType, "HIBERNATE", StringComparison.OrdinalIgnoreCase);
+            string verb = isHibernate ? "hibernada" : "desligada";
+
+            _lblSchedule.Text = string.IsNullOrEmpty(scheduleName)
+                ? "Desligamento automático programado"
+                : scheduleName;
+
+            int mins = cleanRem / 60;
+            int secs = cleanRem % 60;
             _lblCountdown.Text = string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}", mins, secs);
-            _lblCountdown.ForeColor = remainingSeconds <= 60
-                ? Color.FromArgb(185, 28, 28)
-                : Color.FromArgb(180, 83, 9);
 
-            _lblDetail.Text = "Salve seus arquivos. Esta estação será " + verb + " automaticamente fora do expediente pela política da TI.";
+            if (cleanRem <= 60)
+            {
+                _lblCountdown.ForeColor = Color.FromArgb(185, 28, 28);
+                _statusPill.SetState(
+                    isHibernate ? "Hiberna em instantes" : "Último minuto",
+                    Color.FromArgb(200, 30, 30),
+                    Color.FromArgb(254, 226, 226)
+                );
+            }
+            else
+            {
+                _lblCountdown.ForeColor = Color.FromArgb(24, 34, 28);
+                _statusPill.SetState(
+                    isHibernate ? "Hibernação programada" : "Desligamento programado",
+                    Color.FromArgb(180, 83, 9),
+                    Color.FromArgb(254, 243, 199)
+                );
+            }
+
+            _lblCounterSub.Text = isHibernate ? "até hibernar" : "até desligar";
+            _lblDetail.Text = "Salve seus arquivos. Esta estação será " + verb + " automaticamente pela política de energia da TI.";
 
             if (canDefer)
             {
                 _btnDefer.Enabled = true;
-                _btnDefer.BackColor = Color.FromArgb(45, 106, 79);
                 _btnDefer.Text = "Adiar " + deferMinutes + " min (restam " + defersRemaining + ")";
             }
             else
             {
                 _btnDefer.Enabled = false;
-                _btnDefer.BackColor = Color.FromArgb(156, 163, 175);
                 _btnDefer.Text = "Adiamento indisponível";
             }
+
+            Invalidate(new Rectangle(24, 144, Width - 48, 76));
         }
     }
 

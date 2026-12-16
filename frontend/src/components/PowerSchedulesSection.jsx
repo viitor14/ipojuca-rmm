@@ -329,6 +329,25 @@ const EMPTY_FORM = {
   is_enabled: true,
 };
 
+function formatTime24Input(raw, prev = '') {
+  const clean = String(raw || '').replace(/[^\d:]/g, '');
+  const digits = clean.replace(/:/g, '').slice(0, 4);
+  if (digits.length >= 3) {
+    return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+  }
+  if (digits.length === 2 && clean.endsWith(':') && clean.length >= String(prev).length) {
+    return `${digits}:`;
+  }
+  return digits;
+}
+
+function normalizeTime24OnBlur(raw) {
+  const digits = String(raw || '').replace(/\D/g, '').slice(0, 4);
+  if (digits.length === 4) return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+  if (digits.length === 3) return `0${digits[0]}:${digits.slice(1)}`;
+  return String(raw || '').trim();
+}
+
 function parseDaysArray(raw) {
   if (Array.isArray(raw)) {
     const nums = [...new Set(raw.map(Number).filter((n) => n >= 1 && n <= 7))].sort((a, b) => a - b);
@@ -477,6 +496,14 @@ export function PowerSchedulesSection({
   async function handleSubmit(e) {
     e.preventDefault();
     if (!isAdmin || saving) return;
+    const normalizedTime = normalizeTime24OnBlur(form.shutdown_time);
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(normalizedTime)) {
+      setNotice({
+        err: true,
+        text: 'Horário inválido. Informe no formato 24 horas entre 00:00 e 23:59 (ex.: 11:20 ou 18:30).',
+      });
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
@@ -487,7 +514,7 @@ export function PowerSchedulesSection({
         unit_id: form.scope_type === 'UNIT' ? targetNum : null,
         sector_id: form.scope_type === 'SECTOR' ? targetNum : null,
         machine_id: form.scope_type === 'MACHINE' ? targetNum : null,
-        shutdown_time: form.shutdown_time,
+        shutdown_time: normalizedTime,
         days_of_week: form.days_of_week,
         one_time_date:
           form.schedule_mode === 'ONE_TIME' && form.one_time_date
@@ -633,14 +660,47 @@ export function PowerSchedulesSection({
               </label>
 
               <label>
-                Horário local (HH:MM)
-                <input
-                  type="time"
-                  required
-                  data-power-input="time"
-                  value={form.shutdown_time}
-                  onChange={(e) => setForm({ ...form, shutdown_time: e.target.value })}
-                />
+                Horário local (formato 24h)
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    required
+                    data-power-input="time"
+                    placeholder="18:30"
+                    title="Informe no formato 24 horas (ex.: 11:20 para manhã, 18:30 para noite)"
+                    value={form.shutdown_time}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        shutdown_time: formatTime24Input(e.target.value, prev.shutdown_time),
+                      }))
+                    }
+                    onBlur={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        shutdown_time: normalizeTime24OnBlur(e.target.value),
+                      }))
+                    }
+                    style={{ width: '100%', paddingRight: 42, fontVariantNumeric: 'tabular-nums' }}
+                  />
+                  <span
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      color: '#64748B',
+                      background: '#F1F5F2',
+                      borderRadius: 4,
+                      padding: '2px 5px',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    24h
+                  </span>
+                </div>
               </label>
 
               <label>

@@ -29,10 +29,11 @@
      - Todos os endpoints de agente (`/api/agent/pending`, `/api/agent/task-result`, `/api/agent/disconnect`, `/api/agent/message`) protegidos por `requireAgentAuth` (`X-Agent-Uuid` + `X-Agent-Token` SHA-256 `timingSafeEqual` + `!is_revoked`) e validação de propriedade da tarefa (`machine_id`).
      - Fim da simulação falsa em `POST /api/command`: quando o agente não responde dentro do timeout, a tarefa permanece honestamente como `DISPATCHED` (`delivery_mode: "queued_for_agent"`) até confirmação real ou expiração automática (`EXPIRED`).
      - Chat bidirecional persistido em banco (`machine_messages`), envio restrito a `TECH_N1`/`ADMIN_N2`, alerta automático de inatividade `>24h` (`INACTIVITY_24H`) e auditoria completa em realocação/exclusão de máquinas, mensagens e desconexões.
-3. **Agente Windows Nativo Oficial (`v2.17.0-native-exe` pronto e versionado — Desligamento Sob Demanda, Agenda Pontual & Wake-on-LAN + Usuário Logado WTS/AD + Inventário de Softwares Instalados HKLM/HKU + Gravação Fluida MP4 H.264 8 FPS + Cursor Real + Desligamento Automático + Telemetria Energética + Resiliência DHCP + Impressões + Sonda Local + IPv4 Real + OFFLINE 45s + RustDesk + Bloqueio):**
+3. **Agente Windows Nativo Oficial (`v2.18.0-native-exe` pronto e versionado — Desligamento Sob Demanda, Agenda Pontual & Novo Aviso Editorial + Usuário Logado WTS/AD + Inventário de Softwares Instalados HKLM/HKU + Gravação Fluida MP4 H.264 8 FPS + Cursor Real + Desligamento Automático + Telemetria Energética + Resiliência DHCP + Impressões + Sonda Local + IPv4 Real + OFFLINE 45s + RustDesk + Bloqueio):**
    - Código-fonte oficial: `agent/native/IpojucaAgent.cs` (`.NET Framework 4.x`, zero dependências externas — compila com `/r:System.ServiceProcess.dll /r:System.Core.dll /r:System.Security.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll`).
-   - Binário único versionado: `backend/public/IpojucaRMM-Setup.exe` (`291.840 B`, FileVersion `2.17.0.0`, Product `PulsoRMMService`, SHA-256 `afd45ae51e9ebe84a3a6d7d574225d8de77cfd027a608cda788d5d023eafcf46`, servido via `GET /api/agent/download` autenticado).
-   - Evoluções do **Ciclo #92 (`v2.17.0`):**
+   - Binário único versionado: `backend/public/IpojucaRMM-Setup.exe` (`294.400 B`, FileVersion `2.18.0.0`, Product `PulsoRMMService`, SHA-256 `0b5af15f44efdb825ed257e7b4e9abc285e9201be5586777e453c0dd86c869c7`, servido via `GET /api/agent/download` autenticado).
+   - Evoluções do **Ciclo #92 (`v2.17.0`–`v2.18.0`):**
+     - **Design Editorial do Aviso de Desligamento (`PowerShutdownWarningForm` `v2.18.0`):** janela sem borda clássica com sombra sutil, cabeçalho leve (`PulsoGraphics.DrawBrandMark` + `PulsoStatusPill`), margens iguais de 24px, cartão de contagem com barra de progresso ao vivo e botões arredondados `PulsoButton` com estados de hover/press.
      - **Desligamento Sob Demanda (`SHUTDOWN_WORKSTATION`), Agenda Pontual (`one_time_date`) & Wake-on-LAN (`WAKE_ON_LAN`):** suporte nativo a desligamento controlado (`shutdown.exe /s /t <30..300> /f`) com motivo sanitizado, envio de Magic Packet UDP (102 bytes nas portas `9` e `7`, broadcast global + `/24`) por estação online da unidade para religar estações offline, e avaliação de agendas pontuais por data única (`yyyy-MM-dd`).
    - Evoluções do **Ciclo #91 (`v2.16.0`):**
      - **Usuário Logado Windows/AD (`GetActiveConsoleLoggedUser` + `ReportInteractiveUser`):** coleta o login da sessão ativa via `WTSQuerySessionInformation` (`wtsapi32.dll`, ignorando contas de sistema) complementado pelo nome de exibição AD via bandeja IPC (`GET_SNAPSHOT` / `REPORT_IDLE`), envia `logged_user` e `logged_user_display` em heartbeat e polling (`X-Agent-Logged-User`) e limpa imediatamente no logoff.
@@ -86,7 +87,7 @@
 6. **Qualidade & Segurança Verificados (Ciclo #92 — Desligamento `ADMIN_N2`, Lote, Pontual e Wake-on-LAN `v2.17.0`; Ciclo #91 — Usuário Logado):**
    - `npm --prefix backend test`: **48/48 aprovados** (`fail 0`, `9,17s`), incluindo Teste #48 (`SHUTDOWN_WORKSTATION`, `POST /api/power/bulk-shutdown`, `one_time_date` e `POST /api/machines/:id/wake`).
    - `npm --prefix frontend run build`: **APROVADO** (`692` módulos, `SECRET_SCAN_HITS = 0`).
-   - `IpojucaRMM-Setup.exe` (`v2.17.0.0`, `291.840 B`, `SHA-256 afd45ae51e9ebe84a3a6d7d574225d8de77cfd027a608cda788d5d023eafcf46`): compilado limpo em `.NET Framework 4`.
+   - `IpojucaRMM-Setup.exe` (`v2.18.0.0`, `294.400 B`, `SHA-256 0b5af15f44efdb825ed257e7b4e9abc285e9201be5586777e453c0dd86c869c7`): compilado limpo em `.NET Framework 4`.
 
 ---
 
