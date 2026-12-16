@@ -13,6 +13,8 @@ import {
   IconClose,
   IconCheck,
   IconClock,
+  IconPower,
+  IconAlertTriangle,
 } from './Icons';
 
 const Wrap = styled.div`
@@ -80,6 +82,26 @@ const PrimaryBtn = styled.button`
   border: 1px solid ${({ theme }) => theme.colors.brandPrimary};
   background: ${({ theme }) => theme.colors.brandPrimary};
   color: #ffffff;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+`;
+
+const SecondaryBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textPrimary};
   font-size: 0.77rem;
   font-weight: 700;
   cursor: pointer;
@@ -219,6 +241,7 @@ const FormGrid = styled.div`
   }
 
   input[type='text'],
+  input[type='date'],
   input[type='time'],
   input[type='number'],
   select {
@@ -293,8 +316,10 @@ const EMPTY_FORM = {
   name: '',
   scope_type: 'GLOBAL',
   scope_id: '',
+  schedule_mode: 'WEEKLY', // 'WEEKLY' | 'ONE_TIME'
   shutdown_time: '18:30',
   days_of_week: [1, 2, 3, 4, 5],
+  one_time_date: '',
   action_type: 'SHUTDOWN',
   warning_minutes: 5,
   allow_user_defer: true,
@@ -360,6 +385,16 @@ export function PowerSchedulesSection({
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [bulkForm, setBulkForm] = useState({
+    scope_type: 'UNIT',
+    scope_id: '',
+    delay_seconds: 60,
+    skip_active_users: true,
+    respect_unit_24h: true,
+    reason: '',
+    confirmOpen: false,
+    busy: false,
+  });
 
   const sectors = useMemo(() => {
     const map = new Map();
@@ -408,13 +443,16 @@ export function PowerSchedulesSection({
           : s.scope_type === 'MACHINE'
             ? s.machine_id
             : '';
+    const hasOneTimeDate = Boolean(s.one_time_date);
     setForm({
       id: s.id,
       name: s.name || '',
       scope_type: s.scope_type || 'GLOBAL',
       scope_id: targetId ? String(targetId) : '',
+      schedule_mode: hasOneTimeDate ? 'ONE_TIME' : 'WEEKLY',
       shutdown_time: s.shutdown_time || '18:30',
       days_of_week: parseDaysArray(s.days_of_week),
+      one_time_date: s.one_time_date || '',
       action_type: s.action_type || 'SHUTDOWN',
       warning_minutes: Number(s.warning_minutes ?? 5),
       allow_user_defer: Boolean(s.allow_user_defer),
@@ -451,6 +489,10 @@ export function PowerSchedulesSection({
         machine_id: form.scope_type === 'MACHINE' ? targetNum : null,
         shutdown_time: form.shutdown_time,
         days_of_week: form.days_of_week,
+        one_time_date:
+          form.schedule_mode === 'ONE_TIME' && form.one_time_date
+            ? form.one_time_date
+            : null,
         action_type: form.action_type,
         warning_minutes: Number(form.warning_minutes),
         allow_user_defer: Boolean(form.allow_user_defer),
@@ -495,6 +537,41 @@ export function PowerSchedulesSection({
       await loadSchedules();
     } catch (err) {
       setNotice({ err: true, text: err.message || 'Falha ao excluir agenda.' });
+    }
+  }
+
+  async function handleBulkShutdownSubmit(e) {
+    e.preventDefault();
+    if (!isAdmin || bulkForm.busy) return;
+    setNotice(null);
+    if (String(bulkForm.reason || '').trim().length < 3) {
+      setNotice({ err: true, text: 'Informe um motivo com ao menos 3 caracteres para o desligamento em lote.' });
+      return;
+    }
+    if (!bulkForm.confirmOpen) {
+      setBulkForm((prev) => ({ ...prev, confirmOpen: true }));
+      return;
+    }
+    setBulkForm((prev) => ({ ...prev, busy: true }));
+    try {
+      const targetNum = bulkForm.scope_id ? Number(bulkForm.scope_id) : null;
+      const res = await rmmApi.bulkShutdownPower(token, {
+        scope_type: bulkForm.scope_type,
+        unit_id: bulkForm.scope_type === 'UNIT' ? targetNum : null,
+        sector_id: bulkForm.scope_type === 'SECTOR' ? targetNum : null,
+        delay_seconds: Number(bulkForm.delay_seconds || 60),
+        skip_active_users: Boolean(bulkForm.skip_active_users),
+        respect_unit_24h: Boolean(bulkForm.respect_unit_24h),
+        reason: bulkForm.reason.trim(),
+      });
+      setNotice({
+        err: false,
+        text: `Desligamento em lote enviado para ${res.dispatched_count} estação(ões) online. Poupadas: ${res.skipped_count} (offline: ${res.skipped_reasons?.offline || 0}, servidor: ${res.skipped_reasons?.server_protected || 0}, 24h: ${res.skipped_reasons?.unit_24h || 0}, em uso: ${res.skipped_reasons?.active_user || 0}).`,
+      });
+      setBulkForm((prev) => ({ ...prev, busy: false, confirmOpen: false, reason: '' }));
+    } catch (err) {
+      setNotice({ err: true, text: err.message || 'Falha ao executar desligamento em lote.' });
+      setBulkForm((prev) => ({ ...prev, busy: false, confirmOpen: false }));
     }
   }
 
@@ -661,19 +738,56 @@ export function PowerSchedulesSection({
               </label>
 
               <label className="full">
-                Dias da semana
-                <DaysRow>
-                  {WEEKDAYS.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      className={form.days_of_week.includes(d.id) ? 'active' : ''}
-                      onClick={() => toggleDay(d.id)}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
+                Frequência da programação
+                <DaysRow style={{ marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    data-power-mode="WEEKLY"
+                    className={form.schedule_mode === 'WEEKLY' ? 'active' : ''}
+                    onClick={() => setForm({ ...form, schedule_mode: 'WEEKLY', one_time_date: '' })}
+                  >
+                    Semanal (recorrente)
+                  </button>
+                  <button
+                    type="button"
+                    data-power-mode="ONE_TIME"
+                    className={form.schedule_mode === 'ONE_TIME' ? 'active' : ''}
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        schedule_mode: 'ONE_TIME',
+                        one_time_date: form.one_time_date || new Date().toISOString().slice(0, 10),
+                      })
+                    }
+                  >
+                    Data única (pontual)
+                  </button>
                 </DaysRow>
+
+                {form.schedule_mode === 'ONE_TIME' ? (
+                  <input
+                    type="date"
+                    required
+                    data-power-input="one_time_date"
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={form.one_time_date}
+                    onChange={(e) => setForm({ ...form, one_time_date: e.target.value })}
+                    style={{ maxWidth: 220 }}
+                  />
+                ) : (
+                  <DaysRow>
+                    {WEEKDAYS.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        className={form.days_of_week.includes(d.id) ? 'active' : ''}
+                        onClick={() => toggleDay(d.id)}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </DaysRow>
+                )}
               </label>
 
               <label className="check-line full">
@@ -750,7 +864,11 @@ export function PowerSchedulesSection({
                       <span className="mono" style={{ fontWeight: 700, fontSize: '0.84rem' }}>
                         {s.shutdown_time}
                       </span>
-                      <div style={{ fontSize: '0.71rem', color: '#64748B' }}>{formatDays(s.days_of_week)}</div>
+                      <div style={{ fontSize: '0.71rem', color: '#64748B' }}>
+                        {s.one_time_date
+                          ? `Pontual · ${s.one_time_date.split('-').reverse().join('/')}`
+                          : formatDays(s.days_of_week)}
+                      </div>
                     </td>
                     <td style={{ fontSize: '0.73rem', color: '#475569' }}>
                       Aviso {s.warning_minutes} min
@@ -800,6 +918,152 @@ export function PowerSchedulesSection({
           </DataTable>
         </div>
       </Card>
+
+      {isAdmin && (
+        <Card data-power-bulk-card="true">
+          <CardHead>
+            <div>
+              <h2>
+                <IconPower size={16} /> Desligamento Imediato em Lote (Ação Pontual · Admin N2)
+              </h2>
+              <p>
+                Desliga agora todas as estações online do escopo escolhido com contagem regressiva na tela, pulando automaticamente Servidores e unidades 24h.
+              </p>
+            </div>
+          </CardHead>
+
+          <FormBox onSubmit={handleBulkShutdownSubmit} style={{ borderBottom: 'none' }}>
+            <FormGrid>
+              <label>
+                Escopo
+                <select
+                  data-bulk-power-input="scope_type"
+                  value={bulkForm.scope_type}
+                  onChange={(e) =>
+                    setBulkForm({ ...bulkForm, scope_type: e.target.value, scope_id: '', confirmOpen: false })
+                  }
+                >
+                  <option value="UNIT">Unidade específica</option>
+                  <option value="SECTOR">Setor específico</option>
+                  <option value="GLOBAL">Toda a rede (exceto 24h/Servidores)</option>
+                </select>
+              </label>
+
+              {bulkForm.scope_type !== 'GLOBAL' && (
+                <label className="span2">
+                  Alvo ({SCOPE_LABELS[bulkForm.scope_type]})
+                  <select
+                    required
+                    data-bulk-power-input="scope_id"
+                    value={bulkForm.scope_id}
+                    onChange={(e) =>
+                      setBulkForm({ ...bulkForm, scope_id: e.target.value, confirmOpen: false })
+                    }
+                  >
+                    <option value="">Selecione...</option>
+                    {bulkForm.scope_type === 'UNIT' &&
+                      units.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {fixTextEncoding(u.name)} ({fixTextEncoding(u.neighborhood || 'Ipojuca')})
+                        </option>
+                      ))}
+                    {bulkForm.scope_type === 'SECTOR' &&
+                      sectors.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} — {s.unitName}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+
+              <label>
+                Contagem na tela
+                <select
+                  value={bulkForm.delay_seconds}
+                  onChange={(e) =>
+                    setBulkForm({ ...bulkForm, delay_seconds: Number(e.target.value), confirmOpen: false })
+                  }
+                >
+                  <option value={30}>30 segundos</option>
+                  <option value={60}>60 segundos</option>
+                  <option value={120}>120 segundos</option>
+                </select>
+              </label>
+
+              <label className="span2">
+                Motivo do desligamento (obrigatório · Auditoria)
+                <input
+                  type="text"
+                  required
+                  data-bulk-power-input="reason"
+                  placeholder="Ex.: Manutenção elétrica programada na unidade..."
+                  value={bulkForm.reason}
+                  onChange={(e) =>
+                    setBulkForm({ ...bulkForm, reason: e.target.value, confirmOpen: false })
+                  }
+                />
+              </label>
+
+              <label className="check-line full">
+                <input
+                  type="checkbox"
+                  checked={bulkForm.skip_active_users}
+                  onChange={(e) =>
+                    setBulkForm({ ...bulkForm, skip_active_users: e.target.checked, confirmOpen: false })
+                  }
+                />
+                Poupar estações com usuário usando o computador agora (recomendado)
+              </label>
+
+              <label className="check-line full">
+                <input
+                  type="checkbox"
+                  checked={bulkForm.respect_unit_24h}
+                  onChange={(e) =>
+                    setBulkForm({ ...bulkForm, respect_unit_24h: e.target.checked, confirmOpen: false })
+                  }
+                />
+                Poupar unidades 24h (UPA / Hospital / Maternidade) e Servidores
+              </label>
+            </FormGrid>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.74rem', color: bulkForm.confirmOpen ? '#991B1B' : '#526056', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: bulkForm.confirmOpen ? 700 : 500 }}>
+                <IconAlertTriangle size={14} />
+                {bulkForm.confirmOpen
+                  ? 'Clique novamente em Confirmar desligamento em lote para enviar a ordem agora.'
+                  : 'Servidores nunca são incluídos no desligamento em lote.'}
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {bulkForm.confirmOpen && (
+                  <SecondaryBtn
+                    type="button"
+                    onClick={() => setBulkForm((prev) => ({ ...prev, confirmOpen: false }))}
+                  >
+                    Cancelar
+                  </SecondaryBtn>
+                )}
+                <PrimaryBtn
+                  type="submit"
+                  disabled={bulkForm.busy}
+                  data-bulk-power-submit="true"
+                  style={bulkForm.confirmOpen ? { background: '#C81E1E', borderColor: '#C81E1E' } : undefined}
+                >
+                  <IconPower size={14} />
+                  <span>
+                    {bulkForm.busy
+                      ? 'Enviando...'
+                      : bulkForm.confirmOpen
+                        ? 'Confirmar desligamento em lote'
+                        : 'Desligar estações online'}
+                  </span>
+                </PrimaryBtn>
+              </div>
+            </div>
+          </FormBox>
+        </Card>
+      )}
 
       <Card>
         <CardHead>

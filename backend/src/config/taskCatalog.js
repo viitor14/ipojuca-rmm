@@ -128,6 +128,66 @@ const TASK_CATALOG = Object.freeze({
       return { valid: true, sanitized: {} };
     },
   },
+  SHUTDOWN_WORKSTATION: {
+    code: 'SHUTDOWN_WORKSTATION',
+    title: 'Desligar Computador (Aviso Controlado)',
+    description: 'Agenda desligamento controlado do Windows com aviso na tela para o usuário salvar seu trabalho (exclusivo Admin N2).',
+    riskLevel: 'HIGH',
+    allowedRoles: ['ADMIN_N2'],
+    validateParams(params = {}) {
+      const rawDelay = params?.delay_seconds;
+      const delay =
+        rawDelay === undefined || rawDelay === null || rawDelay === ''
+          ? 60
+          : Math.round(Number(rawDelay));
+      if (!Number.isInteger(delay) || delay < 30 || delay > 300) {
+        return {
+          valid: false,
+          error: 'delay_seconds deve ser um inteiro entre 30 e 300 segundos.',
+        };
+      }
+      const cleanReason = String(params?.reason || '')
+        .replace(/[\u0000-\u001F\u007F"'`$<>|;&]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 180);
+      return {
+        valid: true,
+        sanitized: {
+          delay_seconds: delay,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+      };
+    },
+  },
+  WAKE_ON_LAN: {
+    code: 'WAKE_ON_LAN',
+    title: 'Ligar Estação Remotamente (Wake-on-LAN)',
+    description: 'Dispara Magic Packet UDP via estação online da mesma unidade para ligar uma máquina desligada com WoL habilitado.',
+    riskLevel: 'LOW',
+    allowedRoles: ['TECH_N1', 'ADMIN_N2'],
+    validateParams(params = {}) {
+      const rawMac = String(params?.target_mac || '').trim();
+      const macClean = rawMac.replace(/-/g, ':').toUpperCase();
+      if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(macClean)) {
+        return {
+          valid: false,
+          error: 'target_mac deve estar no formato AA:BB:CC:DD:EE:FF.',
+        };
+      }
+      const targetIp = String(params?.target_ip || '').trim();
+      const ipv4Regex =
+        /^(10\.\d{1,3}|172\.(1[6-9]|2[0-9]|3[0-1])|192\.168)\.\d{1,3}\.\d{1,3}$/;
+      const safeIp = ipv4Regex.test(targetIp) ? targetIp : '';
+      return {
+        valid: true,
+        sanitized: {
+          target_mac: macClean,
+          ...(safeIp ? { target_ip: safeIp } : {}),
+        },
+      };
+    },
+  },
   UPDATE_AGENT: {
     code: 'UPDATE_AGENT',
     title: 'Atualizar Agente Windows (OTA)',

@@ -1,0 +1,1906 @@
+import{r as p,A,f as S,j as e,E as Wr,J as fe,a6 as $e,l as Oe,o as Zr,a5 as qe,u as ea,a7 as rr,a3 as ar,Q as ue,m as jr,P as ke,af as ye,h as n,ag as Ur,ah as ra,a4 as Kr,_ as Vr,ae as Yr,n as Ce,I as Qr,ai as aa,aj as wr,ak as oa,a9 as sa,al as ze,B as ta}from"./index-DgA4Qg-v.js";import{R as ia}from"./RemoteRecordingPlayerModal-iNbOxvvV.js";const na={GLOBAL:"Global · Toda a rede",UNIT:"Unidade",SECTOR:"Setor",MACHINE:"Estação"},Sr={GLOBAL:{bg:"rgba(45, 106, 79, 0.12)",color:"#1F513B"},UNIT:{bg:"rgba(37, 99, 235, 0.10)",color:"#1D4ED8"},SECTOR:{bg:"rgba(180, 83, 9, 0.10)",color:"#B45309"},MACHINE:{bg:"rgba(107, 114, 128, 0.12)",color:"#374151"}},la=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+`,da=n.div`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 820px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+`,Ye=n.div`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  .kpi-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+  .kpi-val {
+    font-size: 1.32rem;
+    font-weight: 700;
+    font-family: ${({theme:r})=>r.fonts.mono};
+    letter-spacing: -0.02em;
+    color: ${({$tone:r,theme:o})=>r||o.colors.textPrimary};
+  }
+  .kpi-sub {
+    font-size: 0.7rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+  }
+`,ca=n.section`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  overflow: hidden;
+`,pa=n.div`
+  padding: 15px 20px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  h2 {
+    font-size: 0.96rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  p {
+    font-size: 0.76rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    margin-top: 2px;
+  }
+`,ua=n.div`
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`,xa=n.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+`,ma=n.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+`,ha=n.button`
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.borderSubtle};
+  background: ${({$active:r,theme:o})=>r?o.colors.brandPrimarySubtle:o.colors.bgSurface};
+  color: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textSecondary};
+  font-size: 0.74rem;
+  font-weight: ${({$active:r})=>r?700:500};
+  cursor: pointer;
+
+  &:hover {
+    border-color: ${({theme:r})=>r.colors.borderStrong};
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+`,ge=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: ${({theme:r})=>r.colors.brandPrimary};
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    filter: brightness(0.95);
+  }
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+`,X=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.28)":o.colors.borderSubtle};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  color: ${({$danger:r,theme:o})=>r?"#C81E1E":o.colors.textSecondary};
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.06)":o.colors.bgSurfaceHover};
+    color: ${({$danger:r,theme:o})=>r?"#B91C1C":o.colors.textPrimary};
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`,Ae=n.div`
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: ${({$type:r})=>r==="error"?"rgba(200, 30, 30, 0.08)":r==="success"?"rgba(45, 106, 79, 0.10)":"rgba(15, 23, 42, 0.04)"};
+  color: ${({$type:r,theme:o})=>r==="error"?"#B91C1C":r==="success"?"#1F513B":o.colors.textSecondary};
+  border: 1px solid
+    ${({$type:r,theme:o})=>r==="error"?"rgba(200, 30, 30, 0.22)":r==="success"?"rgba(45, 106, 79, 0.22)":o.colors.borderSubtle};
+`,ga=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`,ba=n.article`
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: ${({$paused:r,theme:o})=>r?"#F8F9F7":o.colors.bgSurface};
+  opacity: ${({$paused:r})=>r?.78:1};
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`,fa=n.div`
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+`,ya=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+
+  .p-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  h3 {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+  .p-desc {
+    font-size: 0.76rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+  .p-target {
+    font-size: 0.74rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+  }
+`,Te=n.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  background: ${({$bg:r})=>r||"rgba(15, 23, 42, 0.06)"};
+  color: ${({$color:r,theme:o})=>r||o.colors.textPrimary};
+  white-space: nowrap;
+`,sr=n.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+`,Fe=n.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background: ${({$tone:r})=>r==="allow"?"rgba(45, 106, 79, 0.10)":r==="app"?"rgba(180, 83, 9, 0.10)":"rgba(200, 30, 30, 0.08)"};
+  color: ${({$tone:r})=>r==="allow"?"#1F513B":r==="app"?"#9A3412":"#991B1B"};
+`,tr=n.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+`,_a=n.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  font-size: 0.72rem;
+  color: ${({theme:r})=>r.colors.textMuted};
+`,ja=n.div`
+  padding: 28px 20px;
+  text-align: center;
+  border: 1px dashed ${({theme:r})=>r.colors.borderStrong};
+  border-radius: 10px;
+  color: ${({theme:r})=>r.colors.textSecondary};
+
+  h3 {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+    margin-bottom: 4px;
+  }
+  p {
+    font-size: 0.78rem;
+    max-width: 480px;
+    margin: 0 auto 14px;
+    line-height: 1.45;
+  }
+`,Qe=n.div`
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(17, 24, 20, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+`,Xe=n.div`
+  width: min(760px, 100%);
+  max-height: calc(100vh - 40px);
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: 12px;
+  box-shadow: 0 22px 50px rgba(15, 23, 20, 0.22);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+
+  .m-head {
+    padding: 15px 20px;
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    h3 {
+      font-size: 0.96rem;
+      font-weight: 700;
+    }
+  }
+  .m-body {
+    padding: 18px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .m-foot {
+    padding: 13px 20px;
+    border-top: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    background: #f8f9f7;
+  }
+`,Re=n.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 640px) {
+    grid-template-columns: 1fr;
+  }
+`,J=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+
+  label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+  .hint {
+    font-size: 0.7rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+  }
+  input,
+  select,
+  textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    background: #ffffff;
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-size: 0.8rem;
+    font-family: inherit;
+  }
+  textarea {
+    min-height: 70px;
+    resize: vertical;
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-size: 0.75rem;
+  }
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: ${({theme:r})=>r.colors.brandPrimary};
+  }
+`,ir=n.div`
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: 9px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #fbfcfa;
+
+  .sec-title {
+    font-size: 0.79rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+`,va=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid
+    ${({$active:r,$tone:o,theme:E})=>r?o==="app"?"#B45309":E.colors.brandPrimary:E.colors.borderSubtle};
+  background: ${({$active:r,$tone:o,theme:E})=>r?o==="app"?"rgba(180, 83, 9, 0.12)":E.colors.brandPrimarySubtle:"#FFFFFF"};
+  color: ${({$active:r,$tone:o,theme:E})=>r?o==="app"?"#9A3412":E.colors.brandPrimary:E.colors.textSecondary};
+  font-size: 0.74rem;
+  font-weight: ${({$active:r})=>r?700:500};
+  cursor: pointer;
+
+  &:hover {
+    border-color: ${({theme:r})=>r.colors.borderStrong};
+  }
+`,nr=n.label`
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: ${({theme:r})=>r.colors.textPrimary};
+  cursor: pointer;
+
+  input {
+    margin-top: 2px;
+    accent-color: #2d6a4f;
+  }
+  span.sub {
+    display: block;
+    font-size: 0.7rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+  }
+`,wa=n.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  padding: 0 20px;
+  background: #fbfcfa;
+`,kr=n.button`
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 11px 12px;
+  font-size: 0.8rem;
+  font-weight: ${({$active:r})=>r?700:600};
+  color: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textSecondary};
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:"transparent"};
+  }
+
+  &:hover {
+    color: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textPrimary};
+  }
+`,Sa=n.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 820px) {
+    grid-template-columns: 1fr;
+  }
+`,ka=n.article`
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: ${({theme:r})=>r.colors.bgSurface};
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  .cat-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .cat-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  h3 {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+  .cat-desc {
+    font-size: 0.74rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    margin-top: 2px;
+  }
+  .cat-meta {
+    font-size: 0.7rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+    margin-top: 2px;
+  }
+`,lr=n.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 8px;
+  background: #f8f9f7;
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+`,dr=n.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #ffffff;
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  font-family: ${({theme:r})=>r.fonts.mono};
+  font-size: 0.69rem;
+  color: ${({theme:r})=>r.colors.textPrimary};
+
+  button {
+    border: none;
+    background: transparent;
+    color: #9ca3af;
+    cursor: pointer;
+    padding: 0 1px;
+    display: inline-flex;
+    align-items: center;
+    line-height: 1;
+    &:hover {
+      color: #c81e1e;
+    }
+  }
+`,$a=n.div`
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid
+    ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.borderSubtle};
+  background: ${({$active:r,theme:o})=>r?o.colors.brandPrimarySubtle:"#FFFFFF"};
+
+  .cat-main-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 9px;
+    border: none;
+    background: transparent;
+    color: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textSecondary};
+    font-size: 0.74rem;
+    font-weight: ${({$active:r})=>r?700:500};
+    cursor: pointer;
+  }
+  .cat-eye-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 7px;
+    border: none;
+    border-left: 1px solid
+      ${({$active:r,theme:o})=>r?"rgba(45, 106, 79, 0.25)":o.colors.borderSubtle};
+    background: ${({$inspected:r})=>r?"rgba(45, 106, 79, 0.16)":"transparent"};
+    color: ${({$inspected:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textMuted};
+    cursor: pointer;
+    &:hover {
+      background: rgba(45, 106, 79, 0.12);
+      color: ${({theme:r})=>r.colors.brandPrimary};
+    }
+  }
+`,Ca=n.div`
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .ip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.74rem;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+  .ip-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+`,Be=n.button`
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  background: #ffffff;
+  color: ${({theme:r})=>r.colors.brandPrimary};
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+
+  &:hover {
+    background: ${({theme:r})=>r.colors.brandPrimarySubtle};
+  }
+`;function $r(r=null){return r?{mode:"CREATE",id:null,name:`Política — ${r.hostname}`,description:"",scope_type:"MACHINE",scope_id:String(r.id),is_enabled:!0,block_categories:[],blocked_domains_text:"",allowed_domains_text:"",blocked_apps_text:"",allowed_apps_text:"",enforce_browser_policies:!0,enforce_hosts_file:!0,enforce_process_guard:!0,busy:!1,error:""}:{mode:"CREATE",id:null,name:"",description:"",scope_type:"GLOBAL",scope_id:"",is_enabled:!0,block_categories:[],blocked_domains_text:"",allowed_domains_text:"",blocked_apps_text:"",allowed_apps_text:"",enforce_browser_policies:!0,enforce_hosts_file:!0,enforce_process_guard:!0,busy:!1,error:""}}function pe(r){return String(r||"").split(/[\n,;]+/).map(o=>o.trim()).filter(Boolean)}function Ea({token:r,isAdmin:o,units:E=[],allMachines:h=[],policySyncNonce:$=0,presetMachine:O=null,onClearPresetMachine:F=null}){const[B,V]=p.useState({categories:[],suggested_apps:[],protected_system_apps:[]}),[f,D]=p.useState({summary:{total_policies:0,active_policies:0,total_machines:0,protected_machines:0,synced_machines:0,pending_machines:0,error_machines:0,total_blocked_events:0},policies:[]}),[ae,oe]=p.useState(!1),[W,m]=p.useState("POLICIES"),[R,L]=p.useState("ALL"),[T,y]=p.useState({type:"",text:""}),[_,j]=p.useState(null),[u,N]=p.useState(null),[M,g]=p.useState(null),[C,I]=p.useState(null),[U,Z]=p.useState(!1),[x,G]=p.useState(null),[s,b]=p.useState(null),[d,k]=p.useState(null),H=p.useCallback(async()=>{if(r){oe(!0);try{const[a,i]=await Promise.all([A.getPolicyCatalog(r),A.getPolicies(r)]);a&&V(a),i&&D(i)}catch(a){y({type:"error",text:a.message||"Falha ao carregar políticas de bloqueio."})}finally{oe(!1)}}},[r]);p.useEffect(()=>{H()},[H,$]),p.useEffect(()=>{O&&o&&(N($r(O)),F&&F())},[O,o,F]);const Y=p.useMemo(()=>{const a=[];for(const i of E||[])for(const w of i.sectors||[])a.push({id:w.id,name:S(w.name),unitName:S(i.name),floorLevel:Number(w.floor_level||1)});return a},[E]),K=p.useMemo(()=>{const a=new Map;for(const i of B.categories||[])a.set(i.key,i.label);return a},[B.categories]),de=p.useMemo(()=>{const a=f.policies||[];return R==="ALL"?a:a.filter(i=>i.scope_type===R)},[f.policies,R]);function _e(){y({type:"",text:""}),g(null),N($r())}function xe(a){y({type:"",text:""}),g(null),N({mode:"EDIT",id:a.id,name:a.name||"",description:a.description||"",scope_type:a.scope_type||"GLOBAL",scope_id:a.scope_id?String(a.scope_id):"",is_enabled:Number(a.is_enabled)===1,block_categories:Array.isArray(a.block_categories)?[...a.block_categories]:[],blocked_domains_text:(a.blocked_domains||[]).join(`
+`),allowed_domains_text:(a.allowed_domains||[]).join(`
+`),blocked_apps_text:(a.blocked_apps||[]).join(`
+`),allowed_apps_text:(a.allowed_apps||[]).join(`
+`),enforce_browser_policies:Number(a.enforce_browser_policies??1)===1,enforce_hosts_file:Number(a.enforce_hosts_file??1)===1,enforce_process_guard:Number(a.enforce_process_guard??1)===1,busy:!1,error:""})}function se(){N(a=>{if(!a)return a;const i=(B.categories||[]).map(w=>w.key);return{...a,block_categories:i}})}function c(){N(a=>a&&{...a,block_categories:[]})}function v(){y({type:"",text:""}),G({mode:"CREATE",key:"",label:"",description:"",domains:[],addInput:"",is_system:!1,busy:!1,error:""})}function z(a){y({type:"",text:""}),G({mode:"EDIT",key:a.key,label:a.label||"",description:a.description||"",domains:Array.isArray(a.domains)?[...a.domains]:[],addInput:"",is_system:!!a.is_system,busy:!1,error:""})}function ee(){G(a=>{if(!a)return a;const i=pe(a.addInput).map(q=>q.toLowerCase().replace(/^https?:\/\//,"").replace(/^\*\./,"").split("/")[0].replace(/^www\./,"").trim()),w=[...new Set([...a.domains,...i.filter(Boolean)])].sort();return{...a,domains:w,addInput:"",error:""}})}function Ge(a){G(i=>i&&{...i,domains:i.domains.filter(w=>w!==a)})}async function ce(a){var q,Q,ie,Ee;if(a.preventDefault(),!x||!o)return;const i=pe(x.addInput),w=[...new Set([...x.domains,...i])];G(t=>({...t,busy:!0,error:""}));try{const t={label:x.label.trim(),description:x.description.trim(),domains:w},l=x.mode==="EDIT"?await A.updatePolicyCategory(r,x.key,t):await A.createPolicyCategory(r,t);l!=null&&l.catalog&&V(l.catalog),l!=null&&l.overview&&D(l.overview),y({type:"success",text:x.mode==="EDIT"?`Categoria "${t.label}" atualizada (${((Q=(q=l==null?void 0:l.category)==null?void 0:q.domains)==null?void 0:Q.length)||w.length} sites). Estações vinculadas sincronizam automaticamente.`:`Categoria "${t.label}" criada com ${((Ee=(ie=l==null?void 0:l.category)==null?void 0:ie.domains)==null?void 0:Ee.length)||w.length} sites.`}),G(null)}catch(t){G(l=>({...l,busy:!1,error:t.message||"Erro ao salvar categoria."}))}}async function He(a){if(o){k(a.key),y({type:"",text:""});try{const i=await A.resetPolicyCategory(r,a.key);i!=null&&i.catalog&&V(i.catalog),i!=null&&i.overview&&D(i.overview),y({type:"success",text:`Categoria "${a.label}" restaurada para os sites padrão de fábrica.`})}catch(i){y({type:"error",text:i.message||"Falha ao restaurar categoria."})}finally{k(null)}}}async function je(){if(!(!s||!o)){k(s.key);try{const a=await A.deletePolicyCategory(r,s.key);a!=null&&a.catalog&&V(a.catalog),a!=null&&a.overview&&D(a.overview),y({type:"success",text:`Categoria personalizada "${s.label}" excluída.`}),b(null)}catch(a){y({type:"error",text:a.message||"Não foi possível excluir a categoria."}),b(null)}finally{k(null)}}}function me(a){N(i=>{if(!i)return i;const w=i.block_categories.includes(a);return{...i,block_categories:w?i.block_categories.filter(q=>q!==a):[...i.block_categories,a]}})}function We(a){N(i=>{if(!i)return i;const w=pe(i.blocked_apps_text).map(ie=>ie.toLowerCase()),q=a.toLowerCase(),Q=w.includes(q)?w.filter(ie=>ie!==q):[...w,q];return{...i,blocked_apps_text:Q.join(`
+`)}})}async function or(a){if(o){j(a.id),y({type:"",text:""});try{const i=Number(a.is_enabled)!==1,w=await A.updatePolicy(r,a.id,{is_enabled:i});w!=null&&w.overview&&D(w.overview),y({type:"success",text:i?`Política "${a.name}" ativada. Os agentes sincronizam automaticamente no próximo polling.`:`Política "${a.name}" pausada. Os bloqueios exclusivos desta regra serão revertidos nos PCs.`})}catch(i){y({type:"error",text:i.message||"Falha ao alternar status da política."})}finally{j(null)}}}async function Ue(a){if(a.preventDefault(),!u||!o)return;N(w=>({...w,busy:!0,error:""}));const i={name:u.name.trim(),description:u.description.trim()||null,scope_type:u.scope_type,scope_id:u.scope_type==="GLOBAL"?null:Number(u.scope_id||0),is_enabled:u.is_enabled,block_categories:u.block_categories,blocked_domains:pe(u.blocked_domains_text),allowed_domains:pe(u.allowed_domains_text),blocked_apps:pe(u.blocked_apps_text),allowed_apps:pe(u.allowed_apps_text),enforce_browser_policies:u.enforce_browser_policies,enforce_hosts_file:u.enforce_hosts_file,enforce_process_guard:u.enforce_process_guard};try{const w=u.mode==="EDIT"&&u.id?await A.updatePolicy(r,u.id,i):await A.createPolicy(r,i);w!=null&&w.overview?D(w.overview):await H(),y({type:"success",text:u.mode==="EDIT"?`Política "${i.name}" atualizada e enfileirada para sincronização.`:`Política "${i.name}" criada. Os agentes Windows aplicarão automaticamente.`}),N(null)}catch(w){N(q=>({...q,busy:!1,error:w.message||"Erro ao salvar política."}))}}async function he(){if(!(!C||!o)){Z(!0);try{const a=await A.deletePolicy(r,C.id);a!=null&&a.overview?D(a.overview):await H(),y({type:"success",text:`Política "${C.name}" removida. Os PCs afetados desfarão automaticamente os bloqueios dessa regra.`}),I(null)}catch(a){y({type:"error",text:a.message||"Erro ao excluir política."})}finally{Z(!1)}}}const re=f.summary||{},te=p.useMemo(()=>new Set(pe(u==null?void 0:u.blocked_apps_text).map(a=>a.toLowerCase())),[u==null?void 0:u.blocked_apps_text]);return e.jsxs(la,{"data-policies-section":"true",children:[e.jsxs(da,{children:[e.jsxs(Ye,{children:[e.jsx("span",{className:"kpi-label",children:"Políticas ativas"}),e.jsx("span",{className:"kpi-val",children:re.active_policies??0}),e.jsxs("span",{className:"kpi-sub",children:["de ",re.total_policies??0," cadastradas"]})]}),e.jsxs(Ye,{$tone:"#2D6A4F",children:[e.jsx("span",{className:"kpi-label",children:"Estações sincronizadas"}),e.jsx("span",{className:"kpi-val",children:re.synced_machines??0}),e.jsxs("span",{className:"kpi-sub",children:["de ",re.protected_machines??0," com regras ativas"]})]}),e.jsxs(Ye,{$tone:(re.pending_machines??0)>0?"#B45309":void 0,children:[e.jsx("span",{className:"kpi-label",children:"Aguardando agente"}),e.jsx("span",{className:"kpi-val",children:re.pending_machines??0}),e.jsx("span",{className:"kpi-sub",children:"aplicam no próximo contato"})]}),e.jsxs(Ye,{$tone:(re.total_blocked_events??0)>0?"#B91C1C":void 0,children:[e.jsx("span",{className:"kpi-label",children:"Tentativas bloqueadas"}),e.jsx("span",{className:"kpi-val",children:re.total_blocked_events??0}),e.jsx("span",{className:"kpi-sub",children:"apps encerrados pelo agente"})]})]}),e.jsxs(ca,{children:[e.jsxs(pa,{children:[e.jsxs("div",{children:[e.jsx("h2",{children:"Bloqueio de sites e programas"}),e.jsx("p",{children:"Regras hierárquicas (Global → Unidade → Setor → Estação) aplicadas nativamente pelo PulsoRMMService (Chrome, Edge, Firefox, hosts e guarda de processos)."})]}),e.jsxs(tr,{children:[e.jsxs(X,{type:"button",onClick:H,disabled:ae,children:[e.jsx(Wr,{size:13}),e.jsx("span",{children:"Atualizar"})]}),o&&W==="POLICIES"&&e.jsxs(ge,{type:"button","data-new-policy-btn":"true",onClick:_e,children:[e.jsx(fe,{size:14}),e.jsx("span",{children:"Nova política"})]}),o&&W==="CATEGORIES"&&e.jsxs(ge,{type:"button","data-new-category-btn":"true",onClick:v,children:[e.jsx(fe,{size:14}),e.jsx("span",{children:"Nova categoria"})]})]})]}),e.jsxs(wa,{role:"tablist","aria-label":"Visões de bloqueios",children:[e.jsxs(kr,{type:"button",role:"tab","data-policies-tab":"POLICIES","aria-selected":W==="POLICIES",$active:W==="POLICIES",onClick:()=>m("POLICIES"),children:[e.jsx("span",{children:"Políticas"}),e.jsx(Te,{children:(f.policies||[]).length})]}),e.jsxs(kr,{type:"button",role:"tab","data-policies-tab":"CATEGORIES","aria-selected":W==="CATEGORIES",$active:W==="CATEGORIES",onClick:()=>m("CATEGORIES"),children:[e.jsx("span",{children:"Categorias de sites"}),e.jsx(Te,{children:(B.categories||[]).length})]})]}),e.jsxs(ua,{children:[!o&&e.jsxs(Ae,{$type:"info","data-policies-readonly":"true",children:[e.jsx($e,{size:15}),e.jsxs("span",{children:["Visualização somente leitura. Apenas contas ",e.jsx("strong",{children:"Admin N2"})," podem criar, editar ou remover políticas e categorias de bloqueio."]})]}),(re.error_machines??0)>0&&e.jsxs(Ae,{$type:"error",children:[e.jsx(Oe,{size:15}),e.jsxs("span",{children:[e.jsxs("strong",{children:[re.error_machines," ",re.error_machines===1?"estação reportou erro":"estações reportaram erro"]})," ","ao aplicar bloqueios (geralmente agente em modo usuário legado sem o serviço"," ",e.jsx("code",{children:"PulsoRMMService"}),"). Abra a estação no Mapa → aba ",e.jsx("strong",{children:"Ações"})," ","para ver o detalhe e execute ",e.jsx("code",{children:"IpojucaRMM-Setup.exe"})," como Administrador."]})]}),T.text&&e.jsxs(Ae,{$type:T.type,children:[T.type==="error"?e.jsx(Oe,{size:15}):e.jsx(Zr,{size:15}),e.jsx("span",{children:T.text})]}),W==="CATEGORIES"?e.jsx(Sa,{"data-categories-view":"true",children:(B.categories||[]).map(a=>e.jsxs(ka,{"data-category-card":a.key,children:[e.jsxs("div",{className:"cat-head",children:[e.jsxs("div",{children:[e.jsxs("div",{className:"cat-title-row",children:[e.jsx("h3",{children:S(a.label)}),e.jsx(Te,{$bg:a.is_system?a.is_customized?"rgba(180, 83, 9, 0.12)":"rgba(45, 106, 79, 0.10)":"rgba(37, 99, 235, 0.10)",$color:a.is_system?a.is_customized?"#B45309":"#1F513B":"#1D4ED8",children:a.is_system?a.is_customized?"Padrão (editada)":"Padrão":"Personalizada"})]}),a.description&&e.jsx("p",{className:"cat-desc",children:S(a.description)}),e.jsxs("p",{className:"cat-meta",children:[e.jsx("strong",{children:(a.domains||[]).length})," ",(a.domains||[]).length===1?"site incluído":"sites incluídos"," ·"," ",a.policies_using_count??0," ",(a.policies_using_count??0)===1?"política usando":"políticas usando"]})]}),o&&e.jsxs(tr,{children:[e.jsxs(X,{type:"button","data-category-edit":a.key,onClick:()=>z(a),children:[e.jsx(qe,{size:13}),e.jsx("span",{children:"Editar sites"})]}),a.is_system&&a.is_customized&&e.jsxs(X,{type:"button","data-category-reset":a.key,disabled:d===a.key,title:"Restaurar lista de sites padrão de fábrica",onClick:()=>He(a),children:[e.jsx(ea,{size:13}),e.jsx("span",{children:"Restaurar"})]}),!a.is_system&&e.jsx(X,{type:"button",$danger:!0,"data-category-delete":a.key,disabled:d===a.key,onClick:()=>b(a),children:e.jsx(rr,{size:13})})]})]}),e.jsx(lr,{children:(a.domains||[]).map(i=>e.jsx(dr,{children:i},`${a.key}-${i}`))})]},a.key))}):e.jsxs(e.Fragment,{children:[e.jsx(xa,{children:e.jsx(ma,{children:[{key:"ALL",label:`Todas (${(f.policies||[]).length})`},{key:"GLOBAL",label:"Global"},{key:"UNIT",label:"Unidade"},{key:"SECTOR",label:"Setor"},{key:"MACHINE",label:"Estação"}].map(a=>e.jsx(ha,{type:"button",$active:R===a.key,onClick:()=>L(a.key),children:a.label},a.key))})}),de.length===0?e.jsxs(ja,{children:[e.jsx("h3",{children:"Nenhuma política de bloqueio configurada neste filtro"}),e.jsx("p",{children:"Crie uma política global ou específica por unidade/setor para bloquear redes sociais, casas de apostas, streaming ou executáveis indesejados — com exceções liberadas onde a equipe precisar."}),o&&e.jsxs(ge,{type:"button",onClick:_e,children:[e.jsx(fe,{size:14}),e.jsx("span",{children:"Criar primeira política"})]})]}):e.jsx(ga,{children:de.map(a=>{const i=Number(a.is_enabled)===1,w=Sr[a.scope_type]||Sr.GLOBAL;return e.jsxs(ba,{$paused:!i,"data-policy-card":a.id,children:[e.jsxs(fa,{children:[e.jsxs(ya,{children:[e.jsxs("div",{className:"p-title-row",children:[e.jsx("h3",{children:S(a.name)}),e.jsx(Te,{$bg:w.bg,$color:w.color,children:na[a.scope_type]||a.scope_type}),e.jsx(Te,{$bg:i?"rgba(45, 106, 79, 0.12)":"rgba(107, 114, 128, 0.14)",$color:i?"#1F513B":"#4B5563",children:i?"Ativa":"Pausada"})]}),e.jsxs("span",{className:"p-target",children:["Alvo: ",e.jsx("strong",{children:S(a.scope_label)}),a.scope_sublabel?` · ${S(a.scope_sublabel)}`:""]}),a.description&&e.jsx("span",{className:"p-desc",children:S(a.description)})]}),o&&e.jsxs(tr,{children:[e.jsx(X,{type:"button","data-policy-toggle":a.id,disabled:_===a.id,onClick:()=>or(a),children:e.jsx("span",{children:i?"Pausar":"Ativar"})}),e.jsxs(X,{type:"button","data-policy-edit":a.id,onClick:()=>xe(a),children:[e.jsx(qe,{size:13}),e.jsx("span",{children:"Editar"})]}),e.jsxs(X,{type:"button",$danger:!0,"data-policy-delete":a.id,onClick:()=>I(a),children:[e.jsx(rr,{size:13}),e.jsx("span",{children:"Excluir"})]})]})]}),e.jsxs(sr,{children:[(a.block_categories||[]).map(q=>e.jsxs(Fe,{children:[e.jsx(ar,{size:11}),e.jsx("span",{children:K.get(q)||q})]},`cat-${q}`)),(a.blocked_domains||[]).length>0&&e.jsx(Fe,{children:e.jsxs("span",{children:["+",a.blocked_domains.length," ",a.blocked_domains.length===1?"site personalizado":"sites personalizados"]})}),(a.blocked_apps||[]).length>0&&e.jsx(Fe,{$tone:"app",children:e.jsxs("span",{children:[a.blocked_apps.length," ",a.blocked_apps.length===1?"programa bloqueado":"programas bloqueados"," (",a.blocked_apps.slice(0,3).join(", "),a.blocked_apps.length>3?"…":"",")"]})}),(a.allowed_domains||[]).length>0&&e.jsxs(Fe,{$tone:"allow",children:[e.jsx(ue,{size:11}),e.jsxs("span",{children:["Libera ",a.allowed_domains.join(", ")]})]}),(a.allowed_apps||[]).length>0&&e.jsxs(Fe,{$tone:"allow",children:[e.jsx(ue,{size:11}),e.jsxs("span",{children:["Libera apps: ",a.allowed_apps.join(", ")]})]})]}),e.jsxs(_a,{children:[e.jsxs("span",{children:["Camadas:"," ",[Number(a.enforce_browser_policies)?"Navegadores (HKLM)":null,Number(a.enforce_hosts_file)?"Arquivo hosts":null,Number(a.enforce_process_guard)?"Guarda de processos":null].filter(Boolean).join(" · ")||"Apenas exceção"]}),e.jsxs("span",{children:[e.jsx(jr,{size:12,style:{verticalAlign:"-2px",marginRight:4}}),"Conformidade: ",e.jsx("strong",{children:a.synced_machines_count??0})," de"," ",e.jsx("strong",{children:a.affected_machines_count??0})," estações sincronizadas"]})]})]},a.id)})})]})]})]}),u&&e.jsx(Qe,{onClick:()=>!u.busy&&N(null),children:e.jsxs(Xe,{"data-policy-modal":"true",role:"dialog","aria-modal":"true",onClick:a=>a.stopPropagation(),children:[e.jsxs("div",{className:"m-head",children:[e.jsx("h3",{children:u.mode==="EDIT"?"Editar política de bloqueio":"Nova política de bloqueio"}),e.jsx(X,{type:"button",onClick:()=>!u.busy&&N(null),children:e.jsx(ke,{size:14})})]}),e.jsxs("form",{onSubmit:Ue,style:{display:"flex",flexDirection:"column",minHeight:0,flex:1},children:[e.jsxs("div",{className:"m-body",children:[u.error&&e.jsxs(Ae,{$type:"error",children:[e.jsx(Oe,{size:15}),e.jsx("span",{children:u.error})]}),e.jsxs(Re,{children:[e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-name",children:"Nome da política"}),e.jsx("input",{id:"pol-name",type:"text",required:!0,maxLength:120,placeholder:"Ex.: Padrão Rede — Redes Sociais e Jogos",value:u.name,onChange:a=>N(i=>({...i,name:a.target.value}))})]}),e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-desc",children:"Descrição (opcional)"}),e.jsx("input",{id:"pol-desc",type:"text",maxLength:255,placeholder:"Motivo operacional ou setor abrangido",value:u.description,onChange:a=>N(i=>({...i,description:a.target.value}))})]})]}),e.jsxs(Re,{children:[e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-scope-type",children:"Escopo de aplicação"}),e.jsxs("select",{id:"pol-scope-type",value:u.scope_type,onChange:a=>N(i=>({...i,scope_type:a.target.value,scope_id:""})),children:[e.jsx("option",{value:"GLOBAL",children:"Global — Todos os computadores da rede"}),e.jsx("option",{value:"UNIT",children:"Unidade específica"}),e.jsx("option",{value:"SECTOR",children:"Setor / Sala específica"}),e.jsx("option",{value:"MACHINE",children:"Computador específico"})]})]}),u.scope_type!=="GLOBAL"&&e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-scope-id",children:u.scope_type==="UNIT"?"Selecione a unidade":u.scope_type==="SECTOR"?"Selecione o setor":"Selecione o computador"}),e.jsxs("select",{id:"pol-scope-id",required:!0,value:u.scope_id,onChange:a=>N(i=>({...i,scope_id:a.target.value})),children:[e.jsx("option",{value:"",children:"Escolha…"}),u.scope_type==="UNIT"&&E.map(a=>e.jsxs("option",{value:a.id,children:[S(a.name)," (",a.code,")"]},a.id)),u.scope_type==="SECTOR"&&Y.map(a=>e.jsxs("option",{value:a.id,children:[a.unitName," · ",a.name]},a.id)),u.scope_type==="MACHINE"&&h.map(a=>e.jsxs("option",{value:a.id,children:[a.hostname," (",S(a.unit_name||"")," ·"," ",S(a.sector_name||""),")"]},a.id))]})]})]}),e.jsxs(ir,{children:[e.jsxs("div",{className:"sec-title",children:[e.jsx("span",{children:"Bloqueio de sites (Web)"}),e.jsx("span",{style:{fontSize:"0.7rem",color:"#5B655F",fontWeight:500},children:"Exceções em escopo menor sempre vencem bloqueios globais"})]}),e.jsxs(J,{children:[e.jsxs("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"},children:[e.jsx("label",{style:{margin:0},children:"Categorias prontas (1 clique)"}),e.jsxs("div",{style:{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"},children:[e.jsx(Be,{type:"button","data-select-all-cats":"true",onClick:u.block_categories.length===(B.categories||[]).length&&(B.categories||[]).length>0?c:se,children:u.block_categories.length===(B.categories||[]).length&&(B.categories||[]).length>0?"Limpar seleção":"Selecionar todas"}),u.block_categories.length>0&&e.jsxs(Be,{type:"button","data-preview-selected-cats":"true",onClick:()=>g(a=>a==="__SELECTED__"?null:"__SELECTED__"),children:[e.jsx(ye,{size:12}),e.jsx("span",{children:M==="__SELECTED__"?"Ocultar sites":`Ver sites selecionados (${new Set((B.categories||[]).filter(a=>u.block_categories.includes(a.key)).flatMap(a=>a.domains||[])).size})`})]})]})]}),e.jsx(sr,{children:(B.categories||[]).map(a=>{const i=u.block_categories.includes(a.key),w=M===a.key;return e.jsxs($a,{$active:i,$inspected:w,children:[e.jsxs("button",{type:"button",className:"cat-main-btn","data-cat-chip":a.key,title:a.description,onClick:()=>me(a.key),children:[i?e.jsx(ue,{size:12}):e.jsx(ar,{size:12}),e.jsxs("span",{children:[S(a.label)," (",(a.domains||[]).length,")"]})]}),e.jsx("button",{type:"button",className:"cat-eye-btn","data-inspect-cat":a.key,title:`Ver os ${(a.domains||[]).length} sites dentro de ${S(a.label)}`,"aria-label":`Ver sites de ${S(a.label)}`,onClick:()=>g(q=>q===a.key?null:a.key),children:e.jsx(ye,{size:12})})]},a.key)})}),M&&(()=>{const a=M==="__SELECTED__",i=a?null:(B.categories||[]).find(Q=>Q.key===M),w=a?[...new Set((B.categories||[]).filter(Q=>u.block_categories.includes(Q.key)).flatMap(Q=>Q.domains||[]))].sort():(i==null?void 0:i.domains)||[],q=a?`Sites incluídos nas ${u.block_categories.length} categoria(s) selecionadas (${w.length})`:`${S((i==null?void 0:i.label)||"")} — ${w.length} sites incluídos`;return!a&&!i?null:e.jsxs(Ca,{"data-inline-cat-preview":"true",children:[e.jsxs("div",{className:"ip-head",children:[e.jsx("strong",{children:q}),e.jsxs("div",{className:"ip-actions",children:[o&&i&&e.jsxs(Be,{type:"button",onClick:()=>z(i),children:[e.jsx(qe,{size:11}),e.jsx("span",{children:"Editar esta categoria"})]}),e.jsx(Be,{type:"button",onClick:()=>g(null),children:"Fechar"})]})]}),e.jsx(lr,{children:w.map(Q=>e.jsx(dr,{children:Q},`prev-${Q}`))})]})})()]}),e.jsxs(Re,{children:[e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-blocked-domains",children:"Domínios bloqueados personalizados"}),e.jsx("textarea",{id:"pol-blocked-domains",placeholder:`tiktok.com
+bet365.com`,value:u.blocked_domains_text,onChange:a=>N(i=>({...i,blocked_domains_text:a.target.value}))}),e.jsx("span",{className:"hint",children:"Um por linha ou separados por vírgula."})]}),e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-allowed-domains",children:"Exceções liberadas (Allowlist)"}),e.jsx("textarea",{id:"pol-allowed-domains",placeholder:`youtube.com
+web.whatsapp.com`,value:u.allowed_domains_text,onChange:a=>N(i=>({...i,allowed_domains_text:a.target.value}))}),e.jsx("span",{className:"hint",children:"Libera estes domínios mesmo se bloqueados em política global/unidade."})]})]})]}),e.jsxs(ir,{children:[e.jsxs("div",{className:"sec-title",children:[e.jsx("span",{children:"Bloqueio de programas (Windows .exe)"}),e.jsx("span",{style:{fontSize:"0.7rem",color:"#1F513B",fontWeight:600},children:"Processos críticos do Windows e Pulso RMM são sempre protegidos"})]}),e.jsxs(J,{children:[e.jsx("label",{children:"Atalhos rápidos de aplicativos"}),e.jsx(sr,{children:(B.suggested_apps||[]).map(a=>{const i=te.has(a.exe.toLowerCase());return e.jsxs(va,{type:"button","data-app-chip":a.exe,$active:i,$tone:"app",onClick:()=>We(a.exe),children:[i?e.jsx(ue,{size:12}):e.jsx(fe,{size:12}),e.jsx("span",{children:a.label})]},a.exe)})})]}),e.jsxs(Re,{children:[e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-blocked-apps",children:"Executáveis bloqueados"}),e.jsx("textarea",{id:"pol-blocked-apps",placeholder:`steam.exe
+discord.exe`,value:u.blocked_apps_text,onChange:a=>N(i=>({...i,blocked_apps_text:a.target.value}))}),e.jsx("span",{className:"hint",children:"O agente verifica o nome do processo e o OriginalFilename (anti-renomeação)."})]}),e.jsxs(J,{children:[e.jsx("label",{htmlFor:"pol-allowed-apps",children:"Exceções de programas liberados"}),e.jsx("textarea",{id:"pol-allowed-apps",placeholder:"whatsapp.exe",value:u.allowed_apps_text,onChange:a=>N(i=>({...i,allowed_apps_text:a.target.value}))}),e.jsx("span",{className:"hint",children:"Libera o programa neste escopo específico."})]})]})]}),e.jsxs(ir,{children:[e.jsx("div",{className:"sec-title",children:e.jsx("span",{children:"Camadas de aplicação no agente Windows (v2.8.0+)"})}),e.jsxs(nr,{children:[e.jsx("input",{type:"checkbox",checked:u.enforce_browser_policies,onChange:a=>N(i=>({...i,enforce_browser_policies:a.target.checked}))}),e.jsxs("div",{children:[e.jsx("strong",{children:"Políticas nativas de Chrome, Edge e Firefox (HKLM)"}),e.jsx("span",{className:"sub",children:"Bloqueia mesmo com DNS-over-HTTPS ativado e impede desativação sem admin."})]})]}),e.jsxs(nr,{children:[e.jsx("input",{type:"checkbox",checked:u.enforce_hosts_file,onChange:a=>N(i=>({...i,enforce_hosts_file:a.target.checked}))}),e.jsxs("div",{children:[e.jsx("strong",{children:"Bloco gerenciado no arquivo hosts do Windows"}),e.jsx("span",{className:"sub",children:"Cobre aplicativos fora do navegador preservando entradas manuais existentes."})]})]}),e.jsxs(nr,{children:[e.jsx("input",{type:"checkbox",checked:u.enforce_process_guard,onChange:a=>N(i=>({...i,enforce_process_guard:a.target.checked}))}),e.jsxs("div",{children:[e.jsx("strong",{children:"Bloqueio ativo de processos + aviso transparente na bandeja"}),e.jsx("span",{className:"sub",children:"Encerra aplicativos bloqueados automaticamente e notifica o usuário (LGPD)."})]})]})]})]}),e.jsxs("div",{className:"m-foot",children:[e.jsx(X,{type:"button",disabled:u.busy,onClick:()=>N(null),children:"Cancelar"}),e.jsx(ge,{type:"submit","data-policy-save-btn":"true",disabled:u.busy,children:u.busy?"Salvando…":u.mode==="EDIT"?"Salvar alterações":"Criar e aplicar"})]})]})]})}),x&&e.jsx(Qe,{style:{zIndex:980},onClick:()=>!x.busy&&G(null),children:e.jsxs(Xe,{style:{width:"min(620px, 100%)"},"data-category-modal":"true",role:"dialog","aria-modal":"true",onClick:a=>a.stopPropagation(),children:[e.jsxs("div",{className:"m-head",children:[e.jsx("h3",{children:x.mode==="EDIT"?`Editar categoria — ${S(x.label)}`:"Nova categoria de sites"}),e.jsx(X,{type:"button",onClick:()=>!x.busy&&G(null),children:e.jsx(ke,{size:14})})]}),e.jsxs("form",{onSubmit:ce,style:{display:"flex",flexDirection:"column",minHeight:0,flex:1},children:[e.jsxs("div",{className:"m-body",children:[x.error&&e.jsxs(Ae,{$type:"error",children:[e.jsx(Oe,{size:15}),e.jsx("span",{children:x.error})]}),e.jsxs(Re,{children:[e.jsxs(J,{children:[e.jsx("label",{htmlFor:"cat-label",children:"Nome da categoria"}),e.jsx("input",{id:"cat-label",type:"text",required:!0,maxLength:80,placeholder:"Ex.: Compras Online",value:x.label,onChange:a=>G(i=>({...i,label:a.target.value}))})]}),e.jsxs(J,{children:[e.jsx("label",{htmlFor:"cat-desc",children:"Descrição (opcional)"}),e.jsx("input",{id:"cat-desc",type:"text",maxLength:255,placeholder:"Ex.: Marketplaces e lojas virtuais",value:x.description,onChange:a=>G(i=>({...i,description:a.target.value}))})]})]}),e.jsxs(J,{children:[e.jsxs("label",{children:["Sites nesta categoria (",x.domains.length,") — clique no × para remover"]}),x.domains.length===0?e.jsx("span",{className:"hint",children:"Nenhum domínio adicionado ainda. Informe os domínios abaixo."}):e.jsx(lr,{children:x.domains.map(a=>e.jsxs(dr,{children:[e.jsx("span",{children:a}),e.jsx("button",{type:"button","data-remove-cat-domain":a,"aria-label":`Remover ${a}`,onClick:()=>Ge(a),children:"×"})]},`ed-${a}`))})]}),e.jsxs(J,{children:[e.jsx("label",{htmlFor:"cat-add-domains",children:"Adicionar novos sites"}),e.jsx("textarea",{id:"cat-add-domains",placeholder:`mercadolivre.com.br
+shopee.com.br, shein.com`,value:x.addInput,onChange:a=>G(i=>({...i,addInput:a.target.value}))}),e.jsxs("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8},children:[e.jsx("span",{className:"hint",children:"Um por linha ou vírgula (também entram automaticamente ao salvar)."}),e.jsxs(Be,{type:"button","data-cat-add-btn":"true",onClick:ee,children:[e.jsx(fe,{size:11}),e.jsx("span",{children:"Incluir na lista"})]})]})]})]}),e.jsxs("div",{className:"m-foot",children:[e.jsx(X,{type:"button",disabled:x.busy,onClick:()=>G(null),children:"Cancelar"}),e.jsx(ge,{type:"submit","data-category-save-btn":"true",disabled:x.busy,children:x.busy?"Salvando…":"Salvar categoria"})]})]})]})}),s&&e.jsx(Qe,{onClick:()=>!d&&b(null),children:e.jsxs(Xe,{style:{width:"min(440px, 100%)"},role:"dialog","aria-modal":"true",onClick:a=>a.stopPropagation(),children:[e.jsxs("div",{className:"m-head",children:[e.jsx("h3",{children:"Excluir categoria personalizada"}),e.jsx(X,{type:"button",onClick:()=>!d&&b(null),children:e.jsx(ke,{size:14})})]}),e.jsx("div",{className:"m-body",children:e.jsxs("p",{style:{fontSize:"0.82rem",lineHeight:1.5},children:["Deseja excluir a categoria"," ",e.jsx("strong",{children:S(s.label)}),"? Ela só poderá ser removida se não estiver vinculada a nenhuma política."]})}),e.jsxs("div",{className:"m-foot",children:[e.jsx(X,{type:"button",disabled:!!d,onClick:()=>b(null),children:"Cancelar"}),e.jsx(ge,{type:"button","data-category-confirm-delete":"true",style:{background:"#C81E1E"},disabled:!!d,onClick:je,children:"Excluir categoria"})]})]})}),C&&e.jsx(Qe,{onClick:()=>!U&&I(null),children:e.jsxs(Xe,{style:{width:"min(440px, 100%)"},role:"dialog","aria-modal":"true",onClick:a=>a.stopPropagation(),children:[e.jsxs("div",{className:"m-head",children:[e.jsx("h3",{children:"Excluir política de bloqueio"}),e.jsx(X,{type:"button",onClick:()=>!U&&I(null),children:e.jsx(ke,{size:14})})]}),e.jsx("div",{className:"m-body",children:e.jsxs("p",{style:{fontSize:"0.82rem",lineHeight:1.5},children:["Deseja excluir a política ",e.jsx("strong",{children:S(C.name)}),"? Os computadores Windows afetados removerão automaticamente os bloqueios exclusivos desta regra no próximo polling."]})}),e.jsxs("div",{className:"m-foot",children:[e.jsx(X,{type:"button",disabled:U,onClick:()=>I(null),children:"Cancelar"}),e.jsx(ge,{type:"button","data-policy-confirm-delete":"true",style:{background:"#C81E1E"},disabled:U,onClick:he,children:U?"Excluindo…":"Excluir política"})]})]})})]})}const Na=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+`,Pa=n.div`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 820px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+`,Je=n.div`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  .kpi-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+  .kpi-val {
+    font-size: 1.32rem;
+    font-weight: 700;
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    color: ${({$tone:r,theme:o})=>r||o.colors.textPrimary};
+  }
+  .kpi-sub {
+    font-size: 0.7rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+  }
+`,cr=n.section`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  overflow: hidden;
+`,pr=n.div`
+  padding: 15px 20px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  h2 {
+    margin: 0;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  p {
+    margin: 3px 0 0;
+    font-size: 0.76rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+`,Cr=n.div`
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`,Er=n.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+
+  @media (max-width: 760px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+`,ne=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  grid-column: ${({$full:r})=>r?"1 / -1":"auto"};
+
+  label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+
+  input,
+  select {
+    width: 100%;
+    height: 36px;
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    border-radius: 7px;
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-size: 0.8rem;
+    padding: 0 11px;
+    font-family: ${({$mono:r,theme:o})=>r?o.fonts.mono:"inherit"};
+
+    &:focus {
+      outline: none;
+      border-color: ${({theme:r})=>r.colors.brandPrimary};
+      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+    }
+
+    &:disabled {
+      background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+      color: ${({theme:r})=>r.colors.textSecondary};
+      cursor: not-allowed;
+    }
+  }
+
+  .hint {
+    font-size: 0.7rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+    line-height: 1.4;
+  }
+`,we=n.label`
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 8px;
+  border: 1px solid ${({$checked:r,theme:o})=>r?"rgba(45, 106, 79, 0.35)":o.colors.borderSubtle};
+  background: ${({$checked:r,theme:o})=>r?"rgba(45, 106, 79, 0.05)":o.colors.bgSurfaceSubtle};
+  cursor: ${({$disabled:r})=>r?"not-allowed":"pointer"};
+  opacity: ${({$disabled:r})=>r?.72:1};
+
+  input {
+    margin-top: 2px;
+    width: 15px;
+    height: 15px;
+    accent-color: ${({theme:r})=>r.colors.brandPrimary};
+    flex-shrink: 0;
+  }
+
+  .tg-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .tg-title {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+
+  .tg-desc {
+    font-size: 0.72rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    line-height: 1.4;
+  }
+`,za=n.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+`,Nr=n.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 7px;
+  border: none;
+  background: ${({theme:r})=>r.colors.brandPrimary};
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: ${({theme:r})=>r.colors.brandPrimaryHover};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`,Pr=n.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  color: ${({theme:r})=>r.colors.textPrimary};
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: ${({theme:r})=>r.colors.bgSurfaceHover};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`,ur=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.35)":o.colors.borderStrong};
+  background: ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.06)":o.colors.bgSurface};
+  color: ${({$danger:r,theme:o})=>r?"#B91C1C":o.colors.textPrimary};
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.12)":o.colors.bgSurfaceHover};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`,zr=n.div`
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 0.77rem;
+  font-weight: 600;
+  background: ${({$type:r})=>r==="error"?"#FEF2F2":r==="info"?"#F8FAFC":"#F0FDF4"};
+  border: 1px solid ${({$type:r})=>r==="error"?"#FECACA":r==="info"?"#CBD5E1":"#BBF7D0"};
+  color: ${({$type:r})=>r==="error"?"#991B1B":r==="info"?"#334155":"#166534"};
+`,Aa=n.div`
+  background: #141916;
+  color: #e6efe9;
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-family: ${({theme:r})=>r.fonts.mono};
+  font-size: 0.73rem;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .code-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: #9bb3a5;
+    font-size: 0.69rem;
+    font-family: ${({theme:r})=>r.fonts.sans};
+  }
+
+  pre {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-family: inherit;
+  }
+`,Ta=n.ol`
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.77rem;
+  color: ${({theme:r})=>r.colors.textSecondary};
+  line-height: 1.45;
+
+  strong {
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+`,Fa=n.div`
+  width: 100%;
+  overflow-x: auto;
+`,Ra=n.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.77rem;
+
+  th {
+    text-align: left;
+    font-size: 0.69rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: ${({theme:r})=>r.colors.textMuted};
+    padding: 10px 14px;
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 10px 14px;
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    vertical-align: middle;
+  }
+
+  tr:last-child td {
+    border-bottom: none;
+  }
+
+  .mono {
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.73rem;
+  }
+`,xr=n.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  background: ${({$bg:r})=>r};
+  color: ${({$color:r})=>r};
+  white-space: nowrap;
+`;function Ba(r){if(!r)return"—";const o=new Date(r);return Number.isNaN(o.getTime())?"—":o.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}function Da(r){if(r==null)return"Em andamento";const o=Math.max(0,Number(r));if(o<60)return`${o}s`;const E=Math.floor(o/60),h=o%60;return E<60?h>0?`${E}m ${h}s`:`${E}m`:`${Math.floor(E/60)}h ${E%60}m`}function Ia({token:r,currentUser:o,remoteSyncNonce:E=0}){const h=(o==null?void 0:o.role)==="ADMIN_N2",$=(o==null?void 0:o.role)==="ADMIN_N2"||(o==null?void 0:o.role)==="TECH_N1",[O,F]=p.useState(!0),[B,V]=p.useState(!1),[f,D]=p.useState(!1),[ae,oe]=p.useState(null),[W,m]=p.useState(!1),[R,L]=p.useState(!1),[T,y]=p.useState({type:"",text:""}),[_,j]=p.useState(null),[u,N]=p.useState(null),[M,g]=p.useState({total_machines:0,ready_machines:0,installed_machines:0,pending_machines:0,error_machines:0,active_sessions:0}),[C,I]=p.useState([]),[U,Z]=p.useState(!1),[x,G]=p.useState({is_enabled:!1,server_host:"",relay_host:"",public_key:"",client_download_url:"",client_sha256:"",auto_install_client:!1,rotate_password_after_session:!0,recording_enabled:!0,recording_fps:8,recording_quality:55,recording_max_width:1280,recording_retention_days:30,recording_max_storage_mb:5120,recording_show_banner:!0,require_session_reason:!0}),s=p.useRef(!1),b=p.useRef(0),d=p.useCallback(c=>{s.current=!0,G(c)},[]),k=p.useCallback((c,{forceForm:v=!1}={})=>{if(c){if(v||!s.current){const z=c.config||{},ee=Number(z.recording_fps||8);G({is_enabled:!!Number(z.is_enabled),server_host:z.server_host||"",relay_host:z.relay_host||z.server_host||"",public_key:z.public_key||"",client_download_url:z.client_download_url||"",client_sha256:z.client_sha256||"",auto_install_client:!!Number(z.auto_install_client),rotate_password_after_session:z.rotate_password_after_session!==void 0?!!Number(z.rotate_password_after_session):!0,recording_enabled:z.recording_enabled!==void 0?!!Number(z.recording_enabled):!0,recording_fps:[1,2,5,8].includes(ee)?ee:8,recording_quality:Number(z.recording_quality||55),recording_max_width:[960,1280,1920].includes(Number(z.recording_max_width))?Number(z.recording_max_width):1280,recording_retention_days:Number(z.recording_retention_days||30),recording_max_storage_mb:Number(z.recording_max_storage_mb||5120),recording_show_banner:z.recording_show_banner!==void 0?!!Number(z.recording_show_banner):!0,require_session_reason:z.require_session_reason!==void 0?!!Number(z.require_session_reason):!0}),v&&(s.current=!1)}c.summary&&g(c.summary),Array.isArray(c.recent_sessions)&&I(c.recent_sessions)}},[]),H=p.useCallback(async({forceForm:c=!1}={})=>{if(!r)return;const v=++b.current;F(!0);try{const[z,ee]=await Promise.all([A.getRemoteConfig(r),h?A.getRemoteRecordingStorage(r).catch(()=>null):Promise.resolve(null)]);if(v!==b.current)return;k(z,{forceForm:c}),ee&&j(ee)}catch(z){v===b.current&&y({type:"error",text:z.message})}finally{v===b.current&&F(!1)}},[r,h,k]);p.useEffect(()=>{H()},[H,E]);async function Y(c){if(c.preventDefault(),!h)return;const v=++b.current;V(!0),y({type:"",text:""});try{const z=await A.updateRemoteConfig(r,{is_enabled:x.is_enabled,server_host:x.server_host.trim(),relay_host:(x.relay_host||x.server_host).trim(),public_key:x.public_key.trim(),client_download_url:x.client_download_url.trim(),client_sha256:x.client_sha256.trim(),auto_install_client:x.auto_install_client,rotate_password_after_session:x.rotate_password_after_session,recording_enabled:x.recording_enabled,recording_fps:Number(x.recording_fps||8),recording_quality:Number(x.recording_quality||55),recording_max_width:Number(x.recording_max_width||1280),recording_retention_days:Number(x.recording_retention_days||30),recording_max_storage_mb:Number(x.recording_max_storage_mb||5120),recording_show_banner:x.recording_show_banner,require_session_reason:x.require_session_reason,default_access_mode:"UNATTENDED"});v>=b.current&&(k(z,{forceForm:!0}),h&&A.getRemoteRecordingStorage(r).then(j).catch(()=>{})),y({type:"ok",text:x.is_enabled?"Servidor RustDesk Self-Hosted salvo e ativado. Os agentes Windows v2.9.0+ sincronizarão automaticamente em até 5 segundos.":"Configuração de Acesso Remoto salva (modo desativado)."})}catch(z){y({type:"error",text:z.message})}finally{V(!1)}}async function K(){if(!(!h||U)){Z(!0),y({type:"",text:""});try{const c=await A.recompressRemoteRecordings(r,{limit:15});y({type:"ok",text:`Compactação MP4 H.264 iniciada em segundo plano para ${(c==null?void 0:c.pending_frames_count)||0} gravação(ões) (${Number((c==null?void 0:c.pending_frames_mb)||0).toFixed(1)} MB em quadros brutos). O espaço será liberado automaticamente ao concluir.`}),setTimeout(()=>{h&&A.getRemoteRecordingStorage(r).then(j).catch(()=>{})},4e3)}catch(c){y({type:"error",text:c.message})}finally{Z(!1)}}}async function de(){if($){D(!0),y({type:"",text:""});try{await A.downloadTechnicianSetupScript(r),y({type:"ok",text:"Configurador pulso-remote-setup.cmd baixado. Dê 2 cliques no arquivo no PC do técnico para configurar o RustDesk e habilitar o botão 1 clique."})}catch(c){y({type:"error",text:c.message})}finally{D(!1)}}}async function _e(c){if(!(!$||!c)){oe(c);try{await A.endRemoteSession(r,c),await H(),y({type:"ok",text:"Sessão encerrada na trilha de auditoria. Rotação automática de senha enviada ao agente da estação."})}catch(v){y({type:"error",text:v.message})}finally{oe(null)}}}const xe=!!(x.server_host.trim()&&x.public_key.trim()),se="cd /opt/ipojuca-rmm && bash infrastructure/scripts/setup_rustdesk_vps.sh";return e.jsxs(Na,{"data-remote-settings-section":"true",children:[e.jsxs(Pa,{children:[e.jsxs(Je,{$tone:"#1F513B",children:[e.jsx("span",{className:"kpi-label",children:"Estações prontas (1 clique)"}),e.jsxs("span",{className:"kpi-val","data-remote-kpi-ready":"true",children:[M.ready_machines," / ",M.total_machines]}),e.jsx("span",{className:"kpi-sub",children:"RustDesk + cofre AES-256-GCM"})]}),e.jsxs(Je,{children:[e.jsx("span",{className:"kpi-label",children:"RustDesk instalado"}),e.jsx("span",{className:"kpi-val",children:M.installed_machines}),e.jsx("span",{className:"kpi-sub",children:"Detectado pelo agente v2.9.0+"})]}),e.jsxs(Je,{$tone:M.active_sessions>0?"#1D4ED8":void 0,children:[e.jsx("span",{className:"kpi-label",children:"Sessões ativas agora"}),e.jsx("span",{className:"kpi-val",children:M.active_sessions}),e.jsx("span",{className:"kpi-sub",children:"Auditadas em tempo real"})]}),e.jsxs(Je,{$tone:M.error_machines>0?"#B91C1C":"#B45309",children:[e.jsx("span",{className:"kpi-label",children:"Aguardando / Erros"}),e.jsxs("span",{className:"kpi-val",children:[M.pending_machines," / ",M.error_machines]}),e.jsx("span",{className:"kpi-sub",children:"Pendentes de sync · Falhas"})]})]}),T.text&&e.jsx(zr,{$type:T.type,role:"status","data-remote-feedback":T.type,children:T.text}),e.jsxs(cr,{children:[e.jsxs(pr,{children:[e.jsxs("div",{children:[e.jsxs("h2",{children:[e.jsx(Ur,{size:16}),e.jsx("span",{children:"Servidor RustDesk Self-Hosted (Prefeitura)"})]}),e.jsx("p",{children:"Infraestrutura 100% privada na sua VPS (chave Ed25519 obrigatória) com senha individual cifrada por estação e aviso transparente LGPD."})]}),e.jsxs("div",{style:{display:"inline-flex",gap:8,alignItems:"center"},children:[e.jsxs(Pr,{type:"button",onClick:()=>m(c=>!c),children:[e.jsx(ra,{size:13}),e.jsx("span",{children:W?"Ocultar guia da VPS":"Como subir na VPS"})]}),e.jsxs(Pr,{type:"button",onClick:()=>H({forceForm:!0}),disabled:O,children:[e.jsx(Wr,{size:13}),e.jsx("span",{children:"Atualizar"})]})]})]}),e.jsxs(Cr,{children:[!h&&e.jsx(zr,{$type:"info",children:"Modo somente leitura para configuração do servidor: apenas Administradores N2 podem alterar o servidor RustDesk e a chave pública Ed25519."}),W&&e.jsxs(Aa,{children:[e.jsxs("div",{className:"code-top",children:[e.jsx("span",{children:"Execute na VPS (porta 21115–21117 TCP e 21116 UDP) para gerar a chave pública Ed25519 (-k _):"}),e.jsxs(ur,{type:"button",style:{background:"#232c27",color:"#e6efe9",borderColor:"#37473e"},onClick:()=>{var c;(c=navigator.clipboard)==null||c.writeText(se).catch(()=>{}),L(!0),setTimeout(()=>L(!1),1600)},children:[R?e.jsx(ue,{size:12}):e.jsx(Kr,{size:12}),e.jsx("span",{children:R?"Copiado":"Copiar"})]})]}),e.jsx("pre",{children:se})]}),e.jsxs("form",{onSubmit:Y,style:{display:"flex",flexDirection:"column",gap:14},children:[e.jsxs(we,{$checked:x.is_enabled,$disabled:!h,children:[e.jsx("input",{id:"remote-enabled-toggle",type:"checkbox",checked:x.is_enabled,disabled:!h,onChange:c=>d(v=>({...v,is_enabled:c.target.checked}))}),e.jsxs("span",{className:"tg-copy",children:[e.jsx("span",{className:"tg-title",children:"Ativar acesso remoto desassistido (1 clique)"}),e.jsx("span",{className:"tg-desc",children:"Quando ativo, cada agente Pulso RMM v2.9.0+ aponta o RustDesk para a VPS da Prefeitura, gera senha individual de 20 caracteres e envia ao cofre AES-256-GCM."})]})]}),e.jsxs(Er,{children:[e.jsxs(ne,{$mono:!0,children:[e.jsx("label",{htmlFor:"remote-server-host",children:"Servidor ID (hbbs — IP ou domínio da VPS)"}),e.jsx("input",{id:"remote-server-host",type:"text",placeholder:"31.97.86.253",disabled:!h,value:x.server_host,onChange:c=>d(v=>({...v,server_host:c.target.value}))}),e.jsx("span",{className:"hint",children:"Ex.: 31.97.86.253 ou remoto.ipojuca.pe.gov.br (sem http://)."})]}),e.jsxs(ne,{$mono:!0,children:[e.jsx("label",{htmlFor:"remote-relay-host",children:"Servidor Relay (hbbr — opcional)"}),e.jsx("input",{id:"remote-relay-host",type:"text",placeholder:"Mesmo IP do servidor ID",disabled:!h,value:x.relay_host,onChange:c=>d(v=>({...v,relay_host:c.target.value}))}),e.jsx("span",{className:"hint",children:"Se vazio, usa automaticamente o mesmo endereço do Servidor ID."})]}),e.jsxs(ne,{$full:!0,$mono:!0,children:[e.jsx("label",{htmlFor:"remote-public-key",children:"Chave Pública Ed25519 (id_ed25519.pub)"}),e.jsx("input",{id:"remote-public-key",type:"text",placeholder:"Cole aqui a chave pública exibida por setup_rustdesk_vps.sh",disabled:!h,value:x.public_key,onChange:c=>d(v=>({...v,public_key:c.target.value}))}),e.jsx("span",{className:"hint",children:"Bloqueio rígido (-k _): nenhuma máquina externa sem esta chave consegue usar seu servidor Relay."})]}),e.jsxs(ne,{$mono:!0,children:[e.jsx("label",{htmlFor:"remote-client-url",children:"URL do instalador RustDesk .exe (opcional)"}),e.jsx("input",{id:"remote-client-url",type:"url",placeholder:"https://github.com/rustdesk/rustdesk/releases/download/...",disabled:!h,value:x.client_download_url,onChange:c=>d(v=>({...v,client_download_url:c.target.value}))}),e.jsx("span",{className:"hint",children:"Necessário somente se desejar instalação automática nas estações."})]}),e.jsxs(ne,{$mono:!0,children:[e.jsx("label",{htmlFor:"remote-client-sha",children:"SHA-256 do instalador RustDesk (opcional)"}),e.jsx("input",{id:"remote-client-sha",type:"text",placeholder:"64 caracteres hexadecimais (verificação de integridade)",disabled:!h,value:x.client_sha256,onChange:c=>d(v=>({...v,client_sha256:c.target.value}))}),e.jsx("span",{className:"hint",children:"Se preenchido, o agente rejeita o instalador caso o hash divirja."})]})]}),e.jsxs("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(260px, 1fr))",gap:10},children:[e.jsxs(we,{$checked:x.rotate_password_after_session,$disabled:!h,children:[e.jsx("input",{id:"remote-rotate-toggle",type:"checkbox",checked:x.rotate_password_after_session,disabled:!h,onChange:c=>d(v=>({...v,rotate_password_after_session:c.target.checked}))}),e.jsxs("span",{className:"tg-copy",children:[e.jsx("span",{className:"tg-title",children:"Rotacionar senha após cada sessão"}),e.jsx("span",{className:"tg-desc",children:"Recomendado (@security): ao encerrar o suporte, o agente gera uma nova senha de 20 caracteres."})]})]}),e.jsxs(we,{$checked:x.auto_install_client,$disabled:!h,children:[e.jsx("input",{id:"remote-autoinstall-toggle",type:"checkbox",checked:x.auto_install_client,disabled:!h,onChange:c=>d(v=>({...v,auto_install_client:c.target.checked}))}),e.jsxs("span",{className:"tg-copy",children:[e.jsx("span",{className:"tg-title",children:"Instalar RustDesk automaticamente"}),e.jsx("span",{className:"tg-desc",children:"Se o RustDesk não estiver na estação, o PulsoRMMService baixa e executa --silent-install."})]})]})]}),e.jsxs("div",{"data-remote-recording-config":"true",style:{border:"1px solid rgba(15, 118, 110, 0.24)",background:"rgba(15, 118, 110, 0.03)",borderRadius:10,padding:"14px 16px",display:"flex",flexDirection:"column",gap:12},children:[e.jsxs("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:14,flexWrap:"wrap"},children:[e.jsxs("div",{style:{flex:"1 1 320px",minWidth:0},children:[e.jsxs("div",{style:{fontSize:"0.84rem",fontWeight:700,color:"#0F172A",display:"inline-flex",alignItems:"center",gap:6},children:[e.jsx($e,{size:15}),e.jsx("span",{children:"Gravação Auditável de Sessões (PAM / LGPD)"})]}),e.jsx("div",{style:{fontSize:"0.72rem",color:"#5B655F",marginTop:2},children:"Vídeo MP4 H.264 fluido com cursor real + linha do tempo de janelas (zero keylogger), cifrado em AES-256-GCM na VPS com selo SHA-256."})]}),h&&_&&e.jsxs("div",{"data-remote-recording-storage":"true",style:{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:4,minWidth:190},children:[e.jsxs("div",{style:{fontSize:"0.71rem",fontWeight:700,color:"#0F766E",fontFamily:"monospace"},children:[_.used_mb.toFixed(1)," MB / ",(_.quota_mb/1024).toFixed(1)," GB (",_.usage_pct,"%)"]}),e.jsx("div",{style:{width:190,height:6,borderRadius:999,background:"#E2E8F0",overflow:"hidden"},children:e.jsx("div",{style:{width:`${Math.min(100,Math.max(0,Number(_.usage_pct||0)))}%`,height:"100%",background:_.usage_pct>85?"#DC2626":"#0F766E",transition:"width 0.3s ease"}})}),e.jsxs("div",{style:{fontSize:"0.66rem",color:"#64748B"},children:[_.active_recordings_count," gravação(ões) ativa(s) · retenção ",_.retention_days,"d",_.ffmpeg_available?` · FFmpeg${_.ffmpeg_version?` v${_.ffmpeg_version}`:""} ativo`:" · FFmpeg ausente"]}),Number(_.uncompacted_frames_count||0)>0&&_.ffmpeg_available&&e.jsx("button",{type:"button","data-remote-recompress-btn":"true",disabled:U,onClick:K,style:{marginTop:2,height:24,padding:"0 9px",borderRadius:6,border:"1px solid rgba(15, 118, 110, 0.35)",background:"#FFFFFF",color:"#0F766E",fontSize:"0.68rem",fontWeight:700,cursor:U?"wait":"pointer"},children:U?"Iniciando compactação...":`Compactar ${_.uncompacted_frames_count} para MP4 (${Number(_.uncompacted_frames_mb||0).toFixed(1)} MB)`}),Number(_.transcode_queue_size||0)>0&&e.jsxs("div",{style:{fontSize:"0.66rem",color:"#0F766E",fontWeight:600},children:["Compactando ",_.transcode_queue_size," vídeo(s) em MP4..."]})]})]}),e.jsxs("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(260px, 1fr))",gap:10},children:[e.jsxs(we,{$checked:x.recording_enabled,$disabled:!h,children:[e.jsx("input",{id:"remote-recording-enabled-toggle",type:"checkbox",checked:x.recording_enabled,disabled:!h,onChange:c=>d(v=>({...v,recording_enabled:c.target.checked}))}),e.jsxs("span",{className:"tg-copy",children:[e.jsx("span",{className:"tg-title",children:"Gravar tela automaticamente ao acessar"}),e.jsx("span",{className:"tg-desc",children:"Inicia gravação fluida criptografada assim que qualquer sessão remota abre (agentes v2.14.0+ em MP4 H.264)."})]})]}),e.jsxs(we,{$checked:x.recording_show_banner,$disabled:!h||!x.recording_enabled,children:[e.jsx("input",{id:"remote-recording-banner-toggle",type:"checkbox",checked:x.recording_show_banner,disabled:!h||!x.recording_enabled,onChange:c=>d(v=>({...v,recording_show_banner:c.target.checked}))}),e.jsxs("span",{className:"tg-copy",children:[e.jsx("span",{className:"tg-title",children:"Exibir banner de transparência LGPD na estação"}),e.jsx("span",{className:"tg-desc",children:"Aviso discreto no topo da tela informando ao usuário que o suporte está gravado para auditoria."})]})]}),e.jsxs(we,{$checked:x.require_session_reason,$disabled:!h,children:[e.jsx("input",{id:"remote-require-reason-toggle","data-remote-require-reason-toggle":"true",type:"checkbox",checked:x.require_session_reason,disabled:!h,onChange:c=>d(v=>({...v,require_session_reason:c.target.checked}))}),e.jsxs("span",{className:"tg-copy",children:[e.jsx("span",{className:"tg-title",children:"Exigir motivo / nº do chamado antes de conectar"}),e.jsx("span",{className:"tg-desc",children:"Recomendado (@security): impede abrir acesso remoto sem justificativa mínima de 5 caracteres."})]})]})]}),e.jsxs(Er,{children:[e.jsxs(ne,{children:[e.jsx("label",{htmlFor:"remote-recording-fps",children:"Fluidez da gravação (MP4 H.264)"}),e.jsxs("select",{id:"remote-recording-fps",disabled:!h||!x.recording_enabled,value:x.recording_fps,onChange:c=>d(v=>({...v,recording_fps:Number(c.target.value)})),children:[e.jsx("option",{value:8,children:"8 FPS (Ultra-fluido — padrão, ~5 MB / 10 min em MP4)"}),e.jsx("option",{value:5,children:"5 FPS (Fluido econômico — ~3 MB / 10 min em MP4)"}),e.jsx("option",{value:2,children:"2 FPS (Ultra-econômico — ~1,5 MB / 10 min em MP4)"}),Number(x.recording_fps)===1&&e.jsx("option",{value:1,children:"1 FPS (Legado econômico)"})]})]}),e.jsxs(ne,{children:[e.jsx("label",{htmlFor:"remote-recording-width",children:"Resolução máxima"}),e.jsxs("select",{id:"remote-recording-width",disabled:!h||!x.recording_enabled,value:x.recording_max_width,onChange:c=>d(v=>({...v,recording_max_width:Number(c.target.value)})),children:[e.jsx("option",{value:960,children:"960px (Ultra-econômico)"}),e.jsx("option",{value:1280,children:"1280px HD (Recomendado)"}),e.jsx("option",{value:1920,children:"1920px Full HD"})]})]}),e.jsxs(ne,{children:[e.jsx("label",{htmlFor:"remote-recording-retention",children:"Retenção automática na VPS"}),e.jsxs("select",{id:"remote-recording-retention",disabled:!h,value:x.recording_retention_days,onChange:c=>d(v=>({...v,recording_retention_days:Number(c.target.value)})),children:[e.jsx("option",{value:7,children:"7 dias"}),e.jsx("option",{value:15,children:"15 dias"}),e.jsx("option",{value:30,children:"30 dias (Padrão econômico)"}),e.jsx("option",{value:60,children:"60 dias"}),e.jsx("option",{value:90,children:"90 dias"}),e.jsx("option",{value:180,children:"180 dias (Auditoria estendida)"}),e.jsx("option",{value:365,children:"365 dias"})]})]}),e.jsxs(ne,{children:[e.jsx("label",{htmlFor:"remote-recording-quota",children:"Limite máximo de disco (expurgo FIFO)"}),e.jsxs("select",{id:"remote-recording-quota",disabled:!h,value:x.recording_max_storage_mb,onChange:c=>d(v=>({...v,recording_max_storage_mb:Number(c.target.value)})),children:[e.jsx("option",{value:1024,children:"1 GB"}),e.jsx("option",{value:2048,children:"2 GB"}),e.jsx("option",{value:5120,children:"5 GB (Padrão VPS)"}),e.jsx("option",{value:10240,children:"10 GB"}),e.jsx("option",{value:20480,children:"20 GB"}),e.jsx("option",{value:51200,children:"50 GB"})]})]})]})]}),h&&e.jsxs(za,{children:[e.jsxs("span",{style:{fontSize:"0.73rem",color:"#5B655F",display:"inline-flex",alignItems:"center",gap:6},children:[e.jsx($e,{size:14}),e.jsx("span",{children:"Todas as senhas individuais são cifradas com AES-256-GCM no backend."})]}),e.jsx(Nr,{type:"submit",disabled:B,"data-remote-save-btn":"true",children:B?"Salvando...":"Salvar configuração"})]})]})]})]}),$&&e.jsxs(cr,{"data-remote-tech-setup-card":"true",children:[e.jsxs(pr,{children:[e.jsxs("div",{children:[e.jsx("h2",{children:"Configurar PC do Técnico (1 clique)"}),e.jsx("p",{children:"Prepare seu computador uma única vez para abrir sessões remotas direto pelo navegador, sem digitar ID nem senha."})]}),e.jsxs(Nr,{type:"button",disabled:!xe||f,onClick:de,"data-remote-download-script-btn":"true",title:xe?"Baixar configurador 2-cliques (.cmd) do protocolo pulso-remote://":"Configure primeiro o Servidor ID e a Chave Pública acima",children:[e.jsx(Vr,{size:14}),e.jsx("span",{children:f?"Baixando...":"Baixar pulso-remote-setup.cmd"})]})]}),e.jsx(Cr,{children:e.jsxs(Ta,{children:[e.jsxs("li",{children:["Tenha o aplicativo ",e.jsx("strong",{children:"RustDesk"})," instalado no seu computador de suporte."]}),e.jsxs("li",{children:["Em PCs que já possuem o agente ",e.jsx("strong",{children:"Pulso RMM v2.9.1+"}),", o protocolo ",e.jsx("code",{children:"pulso-remote://"})," é registrado automaticamente. Em PCs sem o agente, basta baixar e dar ",e.jsx("strong",{children:"2 cliques"})," em ",e.jsx("strong",{children:"pulso-remote-setup.cmd"})," (sem UAC)."]}),e.jsxs("li",{children:["No mapa 3D ou inventário, abra qualquer estação pronta e clique em ",e.jsx("strong",{children:"Acesso Remoto"})," na aba ",e.jsx("strong",{children:"Ações"})," para conectar imediatamente."]})]})})]}),e.jsxs(cr,{"data-remote-sessions-card":"true",children:[e.jsxs(pr,{children:[e.jsxs("div",{children:[e.jsxs("h2",{children:[e.jsx(jr,{size:15}),e.jsx("span",{children:"Histórico de sessões remotas (Auditoria)"})]}),e.jsx("p",{children:"Registro imutável de quem acessou cada estação, motivo/chamado, horário e duração — conforme diretrizes LGPD."})]}),e.jsxs("span",{style:{fontSize:"0.73rem",fontWeight:600,color:"#5B655F"},children:[C.length," registro(s) recente(s)"]})]}),e.jsx(Fa,{children:e.jsxs(Ra,{children:[e.jsx("thead",{children:e.jsxs("tr",{children:[e.jsx("th",{children:"Estação"}),e.jsx("th",{children:"Operador TI"}),e.jsx("th",{children:"Motivo / Chamado"}),e.jsx("th",{children:"Início"}),e.jsx("th",{children:"Duração"}),e.jsx("th",{children:"Status"}),h&&e.jsx("th",{children:"Gravação"}),$&&e.jsx("th",{children:"Ação"})]})}),e.jsx("tbody",{children:C.length===0?e.jsx("tr",{children:e.jsx("td",{colSpan:6+(h?1:0)+($?1:0),style:{textAlign:"center",padding:"24px",color:"#5B655F"},children:"Nenhuma sessão remota registrada ainda."})}):C.map(c=>{const v=c.status==="ACTIVE";return e.jsxs("tr",{children:[e.jsxs("td",{children:[e.jsx("div",{style:{fontWeight:700},children:S(c.hostname||"Estação")}),e.jsxs("div",{style:{fontSize:"0.7rem",color:"#64748B"},children:[S(c.unit_name||""),c.sector_name?` · ${S(c.sector_name)}`:""]})]}),e.jsx("td",{children:S(c.user_name||"Operador")}),e.jsx("td",{children:c.reason?S(c.reason):"—"}),e.jsx("td",{className:"mono",children:Ba(c.started_at)}),e.jsx("td",{className:"mono",children:Da(c.duration_seconds)}),e.jsx("td",{children:e.jsx(xr,{$bg:v?"rgba(37, 99, 235, 0.12)":"rgba(45, 106, 79, 0.10)",$color:v?"#1D4ED8":"#1F513B",children:v?"Ativa":"Encerrada"})}),h&&e.jsx("td",{children:c.has_recording?e.jsxs(ur,{type:"button","data-settings-watch-recording":c.session_uuid,onClick:()=>N(c.session_uuid),title:c.recording_media_format==="MP4"?"Assistir vídeo MP4 H.264 criptografado (AES-256-GCM)":`Assistir gravação criptografada (${c.recording_frame_count||0} quadros)`,children:[e.jsx(Yr,{size:11}),e.jsx("span",{children:c.recording_media_format==="MP4"?"Assistir (MP4)":`Assistir (${c.recording_frame_count||0}q)`})]}):c.recording_status==="RECORDING"?e.jsx(xr,{$bg:"rgba(220, 38, 38, 0.10)",$color:"#B91C1C",children:"● Gravando"}):c.recording_status==="EXPIRED_PURGED"?e.jsx(xr,{$bg:"rgba(100, 116, 139, 0.12)",$color:"#475569",children:"Expurgada"}):e.jsx("span",{style:{fontSize:"0.72rem",color:"#94A3B8"},children:"—"})}),$&&e.jsx("td",{children:v?e.jsxs(ur,{type:"button",$danger:!0,disabled:ae===c.session_uuid,onClick:()=>_e(c.session_uuid),children:[e.jsx(Ce,{size:12}),e.jsx("span",{children:ae===c.session_uuid?"Encerrando...":"Encerrar"})]}):e.jsx("span",{style:{fontSize:"0.72rem",color:"#94A3B8"},children:"—"})})]},c.session_uuid||c.id)})})]})})]}),h&&u&&e.jsx(ia,{token:r,sessionUuid:u,onClose:()=>N(null)})]})}const La=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+`,Ma=n.div`
+  padding: 12px 15px;
+  border-radius: 9px;
+  background: rgba(45, 106, 79, 0.08);
+  border: 1px solid rgba(45, 106, 79, 0.24);
+  color: #164e35;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.77rem;
+  line-height: 1.45;
+
+  strong {
+    color: #123e2a;
+  }
+`,mr=n.section`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  overflow: hidden;
+`,hr=n.div`
+  padding: 14px 18px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  h2 {
+    margin: 0;
+    font-size: 0.94rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  p {
+    margin: 3px 0 0;
+    font-size: 0.76rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+`,gr=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 6px;
+  border: 1px solid ${({theme:r})=>r.colors.brandPrimary};
+  background: ${({theme:r})=>r.colors.brandPrimary};
+  color: #ffffff;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+`,Oa=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  color: ${({theme:r})=>r.colors.textPrimary};
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+`,Ze=n.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  color: ${({$danger:r,theme:o})=>r?"#B91C1C":o.colors.textPrimary};
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.09)":o.colors.bgSurfaceHover};
+  }
+`,qa=n.div`
+  padding: 9px 13px;
+  border-radius: 7px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: ${({$err:r})=>r?"rgba(200,30,30,0.09)":"rgba(31,122,84,0.10)"};
+  color: ${({$err:r})=>r?"#991B1B":"#166534"};
+  border: 1px solid ${({$err:r})=>r?"rgba(200,30,30,0.24)":"rgba(31,122,84,0.24)"};
+`,Ar=n.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.77rem;
+
+  thead th {
+    text-align: left;
+    padding: 9px 12px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 10px 12px;
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    vertical-align: middle;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .mono {
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-variant-numeric: tabular-nums;
+  }
+`,br=n.span`
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  background: ${({$tone:r})=>r==="ok"?"rgba(31, 122, 84, 0.12)":r==="warn"?"rgba(217, 119, 6, 0.13)":r==="info"?"rgba(29, 78, 216, 0.11)":"rgba(100, 116, 139, 0.13)"};
+  color: ${({$tone:r})=>r==="ok"?"#166534":r==="warn"?"#92400E":r==="info"?"#1E40AF":"#475569"};
+`,Tr=n.form`
+  padding: 16px 18px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+`,Fr=n.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+
+  @media (max-width: 820px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 580px) {
+    grid-template-columns: 1fr;
+    .span2 {
+      grid-column: auto;
+    }
+  }
+
+  .span2 {
+    grid-column: span 2;
+  }
+
+  .full {
+    grid-column: 1 / -1;
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+
+  input[type='text'],
+  input[type='date'],
+  input[type='time'],
+  input[type='number'],
+  select {
+    height: 34px;
+    border-radius: 6px;
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-size: 0.79rem;
+    padding: 0 9px;
+  }
+
+  .check-line {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-weight: 600;
+  }
+`,Rr=n.div`
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+
+  button {
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textSecondary};
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 0.73rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &.active {
+      background: ${({theme:r})=>r.colors.brandPrimary};
+      border-color: ${({theme:r})=>r.colors.brandPrimary};
+      color: #ffffff;
+    }
+  }
+`,Xr=[{id:1,label:"Seg"},{id:2,label:"Ter"},{id:3,label:"Qua"},{id:4,label:"Qui"},{id:5,label:"Sex"},{id:6,label:"Sáb"},{id:7,label:"Dom"}],fr={GLOBAL:"Global",UNIT:"Unidade",SECTOR:"Setor",MACHINE:"Estação"},Ga={SCHEDULED_SHUTDOWN:{label:"Desligamento executado",tone:"ok"},USER_DEFERRED:{label:"Adiado pelo usuário",tone:"warn"},CANCELLED_ACTIVE_SESSION:{label:"Cancelado (em uso)",tone:"info"},SKIPPED_PROTECTED:{label:"Poupado (protegido)",tone:"muted"}},Br={id:null,name:"",scope_type:"GLOBAL",scope_id:"",schedule_mode:"WEEKLY",shutdown_time:"18:30",days_of_week:[1,2,3,4,5],one_time_date:"",action_type:"SHUTDOWN",warning_minutes:5,allow_user_defer:!0,defer_minutes:60,max_defers_per_day:2,respect_unit_24h:!0,is_enabled:!0};function Jr(r){if(Array.isArray(r)){const h=[...new Set(r.map(Number).filter($=>$>=1&&$<=7))].sort(($,O)=>$-O);return h.length>0?h:[1,2,3,4,5]}const o=String(r||"").trim();if(!o)return[1,2,3,4,5];const E=[...new Set(o.split(",").map(h=>Number(h.trim())).filter(h=>h>=1&&h<=7))].sort((h,$)=>h-$);return E.length>0?E:[1,2,3,4,5]}function Ha(r){const o=Jr(r);return o.join(",")==="1,2,3,4,5"?"Seg–Sex":o.join(",")==="1,2,3,4,5,6,7"?"Todos os dias":o.map(E=>{var h;return((h=Xr.find($=>$.id===E))==null?void 0:h.label)||String(E)}).join(", ")}function Wa(r){return r.scope_type==="MACHINE"?r.machine_hostname||`Estação #${r.machine_id}`:r.scope_type==="SECTOR"?r.sector_name||`Setor #${r.sector_id}`:r.scope_type==="UNIT"?r.unit_name||`Unidade #${r.unit_id}`:"Toda a rede"}function Ua(r){if(!r)return"—";const o=new Date(r);return Number.isNaN(o.getTime())?String(r):o.toLocaleString("pt-BR",{timeZone:"America/Recife"})}function Ka({token:r,currentUser:o,units:E=[],allMachines:h=[],powerSyncNonce:$=0}){const O=(o==null?void 0:o.role)==="ADMIN_N2",[F,B]=p.useState([]),[V,f]=p.useState([]),[D,ae]=p.useState(!0),[oe,W]=p.useState(!1),[m,R]=p.useState(Br),[L,T]=p.useState(!1),[y,_]=p.useState(null),[j,u]=p.useState({scope_type:"UNIT",scope_id:"",delay_seconds:60,skip_active_users:!0,respect_unit_24h:!0,reason:"",confirmOpen:!1,busy:!1}),N=p.useMemo(()=>{const s=new Map;for(const b of h)b.sector_id&&!s.has(Number(b.sector_id))&&s.set(Number(b.sector_id),{id:Number(b.sector_id),name:S(b.sector_name||`Setor #${b.sector_id}`),unitName:S(b.unit_name||"")});return[...s.values()].sort((b,d)=>b.name.localeCompare(d.name,"pt-BR"))},[h]),M=p.useCallback(async()=>{if(r)try{const s=await A.getPowerSchedules(r);B(Array.isArray(s.schedules)?s.schedules:[]),f(Array.isArray(s.recent_events)?s.recent_events:[])}catch(s){_({err:!0,text:s.message||"Falha ao carregar agendas de desligamento."})}finally{ae(!1)}},[r]);p.useEffect(()=>{M()},[M,$]);function g(){_(null),R({...Br}),W(!0)}function C(s){_(null);const b=s.scope_type==="UNIT"?s.unit_id:s.scope_type==="SECTOR"?s.sector_id:s.scope_type==="MACHINE"?s.machine_id:"",d=!!s.one_time_date;R({id:s.id,name:s.name||"",scope_type:s.scope_type||"GLOBAL",scope_id:b?String(b):"",schedule_mode:d?"ONE_TIME":"WEEKLY",shutdown_time:s.shutdown_time||"18:30",days_of_week:Jr(s.days_of_week),one_time_date:s.one_time_date||"",action_type:s.action_type||"SHUTDOWN",warning_minutes:Number(s.warning_minutes??5),allow_user_defer:!!s.allow_user_defer,defer_minutes:Number(s.defer_minutes??60),max_defers_per_day:Number(s.max_defers_per_day??2),respect_unit_24h:!!s.respect_unit_24h,is_enabled:!!s.is_enabled}),W(!0)}function I(s){R(b=>{const k=b.days_of_week.includes(s)?b.days_of_week.filter(H=>H!==s):[...b.days_of_week,s].sort((H,Y)=>H-Y);return{...b,days_of_week:k.length>0?k:b.days_of_week}})}async function U(s){if(s.preventDefault(),!(!O||L)){T(!0),_(null);try{const b=m.scope_id?Number(m.scope_id):null,d={name:m.name.trim(),scope_type:m.scope_type,unit_id:m.scope_type==="UNIT"?b:null,sector_id:m.scope_type==="SECTOR"?b:null,machine_id:m.scope_type==="MACHINE"?b:null,shutdown_time:m.shutdown_time,days_of_week:m.days_of_week,one_time_date:m.schedule_mode==="ONE_TIME"&&m.one_time_date?m.one_time_date:null,action_type:m.action_type,warning_minutes:Number(m.warning_minutes),allow_user_defer:!!m.allow_user_defer,defer_minutes:Number(m.defer_minutes),max_defers_per_day:Number(m.max_defers_per_day),respect_unit_24h:!!m.respect_unit_24h,is_enabled:!!m.is_enabled};m.id?(await A.updatePowerShutdownSchedule(r,m.id,d),_({err:!1,text:"Agenda de desligamento atualizada e sincronizada com os agentes."})):(await A.createPowerShutdownSchedule(r,d),_({err:!1,text:"Agenda de desligamento criada. Agentes v2.12+ sincronizam automaticamente."})),W(!1),await M()}catch(b){_({err:!0,text:b.message||"Não foi possível salvar a agenda."})}finally{T(!1)}}}async function Z(s){if(O){_(null);try{await A.updatePowerShutdownSchedule(r,s.id,{is_enabled:!s.is_enabled}),await M()}catch(b){_({err:!0,text:b.message||"Falha ao alternar status da agenda."})}}}async function x(s){if(O){_(null);try{await A.deletePowerShutdownSchedule(r,s.id),_({err:!1,text:`Agenda "${s.name}" removida com sucesso.`}),await M()}catch(b){_({err:!0,text:b.message||"Falha ao excluir agenda."})}}}async function G(s){var b,d,k,H;if(s.preventDefault(),!(!O||j.busy)){if(_(null),String(j.reason||"").trim().length<3){_({err:!0,text:"Informe um motivo com ao menos 3 caracteres para o desligamento em lote."});return}if(!j.confirmOpen){u(Y=>({...Y,confirmOpen:!0}));return}u(Y=>({...Y,busy:!0}));try{const Y=j.scope_id?Number(j.scope_id):null,K=await A.bulkShutdownPower(r,{scope_type:j.scope_type,unit_id:j.scope_type==="UNIT"?Y:null,sector_id:j.scope_type==="SECTOR"?Y:null,delay_seconds:Number(j.delay_seconds||60),skip_active_users:!!j.skip_active_users,respect_unit_24h:!!j.respect_unit_24h,reason:j.reason.trim()});_({err:!1,text:`Desligamento em lote enviado para ${K.dispatched_count} estação(ões) online. Poupadas: ${K.skipped_count} (offline: ${((b=K.skipped_reasons)==null?void 0:b.offline)||0}, servidor: ${((d=K.skipped_reasons)==null?void 0:d.server_protected)||0}, 24h: ${((k=K.skipped_reasons)==null?void 0:k.unit_24h)||0}, em uso: ${((H=K.skipped_reasons)==null?void 0:H.active_user)||0}).`}),u(de=>({...de,busy:!1,confirmOpen:!1,reason:""}))}catch(Y){_({err:!0,text:Y.message||"Falha ao executar desligamento em lote."}),u(K=>({...K,busy:!1,confirmOpen:!1}))}}}return e.jsxs(La,{"data-power-schedules-section":"true",children:[e.jsxs(Ma,{children:[e.jsx($e,{size:18,style:{flexShrink:0,marginTop:1}}),e.jsxs("div",{children:[e.jsx("strong",{children:"Proteção automática ativa:"})," unidades marcadas como ",e.jsx("strong",{children:"24 horas (UPA/Hospital)"})," ","e equipamentos com chassi ",e.jsx("strong",{children:"Servidor"})," nunca são desligados automaticamente. Antes de executar, o agente exibe um ",e.jsx("strong",{children:"aviso com contagem regressiva"})," na tela e permite ao profissional clicar em"," ",e.jsx("strong",{children:"“Adiar”"})," caso ainda esteja em atendimento. Precedência:"," ",e.jsx("strong",{children:"Estação > Setor > Unidade > Global"}),"."]})]}),y&&e.jsx(qa,{$err:y.err,children:y.text}),e.jsxs(mr,{children:[e.jsxs(hr,{children:[e.jsxs("div",{children:[e.jsxs("h2",{children:[e.jsx(Qr,{size:16})," Agendas de Desligamento Automático"]}),e.jsx("p",{children:"Programe horários fora do expediente para desligar ou hibernar estações automaticamente e reduzir a conta de luz."})]}),O&&e.jsxs(gr,{type:"button",onClick:g,"data-power-new-btn":"true",children:[e.jsx(fe,{size:14}),e.jsx("span",{children:"Nova agenda"})]})]}),oe&&O&&e.jsxs(Tr,{onSubmit:U,"data-power-schedule-form":"true",children:[e.jsxs("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"},children:[e.jsx("strong",{style:{fontSize:"0.84rem"},children:m.id?"Editar agenda de desligamento":"Criar nova agenda de desligamento"}),e.jsx(Ze,{type:"button",onClick:()=>W(!1),title:"Fechar formulário",children:e.jsx(ke,{size:13})})]}),e.jsxs(Fr,{children:[e.jsxs("label",{className:"span2",children:["Nome da agenda",e.jsx("input",{type:"text",required:!0,"data-power-input":"name",placeholder:"Ex.: Desligamento Noturno USFs (18:30)",value:m.name,onChange:s=>R({...m,name:s.target.value})})]}),e.jsxs("label",{children:["Horário local (HH:MM)",e.jsx("input",{type:"time",required:!0,"data-power-input":"time",value:m.shutdown_time,onChange:s=>R({...m,shutdown_time:s.target.value})})]}),e.jsxs("label",{children:["Escopo",e.jsxs("select",{"data-power-input":"scope_type",value:m.scope_type,onChange:s=>R({...m,scope_type:s.target.value,scope_id:""}),children:[e.jsx("option",{value:"GLOBAL",children:"Global (toda a rede)"}),e.jsx("option",{value:"UNIT",children:"Unidade específica"}),e.jsx("option",{value:"SECTOR",children:"Setor específico"}),e.jsx("option",{value:"MACHINE",children:"Estação específica"})]})]}),m.scope_type!=="GLOBAL"&&e.jsxs("label",{className:"span2",children:["Alvo (",fr[m.scope_type],")",e.jsxs("select",{required:!0,"data-power-input":"scope_id",value:m.scope_id,onChange:s=>R({...m,scope_id:s.target.value}),children:[e.jsx("option",{value:"",children:"Selecione..."}),m.scope_type==="UNIT"&&E.map(s=>e.jsxs("option",{value:s.id,children:[S(s.name)," (",S(s.neighborhood||"Ipojuca"),")"]},s.id)),m.scope_type==="SECTOR"&&N.map(s=>e.jsxs("option",{value:s.id,children:[s.name," — ",s.unitName]},s.id)),m.scope_type==="MACHINE"&&h.filter(s=>Number(s.is_revoked||0)!==1).map(s=>e.jsxs("option",{value:s.id,children:[s.hostname," (",S(s.unit_name||""),")"]},s.id))]})]}),e.jsxs("label",{children:["Ação no Windows",e.jsxs("select",{value:m.action_type,onChange:s=>R({...m,action_type:s.target.value}),children:[e.jsx("option",{value:"SHUTDOWN",children:"Desligar (economia total)"}),e.jsx("option",{value:"HIBERNATE",children:"Hibernar (preserva abas)"})]})]}),e.jsxs("label",{children:["Aviso prévio na tela (min)",e.jsx("input",{type:"number",min:1,max:30,value:m.warning_minutes,onChange:s=>R({...m,warning_minutes:Number(s.target.value)})})]}),e.jsxs("label",{children:["Adiamento (min) / Máx. por dia",e.jsxs("div",{style:{display:"flex",gap:6},children:[e.jsx("input",{type:"number",min:15,max:180,disabled:!m.allow_user_defer,value:m.defer_minutes,onChange:s=>R({...m,defer_minutes:Number(s.target.value)}),style:{width:"55%"}}),e.jsx("input",{type:"number",min:0,max:5,disabled:!m.allow_user_defer,value:m.max_defers_per_day,onChange:s=>R({...m,max_defers_per_day:Number(s.target.value)}),style:{width:"45%"}})]})]}),e.jsxs("label",{className:"full",children:["Frequência da programação",e.jsxs(Rr,{style:{marginBottom:8},children:[e.jsx("button",{type:"button","data-power-mode":"WEEKLY",className:m.schedule_mode==="WEEKLY"?"active":"",onClick:()=>R({...m,schedule_mode:"WEEKLY",one_time_date:""}),children:"Semanal (recorrente)"}),e.jsx("button",{type:"button","data-power-mode":"ONE_TIME",className:m.schedule_mode==="ONE_TIME"?"active":"",onClick:()=>R({...m,schedule_mode:"ONE_TIME",one_time_date:m.one_time_date||new Date().toISOString().slice(0,10)}),children:"Data única (pontual)"})]}),m.schedule_mode==="ONE_TIME"?e.jsx("input",{type:"date",required:!0,"data-power-input":"one_time_date",min:new Date().toISOString().slice(0,10),value:m.one_time_date,onChange:s=>R({...m,one_time_date:s.target.value}),style:{maxWidth:220}}):e.jsx(Rr,{children:Xr.map(s=>e.jsx("button",{type:"button",className:m.days_of_week.includes(s.id)?"active":"",onClick:()=>I(s.id),children:s.label},s.id))})]}),e.jsxs("label",{className:"check-line full",children:[e.jsx("input",{type:"checkbox",checked:m.allow_user_defer,onChange:s=>R({...m,allow_user_defer:s.target.checked})}),"Permitir que o profissional clique em “Adiar” na bandeja se estiver em atendimento"]}),e.jsxs("label",{className:"check-line full",children:[e.jsx("input",{type:"checkbox",checked:m.respect_unit_24h,onChange:s=>R({...m,respect_unit_24h:s.target.checked})}),"Poupar automaticamente unidades 24h (UPA / Hospital / Maternidade)"]})]}),e.jsx("div",{style:{display:"flex",justifyContent:"flex-end",gap:8},children:e.jsxs(gr,{type:"submit",disabled:L,"data-power-save-btn":"true",children:[e.jsx(ue,{size:14}),e.jsx("span",{children:L?"Salvando...":m.id?"Salvar alterações":"Criar agenda"})]})})]}),e.jsx("div",{style:{overflowX:"auto"},children:e.jsxs(Ar,{children:[e.jsx("thead",{children:e.jsxs("tr",{children:[e.jsx("th",{children:"Agenda"}),e.jsx("th",{children:"Escopo"}),e.jsx("th",{children:"Horário & Dias"}),e.jsx("th",{children:"Aviso & Adiamento"}),e.jsx("th",{style:{textAlign:"right"},children:"PCs Alvo"}),e.jsx("th",{children:"Status"}),O&&e.jsx("th",{style:{textAlign:"right"},children:"Ações"})]})}),e.jsx("tbody",{children:D?e.jsx("tr",{children:e.jsx("td",{colSpan:O?7:6,style:{textAlign:"center",padding:18,color:"#64748B"},children:"Carregando agendas de desligamento..."})}):F.length===0?e.jsx("tr",{children:e.jsxs("td",{colSpan:O?7:6,style:{textAlign:"center",padding:20,color:"#64748B"},children:["Nenhuma agenda de desligamento cadastrada. ",O?"Clique em “Nova agenda” para programar o desligamento fora do expediente.":""]})}):F.map(s=>e.jsxs("tr",{"data-power-schedule-row":s.id,children:[e.jsxs("td",{children:[e.jsx("div",{style:{fontWeight:700},children:S(s.name)}),e.jsxs("div",{style:{fontSize:"0.7rem",color:"#64748B"},children:[s.action_type==="HIBERNATE"?"Hibernar":"Desligar",s.respect_unit_24h?" · Poupa 24h/UPA":""]})]}),e.jsxs("td",{children:[e.jsx(br,{$tone:"info",children:fr[s.scope_type]||s.scope_type}),e.jsx("div",{style:{fontSize:"0.72rem",color:"#475569",marginTop:2},children:S(Wa(s))})]}),e.jsxs("td",{children:[e.jsx("span",{className:"mono",style:{fontWeight:700,fontSize:"0.84rem"},children:s.shutdown_time}),e.jsx("div",{style:{fontSize:"0.71rem",color:"#64748B"},children:s.one_time_date?`Pontual · ${s.one_time_date.split("-").reverse().join("/")}`:Ha(s.days_of_week)})]}),e.jsxs("td",{style:{fontSize:"0.73rem",color:"#475569"},children:["Aviso ",s.warning_minutes," min",e.jsx("div",{children:s.allow_user_defer?`Adiar ${s.defer_minutes} min (até ${s.max_defers_per_day}×/dia)`:"Sem adiamento"})]}),e.jsx("td",{className:"mono",style:{textAlign:"right",fontWeight:700},children:Number(s.affected_machines_count||0)}),e.jsx("td",{children:e.jsx(br,{$tone:s.is_enabled?"ok":"muted",children:s.is_enabled?"Ativa":"Pausada"})}),O&&e.jsx("td",{style:{textAlign:"right",whiteSpace:"nowrap"},children:e.jsxs("div",{style:{display:"inline-flex",gap:5},children:[e.jsx(Ze,{type:"button","data-power-toggle":s.id,title:s.is_enabled?"Pausar agenda":"Reativar agenda",onClick:()=>Z(s),children:s.is_enabled?e.jsx(aa,{size:12}):e.jsx(Yr,{size:12})}),e.jsx(Ze,{type:"button",title:"Editar agenda",onClick:()=>C(s),children:e.jsx(qe,{size:12})}),e.jsx(Ze,{type:"button",$danger:!0,title:"Excluir agenda",onClick:()=>x(s),children:e.jsx(rr,{size:12})})]})})]},s.id))})]})})]}),O&&e.jsxs(mr,{"data-power-bulk-card":"true",children:[e.jsx(hr,{children:e.jsxs("div",{children:[e.jsxs("h2",{children:[e.jsx(Ce,{size:16})," Desligamento Imediato em Lote (Ação Pontual · Admin N2)"]}),e.jsx("p",{children:"Desliga agora todas as estações online do escopo escolhido com contagem regressiva na tela, pulando automaticamente Servidores e unidades 24h."})]})}),e.jsxs(Tr,{onSubmit:G,style:{borderBottom:"none"},children:[e.jsxs(Fr,{children:[e.jsxs("label",{children:["Escopo",e.jsxs("select",{"data-bulk-power-input":"scope_type",value:j.scope_type,onChange:s=>u({...j,scope_type:s.target.value,scope_id:"",confirmOpen:!1}),children:[e.jsx("option",{value:"UNIT",children:"Unidade específica"}),e.jsx("option",{value:"SECTOR",children:"Setor específico"}),e.jsx("option",{value:"GLOBAL",children:"Toda a rede (exceto 24h/Servidores)"})]})]}),j.scope_type!=="GLOBAL"&&e.jsxs("label",{className:"span2",children:["Alvo (",fr[j.scope_type],")",e.jsxs("select",{required:!0,"data-bulk-power-input":"scope_id",value:j.scope_id,onChange:s=>u({...j,scope_id:s.target.value,confirmOpen:!1}),children:[e.jsx("option",{value:"",children:"Selecione..."}),j.scope_type==="UNIT"&&E.map(s=>e.jsxs("option",{value:s.id,children:[S(s.name)," (",S(s.neighborhood||"Ipojuca"),")"]},s.id)),j.scope_type==="SECTOR"&&N.map(s=>e.jsxs("option",{value:s.id,children:[s.name," — ",s.unitName]},s.id))]})]}),e.jsxs("label",{children:["Contagem na tela",e.jsxs("select",{value:j.delay_seconds,onChange:s=>u({...j,delay_seconds:Number(s.target.value),confirmOpen:!1}),children:[e.jsx("option",{value:30,children:"30 segundos"}),e.jsx("option",{value:60,children:"60 segundos"}),e.jsx("option",{value:120,children:"120 segundos"})]})]}),e.jsxs("label",{className:"span2",children:["Motivo do desligamento (obrigatório · Auditoria)",e.jsx("input",{type:"text",required:!0,"data-bulk-power-input":"reason",placeholder:"Ex.: Manutenção elétrica programada na unidade...",value:j.reason,onChange:s=>u({...j,reason:s.target.value,confirmOpen:!1})})]}),e.jsxs("label",{className:"check-line full",children:[e.jsx("input",{type:"checkbox",checked:j.skip_active_users,onChange:s=>u({...j,skip_active_users:s.target.checked,confirmOpen:!1})}),"Poupar estações com usuário usando o computador agora (recomendado)"]}),e.jsxs("label",{className:"check-line full",children:[e.jsx("input",{type:"checkbox",checked:j.respect_unit_24h,onChange:s=>u({...j,respect_unit_24h:s.target.checked,confirmOpen:!1})}),"Poupar unidades 24h (UPA / Hospital / Maternidade) e Servidores"]})]}),e.jsxs("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"},children:[e.jsxs("span",{style:{fontSize:"0.74rem",color:j.confirmOpen?"#991B1B":"#526056",display:"inline-flex",alignItems:"center",gap:6,fontWeight:j.confirmOpen?700:500},children:[e.jsx(Oe,{size:14}),j.confirmOpen?"Clique novamente em Confirmar desligamento em lote para enviar a ordem agora.":"Servidores nunca são incluídos no desligamento em lote."]}),e.jsxs("div",{style:{display:"flex",gap:8},children:[j.confirmOpen&&e.jsx(Oa,{type:"button",onClick:()=>u(s=>({...s,confirmOpen:!1})),children:"Cancelar"}),e.jsxs(gr,{type:"submit",disabled:j.busy,"data-bulk-power-submit":"true",style:j.confirmOpen?{background:"#C81E1E",borderColor:"#C81E1E"}:void 0,children:[e.jsx(Ce,{size:14}),e.jsx("span",{children:j.busy?"Enviando...":j.confirmOpen?"Confirmar desligamento em lote":"Desligar estações online"})]})]})]})]})]}),e.jsxs(mr,{children:[e.jsx(hr,{children:e.jsxs("div",{children:[e.jsxs("h2",{children:[e.jsx(jr,{size:16})," Histórico de Desligamentos & Adiamentos"]}),e.jsx("p",{children:"Registro auditável das execuções automáticas e adiamentos solicitados pelos usuários nas unidades."})]})}),e.jsx("div",{style:{overflowX:"auto"},children:e.jsxs(Ar,{children:[e.jsx("thead",{children:e.jsxs("tr",{children:[e.jsx("th",{children:"Data / Hora"}),e.jsx("th",{children:"Estação"}),e.jsx("th",{children:"Unidade"}),e.jsx("th",{children:"Evento"}),e.jsx("th",{children:"Agenda"}),e.jsx("th",{children:"Usuário / Detalhes"})]})}),e.jsx("tbody",{children:V.length===0?e.jsx("tr",{children:e.jsx("td",{colSpan:6,style:{textAlign:"center",padding:18,color:"#64748B"},children:"Nenhum desligamento automático ou adiamento registrado até o momento."})}):V.slice(0,30).map(s=>{const b=Ga[s.event_type]||{label:s.event_type,tone:"muted"};return e.jsxs("tr",{children:[e.jsx("td",{className:"mono",style:{whiteSpace:"nowrap",fontSize:"0.73rem"},children:Ua(s.occurred_at||s.created_at)}),e.jsx("td",{style:{fontWeight:700},children:s.machine_hostname||s.hostname||`PC #${s.machine_id}`}),e.jsx("td",{style:{color:"#64748B"},children:S(s.unit_name||"—")}),e.jsx("td",{children:e.jsx(br,{$tone:b.tone,children:b.label})}),e.jsx("td",{children:S(s.schedule_name||"—")}),e.jsx("td",{style:{color:"#475569",fontSize:"0.73rem"},children:[s.user_name?`Usuário: ${s.user_name}`:null,s.details].filter(Boolean).join(" · ")||"—"})]},s.id)})})]})})]})]})}const Va=n.div`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 9px;
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+`,Dr=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: none;
+  background: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:"transparent"};
+  color: ${({$active:r,theme:o})=>r?"#FFFFFF":o.colors.textSecondary};
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: ${({$active:r,theme:o})=>r?"#FFFFFF":o.colors.textPrimary};
+  }
+`,Ir=n.section`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  overflow: hidden;
+`,Lr=n.div`
+  padding: 15px 20px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  h2 {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  p {
+    margin: 3px 0 0;
+    font-size: 0.78rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+`,Ya=n.div`
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+`,Qa=n.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+
+  @media (max-width: 720px) {
+    grid-template-columns: 1fr;
+  }
+
+  .full {
+    grid-column: 1 / -1;
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+
+  input,
+  select {
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-size: 0.81rem;
+  }
+
+  .check-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+
+    input {
+      width: 16px;
+      height: 16px;
+    }
+  }
+`,Xa=n.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  font-size: 0.74rem;
+  color: ${({theme:r})=>r.colors.textSecondary};
+
+  button {
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      border-color: ${({theme:r})=>r.colors.brandPrimary};
+      color: ${({theme:r})=>r.colors.brandPrimary};
+    }
+  }
+`,Ja=n.div`
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+
+  button {
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textSecondary};
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 0.73rem;
+    font-weight: 600;
+    cursor: pointer;
+
+    &.active {
+      background: ${({theme:r})=>r.colors.brandPrimary};
+      border-color: ${({theme:r})=>r.colors.brandPrimary};
+      color: #ffffff;
+    }
+  }
+`,Za=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 6px;
+  border: 1px solid ${({theme:r})=>r.colors.brandPrimary};
+  background: ${({theme:r})=>r.colors.brandPrimary};
+  color: #ffffff;
+  font-size: 0.79rem;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+`,eo=n.div`
+  padding: 9px 12px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  background: ${({$err:r})=>r?"rgba(200,30,30,0.09)":"rgba(31,122,84,0.1)"};
+  color: ${({$err:r})=>r?"#991B1B":"#166534"};
+  border: 1px solid ${({$err:r})=>r?"rgba(200,30,30,0.25)":"rgba(31,122,84,0.25)"};
+`,ro=n.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+
+  th {
+    text-align: left;
+    padding: 9px 12px;
+    font-size: 0.69rem;
+    text-transform: uppercase;
+    color: ${({theme:r})=>r.colors.textMuted};
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+  }
+
+  td {
+    padding: 9px 12px;
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    vertical-align: middle;
+  }
+
+  tr:last-child td {
+    border-bottom: none;
+  }
+
+  input[type='number'] {
+    width: 68px;
+    height: 30px;
+    padding: 0 6px;
+    border-radius: 5px;
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    font-size: 0.76rem;
+  }
+`,yr={GREEN:0,YELLOW:.01885,RED_1:.04463,RED_2:.07877},ao=[{id:1,label:"Seg"},{id:2,label:"Ter"},{id:3,label:"Qua"},{id:4,label:"Qui"},{id:5,label:"Sex"},{id:6,label:"Sáb"},{id:7,label:"Dom"}];function oo({token:r,currentUser:o,units:E=[],allMachines:h=[],initialSubTab:$="TARIFF",powerSyncNonce:O=0}){const F=(o==null?void 0:o.role)==="ADMIN_N2",[B,V]=p.useState($||"TARIFF");p.useEffect(()=>{$&&V($)},[$]);const[f,D]=p.useState({city_name:"Ipojuca - PE",utility_provider:"Neoenergia Pernambuco",kwh_tariff_brl:"1.12500",tariff_flag:"GREEN",flag_surcharge_brl:"0.00000",work_start_hour:7,work_end_hour:17,work_days:[1,2,3,4,5],include_network_devices:!0,co2_kg_per_kwh:"0.0385"}),[ae,oe]=p.useState({}),[W,m]=p.useState(!1),[R,L]=p.useState(null),[T,y]=p.useState(null),_=p.useCallback(async()=>{if(r)try{const g=await A.getEnergySettings(r),C=g.settings||{};D({city_name:C.city_name||"Ipojuca - PE",utility_provider:C.utility_provider||"Neoenergia Pernambuco",kwh_tariff_brl:Number(C.kwh_tariff_brl??1.125).toFixed(5),tariff_flag:C.tariff_flag||"GREEN",flag_surcharge_brl:Number(C.flag_surcharge_brl??0).toFixed(5),work_start_hour:Number(C.work_start_hour??7),work_end_hour:Number(C.work_end_hour??17),work_days:String(C.work_days||"1,2,3,4,5").split(",").map(I=>Number(I.trim())).filter(I=>I>=1&&I<=7),include_network_devices:C.include_network_devices!==!1,co2_kg_per_kwh:Number(C.co2_kg_per_kwh??.0385).toFixed(4)}),oe(g.unit_overrides||{})}catch(g){y({err:!0,text:g.message})}},[r]);p.useEffect(()=>{_()},[_]);const j=Number(f.kwh_tariff_brl||0)+(f.tariff_flag==="CUSTOM"?Number(f.flag_surcharge_brl||0):yr[f.tariff_flag]||0),u=g=>{F&&D(C=>{const U=C.work_days.includes(g)?C.work_days.filter(Z=>Z!==g):[...C.work_days,g].sort((Z,x)=>Z-x);return{...C,work_days:U.length>0?U:[1]}})},N=async g=>{if(g.preventDefault(),!!F){m(!0),y(null);try{await A.updateEnergySettings(r,{city_name:f.city_name,utility_provider:f.utility_provider,kwh_tariff_brl:Number(f.kwh_tariff_brl),tariff_flag:f.tariff_flag,flag_surcharge_brl:f.tariff_flag==="CUSTOM"?Number(f.flag_surcharge_brl):yr[f.tariff_flag]||0,work_start_hour:Number(f.work_start_hour),work_end_hour:Number(f.work_end_hour),work_days:f.work_days.join(","),include_network_devices:f.include_network_devices,co2_kg_per_kwh:Number(f.co2_kg_per_kwh)}),y({err:!1,text:"Tarifa municipal e expediente salvos. Os custos do painel foram recalculados."}),await _()}catch(C){y({err:!0,text:C.message})}finally{m(!1)}}},M=async(g,C)=>{if(F){L(g),y(null);try{const I=ae[g]||{};await A.updateUnitEnergySettings(r,g,{...I,is_24h:C}),y({err:!1,text:`Regime de expediente da unidade atualizado (${C?"24 horas":"horário comercial"}).`}),await _()}catch(I){y({err:!0,text:I.message})}finally{L(null)}}};return e.jsxs("div",{style:{display:"flex",flexDirection:"column",gap:16},"data-energy-settings":"true",children:[e.jsxs(Va,{children:[e.jsxs(Dr,{type:"button","data-energy-settings-tab":"TARIFF",$active:B==="TARIFF",onClick:()=>V("TARIFF"),children:[e.jsx(Ce,{size:13}),e.jsx("span",{children:"Tarifa & Expediente"})]}),e.jsxs(Dr,{type:"button","data-energy-settings-tab":"SHUTDOWN",$active:B==="SHUTDOWN",onClick:()=>V("SHUTDOWN"),children:[e.jsx(Qr,{size:13}),e.jsx("span",{children:"Desligamento Automático"})]})]}),B==="SHUTDOWN"?e.jsx(Ka,{token:r,currentUser:o,units:E,allMachines:h,powerSyncNonce:O}):e.jsxs(e.Fragment,{children:[e.jsxs(Ir,{children:[e.jsxs(Lr,{children:[e.jsxs("div",{children:[e.jsxs("h2",{children:[e.jsx(Ce,{size:16})," Tarifa Elétrica & Expediente Padrão"]}),e.jsx("p",{children:"Defina o valor do kWh da concessionária local e o horário de funcionamento para calcular custo em R$ e desperdício fora do expediente."})]}),e.jsxs("div",{style:{padding:"6px 12px",borderRadius:8,background:"rgba(45,106,79,0.1)",color:"#166534",fontFamily:"monospace",fontWeight:700,fontSize:"0.84rem"},children:["Tarifa efetiva: R$ ",j.toFixed(5)," / kWh"]})]}),e.jsxs(Ya,{children:[T&&e.jsx(eo,{$err:T.err,children:T.text}),e.jsxs(Xa,{children:[e.jsx("strong",{children:"Referências Ipojuca-PE (Neoenergia Pernambuco · Grupo B3):"}),e.jsx("button",{type:"button",disabled:!F,onClick:()=>D(g=>({...g,city_name:"Ipojuca - PE",utility_provider:"Neoenergia Pernambuco",kwh_tariff_brl:"1.12500"})),children:"Com impostos (~R$ 1,125/kWh)"}),e.jsx("button",{type:"button",disabled:!F,onClick:()=>D(g=>({...g,city_name:"Ipojuca - PE",utility_provider:"Neoenergia Pernambuco",kwh_tariff_brl:"0.84400"})),children:"Base ANEEL s/ tributos (R$ 0,844/kWh)"})]}),e.jsxs("form",{onSubmit:N,children:[e.jsxs(Qa,{children:[e.jsxs("label",{children:["Cidade / Município",e.jsx("input",{disabled:!F,value:f.city_name,onChange:g=>D({...f,city_name:g.target.value})})]}),e.jsxs("label",{children:["Concessionária",e.jsx("input",{disabled:!F,value:f.utility_provider,onChange:g=>D({...f,utility_provider:g.target.value})})]}),e.jsxs("label",{children:["Tarifa base (R$ / kWh)",e.jsx("input",{"data-energy-input":"tariff",type:"number",step:"0.00001",min:"0.05",max:"10",disabled:!F,value:f.kwh_tariff_brl,onChange:g=>D({...f,kwh_tariff_brl:g.target.value})})]}),e.jsxs("label",{children:["Bandeira tarifária ANEEL",e.jsxs("select",{"data-energy-input":"flag",disabled:!F,value:f.tariff_flag,onChange:g=>{const C=g.target.value;D({...f,tariff_flag:C,flag_surcharge_brl:C==="CUSTOM"?f.flag_surcharge_brl:Number(yr[C]||0).toFixed(5)})},children:[e.jsx("option",{value:"GREEN",children:"Verde (+R$ 0,00000 / kWh)"}),e.jsx("option",{value:"YELLOW",children:"Amarela (+R$ 0,01885 / kWh)"}),e.jsx("option",{value:"RED_1",children:"Vermelha Patamar 1 (+R$ 0,04463 / kWh)"}),e.jsx("option",{value:"RED_2",children:"Vermelha Patamar 2 (+R$ 0,07877 / kWh)"}),e.jsx("option",{value:"CUSTOM",children:"Adicional personalizado"})]})]}),f.tariff_flag==="CUSTOM"&&e.jsxs("label",{children:["Adicional de bandeira (R$ / kWh)",e.jsx("input",{type:"number",step:"0.00001",min:"0",max:"2",disabled:!F,value:f.flag_surcharge_brl,onChange:g=>D({...f,flag_surcharge_brl:g.target.value})})]}),e.jsxs("label",{children:["Início do expediente padrão (hora)",e.jsx("input",{type:"number",min:0,max:23,disabled:!F,value:f.work_start_hour,onChange:g=>D({...f,work_start_hour:Number(g.target.value)})})]}),e.jsxs("label",{children:["Fim do expediente padrão (hora)",e.jsx("input",{type:"number",min:1,max:24,disabled:!F,value:f.work_end_hour,onChange:g=>D({...f,work_end_hour:Number(g.target.value)})})]}),e.jsxs("label",{className:"full",children:["Dias úteis padrão",e.jsx(Ja,{children:ao.map(g=>e.jsx("button",{type:"button",disabled:!F,className:f.work_days.includes(g.id)?"active":"",onClick:()=>u(g.id),children:g.label},g.id))})]}),e.jsxs("label",{children:["Fator de emissão CO₂ (kg / kWh · Brasil SIN)",e.jsx("input",{type:"number",step:"0.0001",min:"0",max:"2",disabled:!F,value:f.co2_kg_per_kwh,onChange:g=>D({...f,co2_kg_per_kwh:g.target.value})})]}),e.jsxs("label",{className:"check-row",style:{alignSelf:"end",paddingBottom:8},children:[e.jsx("input",{type:"checkbox",disabled:!F,checked:f.include_network_devices,onChange:g=>D({...f,include_network_devices:g.target.checked})}),"Incluir impressoras, switches, roteadores e nobreaks no cálculo das unidades"]})]}),F&&e.jsx("div",{style:{marginTop:16,display:"flex",justifyContent:"flex-end"},children:e.jsxs(Za,{type:"submit",disabled:W,"data-energy-save-btn":"true",children:[e.jsx(ue,{size:14})," ",W?"Salvando...":"Salvar tarifa e expediente"]})})]})]})]}),e.jsxs(Ir,{children:[e.jsx(Lr,{children:e.jsxs("div",{children:[e.jsx("h2",{children:"Regime de Funcionamento por Unidade (24h × Comercial)"}),e.jsxs("p",{children:["Marque UPAs, maternidades ou unidades de plantão como ",e.jsx("strong",{children:"24 horas"})," para que o turno noturno não seja classificado como desperdício fora do expediente."]})]})}),e.jsx("div",{style:{overflowX:"auto"},children:e.jsxs(ro,{children:[e.jsx("thead",{children:e.jsxs("tr",{children:[e.jsx("th",{children:"Unidade de saúde"}),e.jsx("th",{children:"Bairro"}),e.jsx("th",{children:"Regime atual"}),e.jsx("th",{style:{textAlign:"right"},children:"Operação 24h"})]})}),e.jsx("tbody",{children:E.map(g=>{const I=!!(ae[g.id]||{}).is_24h;return e.jsxs("tr",{children:[e.jsx("td",{style:{fontWeight:700},children:S(g.name)}),e.jsx("td",{style:{color:"#64748B"},children:S(g.neighborhood||"Ipojuca")}),e.jsx("td",{children:I?"Plantão 24 horas (7 dias/semana)":`Padrão (${f.work_start_hour}h–${f.work_end_hour}h)`}),e.jsx("td",{style:{textAlign:"right"},children:e.jsxs("label",{style:{display:"inline-flex",alignItems:"center",gap:6,cursor:F?"pointer":"default"},children:[e.jsx("input",{type:"checkbox","data-unit-24h-toggle":g.id,disabled:!F||R===g.id,checked:I,onChange:U=>M(g.id,U.target.checked)}),e.jsx("span",{style:{fontSize:"0.74rem",fontWeight:600},children:"24h"})]})})]},g.id)})})]})})]})]})]})}const Mr={ADMIN_N2:"Admin N2",TECH_N1:"Suporte N1",VIEWER:"Gestão"},so=n.div`
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 24px 28px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  color: ${({theme:r})=>r.colors.textPrimary};
+
+  @media (max-width: 1366px) {
+    padding: 16px 20px 32px;
+    gap: 14px;
+  }
+
+  @media (max-width: 767px) {
+    padding: 14px 12px 28px;
+    gap: 12px;
+  }
+`,to=n.div`
+  h1 {
+    font-size: 1.32rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  p {
+    font-size: 0.82rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    margin-top: 3px;
+  }
+`,io=n.div`
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+
+  @media (max-width: 1180px) {
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  @media (max-width: 900px) {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+`,no=n.nav`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  @media (max-width: 900px) {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px;
+    gap: 4px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+`,be=n.button`
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: none;
+  background: ${({$active:r,theme:o})=>r?o.colors.brandPrimarySubtle:"transparent"};
+  color: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textSecondary};
+  font-size: 0.8rem;
+  font-weight: ${({$active:r})=>r?700:500};
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+
+  &:hover {
+    background: ${({$active:r,theme:o})=>r?"rgba(45, 106, 79, 0.14)":o.colors.bgSurfaceHover};
+    color: ${({$active:r,theme:o})=>r?o.colors.brandPrimary:o.colors.textPrimary};
+  }
+
+  @media (max-width: 900px) {
+    width: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 0.77rem;
+  }
+`,lo=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+`,De=n.section`
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  overflow: hidden;
+`,Ie=n.div`
+  padding: 15px 20px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+
+  @media (max-width: 639px) {
+    padding: 12px 14px;
+  }
+
+  h2 {
+    font-size: 0.94rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  p {
+    font-size: 0.76rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    margin-top: 2px;
+  }
+`,_r=n.div`
+  padding: 20px;
+
+  @media (max-width: 639px) {
+    padding: 14px;
+  }
+`,co=n.div`
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+
+  .avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: rgba(45, 106, 79, 0.12);
+    color: ${({theme:r})=>r.colors.brandPrimary};
+    font-size: 0.96rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .name {
+    font-size: 0.96rem;
+    font-weight: 700;
+  }
+
+  .email {
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-size: 0.76rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+`,po=n.form`
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+`,le=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+
+  label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+
+  .input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  input,
+  select {
+    width: 100%;
+    height: 38px;
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    border-radius: 7px;
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-size: 0.82rem;
+    padding: 0 38px 0 11px;
+
+    &:focus {
+      outline: none;
+      border-color: ${({theme:r})=>r.colors.brandPrimary};
+      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+    }
+  }
+
+  select {
+    padding-right: 11px;
+  }
+
+  .eye-btn {
+    position: absolute;
+    right: 6px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: ${({theme:r})=>r.colors.textMuted};
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+
+    &:hover {
+      color: ${({theme:r})=>r.colors.textPrimary};
+      background: ${({theme:r})=>r.colors.bgSurfaceHover};
+    }
+  }
+
+  .hint {
+    font-size: 0.71rem;
+    color: ${({theme:r})=>r.colors.textMuted};
+  }
+`,Le=n.div`
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: ${({$type:r})=>r==="error"?"#FEF2F2":"#F0FDF4"};
+  border: 1px solid ${({$type:r})=>r==="error"?"#FECACA":"#BBF7D0"};
+  color: ${({$type:r})=>r==="error"?"#991B1B":"#166534"};
+`,uo=n.div`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`,xo=n.div`
+  display: grid;
+  grid-template-columns: minmax(170px, 1.4fr) repeat(2, minmax(120px, 1fr));
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+
+  .tm-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .tm-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: ${({theme:r})=>r.colors.textPrimary};
+  }
+
+  .tm-sub {
+    font-size: 0.72rem;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+
+  .tm-input-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .tm-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: ${({theme:r})=>r.colors.textSecondary};
+  }
+
+  .tm-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+
+  input[type='number'] {
+    width: 100%;
+    height: 36px;
+    border-radius: 7px;
+    border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+    background: ${({theme:r})=>r.colors.bgSurface};
+    color: ${({theme:r})=>r.colors.textPrimary};
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 0 10px;
+
+    &:focus {
+      outline: none;
+      border-color: ${({theme:r})=>r.colors.brandPrimary};
+      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+    }
+
+    &:disabled {
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
+  }
+
+  @media (max-width: 720px) {
+    grid-template-columns: 1fr 1fr;
+    .tm-info {
+      grid-column: 1 / -1;
+    }
+  }
+`,mo=n.label`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: ${({theme:r})=>r.colors.textPrimary};
+  cursor: pointer;
+
+  input {
+    width: 16px;
+    height: 16px;
+    accent-color: ${({theme:r})=>r.colors.brandPrimary};
+    flex-shrink: 0;
+  }
+`,Or={cpu_warning_pct:80,cpu_critical_pct:95,ram_warning_pct:85,ram_critical_pct:95,disk_warning_pct:85,disk_critical_pct:95,temp_warning_c:75,temp_critical_c:85,alert_on_spooler_stopped:!0},Me=n.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 7px;
+  border: none;
+  background: ${({$danger:r,theme:o})=>r?o.colors.status.CRITICAL:o.colors.brandPrimary};
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: ${({$danger:r,theme:o})=>r?"#A61717":o.colors.brandPrimaryHover};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+`,qr=n.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 7px;
+  border: 1px solid ${({theme:r})=>r.colors.borderStrong};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  color: ${({theme:r})=>r.colors.textPrimary};
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: ${({theme:r})=>r.colors.bgSurfaceHover};
+  }
+`,Gr=n.div`
+  width: 100%;
+  overflow-x: auto;
+`,Hr=n.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.79rem;
+
+  thead th {
+    text-align: left;
+    padding: 10px 16px;
+    font-size: 0.69rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    background: ${({theme:r})=>r.colors.bgSurfaceSubtle};
+    border-bottom: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 11px 16px;
+    border-bottom: 1px solid rgba(30, 36, 32, 0.06);
+    vertical-align: middle;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  tbody tr:hover {
+    background: #f9faf8;
+  }
+
+  .mono {
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.74rem;
+  }
+`,er=n.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: ${({$bg:r})=>r};
+  color: ${({$color:r})=>r};
+  white-space: nowrap;
+`,Se=n.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  background: ${({theme:r})=>r.colors.bgSurface};
+  color: ${({$danger:r,$accent:o,theme:E})=>r?E.colors.status.CRITICAL:o?E.colors.brandPrimary:E.colors.textSecondary};
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.08)":o.colors.bgSurfaceHover};
+    border-color: ${({$danger:r,theme:o})=>r?"rgba(200, 30, 30, 0.35)":o.colors.borderStrong};
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+`,ho=n.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+
+  @media (max-width: 720px) {
+    grid-template-columns: 1fr;
+  }
+
+  .meta-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .m-lbl {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textSecondary};
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .m-val {
+    font-family: ${({theme:r})=>r.fonts.mono};
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: ${({theme:r})=>r.colors.textPrimary};
+    word-break: break-all;
+  }
+`,go=n.div`
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(30, 36, 32, 0.42);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+`,bo=n.div`
+  width: 100%;
+  max-width: 450px;
+  background: ${({theme:r})=>r.colors.bgSurface};
+  border: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  border-radius: ${({theme:r})=>r.radius.lg};
+  box-shadow: ${({theme:r})=>r.shadows.lg};
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  .m-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    h3 {
+      font-size: 0.96rem;
+      font-weight: 700;
+    }
+  }
+
+  .m-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid ${({theme:r})=>r.colors.borderSubtle};
+  }
+`;function fo(r){const o=String(r||"OP").trim().split(/\s+/).filter(Boolean);return o.length===0?"OP":o.length===1?o[0].slice(0,2).toUpperCase():`${o[0][0]}${o[o.length-1][0]}`.toUpperCase()}function jo({token:r,currentUser:o,units:E=[],allMachines:h=[],agentInfo:$=null,onDownloadAgent:O,onRevokeMachine:F,initialSection:B=null,energyInitialSubTab:V="TARIFF",policySyncNonce:f=0,remoteSyncNonce:D=0,powerSyncNonce:ae=0,policyTargetMachine:oe=null,onClearPolicyTarget:W=null,healthThresholds:m=null,onHealthThresholdsUpdated:R=null}){var Q,ie,Ee;const L=(o==null?void 0:o.role)==="ADMIN_N2",[T,y]=p.useState(B||(L?"USERS":"ACCOUNT"));p.useEffect(()=>{B&&y(B)},[B]);const[_,j]=p.useState({current:"",next:"",confirm:""}),[u,N]=p.useState({current:!1,next:!1,confirm:!1}),[M,g]=p.useState(!1),[C,I]=p.useState({type:"",text:""}),[U,Z]=p.useState([]),[x,G]=p.useState(!1),[s,b]=p.useState({type:"",text:""}),[d,k]=p.useState({mode:null,target:null,name:"",email:"",role:"TECH_N1",isActive:!0,password:"",confirmPassword:"",showPassword:!1,busy:!1,error:""}),[H,Y]=p.useState(""),[K,de]=p.useState("ALL"),[_e,xe]=p.useState(null),[se,c]=p.useState(()=>m||{...Or}),[v,z]=p.useState({...Or}),[ee,Ge]=p.useState(!1),[ce,He]=p.useState(!1),[je,me]=p.useState({type:"",text:""});p.useEffect(()=>{m&&c(m)},[m]),p.useEffect(()=>{if(!r||T!=="ALERTS")return;let t=!1;return Ge(!0),A.getHealthThresholds(r).then(l=>{t||(l!=null&&l.thresholds&&c(l.thresholds),l!=null&&l.defaults&&z(l.defaults))}).catch(()=>{}).finally(()=>{t||Ge(!1)}),()=>{t=!0}},[r,T]);async function We(t){if(!L)return;const l=[["cpu_warning_pct","cpu_critical_pct","CPU (%)",10,100],["ram_warning_pct","ram_critical_pct","Memória RAM (%)",10,100],["disk_warning_pct","disk_critical_pct","Disco (%)",10,100],["temp_warning_c","temp_critical_c","Temperatura (°C)",40,115]];for(const[P,ve,Ke,Ve,vr]of l){const Ne=Number(t[P]),Pe=Number(t[ve]);if(!Number.isFinite(Ne)||!Number.isFinite(Pe)||Ne<Ve||Pe>vr||Ne<Ve||Pe<Ve){me({type:"error",text:`${Ke} deve estar entre ${Ve} e ${vr}.`});return}if(Ne>=Pe){me({type:"error",text:`Em ${Ke}, o nível de Atenção (${Ne}) precisa ser menor que o nível Crítico (${Pe}).`});return}}He(!0),me({type:"",text:""});try{const P=await A.updateHealthThresholds(r,t);P!=null&&P.thresholds&&(c(P.thresholds),R==null||R(P.thresholds));const ve=Number((P==null?void 0:P.reevaluated_count)||0);me({type:"success",text:ve>0?`Limites salvos! ${ve} ${ve===1?"estação online reavaliada":"estações online reavaliadas"} imediatamente.`:"Limites de criticidade e alertas salvos com sucesso."})}catch(P){me({type:"error",text:(P==null?void 0:P.message)||"Não foi possível salvar os limites de criticidade."})}finally{He(!1)}}const[or,Ue]=p.useState(!1),he=p.useCallback(async()=>{if(!(!r||!L)){G(!0);try{const t=await A.getUsers(r);Z(t.users||[])}catch(t){b({type:"error",text:t.message||"Falha ao carregar usuários."})}finally{G(!1)}}},[r,L]);p.useEffect(()=>{L&&he()},[L,he]);async function re(t){if(t.preventDefault(),I({type:"",text:""}),_.next.length<8){I({type:"error",text:"A nova senha deve ter no mínimo 8 caracteres."});return}if(_.next!==_.confirm){I({type:"error",text:"A confirmação da nova senha não confere."});return}g(!0);try{const l=await A.changePassword(r,{currentPassword:_.current,newPassword:_.next});j({current:"",next:"",confirm:""}),I({type:"success",text:l.message||"Senha atualizada com sucesso."})}catch(l){I({type:"error",text:l.message||"Não foi possível alterar a senha."})}finally{g(!1)}}function te(){k(t=>({...t,mode:null,target:null,error:"",busy:!1}))}async function a(t){if(t.preventDefault(),k(l=>({...l,error:""})),d.mode==="CREATE"){if(!d.name.trim()||!d.email.trim()){k(l=>({...l,error:"Nome e e-mail são obrigatórios."}));return}if(d.password.length<8){k(l=>({...l,error:"A senha inicial deve ter no mínimo 8 caracteres."}));return}k(l=>({...l,busy:!0}));try{await A.createUser(r,{name:d.name.trim(),email:d.email.trim(),role:d.role,password:d.password}),await he(),b({type:"success",text:`Conta ${d.email.trim()} criada com sucesso.`}),te()}catch(l){k(P=>({...P,busy:!1,error:l.message}))}return}if(d.mode==="EDIT"&&d.target){k(l=>({...l,busy:!0}));try{await A.updateUser(r,d.target.id,{name:d.name.trim(),role:d.role,is_active:d.isActive?1:0}),await he(),b({type:"success",text:`Usuário ${d.target.email} atualizado.`}),te()}catch(l){k(P=>({...P,busy:!1,error:l.message}))}return}if(d.mode==="RESET_PW"&&d.target){if(d.password.length<8){k(l=>({...l,error:"A nova senha deve ter no mínimo 8 caracteres."}));return}if(d.password!==d.confirmPassword){k(l=>({...l,error:"A confirmação da nova senha não confere."}));return}k(l=>({...l,busy:!0}));try{await A.updateUser(r,d.target.id,{password:d.password}),b({type:"success",text:`Senha de ${d.target.email} redefinida com sucesso.`}),te()}catch(l){k(P=>({...P,busy:!1,error:l.message}))}return}if(d.mode==="DELETE"&&d.target){k(l=>({...l,busy:!0}));try{await A.deleteUser(r,d.target.id),await he(),b({type:"success",text:`Conta ${d.target.email} removida do sistema.`}),te()}catch(l){k(P=>({...P,busy:!1,error:l.message}))}}}const i=p.useMemo(()=>{const t=H.trim().toLowerCase();return h.filter(l=>{const P=!!Number(l.is_revoked);return!(K==="REVOKED"&&!P||K==="ACTIVE"&&P||t&&![l.hostname,l.ip_address,l.unit_name,l.sector_name,l.agent_version].map(Ke=>S(String(Ke||"")).toLowerCase()).join(" ").includes(t))})},[h,K,H]),w=h.filter(t=>!!Number(t.is_revoked)).length;async function q(t){if(F){xe(t.id);try{await F(t.id,!Number(t.is_revoked))}finally{xe(null)}}}return e.jsxs(so,{children:[e.jsxs(to,{children:[e.jsx("h1",{children:"Configurações e acesso"}),e.jsx("p",{children:"Gerencie sua senha, contas da equipe de TI e credenciais dos agentes Windows instalados."})]}),e.jsxs(io,{children:[e.jsxs(no,{"aria-label":"Seções de configurações",children:[e.jsxs(be,{type:"button",$active:T==="ACCOUNT",onClick:()=>y("ACCOUNT"),children:[e.jsx(wr,{size:15}),e.jsx("span",{children:"Minha conta e senha"})]}),L&&e.jsxs(e.Fragment,{children:[e.jsxs(be,{type:"button",$active:T==="USERS",onClick:()=>y("USERS"),children:[e.jsx(oa,{size:15}),e.jsx("span",{children:"Usuários e permissões"})]}),e.jsxs(be,{type:"button",$active:T==="AGENTS",onClick:()=>y("AGENTS"),children:[e.jsx($e,{size:15}),e.jsx("span",{children:"Agentes e segurança"})]})]}),e.jsxs(be,{type:"button","data-settings-nav":"POLICIES",$active:T==="POLICIES",onClick:()=>y("POLICIES"),children:[e.jsx(ar,{size:15}),e.jsx("span",{children:"Bloqueios (Sites e Apps)"})]}),e.jsxs(be,{type:"button","data-settings-nav":"REMOTE",$active:T==="REMOTE",onClick:()=>y("REMOTE"),children:[e.jsx(Ur,{size:15}),e.jsx("span",{children:"Acesso Remoto"})]}),e.jsxs(be,{type:"button","data-settings-nav":"ENERGY",$active:T==="ENERGY",onClick:()=>y("ENERGY"),children:[e.jsx(Ce,{size:15}),e.jsx("span",{children:"Energia e Tarifa"})]}),e.jsxs(be,{type:"button","data-settings-nav":"ALERTS",$active:T==="ALERTS",onClick:()=>y("ALERTS"),children:[e.jsx(sa,{size:15}),e.jsx("span",{children:"Alertas e limites"})]})]}),e.jsxs(lo,{children:[T==="ACCOUNT"&&e.jsxs(De,{children:[e.jsx(Ie,{children:e.jsxs("div",{children:[e.jsx("h2",{children:"Minha conta e senha"}),e.jsx("p",{children:"Altere sua senha de acesso ao painel Pulso RMM com criptografia scrypt."})]})}),e.jsxs(_r,{children:[e.jsxs(co,{children:[e.jsx("span",{className:"avatar",children:fo(o==null?void 0:o.name)}),e.jsxs("div",{className:"meta",children:[e.jsx("span",{className:"name",children:S((o==null?void 0:o.name)||"Operador")}),e.jsxs("span",{className:"email",children:[o==null?void 0:o.email," · ",Mr[o==null?void 0:o.role]||(o==null?void 0:o.role)]})]})]}),e.jsxs(po,{onSubmit:re,children:[e.jsxs(le,{children:[e.jsx("label",{htmlFor:"pw-current",children:"Senha atual"}),e.jsxs("div",{className:"input-wrap",children:[e.jsx("input",{id:"pw-current",type:u.current?"text":"password",autoComplete:"current-password",required:!0,value:_.current,onChange:t=>j(l=>({...l,current:t.target.value}))}),e.jsx("button",{type:"button",className:"eye-btn","aria-label":"Mostrar ou ocultar senha atual",onClick:()=>N(t=>({...t,current:!t.current})),children:u.current?e.jsx(ze,{size:15}):e.jsx(ye,{size:15})})]})]}),e.jsxs(le,{children:[e.jsx("label",{htmlFor:"pw-next",children:"Nova senha"}),e.jsxs("div",{className:"input-wrap",children:[e.jsx("input",{id:"pw-next",type:u.next?"text":"password",autoComplete:"new-password",required:!0,minLength:8,value:_.next,onChange:t=>j(l=>({...l,next:t.target.value}))}),e.jsx("button",{type:"button",className:"eye-btn","aria-label":"Mostrar ou ocultar nova senha",onClick:()=>N(t=>({...t,next:!t.next})),children:u.next?e.jsx(ze,{size:15}):e.jsx(ye,{size:15})})]}),e.jsx("span",{className:"hint",children:"Mínimo de 8 caracteres. Recomende combinar letras, números e símbolos."})]}),e.jsxs(le,{children:[e.jsx("label",{htmlFor:"pw-confirm",children:"Confirmar nova senha"}),e.jsxs("div",{className:"input-wrap",children:[e.jsx("input",{id:"pw-confirm",type:u.confirm?"text":"password",autoComplete:"new-password",required:!0,minLength:8,value:_.confirm,onChange:t=>j(l=>({...l,confirm:t.target.value}))}),e.jsx("button",{type:"button",className:"eye-btn","aria-label":"Mostrar ou ocultar confirmação da senha",onClick:()=>N(t=>({...t,confirm:!t.confirm})),children:u.confirm?e.jsx(ze,{size:15}):e.jsx(ye,{size:15})})]})]}),C.text&&e.jsx(Le,{$type:C.type,children:C.text}),e.jsx("div",{children:e.jsx(Me,{type:"submit",disabled:M,children:M?"Salvando...":"Atualizar senha"})})]})]})]}),T==="USERS"&&L&&e.jsxs(De,{children:[e.jsxs(Ie,{children:[e.jsxs("div",{children:[e.jsx("h2",{children:"Usuários e permissões"}),e.jsx("p",{children:"Crie operadores, redefina senhas das contas iniciais ou remova acessos que não utiliza."})]}),e.jsxs(Me,{type:"button",onClick:()=>{b({type:"",text:""}),k({mode:"CREATE",target:null,name:"",email:"",role:"TECH_N1",isActive:!0,password:"",confirmPassword:"",showPassword:!1,busy:!1,error:""})},children:[e.jsx(fe,{size:14}),e.jsx("span",{children:"Novo usuário"})]})]}),s.text&&e.jsx("div",{style:{padding:"12px 20px 0"},children:e.jsx(Le,{$type:s.type,children:s.text})}),e.jsx(Gr,{children:e.jsxs(Hr,{children:[e.jsx("thead",{children:e.jsxs("tr",{children:[e.jsx("th",{children:"Operador"}),e.jsx("th",{children:"E-mail"}),e.jsx("th",{children:"Perfil"}),e.jsx("th",{children:"Status"}),e.jsx("th",{children:"Ações"})]})}),e.jsx("tbody",{children:x?e.jsx("tr",{children:e.jsx("td",{colSpan:5,style:{textAlign:"center",padding:"26px",color:"#5B655F"},children:"Carregando operadores..."})}):U.map(t=>{const l=Number(t.id)===Number(o==null?void 0:o.id),P=!!Number(t.is_active);return e.jsxs("tr",{children:[e.jsxs("td",{style:{fontWeight:600},children:[S(t.name),l&&e.jsx(er,{$bg:"rgba(45,106,79,0.10)",$color:"#2D6A4F",style:{marginLeft:8},children:"Você"})]}),e.jsx("td",{className:"mono",children:t.email}),e.jsx("td",{children:e.jsx(er,{$bg:t.role==="ADMIN_N2"?"rgba(45,106,79,0.12)":t.role==="TECH_N1"?"rgba(180,83,9,0.10)":"rgba(100,116,139,0.11)",$color:t.role==="ADMIN_N2"?"#2D6A4F":t.role==="TECH_N1"?"#B45309":"#475569",children:Mr[t.role]||t.role})}),e.jsx("td",{children:e.jsx(er,{$bg:P?"rgba(45,106,79,0.09)":"rgba(100,116,139,0.12)",$color:P?"#2D6A4F":"#64748B",children:P?"Ativo":"Inativo"})}),e.jsx("td",{children:e.jsxs("div",{style:{display:"inline-flex",gap:5,whiteSpace:"nowrap"},children:[e.jsxs(Se,{type:"button",onClick:()=>k({mode:"EDIT",target:t,name:S(t.name),email:t.email,role:t.role,isActive:P,password:"",confirmPassword:"",showPassword:!1,busy:!1,error:""}),children:[e.jsx(qe,{size:12}),e.jsx("span",{children:"Editar"})]}),e.jsxs(Se,{type:"button",$accent:!0,onClick:()=>k({mode:"RESET_PW",target:t,name:S(t.name),email:t.email,role:t.role,isActive:P,password:"",confirmPassword:"",showPassword:!1,busy:!1,error:""}),children:[e.jsx(wr,{size:12}),e.jsx("span",{children:"Redefinir senha"})]}),e.jsx(Se,{type:"button",$danger:!0,disabled:l,title:l?"Você não pode excluir sua própria conta logada":`Excluir conta ${t.email}`,onClick:()=>k({mode:"DELETE",target:t,name:S(t.name),email:t.email,role:t.role,isActive:P,password:"",confirmPassword:"",showPassword:!1,busy:!1,error:""}),children:e.jsx(rr,{size:12})})]})})]},t.id)})})]})})]}),T==="AGENTS"&&L&&e.jsxs(e.Fragment,{children:[e.jsxs(De,{children:[e.jsxs(Ie,{children:[e.jsxs("div",{children:[e.jsx("h2",{children:"Instalador oficial do Agente Windows"}),e.jsx("p",{children:"Instalador corporativo por máquina (Serviço Windows + todos os usuários AD, sem aviso no boot). Suporta modo silencioso via GPO (--silent)."})]}),e.jsxs(Me,{type:"button",onClick:O,children:[e.jsx(Vr,{size:14}),e.jsx("span",{children:"Baixar IpojucaRMM-Setup.exe"})]})]}),e.jsx(_r,{children:e.jsxs(ho,{children:[e.jsxs("div",{className:"meta-item",children:[e.jsx("span",{className:"m-lbl",children:"Versão publicada"}),e.jsx("span",{className:"m-val",children:($==null?void 0:$.latest_version)||"2.7.0-native-exe"})]}),e.jsxs("div",{className:"meta-item",children:[e.jsx("span",{className:"m-lbl",children:"Tamanho"}),e.jsx("span",{className:"m-val",children:$!=null&&$.size_bytes?`${($.size_bytes/1024).toFixed(1)} KB`:"—"})]}),e.jsxs("div",{className:"meta-item",children:[e.jsx("span",{className:"m-lbl",children:"SHA-256 oficial"}),e.jsxs("div",{style:{display:"flex",alignItems:"center",gap:6},children:[e.jsx("span",{className:"m-val",style:{fontSize:"0.72rem"},children:$!=null&&$.sha256?`${$.sha256.slice(0,20)}...`:"—"}),($==null?void 0:$.sha256)&&e.jsx(Se,{type:"button",onClick:()=>{var t;(t=navigator.clipboard)==null||t.writeText($.sha256).catch(()=>{}),Ue(!0),setTimeout(()=>Ue(!1),1400)},children:or?e.jsx(ue,{size:12}):e.jsx(Kr,{size:12})})]})]})]})})]}),e.jsxs(De,{children:[e.jsxs(Ie,{children:[e.jsxs("div",{children:[e.jsx("h2",{children:"Controle de revogação de estações"}),e.jsx("p",{children:w===0?"Nenhuma estação revogada no momento. Revogue imediatamente qualquer equipamento perdido ou comprometido.":`${w} estação(ões) revogada(s) bloqueada(s) de se comunicar com o servidor.`})]}),e.jsxs("div",{style:{display:"inline-flex",gap:8,alignItems:"center"},children:[e.jsxs("div",{style:{position:"relative",display:"inline-flex",alignItems:"center"},children:[e.jsx("span",{style:{position:"absolute",left:9,color:"#7B857F",display:"inline-flex"},children:e.jsx(ta,{size:13})}),e.jsx("input",{type:"text",placeholder:"Filtrar hostname...",value:H,onChange:t=>Y(t.target.value),style:{height:32,padding:"0 10px 0 28px",borderRadius:6,border:"1px solid rgba(30,36,32,0.14)",fontSize:"0.76rem"}})]}),e.jsxs("select",{"aria-label":"Filtrar estado de revogação",value:K,onChange:t=>de(t.target.value),style:{height:32,padding:"0 8px",borderRadius:6,border:"1px solid rgba(30,36,32,0.14)",fontSize:"0.76rem"},children:[e.jsxs("option",{value:"ALL",children:["Todas (",h.length,")"]}),e.jsxs("option",{value:"REVOKED",children:["Revogadas (",w,")"]}),e.jsxs("option",{value:"ACTIVE",children:["Autorizadas (",h.length-w,")"]})]})]})]}),e.jsx(Gr,{children:e.jsxs(Hr,{children:[e.jsx("thead",{children:e.jsxs("tr",{children:[e.jsx("th",{children:"Estação"}),e.jsx("th",{children:"Unidade / Setor"}),e.jsx("th",{children:"Versão"}),e.jsx("th",{children:"Credencial"}),e.jsx("th",{children:"Ação"})]})}),e.jsx("tbody",{children:i.length===0?e.jsx("tr",{children:e.jsx("td",{colSpan:5,style:{textAlign:"center",padding:"24px",color:"#5B655F"},children:"Nenhuma estação encontrada."})}):i.map(t=>{const l=!!Number(t.is_revoked);return e.jsxs("tr",{children:[e.jsx("td",{style:{fontWeight:700},children:t.hostname}),e.jsxs("td",{children:[S(t.unit_name||"—")," ·"," ",S(t.sector_name||"—")]}),e.jsx("td",{className:"mono",children:t.agent_version||"—"}),e.jsx("td",{children:e.jsx(er,{$bg:l?"rgba(200,30,30,0.10)":"rgba(45,106,79,0.10)",$color:l?"#C81E1E":"#2D6A4F",children:l?"Revogado":"Autorizado"})}),e.jsx("td",{children:e.jsxs(Se,{type:"button",$danger:!l,$accent:l,disabled:_e===t.id,onClick:()=>q(t),children:[l?e.jsx($e,{size:12}):e.jsx(ar,{size:12}),e.jsx("span",{children:l?"Reativar acesso":"Revogar agente"})]})})]},t.id)})})]})})]})]}),T==="POLICIES"&&e.jsx(Ea,{token:r,isAdmin:L,units:E,allMachines:h,policySyncNonce:f,presetMachine:oe,onClearPresetMachine:W}),T==="REMOTE"&&e.jsx(Ia,{token:r,currentUser:o,remoteSyncNonce:D}),T==="ENERGY"&&e.jsx(oo,{token:r,currentUser:o,units:E,allMachines:h,initialSubTab:V,powerSyncNonce:ae}),T==="ALERTS"&&e.jsxs(De,{"data-settings-alerts-panel":"true",children:[e.jsx(Ie,{children:e.jsxs("div",{children:[e.jsx("h2",{children:"Alertas e limites de criticidade"}),e.jsxs("p",{children:["Defina a partir de qual percentual de uso (ou temperatura) as estações entram em"," ",e.jsx("strong",{children:"Atenção"})," e ",e.jsx("strong",{children:"Crítico"})," no painel e no Mapa 3D."]})]})}),e.jsxs(_r,{children:[!L&&e.jsx(Le,{$type:"error",style:{marginBottom:14},children:"Modo somente leitura: apenas administradores (Admin N2) podem alterar os limites globais."}),je.text&&e.jsx(Le,{$type:je.type,"data-thresholds-notice":je.type,style:{marginBottom:14},children:je.text}),e.jsxs("form",{onSubmit:t=>{t.preventDefault(),We(se)},style:{display:"flex",flexDirection:"column",gap:14},children:[e.jsx(uo,{children:[{title:"Processador (CPU %)",sub:"Uso sustentado do processador na coleta",warnKey:"cpu_warning_pct",critKey:"cpu_critical_pct",min:10,max:100},{title:"Memória RAM (%)",sub:"Percentual de memória física ocupada",warnKey:"ram_warning_pct",critKey:"ram_critical_pct",min:10,max:100},{title:"Armazenamento / Disco (%)",sub:"Ocupação da unidade principal do sistema",warnKey:"disk_warning_pct",critKey:"disk_critical_pct",min:10,max:100},{title:"Temperatura da CPU (°C)",sub:"Quando o sensor térmico está disponível na estação",warnKey:"temp_warning_c",critKey:"temp_critical_c",min:40,max:115}].map(t=>e.jsxs(xo,{children:[e.jsxs("div",{className:"tm-info",children:[e.jsx("span",{className:"tm-title",children:t.title}),e.jsx("span",{className:"tm-sub",children:t.sub})]}),e.jsxs("div",{className:"tm-input-box",children:[e.jsxs("span",{className:"tm-label",children:[e.jsx("span",{className:"tm-dot",style:{background:"#B45309"}}),"Atenção a partir de"]}),e.jsx("input",{type:"number",min:t.min,max:t.max,disabled:!L||ce||ee,"data-threshold-input":t.warnKey,"aria-label":`${t.title} — Atenção`,value:se[t.warnKey],onChange:l=>c(P=>({...P,[t.warnKey]:l.target.value===""?"":Number(l.target.value)}))})]}),e.jsxs("div",{className:"tm-input-box",children:[e.jsxs("span",{className:"tm-label",children:[e.jsx("span",{className:"tm-dot",style:{background:"#C81E1E"}}),"Crítico a partir de"]}),e.jsx("input",{type:"number",min:t.min,max:t.max,disabled:!L||ce||ee,"data-threshold-input":t.critKey,"aria-label":`${t.title} — Crítico`,value:se[t.critKey],onChange:l=>c(P=>({...P,[t.critKey]:l.target.value===""?"":Number(l.target.value)}))})]})]},t.warnKey))}),e.jsxs(mo,{children:[e.jsx("input",{type:"checkbox",disabled:!L||ce||ee,checked:!!se.alert_on_spooler_stopped,onChange:t=>c(l=>({...l,alert_on_spooler_stopped:t.target.checked}))}),e.jsxs("span",{children:["Sinalizar estação em ",e.jsx("strong",{children:"Atenção"})," quando o serviço de Spooler de Impressão estiver parado"]})]}),L&&e.jsxs("div",{style:{display:"flex",justifyContent:"flex-end",gap:8,flexWrap:"wrap",paddingTop:6},children:[e.jsx(qr,{type:"button",disabled:ce||ee,onClick:()=>{c({...v}),We({...v})},children:"Restaurar padrões"}),e.jsx(Me,{type:"submit","data-save-thresholds-btn":"true",disabled:ce||ee,children:ce?"Salvando e reavaliando...":"Salvar limites"})]})]})]})]})]})]}),d.mode&&e.jsx(go,{onClick:()=>!d.busy&&te(),children:e.jsxs(bo,{onClick:t=>t.stopPropagation(),role:"dialog","aria-modal":"true",children:[e.jsxs("div",{className:"m-head",children:[e.jsxs("h3",{children:[d.mode==="CREATE"&&"Novo operador",d.mode==="EDIT"&&`Editar ${(Q=d.target)==null?void 0:Q.email}`,d.mode==="RESET_PW"&&`Redefinir senha — ${(ie=d.target)==null?void 0:ie.email}`,d.mode==="DELETE"&&"Excluir conta de operador"]}),e.jsx(Se,{type:"button",onClick:te,"aria-label":"Fechar",children:e.jsx(ke,{size:13})})]}),e.jsxs("form",{onSubmit:a,style:{display:"flex",flexDirection:"column",gap:13},children:[(d.mode==="CREATE"||d.mode==="EDIT")&&e.jsxs(e.Fragment,{children:[e.jsxs(le,{children:[e.jsx("label",{htmlFor:"um-name",children:"Nome completo"}),e.jsx("input",{id:"um-name",type:"text",required:!0,style:{paddingRight:11},value:d.name,onChange:t=>k(l=>({...l,name:t.target.value}))})]}),d.mode==="CREATE"&&e.jsxs(le,{children:[e.jsx("label",{htmlFor:"um-email",children:"E-mail de acesso"}),e.jsx("input",{id:"um-email",type:"email",required:!0,style:{paddingRight:11},value:d.email,onChange:t=>k(l=>({...l,email:t.target.value}))})]}),e.jsxs(le,{children:[e.jsx("label",{htmlFor:"um-role",children:"Perfil de permissão"}),e.jsxs("select",{id:"um-role",value:d.role,onChange:t=>k(l=>({...l,role:t.target.value})),children:[e.jsx("option",{value:"ADMIN_N2",children:"Admin N2 (acesso completo + usuários + segurança)"}),e.jsx("option",{value:"TECH_N1",children:"Suporte N1 (mapa, ações de diagnóstico e unidades)"}),e.jsx("option",{value:"VIEWER",children:"Gestão (somente visualização e relatórios)"})]})]}),d.mode==="EDIT"&&e.jsxs("label",{style:{display:"inline-flex",alignItems:"center",gap:8,fontSize:"0.8rem",fontWeight:600,cursor:"pointer"},children:[e.jsx("input",{type:"checkbox",checked:d.isActive,onChange:t=>k(l=>({...l,isActive:t.target.checked}))}),e.jsx("span",{children:"Conta ativa (permitir login no painel)"})]}),d.mode==="CREATE"&&e.jsxs(le,{children:[e.jsx("label",{htmlFor:"um-pw",children:"Senha inicial (mínimo 8 caracteres)"}),e.jsxs("div",{className:"input-wrap",children:[e.jsx("input",{id:"um-pw",type:d.showPassword?"text":"password",required:!0,minLength:8,value:d.password,onChange:t=>k(l=>({...l,password:t.target.value}))}),e.jsx("button",{type:"button",className:"eye-btn",onClick:()=>k(t=>({...t,showPassword:!t.showPassword})),children:d.showPassword?e.jsx(ze,{size:15}):e.jsx(ye,{size:15})})]})]})]}),d.mode==="RESET_PW"&&e.jsxs(e.Fragment,{children:[e.jsxs(le,{children:[e.jsx("label",{htmlFor:"um-reset-pw",children:"Nova senha (mínimo 8 caracteres)"}),e.jsxs("div",{className:"input-wrap",children:[e.jsx("input",{id:"um-reset-pw",type:d.showPassword?"text":"password",required:!0,minLength:8,value:d.password,onChange:t=>k(l=>({...l,password:t.target.value}))}),e.jsx("button",{type:"button",className:"eye-btn",onClick:()=>k(t=>({...t,showPassword:!t.showPassword})),children:d.showPassword?e.jsx(ze,{size:15}):e.jsx(ye,{size:15})})]})]}),e.jsxs(le,{children:[e.jsx("label",{htmlFor:"um-reset-confirm",children:"Confirmar nova senha"}),e.jsx("input",{id:"um-reset-confirm",type:d.showPassword?"text":"password",required:!0,minLength:8,style:{paddingRight:11},value:d.confirmPassword,onChange:t=>k(l=>({...l,confirmPassword:t.target.value}))})]})]}),d.mode==="DELETE"&&e.jsxs("p",{style:{fontSize:"0.82rem",color:"#5B655F",lineHeight:1.5},children:["Tem certeza que deseja excluir permanentemente a conta"," ",e.jsx("strong",{style:{color:"#1E2420"},children:(Ee=d.target)==null?void 0:Ee.email}),"? Essa operação é registrada na trilha de auditoria."]}),d.error&&e.jsx(Le,{$type:"error",children:d.error}),e.jsxs("div",{className:"m-foot",children:[e.jsx(qr,{type:"button",disabled:d.busy,onClick:te,children:"Cancelar"}),e.jsx(Me,{type:"submit",$danger:d.mode==="DELETE",disabled:d.busy,children:d.busy?"Processando...":d.mode==="CREATE"?"Criar conta":d.mode==="EDIT"?"Salvar alterações":d.mode==="RESET_PW"?"Redefinir senha":"Excluir conta"})]})]})]})})]})}export{jo as SettingsView};

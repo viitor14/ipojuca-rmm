@@ -76,7 +76,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.16.0-native-exe";
+const LATEST_AGENT_VERSION = "2.17.0-native-exe";
 
 function sanitizeLoggedUserInput(rawValue, maxLen = 120, isDisplay = false) {
   if (rawValue === undefined) return undefined;
@@ -1379,7 +1379,7 @@ router.post(
         taskCode: taskSpec.code,
         parameters: paramValidation.sanitized,
         reason: String(
-          reason || `Execução autorizada: ${taskSpec.title}`,
+          reason || paramValidation.sanitized?.reason || `Execução autorizada: ${taskSpec.title}`,
         ).slice(0, 240),
         status: "DISPATCHED",
         expiresAt,
@@ -1396,6 +1396,7 @@ router.post(
           task_title: taskSpec.title,
           hostname: machine.hostname,
           machine_ip: machine.ip_address || null,
+          reason: taskRecord.reason,
           parameters: paramValidation.sanitized,
         },
       });
@@ -4260,6 +4261,346 @@ router.delete(
       schedule_id: Number(req.params.id),
     });
     return res.json({ status: "ok", deleted_id: Number(req.params.id) });
+  }),
+);
+
+// 20.6 Desligamento imediato em lote (GLOBAL / UNIT / SECTOR) exclusivo ADMIN_N2 (Ciclo #92)
+router.post(
+  "/power/bulk-shutdown",
+  requireAuth,
+  requireRole("ADMIN_N2"),
+  commandLimiter,
+  asyncHandler(async (req, res) => {
+    const {
+      scope_type = "UNIT",
+      unit_id = null,
+      sector_id = null,
+      reason = "",
+      delay_seconds = 60,
+      skip_active_users = true,
+      respect_unit_24h = true,
+    } = req.body || {};
+
+    const scope = String(scope_type || "UNIT").trim().toUpperCase();
+    if (!["GLOBAL", "UNIT", "SECTOR"].includes(scope)) {
+      return res.status(400).json({ error: "Escopo inválido (use GLOBAL, UNIT ou SECTOR)." });
+    }
+    const uid = unit_id ? Number(unit_id) : null;
+    const sid = sector_id ? Number(sector_id) : null;
+    if (scope === "UNIT" && (!uid || uid <= 0)) {
+      return res.status(400).json({ error: "Selecione uma unidade de saúde." });
+    }
+    if (scope === "SECTOR" && (!sid || sid <= 0)) {
+      return res.status(400).json({ error: "Selecione um setor." });
+    }
+
+    const cleanReason = String(reason || "")
+      .replace(/[\u0000-\u001F\u007F"'`$<>|;&]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180);
+    if (cleanReason.length < 3) {
+      return res.status(400).json({
+        error: "Informe um motivo com ao menos 3 caracteres para registrar na auditoria.",
+      });
+    }
+
+    const delay = Math.round(Number(delay_seconds ?? 60));
+    if (!Number.isInteger(delay) || delay < 30 || delay > 300) {
+      return res.status(400).json({ error: "Atraso deve estar entre 30 e 300 segundos." });
+    }
+
+    const [machines, units, energyCfg] = await Promise.all([
+      repository.listMachines({}),
+      repository.listUnitsWithSummary(),
+      repository.getEnergySettings(),
+    ]);
+    const unitMap = new Map(units.map((u) => [Number(u.id), u]));
+    const ovMap = energyCfg?.unit_overrides_map || new Map();
+
+    const scopedMachines = machines.filter((m) => {
+      if (Number(m.is_revoked || 0) === 1) return false;
+      if (scope === "UNIT") return Number(m.unit_id) === uid;
+      if (scope === "SECTOR") return Number(m.sector_id) === sid;
+      return true;
+    });
+
+    const dispatchedMachines = [];
+    const skippedReasons = {
+      offline: 0,
+      server_protected: 0,
+      unit_24h: 0,
+      active_user: 0,
+    };
+
+    for (const m of scopedMachines) {
+      if (m.health_status === "OFFLINE") {
+        skippedReasons.offline += 1;
+        continue;
+      }
+      const chassis = String(m.inferred_chassis || m.chassis_type || "").toUpperCase();
+      if (chassis === "SERVER") {
+        skippedReasons.server_protected += 1;
+        continue;
+      }
+      const u = unitMap.get(Number(m.unit_id));
+      const ov = ovMap.get(Number(m.unit_id));
+      const isUnit24h =
+        Boolean(ov && Number(ov.is_24h) === 1) ||
+        ["UPA", "HOSPITAL"].includes(String(u?.unit_type || "").toUpperCase());
+      if (Boolean(respect_unit_24h) && isUnit24h) {
+        skippedReasons.unit_24h += 1;
+        continue;
+      }
+      const isUserActive =
+        Boolean(m.logged_user) && Number(m.idle_seconds ?? 999) < 180;
+      if (Boolean(skip_active_users) && isUserActive) {
+        skippedReasons.active_user += 1;
+        continue;
+      }
+
+      const taskId = `tsk_${crypto.randomBytes(6).toString("hex")}`;
+      const issuedAt = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + 180 * 1000).toISOString();
+      const params = { delay_seconds: delay, reason: cleanReason };
+      const taskRecord = await repository.createRemoteTask({
+        taskId,
+        machineId: m.id,
+        requestedByUserId: req.user.id,
+        taskCode: "SHUTDOWN_WORKSTATION",
+        parameters: params,
+        reason: `Lote (${scope}): ${cleanReason}`.slice(0, 240),
+        status: "DISPATCHED",
+        expiresAt,
+      });
+
+      const signature = signTaskPayload({
+        task_id: taskId,
+        machine_id: m.id,
+        task_code: "SHUTDOWN_WORKSTATION",
+        expires_at: expiresAt,
+      });
+      socketHub.dispatchTaskToAgent(m.id, {
+        task_id: taskId,
+        machine_id: m.id,
+        task_code: "SHUTDOWN_WORKSTATION",
+        parameters: params,
+        issued_at: issuedAt,
+        expires_at: expiresAt,
+        signature,
+      });
+
+      const agentSignature = signTaskPayload(
+        {
+          task_id: taskId,
+          machine_id: m.id,
+          task_code: "SHUTDOWN_WORKSTATION",
+          expires_at: expiresAt,
+        },
+        m.agent_token_hash,
+      );
+      const queue = pendingTasksByAgent.get(m.agent_uuid) || [];
+      queue.push({
+        task_id: taskId,
+        machine_id: m.id,
+        task_code: "SHUTDOWN_WORKSTATION",
+        parameters: params,
+        issued_at: issuedAt,
+        expires_at: expiresAt,
+        signature: agentSignature,
+      });
+      pendingTasksByAgent.set(m.agent_uuid, queue);
+      socketHub.broadcastToDashboard("task:updated", taskRecord);
+      dispatchedMachines.push({ id: m.id, hostname: m.hostname, task_id: taskId });
+    }
+
+    const skippedCount =
+      skippedReasons.offline +
+      skippedReasons.server_protected +
+      skippedReasons.unit_24h +
+      skippedReasons.active_user;
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      actionType: "BULK_SHUTDOWN_DISPATCHED",
+      ipAddress: req.ip,
+      details: {
+        scope_type: scope,
+        unit_id: uid,
+        sector_id: sid,
+        reason: cleanReason,
+        delay_seconds: delay,
+        dispatched_count: dispatchedMachines.length,
+        skipped_count: skippedCount,
+        skipped_reasons: skippedReasons,
+      },
+    });
+
+    return res.json({
+      status: "ok",
+      scope_type: scope,
+      dispatched_count: dispatchedMachines.length,
+      skipped_count: skippedCount,
+      skipped_reasons: skippedReasons,
+      dispatched_machines: dispatchedMachines,
+    });
+  }),
+);
+
+// 20.7 Ligar estação offline remotamente via Wake-on-LAN (Magic Packet UDP pela sonda da unidade) (Ciclo #92)
+router.post(
+  "/machines/:id/wake",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  commandLimiter,
+  asyncHandler(async (req, res) => {
+    const target = await repository.findMachineById(Number(req.params.id));
+    if (!target) {
+      return res.status(404).json({ error: "Estação não encontrada." });
+    }
+    if (Number(target.is_revoked || 0) === 1) {
+      return res.status(400).json({ error: "Estação está revogada; reative antes de enviar Wake-on-LAN." });
+    }
+
+    const rawMac = String(target.mac_address || "").trim().replace(/-/g, ":").toUpperCase();
+    if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(rawMac)) {
+      return res.status(400).json({
+        error: "Estação não possui endereço MAC válido registrado para Wake-on-LAN.",
+      });
+    }
+
+    const [unitMachines, probeCfg] = await Promise.all([
+      repository.listMachines({ unitId: target.unit_id }),
+      repository.getUnitProbeSettingRaw(target.unit_id).catch(() => null),
+    ]);
+
+    const candidates = unitMachines.filter(
+      (m) =>
+        Number(m.id) !== Number(target.id) &&
+        Number(m.is_revoked || 0) === 0 &&
+        m.health_status !== "OFFLINE",
+    );
+
+    if (candidates.length === 0) {
+      return res.status(409).json({
+        error: "Nenhuma estação online disponível nesta unidade para enviar o pacote Wake-on-LAN na rede local.",
+      });
+    }
+
+    const pinnedId = probeCfg?.probe_machine_id ? Number(probeCfg.probe_machine_id) : null;
+    candidates.sort((a, b) => {
+      const aPinned = pinnedId && Number(a.id) === pinnedId ? 1 : 0;
+      const bPinned = pinnedId && Number(b.id) === pinnedId ? 1 : 0;
+      if (bPinned !== aPinned) return bPinned - aPinned;
+      const aVer = String(a.agent_version || "").localeCompare("2.17.0") >= 0 ? 1 : 0;
+      const bVer = String(b.agent_version || "").localeCompare("2.17.0") >= 0 ? 1 : 0;
+      if (bVer !== aVer) return bVer - aVer;
+      const aNorm = a.health_status === "NORMAL" ? 1 : 0;
+      const bNorm = b.health_status === "NORMAL" ? 1 : 0;
+      if (bNorm !== aNorm) return bNorm - aNorm;
+      return Number(a.id) - Number(b.id);
+    });
+
+    const probe = candidates[0];
+    const wolSpec = TASK_CATALOG.WAKE_ON_LAN;
+    const wolCheck = wolSpec.validateParams({
+      target_mac: rawMac,
+      target_ip: target.ip_address || "",
+    });
+    if (!wolCheck.valid) {
+      return res.status(400).json({ error: wolCheck.error });
+    }
+
+    const taskId = `tsk_${crypto.randomBytes(6).toString("hex")}`;
+    const issuedAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 120 * 1000).toISOString();
+
+    const taskRecord = await repository.createRemoteTask({
+      taskId,
+      machineId: probe.id,
+      requestedByUserId: req.user.id,
+      taskCode: "WAKE_ON_LAN",
+      parameters: wolCheck.sanitized,
+      reason: `Wake-on-LAN para ${target.hostname} (${rawMac})`,
+      status: "DISPATCHED",
+      expiresAt,
+    });
+
+    const signature = signTaskPayload({
+      task_id: taskId,
+      machine_id: probe.id,
+      task_code: "WAKE_ON_LAN",
+      expires_at: expiresAt,
+    });
+    const dispatchOutcome = socketHub.dispatchTaskToAgent(probe.id, {
+      task_id: taskId,
+      machine_id: probe.id,
+      task_code: "WAKE_ON_LAN",
+      parameters: wolCheck.sanitized,
+      issued_at: issuedAt,
+      expires_at: expiresAt,
+      signature,
+    });
+
+    const agentSignature = signTaskPayload(
+      {
+        task_id: taskId,
+        machine_id: probe.id,
+        task_code: "WAKE_ON_LAN",
+        expires_at: expiresAt,
+      },
+      probe.agent_token_hash,
+    );
+    const queue = pendingTasksByAgent.get(probe.agent_uuid) || [];
+    queue.push({
+      task_id: taskId,
+      machine_id: probe.id,
+      task_code: "WAKE_ON_LAN",
+      parameters: wolCheck.sanitized,
+      issued_at: issuedAt,
+      expires_at: expiresAt,
+      signature: agentSignature,
+    });
+    pendingTasksByAgent.set(probe.agent_uuid, queue);
+
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: target.id,
+      actionType: "WAKE_ON_LAN_DISPATCHED",
+      ipAddress: req.ip,
+      details: {
+        target_machine_id: target.id,
+        target_hostname: target.hostname,
+        target_mac: rawMac,
+        probe_machine_id: probe.id,
+        probe_hostname: probe.hostname,
+        task_id: taskId,
+      },
+    });
+
+    let completedTask = null;
+    if (!dispatchOutcome.deliveredToSocket && process.env.FORCE_NATIVE_ROUTER !== "1") {
+      completedTask = await waitForLiveAgentTaskResult(taskId, 6500);
+    }
+    if (!completedTask) {
+      socketHub.broadcastToDashboard("task:updated", taskRecord);
+    }
+
+    return res.json({
+      status: "ok",
+      target_machine_id: target.id,
+      target_hostname: target.hostname,
+      target_mac: rawMac,
+      probe_machine_id: probe.id,
+      probe_hostname: probe.hostname,
+      task_id: taskId,
+      delivery_mode: completedTask
+        ? "native_agent_live_executed"
+        : dispatchOutcome.deliveredToSocket
+          ? "websocket_agent"
+          : "queued_for_agent",
+      task: completedTask || taskRecord,
+    });
   }),
 );
 

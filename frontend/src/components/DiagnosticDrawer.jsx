@@ -102,6 +102,12 @@ const TASK_UI_META = {
     subtitle: "Aviso de 30s na tela antes de reiniciar",
     Icon: IconPower,
   },
+  SHUTDOWN_WORKSTATION: {
+    group: "SYSTEM",
+    label: "Desligar estação",
+    subtitle: "Aviso na tela antes de desligar (Admin N2)",
+    Icon: IconPower,
+  },
 };
 
 function getTaskMeta(task) {
@@ -2523,7 +2529,19 @@ export function DiagnosticDrawer({
   const [copiedKey, setCopiedKey] = useState(null);
   const [nowTimestamp, setNowTimestamp] = useState(Date.now());
   const [printerPicker, setPrinterPicker] = useState(null);
-  const [rebootConfirm, setRebootConfirm] = useState({ open: false, task: null });
+  const [rebootConfirm, setRebootConfirm] = useState({
+    open: false,
+    task: null,
+    reason: "",
+    delaySeconds: 60,
+    hostVerify: "",
+    error: "",
+  });
+  const [wakeState, setWakeState] = useState({
+    busy: false,
+    okText: "",
+    errText: "",
+  });
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const chatBodyRef = useRef(null);
   const remoteReasonInputRef = useRef(null);
@@ -3100,8 +3118,15 @@ export function DiagnosticDrawer({
       openPrinterPicker(task);
       return;
     }
-    if (task.code === "REBOOT_WORKSTATION") {
-      setRebootConfirm({ open: true, task });
+    if (task.code === "REBOOT_WORKSTATION" || task.code === "SHUTDOWN_WORKSTATION") {
+      setRebootConfirm({
+        open: true,
+        task,
+        reason: "",
+        delaySeconds: task.code === "SHUTDOWN_WORKSTATION" ? 60 : 30,
+        hostVerify: "",
+        error: "",
+      });
       return;
     }
     await dispatchTask(task);
@@ -3275,8 +3300,66 @@ export function DiagnosticDrawer({
 
   async function confirmReboot() {
     const task = rebootConfirm.task;
-    setRebootConfirm({ open: false, task: null });
-    if (task) await dispatchTask(task);
+    if (!task) return;
+    const isShutdown = task.code === "SHUTDOWN_WORKSTATION";
+    const cleanReason = String(rebootConfirm.reason || "").trim();
+    const isServerTarget = resolveMachineChassis(machine) === "SERVER";
+
+    if (isShutdown && cleanReason.length < 3) {
+      setRebootConfirm((prev) => ({
+        ...prev,
+        error: "Informe o motivo do desligamento (mínimo 3 caracteres) para auditoria.",
+      }));
+      return;
+    }
+    if (
+      isShutdown &&
+      isServerTarget &&
+      String(rebootConfirm.hostVerify || "").trim().toUpperCase() !==
+        String(machine.hostname || "").trim().toUpperCase()
+    ) {
+      setRebootConfirm((prev) => ({
+        ...prev,
+        error: `Esta estação é um Servidor. Digite "${machine.hostname}" para confirmar.`,
+      }));
+      return;
+    }
+
+    const params = isShutdown
+      ? { delay_seconds: Number(rebootConfirm.delaySeconds || 60), reason: cleanReason }
+      : {};
+    setRebootConfirm({
+      open: false,
+      task: null,
+      reason: "",
+      delaySeconds: 60,
+      hostVerify: "",
+      error: "",
+    });
+    await dispatchTask(task, params);
+  }
+
+  async function handleSendWakeOnLan() {
+    if (!token || !machine?.id || wakeState.busy) return;
+    setWakeState({ busy: true, okText: "", errText: "" });
+    try {
+      const res = await rmmApi.wakeMachine(token, machine.id);
+      setWakeState({
+        busy: false,
+        okText: `Magic Packet enviado via ${res.probe_hostname} para ${res.target_mac}.`,
+        errText: "",
+      });
+      setFeedback({
+        type: "ok",
+        text: `Sinal Wake-on-LAN enviado por ${res.probe_hostname} para ${machine.hostname} (${res.target_mac}).`,
+      });
+    } catch (err) {
+      setWakeState({
+        busy: false,
+        okText: "",
+        errText: err.message || "Falha ao enviar sinal Wake-on-LAN.",
+      });
+    }
   }
 
   const canMoveMachine = units.length > 0 && Boolean(onUpdateLocation) && currentUser?.role !== "VIEWER";
@@ -4117,6 +4200,62 @@ export function DiagnosticDrawer({
                   </RemoteAccessCard>
                 )}
 
+                {isOffline && (
+                  <RemoteAccessCard data-machine-wol-card="true">
+                    <div className="ra-top">
+                      <span className="ra-title">
+                        <IconPower size={13} />
+                        <span>Ligar estação remotamente (Wake-on-LAN)</span>
+                      </span>
+                      <span
+                        className="ra-pill"
+                        style={{
+                          background: machine.mac_address
+                            ? "rgba(45, 106, 79, 0.12)"
+                            : "rgba(180, 83, 9, 0.12)",
+                          color: machine.mac_address ? "#1B4332" : "#B45309",
+                        }}
+                      >
+                        {machine.mac_address ? "MAC pronto" : "Sem MAC"}
+                      </span>
+                    </div>
+                    <div className="ra-meta">
+                      <span>
+                        MAC alvo: <span className="ra-id">{machine.mac_address || "—"}</span>
+                      </span>
+                      <span>Via estação online da unidade</span>
+                    </div>
+                    {wakeState.okText && (
+                      <div style={{ fontSize: "0.71rem", color: "#1B4332", fontWeight: 600 }}>
+                        {wakeState.okText}
+                      </div>
+                    )}
+                    {wakeState.errText && (
+                      <div className="ra-error">{wakeState.errText}</div>
+                    )}
+                    <div className="ra-actions">
+                      {currentUser?.role === "TECH_N1" || currentUser?.role === "ADMIN_N2" ? (
+                        <button
+                          type="button"
+                          className="ra-connect-btn"
+                          data-drawer-wol-btn="true"
+                          disabled={wakeState.busy || !machine.mac_address}
+                          onClick={handleSendWakeOnLan}
+                        >
+                          <IconPower size={13} />
+                          <span>
+                            {wakeState.busy ? "Enviando pacote..." : "Ligar estação (Wake-on-LAN)"}
+                          </span>
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: "0.69rem", color: theme.colors.textMuted }}>
+                          Somente Suporte N1 / Admin N2 pode ligar estações.
+                        </span>
+                      )}
+                    </div>
+                  </RemoteAccessCard>
+                )}
+
                 {effectivePolicy && (
                   <PolicySummaryCard data-machine-policy-card="true">
                     <div className="ps-top">
@@ -4715,13 +4854,31 @@ export function DiagnosticDrawer({
         </DiagnosticModalBackdrop>
       )}
 
-      {rebootConfirm.open && (
-        <DiagnosticModalBackdrop onClick={() => setRebootConfirm({ open: false, task: null })}>
+      {rebootConfirm.open && (() => {
+        const isShutdown = rebootConfirm.task?.code === "SHUTDOWN_WORKSTATION";
+        const isServerTarget = resolveMachineChassis(machine) === "SERVER";
+        const hasActiveUser =
+          machine.health_status !== "OFFLINE" &&
+          Boolean(machine.logged_user) &&
+          Number(machine.idle_seconds ?? 999) < 180;
+        const closeConfirm = () =>
+          setRebootConfirm({
+            open: false,
+            task: null,
+            reason: "",
+            delaySeconds: 60,
+            hostVerify: "",
+            error: "",
+          });
+
+        return (
+        <DiagnosticModalBackdrop onClick={closeConfirm}>
           <DiagnosticModalCard
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="Confirmar reinicialização da estação"
+            aria-label={isShutdown ? "Confirmar desligamento da estação" : "Confirmar reinicialização da estação"}
+            data-power-confirm-modal="true"
           >
             <ModalHead>
               <div className="mh-left">
@@ -4729,18 +4886,22 @@ export function DiagnosticDrawer({
                   <IconPower size={18} />
                 </ModalIconTile>
                 <div className="mh-copy">
-                  <h3>Reiniciar estação de trabalho</h3>
+                  <h3>
+                    {isShutdown
+                      ? "Desligar estação de trabalho"
+                      : "Reiniciar estação de trabalho"}
+                  </h3>
                   <div className="m-sub">
-                    <span>Ação de alto impacto</span>
+                    <span>Ação de alto impacto · Admin N2</span>
                     <span>·</span>
-                    <span>Requer confirmação</span>
+                    <span>Auditada</span>
                   </div>
                 </div>
               </div>
               <div className="mh-right">
                 <IconToolBtn
                   type="button"
-                  onClick={() => setRebootConfirm({ open: false, task: null })}
+                  onClick={closeConfirm}
                   aria-label="Fechar"
                 >
                   <IconClose size={15} />
@@ -4759,14 +4920,117 @@ export function DiagnosticDrawer({
               </div>
               <div className="ts-cell">
                 <span className="ts-k">Aviso na tela</span>
-                <span className="ts-v">30 segundos</span>
+                <span className="ts-v">
+                  {isShutdown ? `${rebootConfirm.delaySeconds} segundos` : "30 segundos"}
+                </span>
               </div>
             </TargetSummaryStrip>
 
-            <ModalNotice $tone="warning">
-              O Windows exibirá um aviso de 30 segundos para que o operador salve os documentos
-              abertos antes da reinicialização. A ordem será registrada na auditoria.
-            </ModalNotice>
+            {hasActiveUser && (
+              <ModalNotice $tone="warning" data-power-active-user-alert="true">
+                <strong>Atenção — estação em uso agora:</strong> o usuário{" "}
+                <span className="mono">{machine.logged_user}</span> está trabalhando neste
+                momento. Salve qualquer atendimento antes de continuar.
+              </ModalNotice>
+            )}
+
+            {isServerTarget && isShutdown && (
+              <ModalNotice $tone="warning" style={{ borderColor: "#C81E1E", color: "#991B1B", background: "rgba(200,30,30,0.08)" }}>
+                <strong>Proteção de Servidor ativa:</strong> esta máquina está classificada como{" "}
+                <strong>Servidor</strong>. Confirme digitando o hostname abaixo antes de desligar.
+              </ModalNotice>
+            )}
+
+            {isShutdown ? (
+              <div style={{ display: "grid", gap: 10 }}>
+                <label style={{ display: "grid", gap: 4, fontSize: "0.75rem", fontWeight: 600, color: theme.colors.textSecondary }}>
+                  Contagem regressiva na tela do Windows
+                  <select
+                    data-power-delay-select="true"
+                    value={rebootConfirm.delaySeconds}
+                    onChange={(e) =>
+                      setRebootConfirm((prev) => ({
+                        ...prev,
+                        delaySeconds: Number(e.target.value),
+                        error: "",
+                      }))
+                    }
+                    style={{
+                      height: 34,
+                      padding: "0 10px",
+                      borderRadius: 6,
+                      border: `1px solid ${theme.colors.borderStrong}`,
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    <option value={30}>30 segundos</option>
+                    <option value={60}>60 segundos (recomendado)</option>
+                    <option value={120}>120 segundos (2 minutos)</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "grid", gap: 4, fontSize: "0.75rem", fontWeight: 600, color: theme.colors.textSecondary }}>
+                  Motivo do desligamento (obrigatório para auditoria)
+                  <input
+                    type="text"
+                    data-power-reason-input="true"
+                    placeholder="Ex.: Manutenção preventiva, fim do expediente..."
+                    value={rebootConfirm.reason}
+                    onChange={(e) =>
+                      setRebootConfirm((prev) => ({
+                        ...prev,
+                        reason: e.target.value,
+                        error: "",
+                      }))
+                    }
+                    style={{
+                      height: 34,
+                      padding: "0 10px",
+                      borderRadius: 6,
+                      border: `1px solid ${theme.colors.borderStrong}`,
+                      fontSize: "0.8rem",
+                    }}
+                  />
+                </label>
+
+                {isServerTarget && (
+                  <label style={{ display: "grid", gap: 4, fontSize: "0.75rem", fontWeight: 600, color: "#991B1B" }}>
+                    Confirme digitando "{machine.hostname}"
+                    <input
+                      type="text"
+                      data-power-server-confirm="true"
+                      placeholder={machine.hostname}
+                      value={rebootConfirm.hostVerify}
+                      onChange={(e) =>
+                        setRebootConfirm((prev) => ({
+                          ...prev,
+                          hostVerify: e.target.value,
+                          error: "",
+                        }))
+                      }
+                      style={{
+                        height: 34,
+                        padding: "0 10px",
+                        borderRadius: 6,
+                        border: "1px solid rgba(200,30,30,0.45)",
+                        fontSize: "0.8rem",
+                      }}
+                    />
+                  </label>
+                )}
+
+                {rebootConfirm.error && (
+                  <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "#C81E1E" }}>
+                    {rebootConfirm.error}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <ModalNotice $tone="warning">
+                O Windows exibirá um aviso de 30 segundos para que o operador salve os documentos
+                abertos antes da reinicialização. A ordem será registrada na auditoria.
+              </ModalNotice>
+            )}
 
             <ModalFooterRow>
               <div className="mf-left">
@@ -4777,19 +5041,25 @@ export function DiagnosticDrawer({
               <div className="mf-right">
                 <ModalBtn
                   type="button"
-                  onClick={() => setRebootConfirm({ open: false, task: null })}
+                  onClick={closeConfirm}
                 >
                   Cancelar
                 </ModalBtn>
-                <ModalBtn type="button" $variant="danger" onClick={confirmReboot}>
+                <ModalBtn
+                  type="button"
+                  $variant="danger"
+                  data-power-confirm-btn="true"
+                  onClick={confirmReboot}
+                >
                   <IconPower size={13} />
-                  <span>Confirmar reinício</span>
+                  <span>{isShutdown ? "Confirmar desligamento" : "Confirmar reinício"}</span>
                 </ModalBtn>
               </div>
             </ModalFooterRow>
           </DiagnosticModalCard>
         </DiagnosticModalBackdrop>
-      )}
+        );
+      })()}
 
       {activeReport && (() => {
         const repMeta = getTaskMeta({

@@ -987,6 +987,8 @@ class RmmRepository {
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
       `INSERT IGNORE INTO health_alert_thresholds (id) VALUES (1)`,
+      // Ciclo #92: data pontual unica nas agendas de desligamento
+      `ALTER TABLE power_shutdown_schedules ADD COLUMN one_time_date DATE NULL DEFAULT NULL AFTER days_of_week`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -9549,11 +9551,11 @@ class RmmRepository {
       const [res] = await this.pool.execute(
         `INSERT INTO power_shutdown_schedules (
           name, scope_type, unit_id, sector_id, machine_id, is_enabled,
-          shutdown_time, days_of_week, action_type, warning_minutes,
+          shutdown_time, days_of_week, one_time_date, action_type, warning_minutes,
           allow_user_defer, defer_minutes, max_defers_per_day,
           skip_if_active_minutes, respect_unit_24h, schedule_hash,
           created_by, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           d.name,
           d.scope_type,
@@ -9563,6 +9565,7 @@ class RmmRepository {
           d.is_enabled ? 1 : 0,
           d.shutdown_time,
           d.days_of_week,
+          d.one_time_date || null,
           d.action_type,
           d.warning_minutes,
           d.allow_user_defer ? 1 : 0,
@@ -9627,7 +9630,7 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       await this.pool.execute(
         `UPDATE power_shutdown_schedules SET
-          name = ?, is_enabled = ?, shutdown_time = ?, days_of_week = ?,
+          name = ?, is_enabled = ?, shutdown_time = ?, days_of_week = ?, one_time_date = ?,
           action_type = ?, warning_minutes = ?, allow_user_defer = ?,
           defer_minutes = ?, max_defers_per_day = ?, skip_if_active_minutes = ?,
           respect_unit_24h = ?, schedule_hash = ?, updated_by = ?, updated_at = NOW()
@@ -9637,6 +9640,7 @@ class RmmRepository {
           merged.is_enabled ? 1 : 0,
           merged.shutdown_time,
           merged.days_of_week,
+          merged.one_time_date || null,
           merged.action_type,
           merged.warning_minutes,
           merged.allow_user_defer ? 1 : 0,
@@ -9657,6 +9661,7 @@ class RmmRepository {
           is_enabled: merged.is_enabled ? 1 : 0,
           shutdown_time: merged.shutdown_time,
           days_of_week: merged.days_of_week,
+          one_time_date: merged.one_time_date || null,
           action_type: merged.action_type,
           warning_minutes: merged.warning_minutes,
           allow_user_defer: merged.allow_user_defer ? 1 : 0,

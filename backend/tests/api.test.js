@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.16.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.17.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.16.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.17.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -5498,4 +5498,125 @@ test('47. Ciclo #91: usuário logado no Windows/AD (heartbeat, troca via polling
   const afterLogoff = await requestJson('GET', `/api/machines/${mId}/diagnostics`, { headers: adminHdr });
   assert.equal(afterLogoff.data.machine.logged_user, null);
   assert.equal(afterLogoff.data.machine.logged_user_display, null);
+});
+
+test('48. Ciclo #92: Desligamento sob demanda (ADMIN_N2), lote seguro, agenda pontual one_time_date e Wake-on-LAN', async () => {
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+
+  // Cria 1 estação normal online com usuário ativo, 1 normal online ociosa, 1 Servidor online e 1 PC offline com MAC
+  const enroll = async (uuid, token, payload) => {
+    const r = await requestJson('POST', '/api/heartbeat', {
+      headers: { 'X-Agent-Uuid': uuid, 'X-Agent-Token': token },
+      body: {
+        agent_uuid: uuid,
+        agent_token: token,
+        enrollment_key: env.agentEnrollmentKey,
+        agent_version: '2.17.0-native-exe',
+        unit_id: 1,
+        sector_id: 1,
+        ...payload,
+      },
+    });
+    assert.equal(r.status, 200);
+    return r.data.machine_id;
+  };
+
+  const activeUserId = await enroll('agt-c92-active', 'tok-c92-a', {
+    logged_user: 'vitor.franca',
+    inventory: { hostname: 'PC-C92-ATIVO', ip_address: '10.92.1.10', mac_address: 'AA:BB:CC:92:00:01', chassis_type: 'DESKTOP' },
+    metrics: { cpu_usage_pct: 15, ram_usage_pct: 40, disk_usage_pct: 30, idle_seconds: 10 },
+  });
+  const idlePcId = await enroll('agt-c92-idle', 'tok-c92-b', {
+    inventory: { hostname: 'PC-C92-OCIOSO', ip_address: '10.92.1.11', mac_address: 'AA:BB:CC:92:00:02', chassis_type: 'DESKTOP' },
+    metrics: { cpu_usage_pct: 5, ram_usage_pct: 30, disk_usage_pct: 30, idle_seconds: 900 },
+  });
+  const serverId = await enroll('agt-c92-srv', 'tok-c92-s', {
+    inventory: { hostname: 'SRV-C92-CORE', ip_address: '10.92.1.12', mac_address: 'AA:BB:CC:92:00:03', chassis_type: 'SERVER' },
+    metrics: { cpu_usage_pct: 20, ram_usage_pct: 50, disk_usage_pct: 40, idle_seconds: 900 },
+  });
+  const offlineTargetId = await enroll('agt-c92-off', 'tok-c92-o', {
+    inventory: { hostname: 'PC-C92-OFFLINE', ip_address: '10.92.1.25', mac_address: 'AA:BB:CC:92:00:99', chassis_type: 'DESKTOP' },
+    metrics: { cpu_usage_pct: 0, ram_usage_pct: 0, disk_usage_pct: 0 },
+  });
+  await repository.markMachineOfflineById(offlineTargetId);
+
+  // 1. SHUTDOWN_WORKSTATION restrito a ADMIN_N2 (TECH_N1 recebe 403)
+  const techShut = await requestJson('POST', '/api/command', {
+    headers: techHdr,
+    body: { machine_id: idlePcId, task_code: 'SHUTDOWN_WORKSTATION', parameters: { delay_seconds: 60 }, reason: 'Teste RBAC' },
+  });
+  assert.equal(techShut.status, 403);
+
+  const adminShut = await requestJson('POST', '/api/command', {
+    headers: adminHdr,
+    body: { machine_id: idlePcId, task_code: 'SHUTDOWN_WORKSTATION', parameters: { delay_seconds: 60, reason: 'Fim de expediente' } },
+  });
+  assert.equal(adminShut.status, 202);
+
+  // 2. Desligamento em lote (POST /api/power/bulk-shutdown): exige ADMIN_N2 e motivo; pula SRV e usuário ativo
+  const techBulk = await requestJson('POST', '/api/power/bulk-shutdown', {
+    headers: techHdr,
+    body: { scope_type: 'UNIT', unit_id: 1, reason: 'Manutenção elétrica' },
+  });
+  assert.equal(techBulk.status, 403);
+
+  const badBulk = await requestJson('POST', '/api/power/bulk-shutdown', {
+    headers: adminHdr,
+    body: { scope_type: 'UNIT', unit_id: 1, reason: '' },
+  });
+  assert.equal(badBulk.status, 400);
+
+  const okBulk = await requestJson('POST', '/api/power/bulk-shutdown', {
+    headers: adminHdr,
+    body: {
+      scope_type: 'UNIT',
+      unit_id: 1,
+      reason: 'Manutenção programada quadro elétrico',
+      delay_seconds: 60,
+      skip_active_users: true,
+      respect_unit_24h: false,
+    },
+  });
+  assert.equal(okBulk.status, 200);
+  assert.ok(okBulk.data.dispatched_machines.some((m) => Number(m.id) === Number(idlePcId)));
+  assert.equal(okBulk.data.dispatched_machines.some((m) => Number(m.id) === Number(serverId)), false);
+  assert.equal(okBulk.data.dispatched_machines.some((m) => Number(m.id) === Number(activeUserId)), false);
+  assert.ok(okBulk.data.skipped_reasons.server_protected >= 1);
+  assert.ok(okBulk.data.skipped_reasons.active_user >= 1);
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'BULK_SHUTDOWN_DISPATCHED'));
+
+  // 3. Agenda pontual com one_time_date (Migration #27)
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const schedRes = await requestJson('POST', '/api/power/schedules', {
+    headers: adminHdr,
+    body: {
+      name: 'Ponto Facultativo C92',
+      scope_type: 'MACHINE',
+      machine_id: idlePcId,
+      shutdown_time: '17:00',
+      one_time_date: todayStr,
+      respect_unit_24h: false,
+    },
+  });
+  assert.equal(schedRes.status, 201);
+  assert.equal(schedRes.data.schedule.one_time_date, todayStr);
+  const idleMachineObj = await repository.findMachineById(idlePcId);
+  const effSched = await repository.getEffectivePowerScheduleForMachine(idleMachineObj);
+  assert.equal(effSched.active, true);
+  assert.equal(effSched.schedule.one_time_date, todayStr);
+
+  // 4. Wake-on-LAN (POST /api/machines/:id/wake): escolhe sonda online na unidade e enfileira WAKE_ON_LAN
+  const wakeRes = await requestJson('POST', `/api/machines/${offlineTargetId}/wake`, {
+    headers: techHdr,
+  });
+  assert.equal(wakeRes.status, 200);
+  assert.equal(wakeRes.data.target_mac, 'AA:BB:CC:92:00:99');
+  assert.ok(wakeRes.data.probe_machine_id);
+  assert.notEqual(Number(wakeRes.data.probe_machine_id), Number(offlineTargetId));
+  assert.ok(repository.auditLogs.some((l) => l.action_type === 'WAKE_ON_LAN_DISPATCHED'));
+
+  await requestJson('DELETE', `/api/power/schedules/${schedRes.data.schedule.id}`, { headers: adminHdr });
 });

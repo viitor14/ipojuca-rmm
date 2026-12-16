@@ -676,6 +676,13 @@ export const rmmApi = {
   deletePowerShutdownSchedule(token, scheduleId) {
     return request(`/api/power/schedules/${scheduleId}`, { method: 'DELETE', token });
   },
+  // Ciclo #92 — Desligamento imediato em lote e Wake-on-LAN
+  bulkShutdownPower(token, payload) {
+    return request('/api/power/bulk-shutdown', { method: 'POST', token, body: payload });
+  },
+  wakeMachine(token, machineId) {
+    return request(`/api/machines/${machineId}/wake`, { method: 'POST', token });
+  },
   simulateAgentHeartbeat({ agentUuid, agentToken, inventory, metrics }) {
     return request('/api/heartbeat', {
       method: 'POST',

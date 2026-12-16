@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.16.0.0")]
-[assembly: AssemblyFileVersion("2.16.0.0")]
+[assembly: AssemblyVersion("2.17.0.0")]
+[assembly: AssemblyFileVersion("2.17.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.16.0-native-exe";
-        public const string DISPLAY_VERSION = "2.16.0";
+        public const string CURRENT_VERSION = "2.17.0-native-exe";
+        public const string DISPLAY_VERSION = "2.17.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -4758,6 +4758,12 @@ namespace IpojucaRMM
                 case "REBOOT_WORKSTATION":
                     return new TaskResult(true, ScheduleSafeReboot());
 
+                case "SHUTDOWN_WORKSTATION":
+                    return ScheduleSafeShutdown(parameters);
+
+                case "WAKE_ON_LAN":
+                    return SendWakeOnLanMagicPacket(parameters);
+
                 case "INSTALL_APPROVED_PRINTER":
                     return InstallApprovedPrinter(parameters, onTriggerHeartbeat);
 
@@ -5429,6 +5435,105 @@ namespace IpojucaRMM
             catch (Exception ex)
             {
                 return "Falha ao agendar reinicialização: " + ex.Message;
+            }
+        }
+
+        private static TaskResult ScheduleSafeShutdown(Dictionary<string, object> parameters)
+        {
+            try
+            {
+                int delaySeconds = 60;
+                if (parameters != null && parameters.ContainsKey("delay_seconds") && parameters["delay_seconds"] != null)
+                {
+                    int parsed;
+                    if (int.TryParse(Convert.ToString(parameters["delay_seconds"], CultureInfo.InvariantCulture), out parsed))
+                    {
+                        if (parsed < 30) parsed = 30;
+                        if (parsed > 300) parsed = 300;
+                        delaySeconds = parsed;
+                    }
+                }
+                string rawReason = parameters != null && parameters.ContainsKey("reason") && parameters["reason"] != null
+                    ? Convert.ToString(parameters["reason"])
+                    : "";
+                string safeReason = Regex.Replace(rawReason ?? "", "[\"'`$<>|;&\\r\\n\\t]", " ").Trim();
+                if (safeReason.Length > 100) safeReason = safeReason.Substring(0, 100).Trim();
+
+                string msg = "Desligamento solicitado pela Central de TI - Pulso RMM (" + delaySeconds + "s)" +
+                    (string.IsNullOrEmpty(safeReason) ? "" : " | Motivo: " + safeReason);
+                string shutdownExe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+                RunHiddenCommand(shutdownExe, "/s /t " + delaySeconds + " /f /c \"" + msg + "\"", 3000);
+                return new TaskResult(true, "Desligamento agendado para " + delaySeconds + "s em " + Environment.MachineName + " (aviso exibido na tela).");
+            }
+            catch (Exception ex)
+            {
+                return new TaskResult(false, "Falha ao agendar desligamento: " + ex.Message);
+            }
+        }
+
+        private static TaskResult SendWakeOnLanMagicPacket(Dictionary<string, object> parameters)
+        {
+            try
+            {
+                string rawMac = parameters != null && parameters.ContainsKey("target_mac") && parameters["target_mac"] != null
+                    ? Convert.ToString(parameters["target_mac"]).Trim().Replace("-", ":").ToUpperInvariant()
+                    : "";
+                if (!Regex.IsMatch(rawMac, @"^([0-9A-F]{2}:){5}[0-9A-F]{2}$"))
+                {
+                    return new TaskResult(false, "MAC inválido para Wake-on-LAN.");
+                }
+                string[] hexParts = rawMac.Split(':');
+                byte[] macBytes = new byte[6];
+                for (int i = 0; i < 6; i++)
+                {
+                    macBytes[i] = Convert.ToByte(hexParts[i], 16);
+                }
+
+                byte[] packet = new byte[102];
+                for (int i = 0; i < 6; i++) packet[i] = 0xFF;
+                for (int r = 0; r < 16; r++)
+                {
+                    Buffer.BlockCopy(macBytes, 0, packet, 6 + (r * 6), 6);
+                }
+
+                List<IPAddress> targets = new List<IPAddress> { IPAddress.Broadcast };
+                string targetIp = parameters != null && parameters.ContainsKey("target_ip") && parameters["target_ip"] != null
+                    ? Convert.ToString(parameters["target_ip"]).Trim()
+                    : "";
+                if (IsPrivateIpv4Strict(targetIp))
+                {
+                    string[] octs = targetIp.Split('.');
+                    if (octs.Length == 4)
+                    {
+                        IPAddress subnetBcast;
+                        if (IPAddress.TryParse(octs[0] + "." + octs[1] + "." + octs[2] + ".255", out subnetBcast))
+                        {
+                            targets.Add(subnetBcast);
+                        }
+                    }
+                }
+
+                int sentCount = 0;
+                using (UdpClient client = new UdpClient())
+                {
+                    client.EnableBroadcast = true;
+                    foreach (IPAddress bcast in targets)
+                    {
+                        client.Send(packet, packet.Length, new IPEndPoint(bcast, 9));
+                        client.Send(packet, packet.Length, new IPEndPoint(bcast, 7));
+                        sentCount += 2;
+                    }
+                }
+
+                return new TaskResult(
+                    true,
+                    "Magic Packet Wake-on-LAN (" + sentCount + " envios UDP) disparado por " +
+                    Environment.MachineName + " para MAC " + rawMac + "."
+                );
+            }
+            catch (Exception ex)
+            {
+                return new TaskResult(false, "Falha ao enviar Magic Packet Wake-on-LAN: " + ex.Message);
             }
         }
 
@@ -12523,6 +12628,7 @@ namespace IpojucaRMM
         public string Name = "";
         public string ShutdownTime = "18:30";
         public int[] DaysOfWeek = new int[] { 1, 2, 3, 4, 5 };
+        public string OneTimeDate = "";
         public string ActionType = "SHUTDOWN";
         public int WarningMinutes = 5;
         public bool AllowUserDefer = true;
@@ -12598,20 +12704,30 @@ namespace IpojucaRMM
             {
                 return false;
             }
-            int isoDay = MapDotNetDayToIso(localNow.DayOfWeek);
-            bool dayMatch = false;
-            if (sched.DaysOfWeek != null)
+            if (!string.IsNullOrEmpty(sched.OneTimeDate))
             {
-                for (int i = 0; i < sched.DaysOfWeek.Length; i++)
+                if (!string.Equals(todayKey, sched.OneTimeDate.Trim(), StringComparison.Ordinal))
                 {
-                    if (sched.DaysOfWeek[i] == isoDay)
-                    {
-                        dayMatch = true;
-                        break;
-                    }
+                    return false;
                 }
             }
-            if (!dayMatch) return false;
+            else
+            {
+                int isoDay = MapDotNetDayToIso(localNow.DayOfWeek);
+                bool dayMatch = false;
+                if (sched.DaysOfWeek != null)
+                {
+                    for (int i = 0; i < sched.DaysOfWeek.Length; i++)
+                    {
+                        if (sched.DaysOfWeek[i] == isoDay)
+                        {
+                            dayMatch = true;
+                            break;
+                        }
+                    }
+                }
+                if (!dayMatch) return false;
+            }
 
             int h, m;
             if (!ParseTimeHHMM(sched.ShutdownTime, out h, out m)) return false;
@@ -12861,6 +12977,11 @@ namespace IpojucaRMM
             else if (d.ContainsKey("id") && d["id"] != null) m.Id = Convert.ToInt32(d["id"], CultureInfo.InvariantCulture);
             if (d.ContainsKey("name") && d["name"] != null) m.Name = d["name"].ToString().Trim();
             if (d.ContainsKey("shutdown_time") && d["shutdown_time"] != null) m.ShutdownTime = d["shutdown_time"].ToString().Trim();
+            if (d.ContainsKey("one_time_date") && d["one_time_date"] != null)
+            {
+                string otd = d["one_time_date"].ToString().Trim();
+                if (otd.Length >= 10) m.OneTimeDate = otd.Substring(0, 10);
+            }
             if (d.ContainsKey("action_type") && d["action_type"] != null) m.ActionType = d["action_type"].ToString().Trim().ToUpperInvariant();
             if (d.ContainsKey("warning_minutes") && d["warning_minutes"] != null) m.WarningMinutes = Math.Max(1, Math.Min(30, Convert.ToInt32(d["warning_minutes"], CultureInfo.InvariantCulture)));
             if (d.ContainsKey("allow_user_defer") && d["allow_user_defer"] != null) m.AllowUserDefer = Convert.ToBoolean(d["allow_user_defer"]);

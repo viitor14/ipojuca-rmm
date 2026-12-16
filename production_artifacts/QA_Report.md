@@ -1687,3 +1687,39 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/InventoryView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security` + `@dba`):** **100% APROVADO (`47/47` + build limpo)**.
+
+---
+
+## Ciclo #92 — Desligamento Sob Demanda (`ADMIN_N2`), Proteções, Lote/Pontual e Wake-on-LAN (`v2.17.0-native-exe`) (`@lead` + `@pm` + `@security` + `@dba` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-16  
+**Ambiente:** Suíte automatizada backend (`48/48` testes, `fail 0`, `9,17s`), Compilador .NET 4 (`IpojucaRMM-Setup.exe` `v2.17.0.0`, `291.840 B`, SHA-256 `afd45ae51e9ebe84a3a6d7d574225d8de77cfd027a608cda788d5d023eafcf46`), Build produção Vite (`692` módulos, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-258` a `CA-265`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-258** | `SHUTDOWN_WORKSTATION` restrito a `ADMIN_N2` no catálogo (`403` para `TECH_N1`/`VIEWER`), aceita `delay_seconds` (`30..300`) e registra motivo na auditoria | Teste #48 (`api.test.js`) | `TECH_N1` recebeu `403`; `ADMIN_N2` recebeu `202` com auditoria registrada | **APROVADO** |
+| **CA-259** | Modal no `DiagnosticDrawer` alerta quando usuário está ativo agora (`logged_user` + `idle_seconds < 180`), exige motivo e exige digitar hostname para `SERVER` | Revisão `DiagnosticDrawer.jsx` + `vite build` | Banner âmbar + trava de hostname `SERVER` integrados ao modal | **APROVADO** |
+| **CA-260** | `POST /api/power/bulk-shutdown` (`ADMIN_N2`) exige motivo (`400` vazio), pula `SERVER`, unidades 24h e usuários ativos (quando habilitado), e audita `BULK_SHUTDOWN_DISPATCHED` | Teste #48 (`api.test.js`) | Apenas `PC-C92-OCIOSO` recebeu ordem; `PC-C92-ATIVO` e `SRV-C92-CORE` foram poupados | **APROVADO** |
+| **CA-261** | Migration `27_power_schedule_one_time_date.sql` adiciona `one_time_date DATE NULL` de forma idempotente; agendas pontuais são validadas e sincronizadas | Revisão SQL UTF-8 LF + Teste #48 | Agenda pontual criada (`201`) e retornada em `getEffectivePowerScheduleForMachine` | **APROVADO** |
+| **CA-262** | `POST /api/machines/:id/wake` (`TECH_N1`/`ADMIN_N2`) valida MAC, escolhe sonda online da unidade, enfileira `WAKE_ON_LAN` HMAC e audita `WAKE_ON_LAN_DISPATCHED` | Teste #48 (`api.test.js`) | `200`, `target_mac: "AA:BB:CC:92:00:99"`, sonda selecionada automaticamente | **APROVADO** |
+| **CA-263** | Agente Windows `v2.17.0-native-exe` implementa `SHUTDOWN_WORKSTATION`, `WAKE_ON_LAN` (Magic Packet UDP 102B portas `9`/`7`) e `one_time_date` no `PowerShutdownManager` | Compilação `.NET 4 csc.exe` | Binário compilado (`291.840 B`, `FileVersion=2.17.0.0`, zero erros) | **APROVADO** |
+| **CA-264** | `PowerSchedulesSection.jsx` inclui alternador Semanal/Data única e card de Desligamento Imediato em Lote; `DiagnosticDrawer.jsx` inclui cartão Wake-on-LAN para offline | Build Vite (`692` módulos) | Build limpo sem erros nem avisos de importação | **APROVADO** |
+| **CA-265** | Zero regressão nos 48 testes backend, build Vite limpo e `SECRET_SCAN_HITS = 0` | `npm --prefix backend test` (`48/48 PASS`) + `vite build` + scan | **48/48 PASS**, `SECRET_SCAN_HITS = 0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/27_power_schedule_one_time_date.sql`
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/config/taskCatalog.js`
+- `backend/src/services/powerSchedules.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `agent/native/IpojucaAgent.cs`
+- `backend/public/IpojucaRMM-Setup.exe`
+- `frontend/src/services/api.js`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/PowerSchedulesSection.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security` + `@dba`):** **100% APROVADO (`48/48` + build limpo)**.

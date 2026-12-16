@@ -29,12 +29,41 @@ function parseDaysList(raw) {
   return uniq.length > 0 ? uniq : [1, 2, 3, 4, 5];
 }
 
+function getLocalDateKey(timezone = 'America/Recife') {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || 'America/Recife',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function normalizeOneTimeDate(raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '') return null;
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return raw.toISOString().slice(0, 10);
+  }
+  const str = String(raw).trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
+  const parsed = new Date(`${str}T12:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== str) {
+    return null;
+  }
+  return str;
+}
+
 function computeScheduleHash(sched = {}) {
   const canonical = JSON.stringify({
     id: Number(sched.id || 0),
     is_enabled: Boolean(Number(sched.is_enabled ?? 1)),
     shutdown_time: String(sched.shutdown_time || '18:30'),
     days_of_week: String(sched.days_of_week || '1,2,3,4,5'),
+    one_time_date: normalizeOneTimeDate(sched.one_time_date) || null,
     action_type: String(sched.action_type || 'SHUTDOWN'),
     warning_minutes: Number(sched.warning_minutes ?? 5),
     allow_user_defer: Boolean(Number(sched.allow_user_defer ?? 1)),
@@ -100,6 +129,23 @@ function validateShutdownSchedulePayload(body = {}, { isUpdate = false } = {}) {
 
   if (!isUpdate || body.days_of_week !== undefined) {
     out.days_of_week = parseDaysList(body.days_of_week).join(',');
+  }
+
+  if (body.one_time_date !== undefined) {
+    if (body.one_time_date === null || String(body.one_time_date).trim() === '') {
+      out.one_time_date = null;
+    } else {
+      const normalizedDate = normalizeOneTimeDate(body.one_time_date);
+      if (!normalizedDate) {
+        return {
+          valid: false,
+          error: 'Data pontual inválida (use formato YYYY-MM-DD).',
+        };
+      }
+      out.one_time_date = normalizedDate;
+    }
+  } else if (!isUpdate) {
+    out.one_time_date = null;
   }
 
   if (!isUpdate || body.action_type !== undefined) {
@@ -172,6 +218,7 @@ function normalizeStoredSchedule(row) {
     is_enabled: Boolean(Number(row.is_enabled ?? 1)),
     shutdown_time: String(row.shutdown_time || '18:30'),
     days_of_week: String(row.days_of_week || '1,2,3,4,5'),
+    one_time_date: normalizeOneTimeDate(row.one_time_date) || null,
     action_type: String(row.action_type || 'SHUTDOWN').toUpperCase(),
     warning_minutes: Number(row.warning_minutes ?? 5),
     allow_user_defer: Boolean(Number(row.allow_user_defer ?? 1)),
@@ -199,7 +246,13 @@ function resolveEffectiveShutdownScheduleForMachine(
 ) {
   if (!machine) return { active: false, blocked_reason: null, schedule: null, schedule_hash: 'none' };
 
-  const activeList = schedules.filter((s) => Boolean(Number(s.is_enabled ?? 1)));
+  const todayKey = getLocalDateKey(timezone);
+  const activeList = schedules.filter((s) => {
+    if (!Boolean(Number(s.is_enabled ?? 1))) return false;
+    const otd = normalizeOneTimeDate(s.one_time_date);
+    if (otd && otd < todayKey) return false;
+    return true;
+  });
   if (activeList.length === 0) {
     return { active: false, blocked_reason: null, schedule: null, schedule_hash: 'none' };
   }
@@ -239,6 +292,7 @@ function resolveEffectiveShutdownScheduleForMachine(
     scope_type: match.scope_type,
     shutdown_time: match.shutdown_time,
     days_of_week: match.days_of_week,
+    one_time_date: normalizeOneTimeDate(match.one_time_date) || null,
     action_type: match.action_type,
     warning_minutes: Number(match.warning_minutes ?? 5),
     allow_user_defer: Boolean(Number(match.allow_user_defer ?? 1)),
