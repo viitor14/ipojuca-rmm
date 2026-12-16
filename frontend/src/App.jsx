@@ -2211,27 +2211,41 @@ function DashboardApp() {
     setSceneLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const loadAllData = useCallback(async (token, unitId, machineId) => {
+  const unitsRefreshTimerRef = useRef(null);
+  const diagReqIdRef = useRef(0);
+  const lastHeavySyncAtRef = useRef(0);
+
+  const scheduleUnitsRefresh = useCallback((token) => {
+    if (!token) return;
+    if (unitsRefreshTimerRef.current) clearTimeout(unitsRefreshTimerRef.current);
+    unitsRefreshTimerRef.current = setTimeout(() => {
+      unitsRefreshTimerRef.current = null;
+      rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+    }, 2500);
+  }, []);
+
+  const loadAllData = useCallback(async (token, unitId, machineId, { forceHeavy = false } = {}) => {
     try {
+      const shouldHeavy = forceHeavy || Date.now() - lastHeavySyncAtRef.current >= 60000;
       const [unitsRes, machinesRes, catalogRes, alertsRes, netDevRes, energyRes, thresholdsRes, hwChangesRes] = await Promise.all([
         rmmApi.getUnits(token),
         rmmApi.getMachines(token),
-        rmmApi.getTaskCatalog(token),
+        shouldHeavy ? rmmApi.getTaskCatalog(token) : Promise.resolve(null),
         rmmApi.getAlerts(token),
         rmmApi.getNetworkDevices(token).catch(() => ({ devices: [], open_alerts: [] })),
-        rmmApi.getEnergyOverview(token, { days: 30 }).catch(() => null),
-        rmmApi.getHealthThresholds(token).catch(() => null),
+        shouldHeavy ? rmmApi.getEnergyOverview(token, { days: 30 }).catch(() => null) : Promise.resolve(null),
+        shouldHeavy ? rmmApi.getHealthThresholds(token).catch(() => null) : Promise.resolve(null),
         authRoleRef.current === 'ADMIN_N2'
           ? rmmApi.getInventoryChanges(token, { category: 'HARDWARE', limit: 200 }).catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (shouldHeavy) {
+        lastHeavySyncAtRef.current = Date.now();
+      }
       const loadedAll = machinesRes.machines || [];
-      const loadedUnitMachines = loadedAll.filter(
-        (m) => Number(m.unit_id) === Number(unitId)
-      );
       setUnits(unitsRes.units || []);
       setAllMachines(loadedAll);
-      setTaskCatalog(catalogRes.tasks || []);
+      if (catalogRes?.tasks) setTaskCatalog(catalogRes.tasks);
       setAlerts(alertsRes.alerts || []);
       setNetworkDevices(netDevRes.devices || []);
       setNetworkAlerts(netDevRes.open_alerts || []);
@@ -2252,23 +2266,6 @@ function DashboardApp() {
         const eMap = {};
         for (const u of energyRes.by_unit) eMap[Number(u.unit_id)] = u;
         setEnergyByUnit(eMap);
-      }
-
-      const targetId =
-        machineId && loadedUnitMachines.some((m) => m.id === Number(machineId))
-          ? machineId
-          : loadedUnitMachines[0]?.id || null;
-
-      if (targetId) {
-        const [diagRes, msgRes] = await Promise.all([
-          rmmApi.getMachineDiagnostics(token, targetId),
-          rmmApi.getMachineMessages(token, targetId).catch(() => ({ messages: [] })),
-        ]);
-        setDiagnostics(diagRes);
-        setChatMessages(msgRes.messages || []);
-      } else {
-        setDiagnostics(null);
-        setChatMessages([]);
       }
     } catch (err) {
       if (err?.status === 401) {
@@ -2325,12 +2322,12 @@ function DashboardApp() {
           return prev;
         });
 
-        rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+        scheduleUnitsRefresh(token);
       },
       onMachineDeleted: ({ id }) => {
         setAllMachines((prev) => prev.filter((m) => m.id !== Number(id)));
         setDiagnostics((prev) => (prev?.machine?.id === Number(id) ? null : prev));
-        rmmApi.getUnits(token).then((uRes) => setUnits(uRes.units || [])).catch(() => {});
+        scheduleUnitsRefresh(token);
       },
       onMachineSoftwareUpdated: (ev) => {
         setSoftwareSyncNonce((n) => n + 1);
@@ -2598,18 +2595,24 @@ function DashboardApp() {
     });
 
     return () => {
+      if (unitsRefreshTimerRef.current) {
+        clearTimeout(unitsRefreshTimerRef.current);
+        unitsRefreshTimerRef.current = null;
+      }
       activeSocket.close();
     };
-  }, [auth.token]);
+  }, [auth.token, scheduleUnitsRefresh]);
 
   useEffect(() => {
     if (!auth.token) return;
-    loadAllData(auth.token, selectedUnitId, selectedMachineId).catch(() => {});
+    lastHeavySyncAtRef.current = 0;
+    loadAllData(auth.token, selectedUnitIdRef.current, selectedMachineIdRef.current, { forceHeavy: true }).catch(() => {});
     const syncTimer = setInterval(() => {
-      loadAllData(auth.token, selectedUnitId, selectedMachineId).catch(() => {});
-    }, 12000);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadAllData(auth.token, selectedUnitIdRef.current, selectedMachineIdRef.current).catch(() => {});
+    }, 30000);
     return () => clearInterval(syncTimer);
-  }, [auth.token, selectedUnitId, selectedMachineId, loadAllData]);
+  }, [auth.token, loadAllData]);
 
   useEffect(() => {
     if (units.length > 0 && !units.some((u) => u.id === Number(selectedUnitId))) {
@@ -2666,6 +2669,40 @@ function DashboardApp() {
     () => (activeUnit?.sectors || []).find((s) => s.id === Number(selectedSectorId)) || null,
     [activeUnit, selectedSectorId]
   );
+
+  // Troca instantânea no Inspetor Lateral sem disparar recarga global da frota
+  useEffect(() => {
+    const targetId = selectedMachine?.id ? Number(selectedMachine.id) : null;
+    if (!auth.token || !targetId) {
+      setDiagnostics(null);
+      setChatMessages([]);
+      return;
+    }
+
+    // Resposta visual imediata (0 ms) com os metadados já carregados na memória da unidade
+    setDiagnostics((prev) => {
+      if (prev?.machine && Number(prev.machine.id) === targetId) return prev;
+      setChatMessages([]);
+      return {
+        machine: selectedMachine,
+        telemetry: [],
+        alerts: [],
+        tasks: [],
+      };
+    });
+
+    const reqId = ++diagReqIdRef.current;
+    Promise.all([
+      rmmApi.getMachineDiagnostics(auth.token, targetId),
+      rmmApi.getMachineMessages(auth.token, targetId).catch(() => ({ messages: [] })),
+    ])
+      .then(([diagRes, msgRes]) => {
+        if (diagReqIdRef.current !== reqId) return;
+        setDiagnostics(diagRes);
+        setChatMessages(msgRes.messages || []);
+      })
+      .catch(() => {});
+  }, [auth.token, selectedMachine?.id]);
 
   const seenAlertsStorageKey = auth.user?.id
     ? `rmm.seenAlertKeys.${auth.user.id}`

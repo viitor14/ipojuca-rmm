@@ -484,6 +484,8 @@ class RmmRepository {
     this._transcodeQueued = new Set();
     this._transcodeActiveUuid = null;
     this._transcodeChain = Promise.resolve();
+    this._lastStaleSweepAt = 0;
+    this._energyOverviewCache = new Map();
     this.resetMemoryStore();
   }
 
@@ -648,7 +650,7 @@ class RmmRepository {
         database: env.db.database,
         charset: 'utf8mb4',
         waitForConnections: true,
-        connectionLimit: 10,
+        connectionLimit: 25,
         connectTimeout: 2500,
       });
       await pool.query('SELECT 1');
@@ -2521,18 +2523,20 @@ class RmmRepository {
     const { agent_token_hash, ...safeMachine } = machine;
 
     if (this.mode === 'mysql') {
-      const [telemetry] = await this.pool.execute(
-        'SELECT * FROM telemetry_history WHERE machine_id = ? ORDER BY recorded_at DESC LIMIT 25',
-        [machine.id]
-      );
-      const [alerts] = await this.pool.execute(
-        'SELECT * FROM alerts WHERE machine_id = ? ORDER BY triggered_at DESC LIMIT 20',
-        [machine.id]
-      );
-      const [tasks] = await this.pool.execute(
-        'SELECT * FROM remote_tasks WHERE machine_id = ? ORDER BY issued_at DESC LIMIT 20',
-        [machine.id]
-      );
+      const [[telemetry], [alerts], [tasks]] = await Promise.all([
+        this.pool.execute(
+          'SELECT * FROM telemetry_history WHERE machine_id = ? ORDER BY recorded_at DESC LIMIT 25',
+          [machine.id]
+        ),
+        this.pool.execute(
+          'SELECT * FROM alerts WHERE machine_id = ? ORDER BY triggered_at DESC LIMIT 20',
+          [machine.id]
+        ),
+        this.pool.execute(
+          'SELECT * FROM remote_tasks WHERE machine_id = ? ORDER BY issued_at DESC LIMIT 20',
+          [machine.id]
+        ),
+      ]);
       return { machine: safeMachine, telemetry, alerts, tasks };
     }
 
@@ -3822,6 +3826,13 @@ class RmmRepository {
     const transitioned = [];
 
     if (this.mode === 'mysql') {
+      if (thresholdSeconds === env.offlineThresholdSeconds) {
+        const nowMs = Date.now();
+        if (nowMs - (this._lastStaleSweepAt || 0) < 5000) {
+          return [];
+        }
+        this._lastStaleSweepAt = nowMs;
+      }
       const [staleRows] = await this.pool.execute(
         `SELECT * FROM machines WHERE health_status != 'OFFLINE' AND TIMESTAMPDIFF(SECOND, last_seen_at, NOW()) > ?`,
         [thresholdSeconds]
@@ -8619,6 +8630,7 @@ class RmmRepository {
       this.energySettings = { ...merged };
     }
 
+    this._energyOverviewCache?.clear();
     return this.getEnergySettings();
   }
 
@@ -8674,6 +8686,7 @@ class RmmRepository {
       this.unitEnergySettings.set(uid, next);
     }
 
+    this._energyOverviewCache?.clear();
     return next;
   }
 
@@ -8984,6 +8997,13 @@ class RmmRepository {
       ? String(assetScope || 'ALL').toUpperCase()
       : 'ALL';
     const filterUnitId = unitId ? Number(unitId) : null;
+    const cacheKey = `${safeDays}|${filterUnitId || 'ALL'}|${scope}`;
+    if (this.mode === 'mysql' && this._energyOverviewCache) {
+      const hit = this._energyOverviewCache.get(cacheKey);
+      if (hit && Date.now() - hit.at < 15000) {
+        return hit.data;
+      }
+    }
     const now = new Date();
     const sinceDate = new Date(now.getTime() - safeDays * 24 * 3600 * 1000);
 
@@ -9428,7 +9448,7 @@ class RmmRepository {
       )
       .slice(0, 60);
 
-    return {
+    const result = {
       days: safeDays,
       asset_scope: scope,
       generated_at: now.toISOString(),
@@ -9469,6 +9489,15 @@ class RmmRepository {
       top_consumers: topConsumers,
       time_series: timeSeries,
     };
+
+    if (this.mode === 'mysql' && this._energyOverviewCache) {
+      if (this._energyOverviewCache.size > 30) {
+        this._energyOverviewCache.clear();
+      }
+      this._energyOverviewCache.set(cacheKey, { at: Date.now(), data: result });
+    }
+
+    return result;
   }
 
   async getMachineEnergyDetail(machineId, days = 30) {
