@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #93 — 2026-12-16)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #94 — 2026-12-16)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #93 — Alertas Patrimoniais de Alteração de Hardware (`ADMIN_N2`), Separação por Categorias (`MEMORY`, `STORAGE`, `CPU`, `IDENTITY`, `NETWORK`, `SYSTEM`) e Badge Real de Não Lidas + Ciclo #92 Desligamento Sob Demanda (`v2.17.0`–`v2.18.0-native-exe`) + Ciclo #91 Usuário Logado Windows/AD publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #94 — Roteamento de Sonda Local por Sub-rede `/24`, Escolha do PC Sonda na Varredura LAN e Coleta Universal de Toner SNMP v2c/v1 + IPP + HP/Brother HTTP (`v2.19.0-native-exe` OTA) + Relatório PDF de Impressões no Inventário + Ciclo #93 Alertas Patrimoniais de Hardware publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -29,9 +29,9 @@
      - Todos os endpoints de agente (`/api/agent/pending`, `/api/agent/task-result`, `/api/agent/disconnect`, `/api/agent/message`) protegidos por `requireAgentAuth` (`X-Agent-Uuid` + `X-Agent-Token` SHA-256 `timingSafeEqual` + `!is_revoked`) e validação de propriedade da tarefa (`machine_id`).
      - Fim da simulação falsa em `POST /api/command`: quando o agente não responde dentro do timeout, a tarefa permanece honestamente como `DISPATCHED` (`delivery_mode: "queued_for_agent"`) até confirmação real ou expiração automática (`EXPIRED`).
      - Chat bidirecional persistido em banco (`machine_messages`), envio restrito a `TECH_N1`/`ADMIN_N2`, alerta automático de inatividade `>24h` (`INACTIVITY_24H`) e auditoria completa em realocação/exclusão de máquinas, mensagens e desconexões.
-3. **Agente Windows Nativo Oficial (`v2.18.0-native-exe` pronto e versionado — Desligamento Sob Demanda, Agenda Pontual & Novo Aviso Editorial + Usuário Logado WTS/AD + Inventário de Softwares Instalados HKLM/HKU + Gravação Fluida MP4 H.264 8 FPS + Cursor Real + Desligamento Automático + Telemetria Energética + Resiliência DHCP + Impressões + Sonda Local + IPv4 Real + OFFLINE 45s + RustDesk + Bloqueio):**
+3. **Agente Windows Nativo Oficial (`v2.19.0-native-exe` pronto e versionado — Coleta Universal de Toner SNMP v2c/v1 + Unidade Percentual RFC 3805 + IPP + HP/Brother HTTP + Desligamento Sob Demanda, Agenda Pontual & Novo Aviso Editorial + Usuário Logado WTS/AD + Inventário de Softwares Instalados HKLM/HKU + Gravação Fluida MP4 H.264 8 FPS + Cursor Real + Desligamento Automático + Telemetria Energética + Resiliência DHCP + Impressões + Sonda Local + IPv4 Real + OFFLINE 45s + RustDesk + Bloqueio):**
    - Código-fonte oficial: `agent/native/IpojucaAgent.cs` (`.NET Framework 4.x`, zero dependências externas — compila com `/r:System.ServiceProcess.dll /r:System.Core.dll /r:System.Security.dll /r:System.Management.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xml.dll`).
-   - Binário único versionado: `backend/public/IpojucaRMM-Setup.exe` (`294.400 B`, FileVersion `2.18.0.0`, Product `PulsoRMMService`, SHA-256 `0b5af15f44efdb825ed257e7b4e9abc285e9201be5586777e453c0dd86c869c7`, servido via `GET /api/agent/download` autenticado).
+   - Binário único versionado: `backend/public/IpojucaRMM-Setup.exe` (`298.496 B`, FileVersion `2.19.0.0`, Product `PulsoRMMService`, SHA-256 `15c2c844d8d99e6b22a825ab0b2586b061507cc4c03f881af9cc14ea3812a5bc`, servido via `GET /api/agent/download` autenticado).
    - Evoluções do **Ciclo #92 (`v2.17.0`–`v2.18.0`):**
      - **Design Editorial do Aviso de Desligamento (`PowerShutdownWarningForm` `v2.18.0`):** janela sem borda clássica com sombra sutil, cabeçalho leve (`PulsoGraphics.DrawBrandMark` + `PulsoStatusPill`), margens iguais de 24px, cartão de contagem com barra de progresso ao vivo e botões arredondados `PulsoButton` com estados de hover/press.
      - **Desligamento Sob Demanda (`SHUTDOWN_WORKSTATION`), Agenda Pontual (`one_time_date`) & Wake-on-LAN (`WAKE_ON_LAN`):** suporte nativo a desligamento controlado (`shutdown.exe /s /t <30..300> /f`) com motivo sanitizado, envio de Magic Packet UDP (102 bytes nas portas `9` e `7`, broadcast global + `/24`) por estação online da unidade para religar estações offline, e avaliação de agendas pontuais por data única (`yyyy-MM-dd`).
@@ -84,10 +84,10 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #93 — Alertas Patrimoniais de Hardware & Categorias; Ciclo #92 — `v2.18.0`):**
-   - `npm --prefix backend test`: **49/49 aprovados** (`fail 0`, `8,65s`), incluindo Teste #49 (`classifyInventoryChange`, alerta patrimonial `HARDWARE_CHANGE` `CRITICAL`/`WARNING`, preservação contra auto-resolução e contadores por categoria em `/api/inventory/changes`).
-   - `npm --prefix frontend run build`: **APROVADO** (`692` módulos, `SECRET_SCAN_HITS = 0`).
-   - `IpojucaRMM-Setup.exe` (`v2.18.0.0`, `294.400 B`, `SHA-256 0b5af15f44efdb825ed257e7b4e9abc285e9201be5586777e453c0dd86c869c7`): compilado limpo em `.NET Framework 4`.
+6. **Qualidade & Segurança Verificados (Ciclo #94 — Sonda Multi-Sub-rede & Toner Universal `v2.19.0`; Ciclo #93 — Hardware):**
+   - `npm --prefix backend test`: **50/50 aprovados** (`fail 0`, `8,72s`), incluindo Teste #50 (roteamento automático de sondagem por sub-rede `/24` + varredura LAN direcionada por `probe_machine_id`).
+   - `npm --prefix frontend run build`: **APROVADO** (`693` módulos, `SECRET_SCAN_HITS = 0`).
+   - `IpojucaRMM-Setup.exe` (`v2.19.0.0`, `298.496 B`, `SHA-256 15c2c844d8d99e6b22a825ab0b2586b061507cc4c03f881af9cc14ea3812a5bc`): `--test-probe` = `PROBE_SELFTEST_OK`.
 
 ---
 

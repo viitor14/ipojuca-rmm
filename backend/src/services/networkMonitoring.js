@@ -409,6 +409,13 @@ function isProbeCapableVersion(version) {
   return pat >= tPat;
 }
 
+function getIpv4Subnet24(ip) {
+  if (!isPrivateIpv4Strict(ip)) return null;
+  const parts = String(ip).trim().split('.');
+  if (parts.length !== 4) return null;
+  return `${parts[0]}.${parts[1]}.${parts[2]}`;
+}
+
 /**
  * Eleição determinística da Sonda Local de uma unidade (@lead):
  * 1. Se modo PINNED e preferred_machine_id está ONLINE (e não revogada), elege ela.
@@ -468,6 +475,34 @@ function resolveUnitProbeMachine(unitMachines = [], probeSetting = null) {
     capable: isProbeCapableVersion(elected.agent_version),
     online_candidates: onlineCandidates.length,
   };
+}
+
+/**
+ * Roteamento multi-sub-rede (@lead):
+ * Quando uma unidade possui estações em sub-redes diferentes (ex.: 10.200.x vs 192.168.x),
+ * prioriza automaticamente uma estação ONLINE que esteja na mesma sub-rede /24 do ativo
+ * monitorado, evitando falsos OFFLINE em impressoras isoladas em outra rede interna.
+ */
+function resolveProbeMachineForDevice(unitMachines = [], probeSetting = null, device = null) {
+  const onlineCandidates = (unitMachines || []).filter(
+    (m) =>
+      m &&
+      !m.is_revoked &&
+      String(m.health_status || '').toUpperCase() !== 'OFFLINE'
+  );
+  if (onlineCandidates.length === 0) {
+    return resolveUnitProbeMachine(unitMachines, probeSetting);
+  }
+  const devSubnet = getIpv4Subnet24(device?.ip_address);
+  if (devSubnet) {
+    const sameSubnet = onlineCandidates.filter(
+      (m) => getIpv4Subnet24(m.ip_address) === devSubnet
+    );
+    if (sameSubnet.length > 0) {
+      return resolveUnitProbeMachine(sameSubnet, probeSetting);
+    }
+  }
+  return resolveUnitProbeMachine(unitMachines, probeSetting);
 }
 
 function sanitizeProbeMetrics(rawMetrics = {}) {
@@ -895,7 +930,9 @@ module.exports = {
   validateDevicePayload,
   validateUnitProbeSettings,
   isProbeCapableVersion,
+  getIpv4Subnet24,
   resolveUnitProbeMachine,
+  resolveProbeMachineForDevice,
   sanitizeProbeMetrics,
   evaluateNetworkDeviceProbe,
   sanitizeNetworkDevice,

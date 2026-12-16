@@ -1753,3 +1753,32 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/InventoryView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security`):** **100% APROVADO (`49/49` + build limpo)**.
+
+---
+
+## Ciclo #94 — Sonda Local Multi-Sub-rede (`/24`), Seleção de Sonda na Varredura & Coleta Universal de Toner (`v2.19.0-native-exe`) (`@lead` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-16  
+**Ambiente:** Suíte automatizada backend (`50/50` testes, `fail 0`, `8,72s`), Compilador .NET 4 (`IpojucaRMM-Setup.exe` `v2.19.0.0`, `298.496 B`, SHA-256 `15c2c844d8d99e6b22a825ab0b2586b061507cc4c03f881af9cc14ea3812a5bc`, `--test-probe` = `PROBE_SELFTEST_OK`), Build produção Vite (`693` módulos em `7,38s`, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-273` a `CA-278`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-273** | [networkMonitoring.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/services/networkMonitoring.js) expõe `getIpv4Subnet24` e `resolveProbeMachineForDevice`, direcionando cada ativo de rede para uma estação ONLINE na mesma sub-rede `/24` quando disponível | Teste #50 (`api.test.js`) | Switch `10.200.33.1` direcionado para `PC-REDE-A` (`10.200.33.10`) e Impressora `192.168.60.55` para `PC-REDE-B` (`192.168.60.20`) na mesma unidade | **APROVADO** |
+| **CA-274** | `POST /api/network/units/:unitId/discover` aceita `probe_machine_id` opcional, valida pertencimento/status ONLINE e entrega o `network_discovery_job` exclusivamente ao PC selecionado | Teste #50 (`api.test.js`) | `POST` com `probe_machine_id` de `PC-REDE-B` entregou `network_discovery_job` somente no polling de `PC-REDE-B` (`null` em `PC-REDE-A`) | **APROVADO** |
+| **CA-275** | Modal de descoberta LAN em [NetworkDevicesView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/NetworkDevicesView.jsx) inclui seletor **Computador Sonda (Sub-rede)** listando estações ONLINE e sua respectiva sub-rede `/24` | Revisão `NetworkDevicesView.jsx` + `vite build` | Seletor integrado com modo `Automático` e candidatos online reais da unidade | **APROVADO** |
+| **CA-276** | Agente `v2.19.0-native-exe` inclui fallback automático SNMP v2c → v1, suporte a unidade `percent(19)` (`1.3.6.1.2.1.43.11.1.1.7`), suprimentos sem descrição, IPP expandido (`/ipp/printer`, `/printers/lp1`) e fallback HTTP HP/Brother XML/HTML | `--test-probe` em [IpojucaAgent.cs](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/agent/native/IpojucaAgent.cs) | `PROBE_SELFTEST_OK` (`exit 0`) validando unidade `19` (`ComputeSupplyPercent(68, -2, 19) == 68`) e `ParseHpConsumableXml` (`74%`) | **APROVADO** |
+| **CA-277** | `LATEST_AGENT_VERSION` atualizado para `2.19.0-native-exe` em [api.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/routes/api.js) disparando atualização OTA silenciosa automática para estações ativas | Compilação `.NET 4 csc.exe` + Teste #8 (`api.test.js`) | Executável `298.496 B` assinado por SHA-256 em `/api/agent/version` | **APROVADO** |
+| **CA-278** | Zero regressão nos 50 testes backend, build Vite limpo e `SECRET_SCAN_HITS = 0` | `npm --prefix backend test` (`50/50 PASS`) + `npm --prefix frontend run build` + `Select-String` | **50/50 PASS**, `SECRET_SCAN_HITS = 0` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `backend/src/services/networkMonitoring.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/components/NetworkDevicesView.jsx`
+- `agent/native/IpojucaAgent.cs`
+- `backend/public/IpojucaRMM-Setup.exe`
+
+**Parecer do Gate de Qualidade (`@qa` + `@lead` + `@engineer`):** **100% APROVADO (`50/50` + agente compilado + build limpo)**.

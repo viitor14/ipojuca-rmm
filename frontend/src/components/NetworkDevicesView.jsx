@@ -511,6 +511,7 @@ export function NetworkDevicesView({
   // Modal Descoberta LAN
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [discUnitId, setDiscUnitId] = useState('');
+  const [discProbeMachineId, setDiscProbeMachineId] = useState('AUTO');
   const [discSubnet, setDiscSubnet] = useState('');
   const [discLoading, setDiscLoading] = useState(false);
   const [discRunning, setDiscRunning] = useState(false);
@@ -713,6 +714,7 @@ export function NetworkDevicesView({
   const openDiscoveryModal = () => {
     const uid = unitFilter !== 'ALL' ? String(unitFilter) : String(units[0]?.id || '');
     setDiscUnitId(uid);
+    setDiscProbeMachineId('AUTO');
     setDiscSubnet('');
     setDiscMsg(null);
     setDiscRunning(false);
@@ -727,10 +729,11 @@ export function NetworkDevicesView({
     try {
       const res = await rmmApi.triggerUnitNetworkDiscovery(token, discUnitId, {
         subnet_cidr: discSubnet.trim() || null,
+        probe_machine_id: discProbeMachineId !== 'AUTO' ? Number(discProbeMachineId) : null,
       });
       setDiscMsg({
         err: false,
-        text: `Descoberta enviada para a sonda ${res.probe_machine?.hostname || ''}. Aguardando retorno da LAN (cerca de 10–20s)...`,
+        text: `Descoberta enviada para a sonda ${res.probe_machine?.hostname || ''} (${res.probe_machine?.ip_address || 'LAN'}). Aguardando retorno da LAN (cerca de 10–20s)...`,
       });
     } catch (err) {
       setDiscRunning(false);
@@ -1405,6 +1408,7 @@ export function NetworkDevicesView({
                     value={discUnitId}
                     onChange={(e) => {
                       setDiscUnitId(e.target.value);
+                      setDiscProbeMachineId('AUTO');
                       loadDiscoveredForUnit(e.target.value);
                     }}
                   >
@@ -1417,7 +1421,30 @@ export function NetworkDevicesView({
                 </label>
 
                 <label>
-                  Sub-rede /24 (opcional — vazio usa a rede da sonda)
+                  Computador Sonda (Sub-rede)
+                  <select
+                    value={discProbeMachineId}
+                    onChange={(e) => setDiscProbeMachineId(e.target.value)}
+                  >
+                    <option value="AUTO">
+                      Automático ({discProbe?.elected_machine ? `${discProbe.elected_machine.hostname} · ${discProbe.elected_machine.ip_address || 'LAN'}` : 'Sonda eleita'})
+                    </option>
+                    {(discProbe?.candidates || [])
+                      .filter((c) => String(c.health_status || '').toUpperCase() !== 'OFFLINE')
+                      .map((c) => {
+                        const parts = String(c.ip_address || '').trim().split('.');
+                        const subHint = parts.length === 4 ? ` · sub-rede ${parts[0]}.${parts[1]}.${parts[2]}.0/24` : '';
+                        return (
+                          <option key={c.id} value={String(c.id)}>
+                            {c.hostname} ({c.ip_address || 'sem IP'}{subHint})
+                          </option>
+                        );
+                      })}
+                  </select>
+                </label>
+
+                <label className="full">
+                  Sub-rede /24 (opcional — vazio usa a rede da sonda escolhida)
                   <input
                     placeholder="Ex.: 10.200.33.0/24"
                     value={discSubnet}
@@ -1425,6 +1452,10 @@ export function NetworkDevicesView({
                   />
                 </label>
               </FormGrid>
+
+              <p style={{ margin: '0', fontSize: '0.74rem', color: '#64748B', lineHeight: 1.4 }}>
+                No monitoramento contínuo após cadastrar o equipamento, o servidor direciona cada impressora automaticamente para um PC ONLINE na mesma sub-rede /24, evitando falso offline quando há múltiplas redes na unidade.
+              </p>
 
               {discProbe && (
                 <InlineBanner $err={!discProbe.elected_machine}>

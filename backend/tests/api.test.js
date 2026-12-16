@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.18.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.19.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.18.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.19.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -5710,4 +5710,95 @@ test('49. Ciclo #93: Classificação de alterações (RAM, SSD, IP), alerta patr
   assert.ok(memChanges.data.counts.NETWORK >= 1);
   assert.ok(memChanges.data.counts.MEMORY >= 1);
   assert.ok(memChanges.data.latest_hardware_change_id > 0);
+});
+
+test('50. Ciclo #94: Roteamento de sonda por sub-rede /24 e seleção manual do PC sonda na varredura LAN', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // Cria duas estações na mesma unidade (id=1), porém em sub-redes diferentes (10.200.33.x vs 192.168.60.x)
+  const hbA = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-sub-a-c94',
+      agent_token: 'tok-sub-a-c94',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.19.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-REDE-A', ip_address: '10.200.33.10', serial_number: 'SN-C94-A' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 25, disk_usage_pct: 30, temperature_c: 40 },
+    },
+  });
+  const hbB = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-sub-b-c94',
+      agent_token: 'tok-sub-b-c94',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.19.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-REDE-B', ip_address: '192.168.60.20', serial_number: 'SN-C94-B' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 25, disk_usage_pct: 30, temperature_c: 40 },
+    },
+  });
+  assert.equal(hbA.status, 200);
+  assert.equal(hbB.status, 200);
+  const pcAId = hbA.data.machine_id;
+  const pcBId = hbB.data.machine_id;
+
+  // Cadastra uma impressora na sub-rede 192.168.60.x (mesma rede do PC-B) e um switch na 10.200.33.x (mesma rede do PC-A)
+  const prtCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'Impressora Subrede B',
+      device_type: 'PRINTER',
+      ip_address: '192.168.60.55',
+    },
+  });
+  const swCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'Switch Subrede A',
+      device_type: 'SWITCH',
+      ip_address: '10.200.33.1',
+    },
+  });
+  assert.equal(prtCreate.status, 201);
+  assert.equal(swCreate.status, 201);
+
+  // Varredura explícita direcionada para PC-REDE-B (mesmo PC-REDE-A sendo a sonda padrão pelo menor ID)
+  const discRes = await requestJson('POST', '/api/network/units/1/discover', {
+    headers: adminHdr,
+    body: { probe_machine_id: pcBId },
+  });
+  assert.equal(discRes.status, 202);
+  assert.equal(discRes.data.probe_machine.id, pcBId);
+
+  // Polling de PC-A: recebe apenas o Switch 10.200.33.1 e NÃO rouba a varredura direcionada ao PC-B nem a impressora 192.168.60.55
+  const pollA = await requestJson('GET', '/api/agent/pending', {
+    headers: { 'X-Agent-Uuid': 'agt-sub-a-c94', 'X-Agent-Token': 'tok-sub-a-c94' },
+  });
+  assert.equal(pollA.status, 200);
+  assert.equal(pollA.data.network_discovery_job, null);
+  assert.deepEqual(
+    pollA.data.network_probe_jobs.map((d) => d.ip_address),
+    ['10.200.33.1'],
+  );
+
+  // Polling de PC-B: recebe a impressora 192.168.60.55 e o discovery_job direcionado a ele
+  const pollB = await requestJson('GET', '/api/agent/pending', {
+    headers: { 'X-Agent-Uuid': 'agt-sub-b-c94', 'X-Agent-Token': 'tok-sub-b-c94' },
+  });
+  assert.equal(pollB.status, 200);
+  assert.equal(pollB.data.network_discovery_job?.target_probe_machine_id, pcBId);
+  assert.deepEqual(
+    pollB.data.network_probe_jobs.map((d) => d.ip_address),
+    ['192.168.60.55'],
+  );
+  assert.ok(pcAId < pcBId);
 });

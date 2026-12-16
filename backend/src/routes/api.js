@@ -80,7 +80,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.18.0-native-exe";
+const LATEST_AGENT_VERSION = "2.19.0-native-exe";
 
 function sanitizeLoggedUserInput(rawValue, maxLen = 120, isDisplay = false) {
   if (rawValue === undefined) return undefined;
@@ -3755,6 +3755,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const resJob = await repository.requestUnitNetworkDiscovery(req.params.unitId, {
       subnetCidr: req.body?.subnet_cidr || null,
+      probeMachineId: req.body?.probe_machine_id ? Number(req.body.probe_machine_id) : null,
     });
     await repository.recordAuditLog({
       userId: req.user.id,

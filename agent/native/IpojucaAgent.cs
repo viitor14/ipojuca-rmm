@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.18.0.0")]
-[assembly: AssemblyFileVersion("2.18.0.0")]
+[assembly: AssemblyVersion("2.19.0.0")]
+[assembly: AssemblyFileVersion("2.19.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.18.0-native-exe";
-        public const string DISPLAY_VERSION = "2.18.0";
+        public const string CURRENT_VERSION = "2.19.0-native-exe";
+        public const string DISPLAY_VERSION = "2.19.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -11297,13 +11297,13 @@ namespace IpojucaRMM
             strAttrs.TryGetValue("marker-names", out mNames);
             intAttrs.TryGetValue("marker-levels", out mLevels);
             strAttrs.TryGetValue("marker-colors", out mColors);
-            if (mNames != null && mLevels != null)
+            if (mLevels != null && mLevels.Count > 0)
             {
-                int cnt = Math.Min(mNames.Count, mLevels.Count);
-                for (int i = 0; i < cnt; i++)
+                int cnt = mNames != null ? Math.Max(mNames.Count, mLevels.Count) : mLevels.Count;
+                for (int i = 0; i < cnt && i < mLevels.Count; i++)
                 {
-                    string nm = mNames[i];
-                    if (string.IsNullOrWhiteSpace(nm)) continue;
+                    string nm = (mNames != null && i < mNames.Count) ? mNames[i] : "";
+                    if (string.IsNullOrWhiteSpace(nm)) nm = "Toner / Tinta #" + (i + 1);
                     int lv = mLevels[i];
                     int? pct = (lv >= 0 && lv <= 100) ? (int?)lv : null;
                     string stTxt = lv == -3 ? "OK" : (lv == 0 ? "Vazio" : null);
@@ -11322,7 +11322,7 @@ namespace IpojucaRMM
 
         public static IppTelemetryResult QueryIppPrinterTelemetry(string ip)
         {
-            string[] paths = new string[] { "/ipp/print", "/ipp", "/" };
+            string[] paths = new string[] { "/ipp/print", "/ipp", "/ipp/printer", "/printers/lp1", "/" };
             foreach (string path in paths)
             {
                 try
@@ -11410,14 +11410,135 @@ namespace IpojucaRMM
             return errors;
         }
 
-        public static int? ComputeSupplyPercent(long level, long maxCap)
+        public static int? ComputeSupplyPercent(long level, long maxCap, long supplyUnit = 0)
         {
             if (level < 0) return null; // -3 = OK sem percentual exato, -2 = desconhecido
+            if (level <= 100 && (supplyUnit == 19 || maxCap <= 0)) return (int)level; // unidade 19 = percent (RFC 3805) ou nivel direto em %
             if (maxCap <= 0) return null;
             int pct = (int)Math.Round((level * 100.0) / maxCap);
             if (pct < 0) pct = 0;
             if (pct > 100) pct = 100;
             return pct;
+        }
+
+        public static bool HasNumericTonerPercent(List<Dictionary<string, object>> toners)
+        {
+            if (toners == null) return false;
+            foreach (Dictionary<string, object> t in toners)
+            {
+                if (t != null && t.ContainsKey("level_pct") && t["level_pct"] != null)
+                {
+                    int pct;
+                    if (int.TryParse(t["level_pct"].ToString(), out pct) && pct >= 0 && pct <= 100)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        public static List<Dictionary<string, object>> ParseHpConsumableXml(string xmlText)
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            if (string.IsNullOrWhiteSpace(xmlText) || !xmlText.Contains("Consumable")) return list;
+            try
+            {
+                XmlDocument doc = new XmlDocument();
+                doc.XmlResolver = null;
+                doc.LoadXml(xmlText);
+                XmlNodeList infoNodes = doc.GetElementsByTagName("ConsumableInfo");
+                if (infoNodes == null || infoNodes.Count == 0)
+                    infoNodes = doc.GetElementsByTagName("ccdyn:ConsumableInfo");
+                if (infoNodes == null) return list;
+
+                int idx = 0;
+                foreach (XmlNode node in infoNodes)
+                {
+                    idx++;
+                    string label = null;
+                    string station = null;
+                    int? pct = null;
+                    foreach (XmlNode child in node.ChildNodes)
+                    {
+                        string lname = child.LocalName ?? "";
+                        if (lname == "ConsumableLabelCode") label = (child.InnerText ?? "").Trim();
+                        else if (lname == "ConsumableStation") station = (child.InnerText ?? "").Trim();
+                        else if (lname == "ConsumablePercentageLevelRemaining")
+                        {
+                            int v;
+                            if (int.TryParse((child.InnerText ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) && v >= 0 && v <= 100)
+                                pct = v;
+                        }
+                    }
+                    if (!pct.HasValue) continue;
+                    string colorHint = label ?? station ?? "";
+                    string name = !string.IsNullOrEmpty(label) ? ("Toner " + label) : ("Toner #" + idx);
+                    list.Add(new Dictionary<string, object>
+                    {
+                        { "name", name },
+                        { "color", colorHint },
+                        { "level_pct", pct.Value },
+                        { "supply_status", pct.Value == 0 ? "Vazio" : null }
+                    });
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        public static List<Dictionary<string, object>> QueryHttpPrinterTonersFallback(string ip)
+        {
+            if (!IsPrivateIpv4Strict(ip)) return new List<Dictionary<string, object>>();
+
+            // 1. HP EWS XML (/DevMgmt/ConsumableConfigDyn.xml)
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://" + ip + "/DevMgmt/ConsumableConfigDyn.xml");
+                req.Method = "GET";
+                req.Timeout = 1500;
+                req.ReadWriteTimeout = 1500;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string body = sr.ReadToEnd();
+                    List<Dictionary<string, object>> hp = ParseHpConsumableXml(body);
+                    if (hp.Count > 0) return hp;
+                }
+            }
+            catch { }
+
+            // 2. Brother EWS HTML (/general/status.html)
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://" + ip + "/general/status.html");
+                req.Method = "GET";
+                req.Timeout = 1500;
+                req.ReadWriteTimeout = 1500;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string html = sr.ReadToEnd();
+                    Match m = Regex.Match(html ?? "", @"(?:Toner|Black|Cyan|Magenta|Yellow|Preto|Ciano|Amarelo)[^%]{0,80}?(\d{1,3})\s*%", RegexOptions.IgnoreCase);
+                    if (m.Success)
+                    {
+                        List<Dictionary<string, object>> br = new List<Dictionary<string, object>>();
+                        int pct;
+                        if (int.TryParse(m.Groups[1].Value, out pct) && pct >= 0 && pct <= 100)
+                        {
+                            br.Add(new Dictionary<string, object>
+                            {
+                                { "name", "Toner" },
+                                { "color", "black" },
+                                { "level_pct", pct },
+                                { "supply_status", pct == 0 ? "Vazio" : null }
+                            });
+                            return br;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return new List<Dictionary<string, object>>();
         }
 
         public static Dictionary<string, object> ProbeSingleDevice(Dictionary<string, object> job, string localProbeIp = null)
@@ -11606,7 +11727,18 @@ namespace IpojucaRMM
                     "1.3.6.1.2.1.1.3.0", // sysUpTime
                     "1.3.6.1.2.1.1.5.0"  // sysName
                 };
-                Dictionary<string, SnmpVarBind> sysMap = SnmpV2Client.Get(ip, snmpPort, community, snmpVersion, sysOids, 1400);
+                int effectiveSnmpVersion = snmpVersion;
+                Dictionary<string, SnmpVarBind> sysMap = SnmpV2Client.Get(ip, snmpPort, community, effectiveSnmpVersion, sysOids, 1400);
+                if (sysMap.Count == 0 && effectiveSnmpVersion == 1)
+                {
+                    // Fallback automatico para SNMP v1 em impressoras/ativos mais antigos
+                    Dictionary<string, SnmpVarBind> v1Map = SnmpV2Client.Get(ip, snmpPort, community, 0, sysOids, 1400);
+                    if (v1Map.Count > 0)
+                    {
+                        effectiveSnmpVersion = 0;
+                        sysMap = v1Map;
+                    }
+                }
                 if (sysMap.Count > 0)
                 {
                     snmpOk = true;
@@ -11660,11 +11792,28 @@ namespace IpojucaRMM
                             if (!printerErrors.Contains(aMsg)) printerErrors.Add(aMsg);
                         }
 
-                        // Walk de suprimentos pareado por sufixo OID (Printer-MIB RFC 3805 — suporta tinta/toner/cilindro)
-                        List<SnmpVarBind> sDescs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.6", 12, 1200);
-                        List<SnmpVarBind> sMaxs = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.8", 12, 1200);
-                        List<SnmpVarBind> sLvls = SnmpV2Client.Walk(ip, snmpPort, community, snmpVersion, "1.3.6.1.2.1.43.11.1.1.9", 12, 1200);
+                        // Walk de suprimentos pareado por sufixo OID (Printer-MIB RFC 3805 — suporta tinta/toner/cilindro e unidade 19=percent)
+                        int supVer = effectiveSnmpVersion;
+                        List<SnmpVarBind> sDescs = SnmpV2Client.Walk(ip, snmpPort, community, supVer, "1.3.6.1.2.1.43.11.1.1.6", 12, 1200);
+                        List<SnmpVarBind> sUnits = SnmpV2Client.Walk(ip, snmpPort, community, supVer, "1.3.6.1.2.1.43.11.1.1.7", 12, 1200);
+                        List<SnmpVarBind> sMaxs = SnmpV2Client.Walk(ip, snmpPort, community, supVer, "1.3.6.1.2.1.43.11.1.1.8", 12, 1200);
+                        List<SnmpVarBind> sLvls = SnmpV2Client.Walk(ip, snmpPort, community, supVer, "1.3.6.1.2.1.43.11.1.1.9", 12, 1200);
 
+                        if (sDescs.Count == 0 && sLvls.Count == 0 && supVer == 1)
+                        {
+                            supVer = 0;
+                            sDescs = SnmpV2Client.Walk(ip, snmpPort, community, 0, "1.3.6.1.2.1.43.11.1.1.6", 12, 1200);
+                            sUnits = SnmpV2Client.Walk(ip, snmpPort, community, 0, "1.3.6.1.2.1.43.11.1.1.7", 12, 1200);
+                            sMaxs = SnmpV2Client.Walk(ip, snmpPort, community, 0, "1.3.6.1.2.1.43.11.1.1.8", 12, 1200);
+                            sLvls = SnmpV2Client.Walk(ip, snmpPort, community, 0, "1.3.6.1.2.1.43.11.1.1.9", 12, 1200);
+                        }
+
+                        Dictionary<string, long> unitBySuffix = new Dictionary<string, long>(StringComparer.Ordinal);
+                        foreach (SnmpVarBind su in sUnits)
+                        {
+                            if (su.Oid != null && su.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.7.") && su.IntValue.HasValue)
+                                unitBySuffix[su.Oid.Substring("1.3.6.1.2.1.43.11.1.1.7.".Length)] = su.IntValue.Value;
+                        }
                         Dictionary<string, long> maxBySuffix = new Dictionary<string, long>(StringComparer.Ordinal);
                         foreach (SnmpVarBind sm in sMaxs)
                         {
@@ -11677,22 +11826,48 @@ namespace IpojucaRMM
                             if (sl.Oid != null && sl.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.9.") && sl.IntValue.HasValue)
                                 lvlBySuffix[sl.Oid.Substring("1.3.6.1.2.1.43.11.1.1.9.".Length)] = sl.IntValue.Value;
                         }
+                        Dictionary<string, string> descBySuffix = new Dictionary<string, string>(StringComparer.Ordinal);
                         foreach (SnmpVarBind sd in sDescs)
                         {
-                            string sName = sd.StringValue;
-                            if (string.IsNullOrWhiteSpace(sName) || sd.Oid == null || !sd.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.6.")) continue;
-                            string suf = sd.Oid.Substring("1.3.6.1.2.1.43.11.1.1.6.".Length);
+                            if (sd.Oid != null && sd.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.6.") && !string.IsNullOrWhiteSpace(sd.StringValue))
+                                descBySuffix[sd.Oid.Substring("1.3.6.1.2.1.43.11.1.1.6.".Length)] = sd.StringValue;
+                        }
+
+                        List<string> orderedSuffixes = new List<string>();
+                        foreach (SnmpVarBind sd in sDescs)
+                        {
+                            if (sd.Oid != null && sd.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.6."))
+                            {
+                                string suf = sd.Oid.Substring("1.3.6.1.2.1.43.11.1.1.6.".Length);
+                                if (!orderedSuffixes.Contains(suf)) orderedSuffixes.Add(suf);
+                            }
+                        }
+                        foreach (SnmpVarBind sl in sLvls)
+                        {
+                            if (sl.Oid != null && sl.Oid.StartsWith("1.3.6.1.2.1.43.11.1.1.9."))
+                            {
+                                string suf = sl.Oid.Substring("1.3.6.1.2.1.43.11.1.1.9.".Length);
+                                if (!orderedSuffixes.Contains(suf)) orderedSuffixes.Add(suf);
+                            }
+                        }
+
+                        int supSeq = 0;
+                        foreach (string suf in orderedSuffixes)
+                        {
+                            supSeq++;
+                            string sName = descBySuffix.ContainsKey(suf) ? descBySuffix[suf] : ("Toner / Suprimento #" + supSeq);
+                            long unitV = unitBySuffix.ContainsKey(suf) ? unitBySuffix[suf] : 0;
                             long maxV = maxBySuffix.ContainsKey(suf) ? maxBySuffix[suf] : 0;
                             long lvlV = lvlBySuffix.ContainsKey(suf) ? lvlBySuffix[suf] : -2;
-                            int? pct = ComputeSupplyPercent(lvlV, maxV);
+                            if (!lvlBySuffix.ContainsKey(suf) && !descBySuffix.ContainsKey(suf)) continue;
+                            int? pct = ComputeSupplyPercent(lvlV, maxV, unitV);
                             string supStatus = lvlV == -3 ? "OK" : (lvlV == 0 ? "Vazio" : null);
-                            Dictionary<string, object> tItem = new Dictionary<string, object>
+                            toners.Add(new Dictionary<string, object>
                             {
                                 { "name", sName },
                                 { "level_pct", pct },
                                 { "supply_status", supStatus }
-                            };
-                            toners.Add(tItem);
+                            });
                         }
                     }
                     else if (deviceType == "SWITCH" || deviceType == "ROUTER" || deviceType == "ACCESS_POINT")
@@ -11767,8 +11942,15 @@ namespace IpojucaRMM
                             printerStatus = ippRes.PrinterStatus;
                         if (ippRes.QueuedJobsCount.HasValue)
                             queuedJobsCount = ippRes.QueuedJobsCount;
-                        if (toners.Count == 0 && ippRes.Toners.Count > 0)
+                        if (!HasNumericTonerPercent(toners) && HasNumericTonerPercent(ippRes.Toners))
+                        {
+                            toners.Clear();
                             toners.AddRange(ippRes.Toners);
+                        }
+                        else if (toners.Count == 0 && ippRes.Toners.Count > 0)
+                        {
+                            toners.AddRange(ippRes.Toners);
+                        }
                         foreach (string iErr in ippRes.Errors)
                             if (!printerErrors.Contains(iErr)) printerErrors.Add(iErr);
                     }
@@ -11780,6 +11962,16 @@ namespace IpojucaRMM
                         {
                             ippOk = true;
                             detectedModel = !string.IsNullOrWhiteSpace(ippModel) ? ippModel : ippName;
+                        }
+                    }
+
+                    if (!HasNumericTonerPercent(toners))
+                    {
+                        List<Dictionary<string, object>> httpToners = QueryHttpPrinterTonersFallback(ip);
+                        if (httpToners.Count > 0)
+                        {
+                            toners.Clear();
+                            toners.AddRange(httpToners);
                         }
                     }
                 }
@@ -12060,6 +12252,10 @@ namespace IpojucaRMM
                 int? tPct = ComputeSupplyPercent(360, 3000);
                 if (!tPct.HasValue || tPct.Value != 12) return 65;
                 if (ComputeSupplyPercent(-3, 100).HasValue) return 66;
+                int? unitPct = ComputeSupplyPercent(68, -2, 19);
+                if (!unitPct.HasValue || unitPct.Value != 68) return 96;
+                List<Dictionary<string, object>> hpTest = ParseHpConsumableXml("<root><ConsumableInfo><ConsumableLabelCode>K</ConsumableLabelCode><ConsumablePercentageLevelRemaining>74</ConsumablePercentageLevelRemaining></ConsumableInfo></root>");
+                if (hpTest.Count != 1 || Convert.ToInt32(hpTest[0]["level_pct"]) != 74) return 97;
                 if (LookupVendorByMac("3C:D9:2B:11:22:33") != "HP") return 67;
                 if (LookupVendorByMac("E0:62:90:AA:BB:CC") != "Intelbras") return 68;
                 if (LookupVendorByMac("74:FE:CE:BE:B2:12") != "TP-Link") return 69;

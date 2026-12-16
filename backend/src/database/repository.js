@@ -43,6 +43,7 @@ const {
   validateDevicePayload,
   validateUnitProbeSettings,
   resolveUnitProbeMachine,
+  resolveProbeMachineForDevice,
   evaluateNetworkDeviceProbe,
   sanitizeNetworkDevice,
   sanitizeUnitProbeSetting,
@@ -7393,7 +7394,7 @@ class RmmRepository {
     };
   }
 
-  async requestUnitNetworkDiscovery(unitId, { subnetCidr = null } = {}) {
+  async requestUnitNetworkDiscovery(unitId, { subnetCidr = null, probeMachineId = null } = {}) {
     const uid = Number(unitId);
     const unit = await this.findUnitById(uid);
     if (!unit) throw createNetworkError('Unidade de saúde não encontrada.', 404);
@@ -7408,7 +7409,30 @@ class RmmRepository {
     }
 
     const probeInfo = await this.resolveUnitProbeInfo(uid);
-    if (!probeInfo.elected_machine) {
+    let targetProbe = probeInfo.elected_machine;
+    if (probeMachineId) {
+      const requestedId = Number(probeMachineId);
+      const unitMachines = await this.listMachines({ unitId: uid });
+      const chosen = unitMachines.find((m) => Number(m.id) === requestedId && !m.is_revoked);
+      if (!chosen) {
+        throw createNetworkError('Computador selecionado não pertence a esta unidade.', 400);
+      }
+      if (String(chosen.health_status || '').toUpperCase() === 'OFFLINE') {
+        throw createNetworkError(
+          `A estação ${chosen.hostname} está OFFLINE no momento. Escolha uma estação ONLINE para fazer a varredura.`,
+          409
+        );
+      }
+      targetProbe = {
+        id: Number(chosen.id),
+        hostname: chosen.hostname,
+        ip_address: chosen.ip_address,
+        agent_version: chosen.agent_version,
+        health_status: chosen.health_status,
+      };
+    }
+
+    if (!targetProbe) {
       throw createNetworkError(
         'Nenhuma estação ONLINE nesta unidade para executar a descoberta de equipamentos.',
         409
@@ -7424,6 +7448,7 @@ class RmmRepository {
     this.lastDiscoveryRequestByUnit.set(uid, Date.now());
     const job = {
       unit_id: uid,
+      target_probe_machine_id: Number(targetProbe.id),
       subnet_cidr: validatedCidr,
       snmp_community: snmpCommunity,
       requested_at: new Date().toISOString(),
@@ -7434,7 +7459,7 @@ class RmmRepository {
       queued: true,
       unit_id: uid,
       subnet_cidr: validatedCidr,
-      probe_machine: probeInfo.elected_machine,
+      probe_machine: targetProbe,
       capable: probeInfo.capable,
     };
   }
@@ -7449,12 +7474,18 @@ class RmmRepository {
       this.listMachines({ unitId: uid }),
     ]);
     const resolved = resolveUnitProbeMachine(unitMachines, settingRaw);
-    if (!resolved.machine || Number(resolved.machine.id) !== Number(machine.id)) {
-      return { is_elected_probe: false, due_devices: [], discovery_job: null };
-    }
+    const isUnitDefaultProbe = Boolean(
+      resolved.machine && Number(resolved.machine.id) === Number(machine.id)
+    );
 
     const defaultComm = decryptSnmpCommunity(settingRaw?.default_snmp_community_enc) || 'public';
-    const discoveryJob = this.pendingDiscoveryByUnit.get(uid) || null;
+    const pendingDiscovery = this.pendingDiscoveryByUnit.get(uid) || null;
+    const discoveryForThisMachine =
+      pendingDiscovery &&
+      (pendingDiscovery.target_probe_machine_id
+        ? Number(pendingDiscovery.target_probe_machine_id) === Number(machine.id)
+        : isUnitDefaultProbe);
+    const discoveryJob = discoveryForThisMachine ? pendingDiscovery : null;
     if (discoveryJob) {
       this.pendingDiscoveryByUnit.delete(uid);
     }
@@ -7481,6 +7512,10 @@ class RmmRepository {
     const dueDevices = [];
     for (const dev of unitDevices) {
       if (dueDevices.length >= 15) break;
+      const devProbe = resolveProbeMachineForDevice(unitMachines, settingRaw, dev);
+      if (!devProbe.machine || Number(devProbe.machine.id) !== Number(machine.id)) {
+        continue;
+      }
       const devId = Number(dev.id);
       const isImmediate = this.pendingImmediateProbeByDevice.has(devId);
       const leaseUntil = this.probeDispatchLeaseByDevice.get(devId) || 0;
@@ -7512,7 +7547,7 @@ class RmmRepository {
     }
 
     return {
-      is_elected_probe: true,
+      is_elected_probe: Boolean(isUnitDefaultProbe || discoveryJob || dueDevices.length > 0),
       due_devices: dueDevices,
       discovery_job: discoveryJob,
     };
