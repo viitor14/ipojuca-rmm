@@ -1634,3 +1634,22 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/InventoryView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@dba` + `@security`):** **100% APROVADO (`46/46` + `QA_CICLO89_ALL_PASS`)**.
+
+---
+
+## Ciclo #90 — Alinhamento do Filtro `Online` no Inventário com KPI e Mapa 3D (`@lead` + `@pm` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-16  
+**Ambiente:** Build produção Vite (`690` módulos)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-250` e `CA-251`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-250** | Ao selecionar `Online` (`value="ONLINE"`) no filtro de status em `Inventário → Computadores` (sem outros filtros ativos), listar todas as estações conectadas (`Normal + Atenção + Crítico`, ou seja, `health_status !== 'OFFLINE'`), igual ao KPI **Online** | Revisão de lógica em `InventoryView.jsx` + `vite build` | Opção `Online` (`ONLINE`) agora inclui todas as estações ativas online (com ou sem alerta), correspondendo ao KPI **Online** e ao filtro do Mapa 3D | **APROVADO** |
+| **CA-251** | Manter filtros granulares `Online (saudável)` (`NORMAL`), `Atenção` (`WARNING`), `Crítico` (`CRITICAL`), `Offline` (`OFFLINE`) e `Revogados` (`REVOKED`) isolando exatamente cada estado | Revisão de opções e `filteredMachines` em `InventoryView.jsx` | Opção `Online (saudável)` (`NORMAL`) e demais estados individuais preservados corretamente | **APROVADO** |
+
+**Arquivos Modificados:**
+- `frontend/src/components/InventoryView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@frontend`):** **100% APROVADO (Build limpo)**.

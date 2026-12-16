@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #89 — 2026-12-15)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #90 — 2026-12-16)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #89 — Filtros de Especificações de Hardware + Limites Configuráveis de Criticidade (Migration #25) + Estações sem Software em `Inventário → Softwares` + Ordenação Alfabética de Programas e Setores no Mapa + Ciclo #88 Navegação Auditoria + Ciclo #87 Remoção Reversível para `Revogados` + Ciclo #86 Inventário de Softwares (`v2.15.0-native-exe` OTA) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #90 — Alinhamento do Filtro `Online` no Inventário + Normalização de RAM Nominal + Ciclo #89 Filtros de Hardware / Limites Configuráveis (Migration #25) / Softwares Ausentes / Ordem Alfabética + Ciclo #88 Navegação Auditoria + Ciclo #87 Remoção Reversível para `Revogados` + Ciclo #86 Inventário de Softwares (`v2.15.0-native-exe` OTA) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`

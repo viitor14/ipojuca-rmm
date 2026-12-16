@@ -1391,7 +1391,9 @@ export function InventoryView({
         if (!Number(m.is_revoked)) return false;
       } else {
         if (Number(m.is_revoked)) return false;
-        if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
+        if (statusFilter === 'ONLINE') {
+          if (m.health_status === 'OFFLINE') return false;
+        } else if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
           return false;
         }
       }
@@ -2484,7 +2486,8 @@ export function InventoryView({
               onChange={(e) => setStatusFilter(e.target.value)}
             >
               <option value="ALL">Todos os status</option>
-              <option value="NORMAL">Online</option>
+              <option value="ONLINE">Online</option>
+              <option value="NORMAL">Online (saudável)</option>
               <option value="WARNING">Atenção</option>
               <option value="CRITICAL">Crítico</option>
               <option value="OFFLINE">Offline</option>
