@@ -2561,6 +2561,9 @@ export function DiagnosticDrawer({
 
   const currentMachineId = diagnostics?.machine?.id || null;
   useEffect(() => {
+    setWakeState({ busy: false, okText: "", errText: "" });
+  }, [currentMachineId]);
+  useEffect(() => {
     if (!token || !currentMachineId) {
       setEffectivePolicy(null);
       return undefined;
@@ -3116,6 +3119,10 @@ export function DiagnosticDrawer({
   async function handleRunTask(task) {
     if (task.code === "INSTALL_APPROVED_PRINTER") {
       openPrinterPicker(task);
+      return;
+    }
+    if (task.code === "WAKE_ON_LAN") {
+      await handleSendWakeOnLan();
       return;
     }
     if (task.code === "REBOOT_WORKSTATION" || task.code === "SHUTDOWN_WORKSTATION") {
@@ -3995,9 +4002,10 @@ export function DiagnosticDrawer({
 
           {/* ABA 2: CATÁLOGO AGRUPADO DE AÇÕES REMOTAS */}
           {!collapsed && activeTab === "ACTIONS" && (() => {
+            const visibleCatalog = taskCatalog.filter((t) => t.code !== "WAKE_ON_LAN");
             const groupedTasks = ACTION_GROUPS.map((grp) => ({
               ...grp,
-              items: taskCatalog.filter((t) => getTaskMeta(t).group === grp.id),
+              items: visibleCatalog.filter((t) => getTaskMeta(t).group === grp.id),
             })).filter(
               (grp) => grp.items.length > 0 && (actionFilter === "ALL" || actionFilter === grp.id)
             );
@@ -4338,7 +4346,7 @@ export function DiagnosticDrawer({
                     $active={actionFilter === "ALL"}
                     onClick={() => setActionFilter("ALL")}
                   >
-                    Todas ({taskCatalog.length})
+                    Todas ({visibleCatalog.length})
                   </ActionFilterPill>
                   {ACTION_GROUPS.map((grp) => (
                     <ActionFilterPill
