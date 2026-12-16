@@ -1,6 +1,7 @@
-import React, { Suspense, lazy, useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import styled, { ThemeProvider } from 'styled-components';
 import { theme, STATUS_LABELS, fixTextEncoding, isAgentOutdated } from './styles/theme';
+import { lazyWithRetry } from './utils/chunkRecovery';
 import { GlobalStyles } from './styles/GlobalStyles';
 import { rmmApi, connectDashboardSocket } from './services/api';
 import { LoginScreen } from './components/LoginScreen';
@@ -56,27 +57,27 @@ import {
   getUnitFloors,
 } from './components/twin/floorPlan';
 
-const DigitalTwin3D = lazy(() =>
+const DigitalTwin3D = lazyWithRetry(() =>
   import('./components/DigitalTwin3D').then((m) => ({ default: m.DigitalTwin3D }))
 );
-const ModelShowcase = lazy(() => import('./components/twin/ModelShowcase'));
-const InventoryView = lazy(() =>
+const ModelShowcase = lazyWithRetry(() => import('./components/twin/ModelShowcase'));
+const InventoryView = lazyWithRetry(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
 );
-const MonitoringAuditView = lazy(() =>
+const MonitoringAuditView = lazyWithRetry(() =>
   import('./components/MonitoringAuditView').then((m) => ({
     default: m.MonitoringAuditView,
   }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const NetworkOverviewView = lazy(() =>
+const NetworkOverviewView = lazyWithRetry(() =>
   import('./components/NetworkOverviewView').then((m) => ({
     default: m.NetworkOverviewView,
   }))
 );
-const MessagesInboxView = lazy(() => import('./components/MessagesInboxView'));
+const MessagesInboxView = lazyWithRetry(() => import('./components/MessagesInboxView'));
 
 const ROLE_DISPLAY = {
   ADMIN_N2: 'Admin N2',
