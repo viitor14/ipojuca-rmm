@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
-import { formatChassisLabel, resolveMachineChassis, resolveNominalRamGb } from '../utils/machineState';
+import {
+  deriveMachineOperationalState,
+  formatChassisLabel,
+  resolveMachineChassis,
+  resolveNominalRamGb,
+} from '../utils/machineState';
 import { buildPrintingReportPdfHtml } from '../utils/printingReportPdf';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
@@ -1541,6 +1546,11 @@ export function InventoryView({
     return { availableRamOptions: options, hasUnknownRam: unknown };
   }, [activeMachines, revokedMachines, statusFilter]);
 
+  const offline24hCount = useMemo(
+    () => activeMachines.filter((m) => deriveMachineOperationalState(m).isOffline24h).length,
+    [activeMachines]
+  );
+
   const filteredMachines = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMachines.filter((m) => {
@@ -1553,6 +1563,8 @@ export function InventoryView({
         if (Number(m.is_revoked)) return false;
         if (statusFilter === 'ONLINE') {
           if (m.health_status === 'OFFLINE') return false;
+        } else if (statusFilter === 'OFFLINE_24H') {
+          if (!deriveMachineOperationalState(m).isOffline24h) return false;
         } else if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
           return false;
         }
@@ -2764,6 +2776,7 @@ export function InventoryView({
               <option value="WARNING">Atenção</option>
               <option value="CRITICAL">Crítico</option>
               <option value="OFFLINE">Offline</option>
+              <option value="OFFLINE_24H">Offline &gt;24h ({offline24hCount})</option>
               <option value="REVOKED">Revogados ({revokedMachines.length})</option>
             </select>
 
