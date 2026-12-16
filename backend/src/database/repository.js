@@ -954,6 +954,9 @@ class RmmRepository {
       `ALTER TABLE machines ADD COLUMN software_count INT UNSIGNED NOT NULL DEFAULT 0 AFTER spooler_running`,
       `ALTER TABLE machines ADD COLUMN software_hash VARCHAR(64) NULL DEFAULT NULL AFTER software_count`,
       `ALTER TABLE machines ADD COLUMN software_updated_at DATETIME NULL DEFAULT NULL AFTER software_hash`,
+      // Ciclo #91: usuário Windows/AD logado na estação
+      `ALTER TABLE machines ADD COLUMN logged_user VARCHAR(120) NULL DEFAULT NULL AFTER idle_seconds`,
+      `ALTER TABLE machines ADD COLUMN logged_user_display VARCHAR(180) NULL DEFAULT NULL AFTER logged_user`,
       `CREATE TABLE IF NOT EXISTS machine_installed_software (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         machine_id INT NOT NULL,
@@ -1241,6 +1244,8 @@ class RmmRepository {
       temperature_c: 45,
       uptime_seconds: 0,
       spooler_running: 1,
+      logged_user: null,
+      logged_user_display: null,
       pos_x: posX,
       pos_y: 0.65,
       pos_z: posZ,
@@ -2055,7 +2060,15 @@ class RmmRepository {
       });
   }
 
-  async upsertHeartbeat({ agentUuid, agentVersion, inventory = {}, metrics = {}, healthStatus }) {
+  async upsertHeartbeat({
+    agentUuid,
+    agentVersion,
+    inventory = {},
+    metrics = {},
+    healthStatus,
+    loggedUser,
+    loggedUserDisplay,
+  }) {
     const nowIso = new Date().toISOString();
     let machine = await this.findMachineByAgentUuid(agentUuid);
 
@@ -2162,6 +2175,16 @@ class RmmRepository {
         0,
         Number(metrics.idle_seconds ?? machine.idle_seconds ?? 0)
       ),
+      logged_user:
+        loggedUser !== undefined ? loggedUser : machine.logged_user ?? null,
+      logged_user_display:
+        loggedUser === null
+          ? null
+          : loggedUserDisplay !== undefined
+            ? loggedUserDisplay
+            : loggedUser !== undefined && loggedUser !== (machine.logged_user ?? null)
+              ? null
+              : machine.logged_user_display ?? null,
       spooler_running:
         metrics.spooler_running === undefined
           ? machine.spooler_running
@@ -2183,7 +2206,7 @@ class RmmRepository {
           hostname=?, manufacturer=?, model=?, serial_number=?, mac_address=?, ip_address=?,
           cpu_model=?, ram_total_mb=?, disk_type=?, disk_total_gb=?, os_version=?, agent_version=?,
           health_status=?, cpu_usage_pct=?, ram_usage_pct=?, disk_usage_pct=?, temperature_c=?,
-          uptime_seconds=?, idle_seconds=?, spooler_running=?, last_seen_at=NOW()
+          uptime_seconds=?, idle_seconds=?, logged_user=?, logged_user_display=?, spooler_running=?, last_seen_at=NOW()
         WHERE id=?`,
         [
           updatedFields.smbios_uuid,
@@ -2218,6 +2241,8 @@ class RmmRepository {
           updatedFields.temperature_c,
           updatedFields.uptime_seconds,
           updatedFields.idle_seconds,
+          updatedFields.logged_user,
+          updatedFields.logged_user_display,
           updatedFields.spooler_running,
           machine.id,
         ]
@@ -3771,7 +3796,9 @@ class RmmRepository {
     currentAgentVersion = '',
     idleSeconds = null,
     currentIpAddress = '',
-    cpuUsagePct = null
+    cpuUsagePct = null,
+    loggedUser = undefined,
+    loggedUserDisplay = undefined
   ) {
     const machine = await this.findMachineByAgentUuid(agentUuid);
     if (!machine) return null;
@@ -3781,6 +3808,20 @@ class RmmRepository {
     const versionChanged = Boolean(nextVersion) && nextVersion !== machine.agent_version;
     const nextIp = this.isValidRoutableIpv4(currentIpAddress) ? String(currentIpAddress).trim() : '';
     const ipChanged = Boolean(nextIp) && nextIp !== String(machine.ip_address || '').trim();
+    const currentLoggedUser = machine.logged_user ?? null;
+    const currentLoggedUserDisplay = machine.logged_user_display ?? null;
+    const nextLoggedUser = loggedUser !== undefined ? loggedUser : currentLoggedUser;
+    const nextLoggedUserDisplay =
+      nextLoggedUser === null
+        ? null
+        : loggedUserDisplay !== undefined
+          ? loggedUserDisplay
+          : nextLoggedUser !== currentLoggedUser
+            ? null
+            : currentLoggedUserDisplay;
+    const loggedUserChanged =
+      loggedUser !== undefined &&
+      (nextLoggedUser !== currentLoggedUser || nextLoggedUserDisplay !== currentLoggedUserDisplay);
     const hasIdle = idleSeconds !== null && idleSeconds !== '' && !Number.isNaN(Number(idleSeconds));
     const parsedIdle = hasIdle ? Math.max(0, Math.round(Number(idleSeconds))) : Number(machine.idle_seconds || 0);
     const hasCpu = cpuUsagePct !== null && cpuUsagePct !== '' && !Number.isNaN(Number(cpuUsagePct));
@@ -3800,7 +3841,12 @@ class RmmRepository {
     const nowMs = Date.now();
     const lastWriteMs = this.lastPresenceWriteByMachine.get(machine.id) || 0;
     const needsDbWrite =
-      wasOffline || versionChanged || ipChanged || idleChangedSignificantly || nowMs - lastWriteMs >= 15000;
+      wasOffline ||
+      versionChanged ||
+      ipChanged ||
+      loggedUserChanged ||
+      idleChangedSignificantly ||
+      nowMs - lastWriteMs >= 15000;
 
     if (idleChangedSignificantly) {
       this.lastBroadcastedIdleByMachine.set(machine.id, parsedIdle);
@@ -3812,8 +3858,17 @@ class RmmRepository {
         const resolvedVer = versionChanged ? nextVersion : machine.agent_version;
         const resolvedIp = ipChanged ? nextIp : machine.ip_address;
         await this.pool.execute(
-          `UPDATE machines SET health_status = ?, agent_version = ?, ip_address = ?, idle_seconds = ?, cpu_usage_pct = ?, last_seen_at = NOW() WHERE id = ?`,
-          [nextStatus, resolvedVer, resolvedIp, parsedIdle, parsedCpu, machine.id]
+          `UPDATE machines SET health_status = ?, agent_version = ?, ip_address = ?, idle_seconds = ?, cpu_usage_pct = ?, logged_user = ?, logged_user_display = ?, last_seen_at = NOW() WHERE id = ?`,
+          [
+            nextStatus,
+            resolvedVer,
+            resolvedIp,
+            parsedIdle,
+            parsedCpu,
+            nextLoggedUser,
+            nextLoggedUserDisplay,
+            machine.id,
+          ]
         );
         this.lastPresenceWriteByMachine.set(machine.id, nowMs);
         if (ipChanged) {
@@ -3826,7 +3881,7 @@ class RmmRepository {
           ]).catch(() => {});
         }
       }
-      return wasOffline || versionChanged || ipChanged || idleChangedSignificantly
+      return wasOffline || versionChanged || ipChanged || loggedUserChanged || idleChangedSignificantly
         ? this.findMachineById(machine.id)
         : null;
     }
@@ -3844,6 +3899,10 @@ class RmmRepository {
     if (versionChanged) {
       memMachine.agent_version = nextVersion;
     }
+    if (loggedUserChanged) {
+      memMachine.logged_user = nextLoggedUser;
+      memMachine.logged_user_display = nextLoggedUserDisplay;
+    }
     if (ipChanged) {
       const oldIp = String(memMachine.ip_address || '');
       memMachine.ip_address = nextIp;
@@ -3854,7 +3913,7 @@ class RmmRepository {
     if (wasOffline) {
       memMachine.health_status = 'NORMAL';
     }
-    if (wasOffline || versionChanged || ipChanged || idleChangedSignificantly) {
+    if (wasOffline || versionChanged || ipChanged || loggedUserChanged || idleChangedSignificantly) {
       return this.findMachineById(memMachine.id);
     }
     return null;

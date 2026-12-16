@@ -369,6 +369,7 @@ export const DigitalTwin3D = React.memo(function DigitalTwin3D({
   cameraMode = 'ISO',
   fpEntryNonce = 0,
   qualityMode = 'HIGH',
+  labelMode = 'USER',
   onUserOrbit,
   sceneLayers = {
     furniture: true,
@@ -716,6 +717,7 @@ export const DigitalTwin3D = React.memo(function DigitalTwin3D({
         activeFilter={activeFilter}
         matchingMachineIds={matchingMachineIds}
         showLabels={sceneLayers.labels !== false}
+        labelMode={labelMode}
         zoomTier={zoomTier}
         isFirstPerson={isInteriorView}
         currentRoomSectorId={currentRoom?.sectorId ?? null}

@@ -1906,6 +1906,23 @@ function DashboardApp() {
       return 'BALANCED';
     }
   });
+  const [mapLabelMode, setMapLabelMode] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('pulso_rmm_map_label_mode');
+      return saved === 'HOST' ? 'HOST' : 'USER';
+    } catch {
+      return 'USER';
+    }
+  });
+  const handleSetMapLabelMode = useCallback((mode) => {
+    const next = mode === 'HOST' ? 'HOST' : 'USER';
+    setMapLabelMode(next);
+    try {
+      window.localStorage.setItem('pulso_rmm_map_label_mode', next);
+    } catch {
+      // ignore
+    }
+  }, []);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [drawerTabRequest, setDrawerTabRequest] = useState(null);
   const [policySyncNonce, setPolicySyncNonce] = useState(0);
@@ -2646,6 +2663,8 @@ function DashboardApp() {
     return list.filter(
       (m) =>
         String(m.hostname || '').toLowerCase().includes(q) ||
+        String(m.logged_user || '').toLowerCase().includes(q) ||
+        fixTextEncoding(String(m.logged_user_display || '')).toLowerCase().includes(q) ||
         String(m.ip_address || '').toLowerCase().includes(q) ||
         String(m.sector_name || '').toLowerCase().includes(q)
     );
@@ -3054,6 +3073,7 @@ function DashboardApp() {
             cameraMode={cameraMode}
             fpEntryNonce={fpEntryNonce}
             qualityMode={qualityMode}
+            labelMode={mapLabelMode}
             sceneLayers={sceneLayers}
             onUserOrbit={handleUserOrbit}
             onSelectMachine={handleSelectMapMachine}
@@ -3414,6 +3434,24 @@ function DashboardApp() {
                   >
                     <IconTag size={13} />
                     <span>Rótulos</span>
+                  </SegmentedBtn>
+                  <SegmentedBtn
+                    type="button"
+                    data-map-label-mode="HOST"
+                    $active={mapLabelMode === 'HOST'}
+                    onClick={() => handleSetMapLabelMode('HOST')}
+                    title="Exibir hostname nas etiquetas 3D (ex.: DESKTOP-LMJ6I0N)"
+                  >
+                    <span>PC</span>
+                  </SegmentedBtn>
+                  <SegmentedBtn
+                    type="button"
+                    data-map-label-mode="USER"
+                    $active={mapLabelMode === 'USER'}
+                    onClick={() => handleSetMapLabelMode('USER')}
+                    title="Exibir login do usuário conectado nas etiquetas 3D (ex.: vitor.franca)"
+                  >
+                    <span>Usuário</span>
                   </SegmentedBtn>
                   <SegmentedBtn
                     type="button"
@@ -3972,8 +4010,8 @@ function DashboardApp() {
                   <input
                     className="dock-search"
                     type="text"
-                    aria-label="Filtrar estações por hostname, IP ou setor"
-                    placeholder="Filtrar hostname, IP..."
+                    aria-label="Filtrar estações por hostname, usuário, IP ou setor"
+                    placeholder="Filtrar hostname, usuário, IP..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />
@@ -4072,8 +4110,19 @@ function DashboardApp() {
                       </span>
                       <span>{statusText}</span>
                     </div>
-                    <div className="n-host">
-                      <span>{m.hostname}</span>
+                    <div
+                      className="n-host"
+                      title={
+                        m.logged_user && m.health_status !== 'OFFLINE'
+                          ? `${m.hostname} · ${m.logged_user}`
+                          : m.hostname
+                      }
+                    >
+                      <span>
+                        {mapLabelMode === 'USER' && m.health_status !== 'OFFLINE' && m.logged_user
+                          ? m.logged_user
+                          : m.hostname}
+                      </span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         {Number(m.pending_messages_count || 0) > 0 && (
                           <span

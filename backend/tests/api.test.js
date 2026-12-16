@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.15.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.16.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.15.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.16.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -5432,4 +5432,70 @@ test('46. Ciclo #89: Limites configuráveis de criticidade (reavaliação imedia
       body: defRes.data.defaults,
     });
   }
+});
+
+test('47. Ciclo #91: usuário logado no Windows/AD (heartbeat, troca via polling, logoff e retrocompatibilidade)', async () => {
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // 1. Auto-enroll e primeiro heartbeat já informando login + nome completo do AD
+  const agentHdr = {
+    'X-Agent-Uuid': 'agt-user-c91-01',
+    'X-Agent-Token': 'tok-user-c91-secret',
+  };
+  const hb1 = await requestJson('POST', '/api/heartbeat', {
+    headers: agentHdr,
+    body: {
+      agent_uuid: 'agt-user-c91-01',
+      agent_token: 'tok-user-c91-secret',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.16.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      logged_user: 'IPOJUCA\\vitor.franca',
+      logged_user_display: 'Vitor Manoel França',
+      inventory: {
+        hostname: 'PC-USER-C91',
+        ip_address: '10.91.1.25',
+      },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 40, disk_usage_pct: 30, temperature_c: 44 },
+    },
+  });
+  assert.equal(hb1.status, 200);
+  const mId = hb1.data.machine_id;
+
+  const afterHb = await requestJson('GET', `/api/machines/${mId}/diagnostics`, { headers: adminHdr });
+  assert.equal(afterHb.status, 200);
+  assert.equal(afterHb.data.machine.logged_user, 'vitor.franca');
+  assert.equal(afterHb.data.machine.logged_user_display, 'Vitor Manoel França');
+
+  // 2. Agente legado (< v2.16) fazendo polling sem cabeçalho de usuário preserva o valor atual
+  const pollLegacy = await requestJson('GET', '/api/agent/pending?agent_version=2.15.0-native-exe', {
+    headers: agentHdr,
+  });
+  assert.equal(pollLegacy.status, 200);
+  const afterLegacy = await requestJson('GET', `/api/machines/${mId}/diagnostics`, { headers: adminHdr });
+  assert.equal(afterLegacy.data.machine.logged_user, 'vitor.franca');
+
+  // 3. Troca de usuário via polling em tempo real (URL-encoded para suportar acentos)
+  const pollSwitch = await requestJson('GET', '/api/agent/pending?agent_version=2.16.0-native-exe', {
+    headers: {
+      ...agentHdr,
+      'X-Agent-Logged-User': 'maria.silva',
+      'X-Agent-Logged-User-Display': encodeURIComponent('Maria Conceição Silva'),
+    },
+  });
+  assert.equal(pollSwitch.status, 200);
+  const afterSwitch = await requestJson('GET', `/api/machines/${mId}/diagnostics`, { headers: adminHdr });
+  assert.equal(afterSwitch.data.machine.logged_user, 'maria.silva');
+  assert.equal(afterSwitch.data.machine.logged_user_display, 'Maria Conceição Silva');
+
+  // 4. Logoff (logged_user vazio) limpa os campos para null
+  const pollLogoff = await requestJson('GET', '/api/agent/pending?agent_version=2.16.0-native-exe&logged_user=', {
+    headers: agentHdr,
+  });
+  assert.equal(pollLogoff.status, 200);
+  const afterLogoff = await requestJson('GET', `/api/machines/${mId}/diagnostics`, { headers: adminHdr });
+  assert.equal(afterLogoff.data.machine.logged_user, null);
+  assert.equal(afterLogoff.data.machine.logged_user_display, null);
 });

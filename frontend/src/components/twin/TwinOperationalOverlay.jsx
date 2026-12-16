@@ -375,6 +375,7 @@ export function TwinOperationalOverlay({
   activeFilter = 'ALL',
   matchingMachineIds = null,
   showLabels = true,
+  labelMode = 'USER',
   zoomTier = 'MID',
   isFirstPerson = false,
   currentRoomSectorId = null,
@@ -847,9 +848,15 @@ export function TwinOperationalOverlay({
         const isQuietNormal = isQuiet && state.rawHealth === 'NORMAL';
         const hasStripe = isActionAlert && !isCompact && !isFarPriority;
 
+        const activeLoggedUser = !state.isOffline && m.logged_user ? String(m.logged_user).trim() : '';
+        const primaryLabel =
+          labelMode === 'USER' && activeLoggedUser ? activeLoggedUser : m.hostname;
         const displayHost = isClose
-          ? m.hostname
-          : abbreviateHostname(m.hostname, 15);
+          ? primaryLabel
+          : abbreviateHostname(primaryLabel, 15);
+        const loggedUserBadgeText = activeLoggedUser
+          ? `${activeLoggedUser}${m.logged_user_display ? ` (${fixTextEncoding(m.logged_user_display)})` : ''}`
+          : '';
         const cpuPct = Math.round(Number(m.cpu_usage_pct || 0));
         const ramPct = Math.round(Number(m.ram_usage_pct || 0));
         const inlineOfflineSuffix = state.isOffline
@@ -889,12 +896,12 @@ export function TwinOperationalOverlay({
                 $accent={visual.accent}
                 $text={visual.text}
                 $isSelected={isSelected}
-                aria-label={`${m.hostname} — ${state.statusLabel}${
+                aria-label={`${m.hostname}${loggedUserBadgeText ? ` · Usuário: ${loggedUserBadgeText}` : ''} — ${state.statusLabel}${
                   state.pendingMessages > 0
                     ? ` · ${state.pendingMessages} mensagem(ns) pendente(s)`
                     : ''
                 }`}
-                title={`${m.hostname} — ${state.statusLabel}${
+                title={`${m.hostname}${loggedUserBadgeText ? ` · Usuário: ${loggedUserBadgeText}` : ''} — ${state.statusLabel}${
                   state.pendingMessages > 0
                     ? ` · ${state.pendingMessages} mensagem(ns) pendente(s)`
                     : ''
@@ -928,7 +935,7 @@ export function TwinOperationalOverlay({
                         ? 'CRÍTICO'
                         : state.isOffline24h
                           ? state.compactStatusLabel
-                          : abbreviateHostname(m.hostname, 10)}
+                          : abbreviateHostname(primaryLabel, 10)}
                     </span>
                   </span>
                 ) : isQuiet ? (

@@ -1653,3 +1653,37 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/InventoryView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@frontend`):** **100% APROVADO (Build limpo)**.
+
+---
+
+## Ciclo #91 — Usuário Logado no Windows/AD no Agente `v2.16.0`, Mapa 3D (`PC | Usuário`), Inspetor Lateral e Inventário (`@lead` + `@pm` + `@security` + `@dba` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-16  
+**Ambiente:** Suíte automatizada backend (`47/47` testes, `fail 0`, `12,49s`), Compilador .NET 4 (`IpojucaRMM-Setup.exe` `v2.16.0.0`, `289.280 B`, SHA-256 `7ff6a5215024e720643d0b2b0dcf011060b4c5f9d0a7f8ec175206ccd6ebaa13`), Build produção Vite (`692` módulos, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-252` a `CA-257`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-252** | Agente Windows `v2.16.0-native-exe` coleta login via `WTSQuerySessionInformation` + nome completo AD via bandeja IPC, envia em `POST /api/heartbeat` e `GET /api/agent/pending` e limpa no logoff | Revisão `IpojucaAgent.cs` + compilação `.NET 4 csc.exe` | Binário compilado (`289.280 B`, `FileVersion=2.16.0.0`, zero erros) | **APROVADO** |
+| **CA-253** | Migration `26_machine_logged_user.sql` adiciona `logged_user` e `logged_user_display` em `machines` de forma idempotente e é incluída em `deploy_rmm_update.sh` | Revisão SQL UTF-8 LF sem BOM + `ensureMysqlSeedData()` | Script validado com `INFORMATION_SCHEMA.COLUMNS` + `PREPARE/EXECUTE` | **APROVADO** |
+| **CA-254** | Backend sanitiza `logged_user` / `logged_user_display`, limpa no logoff (`""` → `null`), preserva em agentes `< v2.16` sem cabeçalho e emite `machine:updated` em tempo real | Teste #47 (`api.test.js`) | Heartbeat `IPOJUCA\vitor.franca` → `vitor.franca`; troca para `maria.silva`; logoff → `null`; polling legado preservado | **APROVADO** |
+| **CA-255** | Mapa 3D exibe alternador segmentado **`PC \| Usuário`** (`mapLabelMode`, persistido em `localStorage`), mostrando login quando online ou fallback para hostname quando offline/sem usuário | Revisão `App.jsx`, `DigitalTwin3D.jsx`, `TwinOperationalOverlay.jsx` + `vite build` | Alternador `PC \| Usuário` ativo na barra superior do Mapa e refletido nas etiquetas 3D e dock inferior | **APROVADO** |
+| **CA-256** | Inspetor Lateral exibe linha `Usuário logado`, tabela de `Inventário` exibe login na coluna `Estação`, CSV exporta `Usuario Logado` e buscas no Mapa/Inventário filtram por usuário | Revisão `DiagnosticDrawer.jsx`, `InventoryView.jsx`, `App.jsx` + `vite build` | Busca e visualização integradas sem alterar colunas obrigatórias existentes | **APROVADO** |
+| **CA-257** | Zero regressão nos 47 testes backend, build Vite limpo e `SECRET_SCAN_HITS = 0` | `npm --prefix backend test` (`47/47 PASS`) + `npm --prefix frontend run build` (`692` módulos) + scan | **47/47 PASS**, `SECRET_SCAN_HITS = 0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/26_machine_logged_user.sql`
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/routes/api.js`
+- `backend/src/database/repository.js`
+- `backend/tests/api.test.js`
+- `agent/native/IpojucaAgent.cs`
+- `backend/public/IpojucaRMM-Setup.exe`
+- `frontend/src/App.jsx`
+- `frontend/src/components/DigitalTwin3D.jsx`
+- `frontend/src/components/twin/TwinOperationalOverlay.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/InventoryView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security` + `@dba`):** **100% APROVADO (`47/47` + build limpo)**.

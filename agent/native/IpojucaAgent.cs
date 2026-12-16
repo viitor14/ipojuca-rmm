@@ -31,14 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.15.0.0")]
+[assembly: AssemblyVersion("2.16.0.0")]
+[assembly: AssemblyFileVersion("2.16.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.15.0-native-exe";
-        public const string DISPLAY_VERSION = "2.15.0";
+        public const string CURRENT_VERSION = "2.16.0-native-exe";
+        public const string DISPLAY_VERSION = "2.16.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -1378,6 +1379,9 @@ namespace IpojucaRMM
         private DateTime _lastRecordingEndedUtc = DateTime.MinValue;
         private long _reportedIdleSeconds = 0;
         private DateTime _reportedIdleAtUtc = DateTime.MinValue;
+        private string _reportedLoggedUser = "";
+        private string _reportedLoggedUserDisplay = "";
+        private DateTime _reportedUserAtUtc = DateTime.MinValue;
         private DateTime _lastSyncTime = DateTime.MinValue;
         private DateTime _lastUpdateFailureUtc = DateTime.MinValue;
         private DateTime _lastPollErrorLogUtc = DateTime.MinValue;
@@ -2212,6 +2216,55 @@ namespace IpojucaRMM
             }
         }
 
+        public void ReportInteractiveUser(string login, string displayName)
+        {
+            string cleanLogin = HardwareCollector.NormalizeLoggedUserLogin(login);
+            string cleanDisplay = (displayName ?? "").Trim();
+            if (cleanDisplay.Length > 180) cleanDisplay = cleanDisplay.Substring(0, 180).Trim();
+            lock (_idleLock)
+            {
+                _reportedLoggedUser = cleanLogin;
+                _reportedLoggedUserDisplay = string.IsNullOrEmpty(cleanLogin) ? "" : cleanDisplay;
+                _reportedUserAtUtc = DateTime.UtcNow;
+            }
+        }
+
+        public void GetEffectiveLoggedUser(out string login, out string displayName)
+        {
+            string wtsLogin = HardwareCollector.GetActiveConsoleLoggedUser();
+            if (!_isServiceMode)
+            {
+                string envLogin = "";
+                try { envLogin = HardwareCollector.NormalizeLoggedUserLogin(Environment.UserName); } catch { }
+                login = !string.IsNullOrEmpty(envLogin) ? envLogin : wtsLogin;
+                displayName = string.IsNullOrEmpty(login) ? "" : TrayAgentContext.ResolveLoggedUserSender();
+                return;
+            }
+
+            lock (_idleLock)
+            {
+                bool hasFreshIpc = _reportedUserAtUtc != DateTime.MinValue &&
+                    (DateTime.UtcNow - _reportedUserAtUtc).TotalSeconds <= 20.0;
+                if (!string.IsNullOrEmpty(wtsLogin))
+                {
+                    login = wtsLogin;
+                    displayName = (hasFreshIpc && string.Equals(_reportedLoggedUser, wtsLogin, StringComparison.OrdinalIgnoreCase))
+                        ? _reportedLoggedUserDisplay
+                        : "";
+                    return;
+                }
+                if (hasFreshIpc && !string.IsNullOrEmpty(_reportedLoggedUser))
+                {
+                    login = _reportedLoggedUser;
+                    displayName = _reportedLoggedUserDisplay;
+                    return;
+                }
+            }
+
+            login = "";
+            displayName = "";
+        }
+
         public long GetEffectiveIdleSeconds()
         {
             if (!_isServiceMode)
@@ -2296,6 +2349,9 @@ namespace IpojucaRMM
                 Dictionary<string, object> inventory = HardwareCollector.CollectInventory();
                 Dictionary<string, object> metrics = HardwareCollector.CollectMetrics();
                 metrics["idle_seconds"] = GetEffectiveIdleSeconds();
+                string hbLoggedUser;
+                string hbLoggedUserDisplay;
+                GetEffectiveLoggedUser(out hbLoggedUser, out hbLoggedUserDisplay);
 
                 lock (_snapshotLock)
                 {
@@ -2332,6 +2388,8 @@ namespace IpojucaRMM
                     { "unit_id", _config.UnitId },
                     { "sector_id", _config.SectorId },
                     { "trigger_reason", reason },
+                    { "logged_user", hbLoggedUser ?? "" },
+                    { "logged_user_display", hbLoggedUserDisplay ?? "" },
                     { "inventory", inventory },
                     { "metrics", metrics },
                     { "printers", PrinterDiscovery.CollectPrinters() },
@@ -2508,10 +2566,15 @@ namespace IpojucaRMM
                         catch { }
                     }
 
+                    string currentLoggedUser;
+                    string currentLoggedUserDisplay;
+                    GetEffectiveLoggedUser(out currentLoggedUser, out currentLoggedUserDisplay);
+
                     string url = _config.BackendUrl.TrimEnd('/') +
                         "/api/agent/pending?agent_uuid=" + Uri.EscapeDataString(_config.AgentUuid) +
                         "&agent_version=" + Uri.EscapeDataString(AgentConfig.CURRENT_VERSION) +
-                        "&idle_seconds=" + currentIdleSeconds;
+                        "&idle_seconds=" + currentIdleSeconds +
+                        "&logged_user=" + Uri.EscapeDataString(currentLoggedUser ?? "");
                     if (!string.IsNullOrEmpty(_cachedPrimaryIp))
                     {
                         url += "&ip_address=" + Uri.EscapeDataString(_cachedPrimaryIp);
@@ -2523,6 +2586,11 @@ namespace IpojucaRMM
                     req.Headers["X-Agent-Token"] = _config.AgentToken;
                     req.Headers["X-Agent-Version"] = AgentConfig.CURRENT_VERSION;
                     req.Headers["X-Agent-Idle-Seconds"] = currentIdleSeconds.ToString();
+                    req.Headers["X-Agent-Logged-User"] = Uri.EscapeDataString(currentLoggedUser ?? "");
+                    if (!string.IsNullOrEmpty(currentLoggedUserDisplay))
+                    {
+                        req.Headers["X-Agent-Logged-User-Display"] = Uri.EscapeDataString(currentLoggedUserDisplay);
+                    }
                     if (!string.IsNullOrEmpty(_cachedPrimaryIp))
                     {
                         req.Headers["X-Agent-IP"] = _cachedPrimaryIp;
@@ -3301,12 +3369,36 @@ namespace IpojucaRMM
                     {
                         try { _engine.ReportInteractiveIdleSeconds(Convert.ToInt64(req["idle_seconds"], CultureInfo.InvariantCulture)); } catch { }
                     }
+                    if (req.ContainsKey("logged_user"))
+                    {
+                        try
+                        {
+                            string lu = req["logged_user"] != null ? req["logged_user"].ToString() : "";
+                            string lud = req.ContainsKey("logged_user_display") && req["logged_user_display"] != null
+                                ? req["logged_user_display"].ToString()
+                                : "";
+                            _engine.ReportInteractiveUser(lu, lud);
+                        }
+                        catch { }
+                    }
                     return serializer.Serialize(new Dictionary<string, object> { { "ok", true } });
 
                 case "GET_SNAPSHOT":
                     if (req.ContainsKey("idle_seconds") && req["idle_seconds"] != null)
                     {
                         try { _engine.ReportInteractiveIdleSeconds(Convert.ToInt64(req["idle_seconds"], CultureInfo.InvariantCulture)); } catch { }
+                    }
+                    if (req.ContainsKey("logged_user"))
+                    {
+                        try
+                        {
+                            string lu = req["logged_user"] != null ? req["logged_user"].ToString() : "";
+                            string lud = req.ContainsKey("logged_user_display") && req["logged_user_display"] != null
+                                ? req["logged_user_display"].ToString()
+                                : "";
+                            _engine.ReportInteractiveUser(lu, lud);
+                        }
+                        catch { }
                     }
                     StationSnapshot snap = _engine.GetSnapshotCopy();
                     long lastAdminSeq;
@@ -3675,6 +3767,8 @@ namespace IpojucaRMM
             if (_isPollingIpc || _restartingForOta) return;
             _isPollingIpc = true;
             long idleSeconds = HardwareCollector.GetIdleSeconds();
+            string trayLogin = HardwareCollector.NormalizeLoggedUserLogin(Environment.UserName);
+            string trayDisplay = TrayAgentContext.ResolveLoggedUserSenderCached();
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -3683,7 +3777,9 @@ namespace IpojucaRMM
                     Dictionary<string, object> res = _ipcClient.SendRequest(new Dictionary<string, object>
                     {
                         { "op", "GET_SNAPSHOT" },
-                        { "idle_seconds", idleSeconds }
+                        { "idle_seconds", idleSeconds },
+                        { "logged_user", trayLogin },
+                        { "logged_user_display", trayDisplay }
                     }, 1200);
 
                     if (res == null || !res.ContainsKey("ok") || !Convert.ToBoolean(res["ok"]))
@@ -4600,6 +4696,23 @@ namespace IpojucaRMM
             }
             return resolved;
         }
+
+        private static string _cachedLoggedUserDisplay = "";
+        private static DateTime _cachedLoggedUserDisplayAtUtc = DateTime.MinValue;
+
+        public static string ResolveLoggedUserSenderCached()
+        {
+            if (_cachedLoggedUserDisplayAtUtc != DateTime.MinValue &&
+                (DateTime.UtcNow - _cachedLoggedUserDisplayAtUtc).TotalSeconds < 60.0 &&
+                !string.IsNullOrEmpty(_cachedLoggedUserDisplay))
+            {
+                return _cachedLoggedUserDisplay;
+            }
+            string resolved = ResolveLoggedUserSender();
+            _cachedLoggedUserDisplay = resolved;
+            _cachedLoggedUserDisplayAtUtc = DateTime.UtcNow;
+            return resolved;
+        }
     }
 
     public static class RemoteTaskExecutor
@@ -5385,6 +5498,72 @@ namespace IpojucaRMM
 
         [DllImport("user32.dll")]
         private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint WTSGetActiveConsoleSessionId();
+
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WTSQuerySessionInformation(
+            IntPtr hServer,
+            int sessionId,
+            int wtsInfoClass,
+            out IntPtr ppBuffer,
+            out int pBytesReturned
+        );
+
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr pMemory);
+
+        private const int WTS_USER_NAME = 5;
+
+        public static string NormalizeLoggedUserLogin(string rawLogin)
+        {
+            string s = (rawLogin ?? "").Replace("\r", " ").Replace("\n", " ").Replace("\t", " ").Trim();
+            if (string.IsNullOrEmpty(s)) return "";
+            int slashIdx = s.LastIndexOf('\\');
+            if (slashIdx >= 0 && slashIdx < s.Length - 1)
+            {
+                s = s.Substring(slashIdx + 1).Trim();
+            }
+            if (string.IsNullOrEmpty(s) ||
+                string.Equals(s, "SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "LOCAL SERVICE", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "NETWORK SERVICE", StringComparison.OrdinalIgnoreCase) ||
+                s.StartsWith("DWM-", StringComparison.OrdinalIgnoreCase) ||
+                s.StartsWith("UMFD-", StringComparison.OrdinalIgnoreCase) ||
+                s.EndsWith("$", StringComparison.Ordinal))
+            {
+                return "";
+            }
+            if (s.Length > 120) s = s.Substring(0, 120).Trim();
+            return s;
+        }
+
+        public static string GetActiveConsoleLoggedUser()
+        {
+            IntPtr buf = IntPtr.Zero;
+            try
+            {
+                uint sessionId = WTSGetActiveConsoleSessionId();
+                if (sessionId == 0xFFFFFFFFU) return "";
+                int bytes = 0;
+                if (WTSQuerySessionInformation(IntPtr.Zero, (int)sessionId, WTS_USER_NAME, out buf, out bytes) &&
+                    buf != IntPtr.Zero && bytes > 1)
+                {
+                    string raw = Marshal.PtrToStringUni(buf);
+                    return NormalizeLoggedUserLogin(raw);
+                }
+            }
+            catch { }
+            finally
+            {
+                if (buf != IntPtr.Zero)
+                {
+                    try { WTSFreeMemory(buf); } catch { }
+                }
+            }
+            return "";
+        }
 
         public static long GetIdleSeconds()
         {

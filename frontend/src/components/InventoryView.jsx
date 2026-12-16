@@ -1411,6 +1411,8 @@ export function InventoryView({
       if (q) {
         const hay = [
           m.hostname,
+          m.logged_user,
+          m.logged_user_display,
           formatChassisLabel(m),
           m.ip_address,
           m.mac_address,
@@ -1485,6 +1487,7 @@ export function InventoryView({
   function handleExportCsv() {
     const headers = [
       'Hostname',
+      'Usuario Logado',
       'Tipo',
       'Unidade',
       'Setor',
@@ -1507,6 +1510,7 @@ export function InventoryView({
     ];
     const rows = filteredMachines.map((m) => [
       m.hostname,
+      m.health_status === 'OFFLINE' ? '' : m.logged_user || '',
       formatChassisLabel(m),
       fixTextEncoding(m.unit_name || ''),
       fixTextEncoding(m.sector_name || ''),
@@ -2424,8 +2428,8 @@ export function InventoryView({
               </span>
               <input
                 type="text"
-                aria-label="Buscar estação por hostname, IP, MAC, serial ou CPU"
-                placeholder="Buscar hostname, IP, MAC, serial, modelo ou CPU..."
+                aria-label="Buscar estação por hostname, usuário, IP, MAC, serial ou CPU"
+                placeholder="Buscar hostname, usuário, IP, MAC, serial ou CPU..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -2664,7 +2668,9 @@ export function InventoryView({
                               )}
                             </button>
                             <div className="sub-line" title={m.os_version || ''}>
-                              {m.os_version || 'Windows'}
+                              {m.health_status !== 'OFFLINE' && m.logged_user
+                                ? `${m.logged_user} · ${m.os_version || 'Windows'}`
+                                : m.os_version || 'Windows'}
                             </div>
                           </td>
                           <td>

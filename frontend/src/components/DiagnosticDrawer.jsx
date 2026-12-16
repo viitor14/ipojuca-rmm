@@ -3598,6 +3598,29 @@ export function DiagnosticDrawer({
                     </SpecRow>
 
                     <SpecRow>
+                      <dt>Usuário logado</dt>
+                      <dd data-drawer-logged-user="true">
+                        {machine.health_status === "OFFLINE" ? (
+                          <span style={{ color: theme.colors.textMuted }}>Offline</span>
+                        ) : machine.logged_user ? (
+                          <span>
+                            <strong className="mono">{machine.logged_user}</strong>
+                            {machine.logged_user_display &&
+                              machine.logged_user_display.toLowerCase() !==
+                                String(machine.logged_user).toLowerCase() && (
+                                <span style={{ color: theme.colors.textSecondary, fontWeight: 400 }}>
+                                  {" "}
+                                  · {fixTextEncoding(machine.logged_user_display)}
+                                </span>
+                              )}
+                          </span>
+                        ) : (
+                          <span style={{ color: theme.colors.textMuted }}>Nenhum usuário ativo</span>
+                        )}
+                      </dd>
+                    </SpecRow>
+
+                    <SpecRow>
                       <dt>Spooler de impressão</dt>
                       <dd
                         style={{

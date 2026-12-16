@@ -76,7 +76,37 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.15.0-native-exe";
+const LATEST_AGENT_VERSION = "2.16.0-native-exe";
+
+function sanitizeLoggedUserInput(rawValue, maxLen = 120, isDisplay = false) {
+  if (rawValue === undefined) return undefined;
+  if (rawValue === null) return null;
+  let str = String(rawValue);
+  if (str.includes("%")) {
+    try {
+      str = decodeURIComponent(str);
+    } catch {
+      // Mantém original se não for URI válido
+    }
+  }
+  str = str.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, maxLen);
+  if (!str) return null;
+  if (!isDisplay) {
+    // Remove prefixo de domínio (ex.: IPOJUCA\vitor.franca -> vitor.franca)
+    const slashIdx = str.lastIndexOf("\\");
+    if (slashIdx >= 0 && slashIdx < str.length - 1) {
+      str = str.slice(slashIdx + 1).trim();
+    }
+    if (
+      !str ||
+      /^(system|local service|network service|dwm-\d+|umfd-\d+)$/i.test(str) ||
+      str.endsWith("$")
+    ) {
+      return null;
+    }
+  }
+  return str || null;
+}
 
 function waitForLiveAgentTaskResult(taskId, timeoutMs = 4500) {
   return new Promise((resolve) => {
@@ -512,7 +542,21 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
       printers = [],
       installed_software,
       software_hash,
+      logged_user: bodyLoggedUser,
+      logged_user_display: bodyLoggedUserDisplay,
     } = req.body || {};
+
+    const rawLoggedUser =
+      bodyLoggedUser !== undefined ? bodyLoggedUser : metrics?.logged_user;
+    const rawLoggedUserDisplay =
+      bodyLoggedUserDisplay !== undefined
+        ? bodyLoggedUserDisplay
+        : metrics?.logged_user_display;
+    const sanitizedLoggedUser = sanitizeLoggedUserInput(rawLoggedUser, 120, false);
+    const sanitizedLoggedUserDisplay =
+      sanitizedLoggedUser === null
+        ? null
+        : sanitizeLoggedUserInput(rawLoggedUserDisplay, 180, true);
 
     const rawTemp = metrics.temperature_c;
     const sanitizedTemp =
@@ -552,6 +596,8 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
       inventory,
       metrics: sanitizedMetrics,
       healthStatus: evaluation.health_status,
+      loggedUser: sanitizedLoggedUser,
+      loggedUserDisplay: sanitizedLoggedUserDisplay,
     });
 
     // Impressoras descobertas na LAN pela estacao (Ciclo #30)
@@ -1770,8 +1816,21 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
   ).trim();
   const rawCpuPct =
     req.headers["x-agent-cpu-pct"] ?? req.query.cpu_usage_pct ?? null;
+  const rawLoggedUser =
+    req.headers["x-agent-logged-user"] !== undefined
+      ? req.headers["x-agent-logged-user"]
+      : req.query.logged_user;
+  const rawLoggedUserDisplay =
+    req.headers["x-agent-logged-user-display"] !== undefined
+      ? req.headers["x-agent-logged-user-display"]
+      : req.query.logged_user_display;
+  const parsedLoggedUser = sanitizeLoggedUserInput(rawLoggedUser, 120, false);
+  const parsedLoggedUserDisplay =
+    parsedLoggedUser === null
+      ? null
+      : sanitizeLoggedUserInput(rawLoggedUserDisplay, 180, true);
 
-  // Atualiza presença leve, IPv4 real, CPU ao vivo e ociosidade em tempo real do agente (com throttle no MySQL)
+  // Atualiza presença leve, IPv4 real, CPU ao vivo, usuário logado e ociosidade em tempo real do agente (com throttle no MySQL)
   try {
     const reactivatedMachine = await repository.touchAgentPresence(
       agentUuid,
@@ -1779,6 +1838,8 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
       rawIdleSeconds,
       currentIpAddress,
       rawCpuPct,
+      parsedLoggedUser,
+      parsedLoggedUserDisplay,
     );
     if (reactivatedMachine) {
       socketHub.broadcastToDashboard("machine:updated", reactivatedMachine);
