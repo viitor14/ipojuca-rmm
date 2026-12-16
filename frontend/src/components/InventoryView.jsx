@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
 import { formatChassisLabel, resolveMachineChassis, resolveNominalRamGb } from '../utils/machineState';
+import { buildPrintingReportPdfHtml } from '../utils/printingReportPdf';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import {
@@ -26,6 +27,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconTrash,
+  IconPrinter,
 } from './Icons';
 
 const PageContainer = styled.div`
@@ -972,7 +974,8 @@ const ModalCard = styled.div`
       font-weight: 600;
       color: ${({ theme }) => theme.colors.textSecondary};
     }
-    select {
+    select,
+    input {
       height: 36px;
       border-radius: 7px;
       border: 1px solid ${({ theme }) => theme.colors.borderStrong};
@@ -1235,6 +1238,15 @@ export function InventoryView({
   const [permDeleteModal, setPermDeleteModal] = useState({
     open: false,
     machine: null,
+    busy: false,
+    error: '',
+  });
+  const [printReportModal, setPrintReportModal] = useState({
+    open: false,
+    preset: '30D',
+    startDate: '',
+    endDate: '',
+    unitId: 'ALL',
     busy: false,
     error: '',
   });
@@ -1840,6 +1852,95 @@ export function InventoryView({
     }
   }
 
+  function openPrintReportModal() {
+    const end = new Date();
+    const start = new Date(end.getTime() - 29 * 86400000);
+    setPrintReportModal({
+      open: true,
+      preset: '30D',
+      startDate: start.toISOString().slice(0, 10),
+      endDate: end.toISOString().slice(0, 10),
+      unitId: unitFilter !== 'ALL' ? String(unitFilter) : 'ALL',
+      busy: false,
+      error: '',
+    });
+  }
+
+  async function handleGeneratePrintingPdf() {
+    if (!token || printReportModal.busy) return;
+    const { preset, startDate, endDate, unitId } = printReportModal;
+    if (preset === 'CUSTOM' && (!startDate || !endDate || startDate > endDate)) {
+      setPrintReportModal((p) => ({
+        ...p,
+        error: 'Informe uma data inicial e final válida.',
+      }));
+      return;
+    }
+
+    const popup = window.open('', '_blank', 'width=960,height=760');
+    if (!popup) {
+      setPrintReportModal((p) => ({
+        ...p,
+        error: 'Permita pop-ups no navegador para abrir a visualização de impressão PDF A4.',
+      }));
+      return;
+    }
+    try {
+      popup.document.open();
+      popup.document.write(
+        '<!DOCTYPE html><html lang="pt-BR"><body style="font-family:Segoe UI,Arial,sans-serif;padding:24px;color:#1E2420;">Gerando relatório de impressões em PDF...</body></html>'
+      );
+      popup.document.close();
+    } catch {
+      // ignore
+    }
+
+    setPrintReportModal((p) => ({ ...p, busy: true, error: '' }));
+    try {
+      const report = await rmmApi.getExecutiveReport(token, {
+        preset,
+        startDate: preset === 'CUSTOM' ? startDate : null,
+        endDate: preset === 'CUSTOM' ? endDate : null,
+        unitId: unitId && unitId !== 'ALL' ? unitId : null,
+        neighborhood: (!unitId || unitId === 'ALL') && neighborhoodFilter !== 'ALL' ? neighborhoodFilter : null,
+      });
+
+      rmmApi
+        .auditExecutiveReportExport(token, {
+          format: 'PDF',
+          preset: report.period?.preset || preset,
+          scope: report.filters?.scope_label || 'Rede completa',
+          sections: ['PRINTING'],
+        })
+        .catch(() => {});
+
+      const html = buildPrintingReportPdfHtml(report);
+      popup.document.open();
+      popup.document.write(html);
+      popup.document.close();
+      popup.focus();
+      setTimeout(() => {
+        try {
+          popup.print();
+        } catch {
+          // ignore
+        }
+      }, 250);
+      setPrintReportModal((p) => ({ ...p, open: false, busy: false, error: '' }));
+    } catch (err) {
+      try {
+        popup.close();
+      } catch {
+        // ignore
+      }
+      setPrintReportModal((p) => ({
+        ...p,
+        busy: false,
+        error: err.message || 'Não foi possível gerar o relatório de impressões.',
+      }));
+    }
+  }
+
   const moveTargetUnit = units.find((u) => Number(u.id) === Number(moveModal.unitId));
 
   return (
@@ -1863,6 +1964,15 @@ export function InventoryView({
           >
             <IconRefresh size={14} />
             <span>Atualizar</span>
+          </ActionBtn>
+          <ActionBtn
+            type="button"
+            onClick={openPrintReportModal}
+            data-inventory-printing-pdf="true"
+            title="Gerar relatório em PDF com a quantidade de impressões por unidade, impressora e usuário"
+          >
+            <IconPrinter size={14} />
+            <span>Relatório de Impressões (PDF)</span>
           </ActionBtn>
           <ActionBtn
             type="button"
@@ -3231,6 +3341,124 @@ export function InventoryView({
                 onClick={handleConfirmPermanentDelete}
               >
                 {permDeleteModal.busy ? 'Excluindo...' : 'Excluir definitivamente'}
+              </ActionBtn>
+            </div>
+          </ModalCard>
+        </ModalBackdrop>
+      )}
+
+      {printReportModal.open && (
+        <ModalBackdrop
+          onClick={() =>
+            !printReportModal.busy &&
+            setPrintReportModal((p) => ({ ...p, open: false, error: '' }))
+          }
+        >
+          <ModalCard
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Gerar Relatório de Quantidade de Impressões em PDF"
+          >
+            <div className="m-head">
+              <h3>Relatório de Impressões (PDF)</h3>
+              <MiniActionBtn
+                type="button"
+                onClick={() =>
+                  !printReportModal.busy &&
+                  setPrintReportModal((p) => ({ ...p, open: false, error: '' }))
+                }
+                aria-label="Fechar"
+              >
+                <IconClose size={13} />
+              </MiniActionBtn>
+            </div>
+            <p style={{ fontSize: '0.78rem', color: '#526058', lineHeight: 1.45, margin: 0 }}>
+              Consolida páginas impressas, trabalhos e falhas por unidade, impressora e usuário no padrão LGPD (A4 pronto para salvar em PDF).
+            </p>
+            <div className="m-field">
+              <label htmlFor="inv-print-preset">Período</label>
+              <select
+                id="inv-print-preset"
+                value={printReportModal.preset}
+                onChange={(e) =>
+                  setPrintReportModal((p) => ({ ...p, preset: e.target.value, error: '' }))
+                }
+              >
+                <option value="TODAY">Últimas 24 horas</option>
+                <option value="7D">Últimos 7 dias</option>
+                <option value="30D">Últimos 30 dias</option>
+                <option value="CURRENT_MONTH">Mês atual</option>
+                <option value="PREVIOUS_MONTH">Mês anterior</option>
+                <option value="CUSTOM">Personalizado</option>
+              </select>
+            </div>
+            {printReportModal.preset === 'CUSTOM' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="m-field">
+                  <label htmlFor="inv-print-start">Data inicial</label>
+                  <input
+                    id="inv-print-start"
+                    type="date"
+                    value={printReportModal.startDate}
+                    onChange={(e) =>
+                      setPrintReportModal((p) => ({ ...p, startDate: e.target.value, error: '' }))
+                    }
+                  />
+                </div>
+                <div className="m-field">
+                  <label htmlFor="inv-print-end">Data final</label>
+                  <input
+                    id="inv-print-end"
+                    type="date"
+                    value={printReportModal.endDate}
+                    onChange={(e) =>
+                      setPrintReportModal((p) => ({ ...p, endDate: e.target.value, error: '' }))
+                    }
+                  />
+                </div>
+              </div>
+            )}
+            <div className="m-field">
+              <label htmlFor="inv-print-unit">Unidade de saúde</label>
+              <select
+                id="inv-print-unit"
+                value={printReportModal.unitId}
+                onChange={(e) =>
+                  setPrintReportModal((p) => ({ ...p, unitId: e.target.value, error: '' }))
+                }
+              >
+                <option value="ALL">
+                  {neighborhoodFilter !== 'ALL'
+                    ? `Todas do bairro ${neighborhoodFilter} (${unitsForPicker.length})`
+                    : `Todas as unidades (${units.length})`}
+                </option>
+                {(neighborhoodFilter !== 'ALL' ? unitsForPicker : units).map((u) => (
+                  <option key={u.id} value={String(u.id)}>
+                    {fixTextEncoding(u.name)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {printReportModal.error && <div className="m-err">{printReportModal.error}</div>}
+            <div className="m-foot">
+              <ActionBtn
+                type="button"
+                disabled={printReportModal.busy}
+                onClick={() =>
+                  setPrintReportModal((p) => ({ ...p, open: false, error: '' }))
+                }
+              >
+                Cancelar
+              </ActionBtn>
+              <ActionBtn
+                type="button"
+                $primary
+                disabled={printReportModal.busy}
+                onClick={handleGeneratePrintingPdf}
+              >
+                <IconPrinter size={14} />
+                <span>{printReportModal.busy ? 'Gerando PDF...' : 'Gerar Relatório PDF'}</span>
               </ActionBtn>
             </div>
           </ModalCard>
