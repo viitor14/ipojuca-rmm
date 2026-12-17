@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #94 — 2026-12-16)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #96 — 2026-12-17)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #94 — Roteamento de Sonda Local por Sub-rede `/24`, Escolha do PC Sonda na Varredura LAN e Coleta Universal de Toner SNMP v2c/v1 + IPP + HP/Brother HTTP (`v2.19.0-native-exe` OTA) + Relatório PDF de Impressões no Inventário + Ciclo #93 Alertas Patrimoniais de Hardware publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #96 — Proteção Anti-OFFLINE por Troca de Sub-rede do PC Sonda & Delta Real SNMP de Páginas nos Relatórios (Migration #28) + Ciclo #95 Otimização de Performance Multi-Usuário + Ciclo #94 Sonda `/24` & Toner Universal (`v2.19.0-native-exe`) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -71,7 +71,7 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `27` (`14_remote_access_rustdesk.sql` a `27_power_schedule_one_time_date.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations` e auto-migração idempotente no boot (`ensureMysqlSeedData()`). Volume persistente Docker `recordings_data:/var/lib/pulso-rmm/recordings` em `docker-compose.yml` e `ffmpeg` nativo no `backend/Dockerfile`.
+   - Migrations `02` a `28` (`14_remote_access_rustdesk.sql` a `28_network_snapshots_page_count.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations` e auto-migração idempotente no boot (`ensureMysqlSeedData()`). Volume persistente Docker `recordings_data:/var/lib/pulso-rmm/recordings` em `docker-compose.yml` e `ffmpeg` nativo no `backend/Dockerfile`.
 5. **Frontend Multimódulo, Ativos de Rede & Sonda Local, Acesso Remoto 1 Clique, Políticas & Categorias Editáveis, Digital Twin 3D ArchViz PBR Otimizado, Painel NOC e Central de Mensagens (`frontend/src/` — Ciclo #72):**
    - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
    - **Monitoramento e Controle de Ativos de Rede (`Ciclo #72` — publicado em `origin/main`):** sub-aba **`Inventário → Ativos de Rede`** (`NetworkDevicesView.jsx`) com 5 KPIs, busca/filtros, descoberta assistida `/24` na LAN com promoção 1-clique, configurador de Sonda Local (`AUTO`/`PINNED`), **Drawer de Diagnóstico** (`NetworkDeviceDrawer.jsx` com barras de toner/páginas, grade visual de portas UP/DOWN do switch, painel elétrico do nobreak, histórico, `Testar agora`, `Abrir PC Sonda` e `Modo manutenção`), renderização no **Digital Twin 3D** (`NetworkDeviceModel.jsx`), badges no **Painel NOC** (`NetworkOverviewView.jsx`) e alertas em `MonitoringAuditView.jsx` + **n8n / WhatsApp**.
@@ -84,8 +84,8 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #94 — Sonda Multi-Sub-rede & Toner Universal `v2.19.0`; Ciclo #93 — Hardware):**
-   - `npm --prefix backend test`: **50/50 aprovados** (`fail 0`, `8,72s`), incluindo Teste #50 (roteamento automático de sondagem por sub-rede `/24` + varredura LAN direcionada por `probe_machine_id`).
+6. **Qualidade & Segurança Verificados (Ciclo #96 — Sub-rede & Delta SNMP; Ciclo #95 — Performance):**
+   - `npm --prefix backend test`: **51/51 aprovados** (`fail 0`, `8,96s`), incluindo Teste #51 (`UNKNOWN` sem falso `OFFLINE` quando sonda está em sub-rede diferente e delta SNMP `145` páginas em `GET /api/reports/executive`).
    - `npm --prefix frontend run build`: **APROVADO** (`693` módulos, `SECRET_SCAN_HITS = 0`).
    - `IpojucaRMM-Setup.exe` (`v2.19.0.0`, `298.496 B`, `SHA-256 15c2c844d8d99e6b22a825ab0b2586b061507cc4c03f881af9cc14ea3812a5bc`): `--test-probe` = `PROBE_SELFTEST_OK`.
 

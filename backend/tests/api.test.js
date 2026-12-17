@@ -5802,3 +5802,109 @@ test('50. Ciclo #94: Roteamento de sonda por sub-rede /24 e seleção manual do 
   );
   assert.ok(pcAId < pcBId);
 });
+
+test('51. Ciclo #96: Proteção anti-OFFLINE por troca de sub-rede do PC sonda e delta real SNMP no relatório', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // Cria PC-MATRIZ na rede 10.200.33.x e PC-FILIAL na rede 192.168.60.x
+  const hbMatriz = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c96-matriz',
+      agent_token: 'tok-c96-matriz',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.19.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-C96-MATRIZ', ip_address: '10.200.33.10', serial_number: 'SN-C96-1' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 20, disk_usage_pct: 30, temperature_c: 40 },
+    },
+  });
+  const hbFilial = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c96-filial',
+      agent_token: 'tok-c96-filial',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.19.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-C96-FILIAL', ip_address: '192.168.60.20', serial_number: 'SN-C96-2' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 20, disk_usage_pct: 30, temperature_c: 40 },
+    },
+  });
+  assert.equal(hbMatriz.status, 200);
+  assert.equal(hbFilial.status, 200);
+
+  // Cadastra impressora na rede 192.168.60.55
+  const prtCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'Impressora Subrede 60',
+      device_type: 'PRINTER',
+      ip_address: '192.168.60.55',
+    },
+  });
+  assert.equal(prtCreate.status, 201);
+  const devId = prtCreate.data.device.id;
+
+  // 1. Se o PC em OUTRA sub-rede (10.200.33.10) reportar reachable=false 3 vezes, NÃO pode marcar OFFLINE nem abrir alerta!
+  const matrizHdr = { 'X-Agent-Uuid': 'agt-c96-matriz', 'X-Agent-Token': 'tok-c96-matriz' };
+  for (let i = 0; i < 3; i += 1) {
+    const repWrong = await requestJson('POST', '/api/agent/network-probe-report', {
+      headers: matrizHdr,
+      body: { reports: [{ device_id: devId, reachable: false, metrics: {} }] },
+    });
+    assert.equal(repWrong.status, 200);
+    assert.equal(repWrong.data.processed, 1);
+  }
+  const devAfterWrong = repository.networkDevices.find((d) => Number(d.id) === Number(devId));
+  assert.equal(devAfterWrong.health_status, 'UNKNOWN');
+  assert.equal(devAfterWrong.consecutive_failures, 0);
+  assert.ok(String(devAfterWrong.status_reason).includes('192.168.60.0/24'));
+  assert.equal(
+    repository.networkDeviceAlerts.some((a) => Number(a.device_id) === Number(devId) && a.alert_type === 'OFFLINE'),
+    false,
+  );
+
+  // 2. Quando a sonda na sub-rede certa (192.168.60.20) reporta dois contadores SNMP (1000 -> 1145), delta real = 145 páginas no relatório!
+  const filialHdr = { 'X-Agent-Uuid': 'agt-c96-filial', 'X-Agent-Token': 'tok-c96-filial' };
+  await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: filialHdr,
+    body: {
+      reports: [
+        {
+          device_id: devId,
+          reachable: true,
+          latency_ms: 4,
+          metrics: { snmp_ok: true, page_count: 1000, toners: [{ name: 'Black', level_pct: 80 }] },
+        },
+      ],
+    },
+  });
+  await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: filialHdr,
+    body: {
+      reports: [
+        {
+          device_id: devId,
+          reachable: true,
+          latency_ms: 5,
+          metrics: { snmp_ok: true, page_count: 1145, toners: [{ name: 'Black', level_pct: 79 }] },
+        },
+      ],
+    },
+  });
+
+  const execRes = await requestJson('GET', '/api/reports/executive?preset=30D&unit_id=1', {
+    headers: adminHdr,
+  });
+  assert.equal(execRes.status, 200);
+  assert.equal(execRes.data.printing.total_snmp_pages, 145);
+  const prtStat = execRes.data.printing.by_printer.find((p) => Number(p.device_id) === Number(devId));
+  assert.ok(prtStat);
+  assert.equal(prtStat.snmp_pages_period, 145);
+  assert.equal(prtStat.lifetime_pages, 1145);
+});

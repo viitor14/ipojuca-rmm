@@ -997,6 +997,8 @@ class RmmRepository {
       `INSERT IGNORE INTO health_alert_thresholds (id) VALUES (1)`,
       // Ciclo #92: data pontual unica nas agendas de desligamento
       `ALTER TABLE power_shutdown_schedules ADD COLUMN one_time_date DATE NULL DEFAULT NULL AFTER days_of_week`,
+      // Ciclo #96: contador SNMP de paginas em network_device_snapshots
+      `ALTER TABLE network_device_snapshots ADD COLUMN page_count BIGINT UNSIGNED NULL DEFAULT NULL AFTER battery_pct`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -7694,7 +7696,9 @@ class RmmRepository {
       if (Number(rawDev.unit_id) !== Number(probeMachine.unit_id)) continue;
 
       this.probeDispatchLeaseByDevice.delete(devId);
-      const evalRes = evaluateNetworkDeviceProbe(rawDev, rep);
+      const evalRes = evaluateNetworkDeviceProbe(rawDev, rep, {
+        probeIp: probeMachine?.ip_address || null,
+      });
       const nowIso = new Date().toISOString();
 
       const nextMac = evalRes.mac_address || rawDev.mac_address || null;
@@ -7784,8 +7788,8 @@ class RmmRepository {
 
         await this.pool.execute(
           `INSERT INTO network_device_snapshots
-             (device_id, health_status, latency_ms, min_toner_pct, ports_up, ports_total, battery_pct)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             (device_id, health_status, latency_ms, min_toner_pct, ports_up, ports_total, battery_pct, page_count)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             devId,
             evalRes.health_status,
@@ -7794,6 +7798,9 @@ class RmmRepository {
             evalRes.metrics.ports_up,
             evalRes.metrics.ports_total,
             evalRes.metrics.battery_pct,
+            evalRes.metrics.page_count !== undefined && evalRes.metrics.page_count !== null
+              ? Number(evalRes.metrics.page_count)
+              : null,
           ]
         );
 
@@ -7840,6 +7847,10 @@ class RmmRepository {
           ports_up: evalRes.metrics.ports_up,
           ports_total: evalRes.metrics.ports_total,
           battery_pct: evalRes.metrics.battery_pct,
+          page_count:
+            evalRes.metrics.page_count !== undefined && evalRes.metrics.page_count !== null
+              ? Number(evalRes.metrics.page_count)
+              : null,
           recorded_at: nowIso,
         });
         if (this.networkDeviceSnapshots.length > 2000) {
@@ -10081,22 +10092,45 @@ class RmmRepository {
     }
 
     const printers = netDevices.filter((d) => String(d.device_type).toUpperCase() === 'PRINTER');
+    const snmpDeltaMap = await this.getPrinterSnmpPageDeltas({
+      deviceIds: printers.map((p) => Number(p.id)),
+      sinceDate: period.start_date,
+      untilDate: period.end_date,
+    });
     const printerById = new Map(printers.map((p) => [Number(p.id), p]));
     const printByUnit = new Map();
     const printByPrinter = new Map();
     const printByUser = new Map();
 
-    // Inicializa todas as impressoras cadastradas para aparecerem mesmo com 0 impressões no período
+    // Inicializa todas as impressoras cadastradas e acumula delta real SNMP por unidade
+    let totalSnmpPages = 0;
     for (const p of printers) {
+      const uid = Number(p.unit_id);
+      const snmpDelta = snmpDeltaMap.get(Number(p.id)) || { delta_pages: 0, samples: 0, min_pages: null, max_pages: null };
+      const snmpPeriodPages = Number(snmpDelta.delta_pages || 0);
+      totalSnmpPages += snmpPeriodPages;
+      const puInit = printByUnit.get(uid) || {
+        unit_id: uid,
+        unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`,
+        jobs_count: 0,
+        pages_total: 0,
+        snmp_pages_total: 0,
+        errors_count: 0,
+      };
+      puInit.snmp_pages_total += snmpPeriodPages;
+      printByUnit.set(uid, puInit);
+
       printByPrinter.set(`DEV:${p.id}`, {
         device_id: p.id,
         name: p.name,
-        unit_id: Number(p.unit_id),
-        unit_name: p.unit_name || unitLookup.get(Number(p.unit_id))?.name || '—',
+        unit_id: uid,
+        unit_name: p.unit_name || unitLookup.get(uid)?.name || '—',
         address: p.ip_address || p.hostname || '—',
         model: [p.vendor, p.model].filter(Boolean).join(' ') || '—',
         min_toner_pct: p.metrics?.min_toner_pct ?? null,
         lifetime_pages: p.metrics?.page_count ?? null,
+        snmp_pages_period: snmpPeriodPages,
+        snmp_samples: Number(snmpDelta.samples || 0),
         jobs_count: 0,
         pages_total: 0,
         errors_count: 0,
@@ -10119,7 +10153,7 @@ class RmmRepository {
       }
 
       // Por unidade
-      const pu = printByUnit.get(uid) || { unit_id: uid, unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`, jobs_count: 0, pages_total: 0, errors_count: 0 };
+      const pu = printByUnit.get(uid) || { unit_id: uid, unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`, jobs_count: 0, pages_total: 0, snmp_pages_total: 0, errors_count: 0 };
       if (isErr) pu.errors_count += 1;
       else {
         pu.jobs_count += 1;
@@ -10149,6 +10183,8 @@ class RmmRepository {
           model: '—',
           min_toner_pct: null,
           lifetime_pages: null,
+          snmp_pages_period: 0,
+          snmp_samples: 0,
           jobs_count: 0,
           pages_total: 0,
           errors_count: 0,
@@ -10339,6 +10375,7 @@ class RmmRepository {
         energy_after_hours_brl: Number(uEn.after_hours_cost_brl || 0),
         energy_installed_month_brl: Number(uEn.installed_month_brl || 0),
         printed_pages: Number(uPr.pages_total || 0),
+        snmp_printed_pages: Number(uPr.snmp_pages_total || 0),
         open_alerts: uOpenAlerts,
         support_actions: supportByUnit.get(uid) || 0,
       };
@@ -10398,10 +10435,16 @@ class RmmRepository {
       },
       printing: {
         total_pages: totalPrintedPages,
+        total_snmp_pages: totalSnmpPages,
         total_jobs: totalPrintJobs,
         total_errors: totalPrintErrors,
         unique_users: printByUser.size,
-        by_printer: [...printByPrinter.values()].sort((a, b) => b.pages_total - a.pages_total || a.name.localeCompare(b.name)),
+        by_printer: [...printByPrinter.values()].sort(
+          (a, b) =>
+            b.pages_total - a.pages_total ||
+            (b.snmp_pages_period || 0) - (a.snmp_pages_period || 0) ||
+            a.name.localeCompare(b.name)
+        ),
         by_user: [...printByUser.values()]
           .map((u) => ({
             user_name: u.user_name,
@@ -10426,6 +10469,75 @@ class RmmRepository {
         machines_summary: machinesSummary,
       },
     };
+  }
+
+  async getPrinterSnmpPageDeltas({ deviceIds = [], sinceDate, untilDate } = {}) {
+    const out = new Map();
+    const ids = Array.from(new Set((deviceIds || []).map((x) => Number(x)).filter((x) => x > 0)));
+    if (ids.length === 0) return out;
+
+    const startMs = sinceDate ? new Date(sinceDate).getTime() : 0;
+    const endMs = untilDate ? new Date(untilDate).getTime() : Date.now();
+
+    if (this.mode === 'mysql') {
+      try {
+        const placeholders = ids.map(() => '?').join(', ');
+        const [rows] = await this.pool.execute(
+          `SELECT device_id,
+                  MIN(page_count) AS min_pages,
+                  MAX(page_count) AS max_pages,
+                  COUNT(*) AS samples
+             FROM network_device_snapshots
+            WHERE device_id IN (${placeholders})
+              AND page_count IS NOT NULL
+              AND page_count > 0
+              AND recorded_at >= ?
+              AND recorded_at <= ?
+         GROUP BY device_id`,
+          [...ids, toMysqlDatetime(new Date(startMs)), toMysqlDatetime(new Date(endMs))]
+        );
+        for (const r of rows) {
+          const minP = Number(r.min_pages || 0);
+          const maxP = Number(r.max_pages || 0);
+          out.set(Number(r.device_id), {
+            min_pages: minP,
+            max_pages: maxP,
+            delta_pages: Math.max(0, maxP - minP),
+            samples: Number(r.samples || 0),
+          });
+        }
+      } catch {
+        // Fallback gracioso caso migration 28 ainda não aplicada no banco em uso
+      }
+      return out;
+    }
+
+    const idSet = new Set(ids);
+    const grouped = new Map();
+    for (const s of this.networkDeviceSnapshots || []) {
+      const devId = Number(s.device_id);
+      if (!idSet.has(devId)) continue;
+      const pc = s.page_count !== undefined && s.page_count !== null ? Number(s.page_count) : null;
+      if (!pc || pc <= 0) continue;
+      const ts = new Date(s.recorded_at || 0).getTime();
+      if (ts < startMs || ts > endMs) continue;
+      let acc = grouped.get(devId);
+      if (!acc) {
+        acc = { min_pages: pc, max_pages: pc, samples: 1 };
+        grouped.set(devId, acc);
+      } else {
+        if (pc < acc.min_pages) acc.min_pages = pc;
+        if (pc > acc.max_pages) acc.max_pages = pc;
+        acc.samples += 1;
+      }
+    }
+    for (const [devId, acc] of grouped.entries()) {
+      out.set(devId, {
+        ...acc,
+        delta_pages: Math.max(0, acc.max_pages - acc.min_pages),
+      });
+    }
+    return out;
   }
 
   // ===========================================================================

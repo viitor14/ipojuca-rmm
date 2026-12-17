@@ -692,7 +692,7 @@ function sanitizePrintQueueEntry(raw) {
  * - Só entra em OFFLINE após 2 sondagens consecutivas sem resposta (ICMP + TCP + SNMP).
  * - Se maintenance_mode = 1, preserva métricas mas não abre incidentes nem dispara WhatsApp.
  */
-function evaluateNetworkDeviceProbe(device, report = {}) {
+function evaluateNetworkDeviceProbe(device, report = {}, options = {}) {
   const reachable = Boolean(report.reachable);
   const latencyMs =
     reachable && report.latency_ms !== undefined && report.latency_ms !== null && Number.isFinite(Number(report.latency_ms))
@@ -706,7 +706,12 @@ function evaluateNetworkDeviceProbe(device, report = {}) {
       : 100;
 
   const prevFailures = Number(device.consecutive_failures || 0);
-  const nextFailures = reachable ? 0 : prevFailures + 1;
+  const probeSubnet = getIpv4Subnet24(options?.probeIp);
+  const devSubnet = getIpv4Subnet24(device?.ip_address);
+  const subnetMismatch = Boolean(
+    !reachable && probeSubnet && devSubnet && probeSubnet !== devSubnet
+  );
+  const nextFailures = reachable ? 0 : subnetMismatch ? 0 : prevFailures + 1;
   const metrics = sanitizeProbeMetrics(report.metrics || {});
   const warnPct = Number(device.toner_warn_pct ?? 15);
   const critPct = Number(device.toner_crit_pct ?? 5);
@@ -717,7 +722,12 @@ function evaluateNetworkDeviceProbe(device, report = {}) {
   const reasons = [];
 
   if (!reachable) {
-    if (nextFailures >= 2) {
+    if (subnetMismatch) {
+      healthStatus = 'UNKNOWN';
+      reasons.push(
+        `Sem sonda online na rede ${devSubnet}.0/24 (PC sonda está em ${options.probeIp})`
+      );
+    } else if (nextFailures >= 2) {
       healthStatus = 'OFFLINE';
       reasons.push(`Sem resposta há ${nextFailures} sondagens consecutivas`);
       if (!inMaintenance) {

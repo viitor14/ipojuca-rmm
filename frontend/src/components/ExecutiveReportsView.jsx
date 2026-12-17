@@ -589,7 +589,8 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
         <td>${escHtml(p.address)}</td>
         <td class="num">${p.min_toner_pct !== null && p.min_toner_pct !== undefined ? `${p.min_toner_pct}%` : '—'}</td>
         <td class="num">${p.jobs_count}</td>
-        <td class="num"><strong>${Number(p.pages_total || 0).toLocaleString('pt-BR')}</strong></td>
+        <td class="num">${Number(p.pages_total || 0).toLocaleString('pt-BR')}</td>
+        <td class="num"><strong>${Number(p.snmp_pages_period || 0).toLocaleString('pt-BR')}</strong></td>
       </tr>`
     )
     .join('');
@@ -610,15 +611,15 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
     ? `<section class="block">
         <h2>3. Auditoria de Impressões (LGPD — Sem Coleta de Nomes de Documentos)</h2>
         <div class="kpi-row">
-          <div class="kpi"><span>Total de Páginas</span><strong>${Number(printing.total_pages || 0).toLocaleString('pt-BR')}</strong></div>
+          <div class="kpi"><span>Auditado (Agentes)</span><strong>${Number(printing.total_pages || 0).toLocaleString('pt-BR')}</strong></div>
+          <div class="kpi"><span>Real Impressoras (SNMP)</span><strong>${Number(printing.total_snmp_pages || 0).toLocaleString('pt-BR')}</strong></div>
           <div class="kpi"><span>Trabalhos Impressos</span><strong>${Number(printing.total_jobs || 0).toLocaleString('pt-BR')}</strong></div>
-          <div class="kpi"><span>Usuários Auditados</span><strong>${printing.unique_users || 0}</strong></div>
-          <div class="kpi"><span>Falhas de Impressão</span><strong>${printing.total_errors || 0}</strong></div>
+          <div class="kpi"><span>Usuários Auditados / Falhas</span><strong>${printing.unique_users || 0} / ${printing.total_errors || 0}</strong></div>
         </div>
         <h3>Por Impressora</h3>
         <table>
-          <thead><tr><th>Impressora</th><th>Unidade</th><th>Endereço</th><th class="num">Toner Mín.</th><th class="num">Trabalhos</th><th class="num">Páginas</th></tr></thead>
-          <tbody>${printerRows || '<tr><td colspan="6">Sem impressões auditadas no período.</td></tr>'}</tbody>
+          <thead><tr><th>Impressora</th><th>Unidade</th><th>Endereço</th><th class="num">Toner Mín.</th><th class="num">Trabalhos</th><th class="num">Agentes</th><th class="num">Período (SNMP)</th></tr></thead>
+          <tbody>${printerRows || '<tr><td colspan="7">Sem impressões auditadas no período.</td></tr>'}</tbody>
         </table>
         <h3>Por Usuário</h3>
         <table>
@@ -1195,13 +1196,14 @@ export function ExecutiveReportsView({ token, units = [] }) {
                             <th>Impressora</th>
                             <th>Unidade</th>
                             <th className="num">Toner</th>
-                            <th className="num">Páginas</th>
+                            <th className="num">Agentes</th>
+                            <th className="num">Real (SNMP)</th>
                           </tr>
                         </thead>
                         <tbody>
                           {(printing.by_printer || []).length === 0 ? (
                             <tr>
-                              <td colSpan={4} style={{ textAlign: 'center', color: '#64748B', padding: 14 }}>
+                              <td colSpan={5} style={{ textAlign: 'center', color: '#64748B', padding: 14 }}>
                                 Sem impressões registradas no período.
                               </td>
                             </tr>
@@ -1215,8 +1217,11 @@ export function ExecutiveReportsView({ token, units = [] }) {
                                     ? `${p.min_toner_pct}%`
                                     : '—'}
                                 </td>
-                                <td className="num" style={{ fontWeight: 700 }}>
+                                <td className="num">
                                   {Number(p.pages_total || 0).toLocaleString('pt-BR')}
+                                </td>
+                                <td className="num" style={{ fontWeight: 700 }}>
+                                  {Number(p.snmp_pages_period || 0).toLocaleString('pt-BR')}
                                 </td>
                               </tr>
                             ))

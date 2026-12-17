@@ -1782,3 +1782,33 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `backend/public/IpojucaRMM-Setup.exe`
 
 **Parecer do Gate de Qualidade (`@qa` + `@lead` + `@engineer`):** **100% APROVADO (`50/50` + agente compilado + build limpo)**.
+
+---
+
+## Ciclo #95 & #96 — Performance Multi-Usuário, Proteção Anti-OFFLINE por Sub-rede & Delta Real de Páginas SNMP (`@lead` + `@dba` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-17  
+**Ambiente:** Suíte automatizada backend (`51/51` testes, `fail 0`, `8,96s`), Build produção Vite (`693` módulos em `8,63s`, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-279` a `CA-284`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-279** | Seleção de estação no [App.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/App.jsx) atualiza inspetor direito em `0 ms` sem disparar `loadAllData`, usa `diagReqIdRef` contra corridas, faz debounce de `/api/units` (`2,5s`) e reduz polling para `30s` (pausado quando aba oculta) | Revisão `App.jsx` + `vite build` | Troca instantânea isolada; consultas pesadas (`energy`, `taskCatalog`, `thresholds`) a cada `60s` | **APROVADO** |
+| **CA-280** | Pool MySQL em [repository.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/database/repository.js) ampliado (`connectionLimit: 25`), `getMachineDiagnostics` paralelizado (`Promise.all`), cache de `15s` em `getEnergyOverview` e coalesce de `5s` em `markStaleMachinesOffline` | Revisão `repository.js` + `npm --prefix backend test` | Zero regressão nos 51 testes; maior concorrência sem travar pool | **APROVADO** |
+| **CA-281** | [evaluateNetworkDeviceProbe](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/services/networkMonitoring.js) detecta incompatibilidade de sub-rede `/24` quando `!reachable`, definindo `health_status = 'UNKNOWN'`, `consecutive_failures = 0` e sem abrir alerta `OFFLINE` (resolvendo alertas falsos anteriores) | Teste #51 (`api.test.js`) | Após 3 relatórios inalcançáveis de PC em outra sub-rede, impressora permaneceu `UNKNOWN` sem abrir incidente `OFFLINE` | **APROVADO** |
+| **CA-282** | Migration [28_network_snapshots_page_count.sql](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/infrastructure/mysql/28_network_snapshots_page_count.sql) + `ensureMysqlSeedData()` persiste `page_count` em `network_device_snapshots` e inclui script no [deploy_rmm_update.sh](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/infrastructure/scripts/deploy_rmm_update.sh) | Revisão DDL idempotente + Teste #51 | Snapshots registram `page_count`; `getPrinterSnmpPageDeltas` calcula `MAX - MIN` no período | **APROVADO** |
+| **CA-283** | `GET /api/reports/executive`, [printingReportPdf.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/utils/printingReportPdf.js) e [ExecutiveReportsView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/ExecutiveReportsView.jsx) exibem **Total Auditado (Agentes)** lado a lado com **Real Impressoras (SNMP)** | Teste #51 + `vite build` | `total_snmp_pages === 145` e `snmp_pages_period === 145` refletidos na API e no PDF | **APROVADO** |
+| **CA-284** | Zero regressão nos 51 testes backend, build Vite limpo e `SECRET_SCAN_HITS = 0` | `npm --prefix backend test` (`51/51 PASS`) + `npm --prefix frontend run build` + `Select-String` | **51/51 PASS**, `SECRET_SCAN_HITS = 0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/28_network_snapshots_page_count.sql`
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/services/networkMonitoring.js`
+- `backend/src/database/repository.js`
+- `backend/tests/api.test.js`
+- `frontend/src/App.jsx`
+- `frontend/src/utils/printingReportPdf.js`
+- `frontend/src/components/ExecutiveReportsView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@dba` + `@lead`):** **100% APROVADO (`51/51` + migration #28 + build limpo)**.
