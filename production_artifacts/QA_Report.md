@@ -1871,3 +1871,24 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MessagesInboxView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security` + `@dba` + `@lead`):** **100% APROVADO (`53/53 PASS` + migration #29 + build limpo)**.
+
+---
+
+## Ciclo #99 — Isolamento de Auditoria de Impressões entre Múltiplas Impressoras do Mesmo Modelo (`@lead` + `@dba` + `@engineer` + `@qa`)
+
+**Data:** 2026-12-18  
+**Ambiente:** Suíte automatizada backend (`54/54` testes, `fail 0`, `9,40s`), zero mudança em frontend ou agente Windows
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-295` a `CA-297`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-295** | `getPrinterQuickStats` e `getPrinterAuditSummary` em [repository.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/database/repository.js) verificam unicidade via `isHostnameUniqueInUnit` e aplicam fallback por IP/hostname somente quando `device_id IS NULL`, impedindo vazamento de jobs já vinculados por IP/ID entre impressoras com o mesmo `hostname`/`sys_name` | Teste #54 (`api.test.js`) | Job da impressora `.82` (`danilo.oliveira`, 13 pág) exibido somente em `.82`; `.190` e `.242` ficaram isoladas | **APROVADO** |
+| **CA-296** | `resolveDeviceId` em `recordAgentPrintAuditReport` e fallback em `getExecutiveReport` priorizam **IP -> MAC -> Hostname único -> Nome/Modelo único** e não atribuem trabalho ambíguo quando há múltiplas impressoras iguais sem IP/MAC | Teste #54 (`api.test.js`) | Job sem IP/MAC com `printer_hostname = 'GX4000 series'` e `printer_name = 'Canon GX4000 series'` não foi chutado para `.82`, `.190` nem `.242` | **APROVADO** |
+| **CA-297** | Zero regressão na suíte completa de backend | `npm --prefix backend test` | **54/54 PASS** (`fail 0`) | **APROVADO** |
+
+**Arquivos Modificados:**
+- `backend/src/database/repository.js`
+- `backend/tests/api.test.js`
+
+**Parecer do Gate de Qualidade (`@qa` + `@dba` + `@lead`):** **100% APROVADO (`54/54 PASS`)**.

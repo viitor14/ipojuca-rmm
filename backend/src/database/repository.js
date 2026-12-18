@@ -8185,12 +8185,40 @@ class RmmRepository {
   // Ciclo #72.1: Auditoria de Impressões (Por Quem / Páginas) & Fila ao Vivo
   // =========================================================================
 
+  async isHostnameUniqueInUnit(unitId, deviceId, host) {
+    const cleanHost = String(host || '').trim();
+    if (!cleanHost) return false;
+    if (this.mode === 'mysql') {
+      try {
+        const [[row]] = await this.pool.execute(
+          `SELECT COUNT(*) AS cnt
+             FROM network_devices
+            WHERE unit_id = ?
+              AND id <> ?
+              AND (LOWER(COALESCE(hostname, '')) = LOWER(?) OR LOWER(COALESCE(sys_name, '')) = LOWER(?))`,
+          [Number(unitId), Number(deviceId || 0), cleanHost, cleanHost]
+        );
+        return Number(row?.cnt || 0) === 0;
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return true;
+        throw err;
+      }
+    }
+    return !this.networkDevices.some(
+      (d) =>
+        Number(d.unit_id) === Number(unitId) &&
+        Number(d.id) !== Number(deviceId || 0) &&
+        (hostnameMatches(d.hostname, cleanHost) || hostnameMatches(d.sys_name, cleanHost))
+    );
+  }
+
   async getPrinterQuickStats(device) {
     const devId = Number(device?.id || 0);
     const uid = Number(device?.unit_id || 0);
     const ip = String(device?.ip_address || '').trim();
     const host = String(device?.hostname || device?.sys_name || '').trim();
     if (!uid || (!devId && !ip && !host)) return { queue_count: 0, pages_today: 0 };
+    const uniqueHost = host && (await this.isHostnameUniqueInUnit(uid, devId, host)) ? host : '';
 
     if (this.mode === 'mysql') {
       try {
@@ -8199,8 +8227,17 @@ class RmmRepository {
              FROM network_print_queue
             WHERE unit_id = ?
               AND updated_at >= (NOW() - INTERVAL 5 MINUTE)
-              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))`,
-          [uid, devId, ip, ip, host, host]
+              AND (
+                device_id = ?
+                OR (
+                  device_id IS NULL
+                  AND (
+                    (? <> '' AND printer_ip = ?)
+                    OR (? <> '' AND LOWER(printer_hostname) = LOWER(?))
+                  )
+                )
+              )`,
+          [uid, devId, ip, ip, uniqueHost, uniqueHost]
         );
         const [[pRow]] = await this.pool.execute(
           `SELECT COALESCE(SUM(pages), 0) AS pages
@@ -8208,8 +8245,17 @@ class RmmRepository {
             WHERE unit_id = ?
               AND status = 'COMPLETED'
               AND DATE(printed_at) = CURDATE()
-              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))`,
-          [uid, devId, ip, ip, host, host]
+              AND (
+                device_id = ?
+                OR (
+                  device_id IS NULL
+                  AND (
+                    (? <> '' AND printer_ip = ?)
+                    OR (? <> '' AND LOWER(printer_hostname) = LOWER(?))
+                  )
+                )
+              )`,
+          [uid, devId, ip, ip, uniqueHost, uniqueHost]
         );
         return {
           queue_count: Number(qRow?.cnt || 0),
@@ -8221,11 +8267,14 @@ class RmmRepository {
       }
     }
 
-    const matchesDev = (row) =>
-      Number(row.unit_id) === uid &&
-      ((devId && Number(row.device_id) === devId) ||
+    const matchesDev = (row) => {
+      if (Number(row.unit_id) !== uid) return false;
+      if (row.device_id != null) return Number(row.device_id) === devId;
+      return Boolean(
         (ip && row.printer_ip === ip) ||
-        (host && hostnameMatches(row.printer_hostname, host)));
+        (uniqueHost && hostnameMatches(row.printer_hostname, uniqueHost))
+      );
+    };
 
     const cutoffQueueMs = Date.now() - 5 * 60 * 1000;
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -8260,7 +8309,7 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       try {
         const [dRows] = await this.pool.execute(
-          'SELECT id, ip_address, hostname, sys_name, mac_address, name, model FROM network_devices WHERE unit_id = ?',
+          'SELECT id, device_type, ip_address, hostname, sys_name, mac_address, name, model FROM network_devices WHERE unit_id = ?',
           [uid]
         );
         unitDevices = dRows;
@@ -8283,23 +8332,23 @@ class RmmRepository {
         const byIp = unitDevices.find((d) => d.ip_address === ipAddr);
         if (byIp) return Number(byIp.id);
       }
-      if (prnHost) {
-        const byHost = unitDevices.find(
-          (d) => hostnameMatches(d.hostname, prnHost) || hostnameMatches(d.sys_name, prnHost)
-        );
-        if (byHost) return Number(byHost.id);
-      }
       const targetMacHex = normMacHex(prnMac);
       if (targetMacHex.length === 12) {
         const byMac = unitDevices.find((d) => normMacHex(d.mac_address) === targetMacHex);
         if (byMac) return Number(byMac.id);
+      }
+      if (prnHost) {
+        const hostMatches = unitDevices.filter(
+          (d) => hostnameMatches(d.hostname, prnHost) || hostnameMatches(d.sys_name, prnHost)
+        );
+        if (hostMatches.length === 1) return Number(hostMatches[0].id);
       }
       const targetName = normPrinterTokens(prnName);
       if (targetName.length >= 5) {
         const printersOnly = unitDevices.filter(
           (d) => !d.device_type || String(d.device_type).toUpperCase() === 'PRINTER'
         );
-        const byModelOrName = printersOnly.find((d) => {
+        const nameMatches = printersOnly.filter((d) => {
           const candName = normPrinterTokens(d.name);
           const candModel = normPrinterTokens(d.model);
           return (
@@ -8307,7 +8356,7 @@ class RmmRepository {
             (candName.length >= 5 && (targetName.includes(candName) || candName.includes(targetName)))
           );
         });
-        if (byModelOrName) return Number(byModelOrName.id);
+        if (nameMatches.length === 1) return Number(nameMatches[0].id);
       }
       return null;
     };
@@ -8444,6 +8493,7 @@ class RmmRepository {
     const uid = Number(device.unit_id);
     const ip = String(device.ip_address || '').trim();
     const host = String(device.hostname || device.sys_name || '').trim();
+    const uniqueHost = host && (await this.isHostnameUniqueInUnit(uid, devId, host)) ? host : '';
     const cutoffMs = Date.now() - safeDays * 86400 * 1000;
     const todayStr = new Date().toISOString().slice(0, 10);
     const queueCutoffMs = Date.now() - 5 * 60 * 1000;
@@ -8459,10 +8509,19 @@ class RmmRepository {
              FROM network_print_jobs
             WHERE unit_id = ?
               AND printed_at >= (NOW() - INTERVAL ? DAY)
-              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))
+              AND (
+                device_id = ?
+                OR (
+                  device_id IS NULL
+                  AND (
+                    (? <> '' AND printer_ip = ?)
+                    OR (? <> '' AND LOWER(printer_hostname) = LOWER(?))
+                  )
+                )
+              )
             ORDER BY printed_at DESC, id DESC
             LIMIT 500`,
-          [uid, safeDays, devId, ip, ip, host, host]
+          [uid, safeDays, devId, ip, ip, uniqueHost, uniqueHost]
         );
         periodJobs = jRows;
 
@@ -8472,20 +8531,32 @@ class RmmRepository {
              FROM network_print_queue
             WHERE unit_id = ?
               AND updated_at >= (NOW() - INTERVAL 5 MINUTE)
-              AND (device_id = ? OR (? <> '' AND printer_ip = ?) OR (? <> '' AND LOWER(printer_hostname) = LOWER(?)))
+              AND (
+                device_id = ?
+                OR (
+                  device_id IS NULL
+                  AND (
+                    (? <> '' AND printer_ip = ?)
+                    OR (? <> '' AND LOWER(printer_hostname) = LOWER(?))
+                  )
+                )
+              )
             ORDER BY is_error DESC, submitted_at ASC`,
-          [uid, devId, ip, ip, host, host]
+          [uid, devId, ip, ip, uniqueHost, uniqueHost]
         );
         liveQueue = qRows;
       } catch (err) {
         if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
       }
     } else {
-      const matchesDev = (row) =>
-        Number(row.unit_id) === uid &&
-        (Number(row.device_id) === devId ||
+      const matchesDev = (row) => {
+        if (Number(row.unit_id) !== uid) return false;
+        if (row.device_id != null) return Number(row.device_id) === devId;
+        return Boolean(
           (ip && row.printer_ip === ip) ||
-          (host && hostnameMatches(row.printer_hostname, host)));
+          (uniqueHost && hostnameMatches(row.printer_hostname, uniqueHost))
+        );
+      };
       periodJobs = this.networkPrintJobs
         .filter((j) => matchesDev(j) && new Date(j.printed_at).getTime() >= cutoffMs)
         .slice(0, 500);
@@ -10226,13 +10297,20 @@ class RmmRepository {
 
       // Por impressora
       let matchedDev = j.device_id ? printerById.get(Number(j.device_id)) : null;
-      if (!matchedDev) {
+      if (!matchedDev && j.printer_ip) {
         matchedDev = printers.find(
+          (p) => Number(p.unit_id) === uid && p.ip_address && p.ip_address === j.printer_ip
+        );
+      }
+      if (!matchedDev && j.printer_hostname) {
+        const hostCandidates = printers.filter(
           (p) =>
             Number(p.unit_id) === uid &&
-            ((p.ip_address && j.printer_ip && p.ip_address === j.printer_ip) ||
-              (j.printer_hostname && (hostnameMatches(p.hostname, j.printer_hostname) || hostnameMatches(p.sys_name, j.printer_hostname))))
+            (hostnameMatches(p.hostname, j.printer_hostname) || hostnameMatches(p.sys_name, j.printer_hostname))
         );
+        if (hostCandidates.length === 1) {
+          matchedDev = hostCandidates[0];
+        }
       }
       const pKey = matchedDev ? `DEV:${matchedDev.id}` : `RAW:${uid}:${j.printer_ip || j.printer_hostname || j.printer_name || 'Impressora'}`;
       let pe = printByPrinter.get(pKey);

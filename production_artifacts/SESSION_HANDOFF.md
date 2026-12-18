@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #98 — 2026-12-18)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #99 — 2026-12-18)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #98 — Perfil Comercial `DEMO` Somente Visualização & Bloqueio do Download do Agente (Migration #29) + Ciclo #97 Auditoria Canon/WSD por MAC/Nome (`v2.20.0-native-exe`) & Loader Editorial + Ciclo #96 Anti-OFFLINE por Sub-rede & Delta SNMP (Migration #28) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #99 — Isolamento de Auditoria de Impressões entre Múltiplas Impressoras do Mesmo Modelo + Ciclo #98 Perfil `DEMO` Somente Visualização (Migration #29) + Ciclo #97 Auditoria Canon/WSD (`v2.20.0-native-exe`) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -84,9 +84,9 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #98 — Perfil Comercial `DEMO`; Ciclo #97 — Auditoria Canon/WSD & Loader Editorial):**
-   - `npm --prefix backend test`: **53/53 aprovados** (`fail 0`, `11,42s`), incluindo Teste #53 (`perfil DEMO somente visualização, bloqueio HTTP 403 em GET /api/agent/download, refresh-telemetry, change-password, comandos e mutações`).
-   - `npm --prefix frontend run build`: **APROVADO** (`693` módulos, `8,38s`, `SECRET_SCAN_HITS = 0`).
+6. **Qualidade & Segurança Verificados (Ciclo #99 — Isolamento de Impressoras; Ciclo #98 — Perfil Comercial `DEMO`):**
+   - `npm --prefix backend test`: **54/54 aprovados** (`fail 0`, `9,40s`), incluindo Teste #54 (`isolamento total entre múltiplas Canon GX4000 series com o mesmo sys_name na mesma unidade sem vazar jobs por hostname/modelo`) e Teste #53 (`perfil DEMO`).
+   - `npm --prefix frontend run build`: **APROVADO** (`693` módulos, `SECRET_SCAN_HITS = 0`).
    - `IpojucaRMM-Setup.exe` (`v2.20.0.0`, `300.544 B`, `SHA-256 9C5D33C078321D5F1B72698672166BC68B89D16E02E1650DE2E159C0B4AFCF81`): `--test-probe` = `PROBE_SELFTEST_OK` (`PROBE_EXIT=0`).
    - Migration ativa mais recente: `29_users_demo_role.sql` (espêlho idempotente em `ensureMysqlSeedData()`).
 

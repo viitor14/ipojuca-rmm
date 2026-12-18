@@ -6068,3 +6068,119 @@ test('53. Ciclo #98: Perfil DEMO (Teste) — somente visualização, bloqueio de
   });
   assert.equal(createUserRes.status, 403);
 });
+
+test('54. Ciclo #99: Isolamento de auditoria entre múltiplas impressoras do mesmo modelo na mesma unidade', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c99-iso',
+      agent_token: 'tok-c99-iso',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.20.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'DESKTOP-HLUI484', ip_address: '10.200.33.10', serial_number: 'SN-C99-1' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 25, disk_usage_pct: 20, temperature_c: 40 },
+    },
+  });
+  assert.equal(hb.status, 200);
+
+  // Cadastra 3 impressoras idênticas Canon GX4000 series na mesma unidade (IPs e MACs distintos, sys_name idêntico via SNMP)
+  const makePrinter = async (ip, mac) => {
+    const res = await requestJson('POST', '/api/network/devices', {
+      headers: adminHdr,
+      body: {
+        unit_id: 1,
+        sector_id: 1,
+        name: 'GX4000 series',
+        device_type: 'PRINTER',
+        ip_address: ip,
+        mac_address: mac,
+        model: 'Canon GX4000 series',
+      },
+    });
+    assert.equal(res.status, 201);
+    return res.data.device.id;
+  };
+
+  const id82 = await makePrinter('10.200.33.82', 'AA:BB:CC:00:00:82');
+  const id190 = await makePrinter('10.200.33.190', 'AA:BB:CC:00:00:90');
+  const id242 = await makePrinter('10.200.33.242', 'AA:BB:CC:00:00:42');
+
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c99-iso', 'X-Agent-Token': 'tok-c99-iso' };
+  // Sonda preenche o mesmo sys_name ("GX4000 series") nas 3 impressoras do mesmo modelo
+  const probeRes = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: agentHdr,
+    body: {
+      reports: [
+        { device_id: id82, reachable: true, latency_ms: 4, metrics: { snmp_ok: true, sys_name: 'GX4000 series' } },
+        { device_id: id190, reachable: true, latency_ms: 5, metrics: { snmp_ok: true, sys_name: 'GX4000 series' } },
+        { device_id: id242, reachable: true, latency_ms: 6, metrics: { snmp_ok: true, sys_name: 'GX4000 series' } },
+      ],
+    },
+  });
+  assert.equal(probeRes.status, 200);
+
+  const postRes = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: '10.200.33.82',
+          printer_hostname: 'GX4000 series',
+          printer_name: 'Canon GX4000 series',
+          user_name: 'danilo.oliveira',
+          event_record_id: 9901,
+          pages: 13,
+          status: 'COMPLETED',
+        },
+        {
+          printer_ip: '10.200.33.190',
+          printer_hostname: 'GX4000 series',
+          printer_name: 'Canon GX4000 series',
+          user_name: 'brenda.silva',
+          event_record_id: 9902,
+          pages: 4,
+          status: 'COMPLETED',
+        },
+        {
+          // Trabalho ambíguo sem IP e sem MAC quando há 3 impressoras iguais: não pode atribuir aleatoriamente
+          printer_ip: null,
+          printer_hostname: 'GX4000 series',
+          printer_mac: null,
+          printer_name: 'Canon GX4000 series',
+          user_name: 'sem.ip.ambiguo',
+          event_record_id: 9903,
+          pages: 7,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(postRes.status, 200);
+  assert.equal(postRes.data.inserted_jobs, 3);
+
+  const audit82 = await requestJson('GET', `/api/network/devices/${id82}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(audit82.status, 200);
+  assert.equal(audit82.data.print_audit.totals.pages_period, 13);
+  assert.equal(audit82.data.print_audit.totals.jobs_period, 1);
+  assert.equal(audit82.data.print_audit.by_user.length, 1);
+  assert.equal(audit82.data.print_audit.by_user[0].user_name, 'danilo.oliveira');
+
+  const audit190 = await requestJson('GET', `/api/network/devices/${id190}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(audit190.status, 200);
+  assert.equal(audit190.data.print_audit.totals.pages_period, 4);
+  assert.equal(audit190.data.print_audit.totals.jobs_period, 1);
+  assert.equal(audit190.data.print_audit.by_user.length, 1);
+  assert.equal(audit190.data.print_audit.by_user[0].user_name, 'brenda.silva');
+
+  const audit242 = await requestJson('GET', `/api/network/devices/${id242}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(audit242.status, 200);
+  assert.equal(audit242.data.print_audit.totals.pages_period, 0);
+  assert.equal(audit242.data.print_audit.totals.jobs_period, 0);
+  assert.equal(audit242.data.print_audit.by_user.length, 0);
+});
