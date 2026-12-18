@@ -672,13 +672,17 @@ export function SettingsView({
   onHealthThresholdsUpdated = null,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
-  const [section, setSection] = useState(initialSection || (isAdmin ? 'USERS' : 'ACCOUNT'));
+  const isDemo = currentUser?.role === 'DEMO';
+  const [section, setSection] = useState(() => {
+    const start = initialSection || (isAdmin ? 'USERS' : 'ACCOUNT');
+    return isDemo && start === 'REMOTE' ? 'ACCOUNT' : start;
+  });
 
   useEffect(() => {
     if (initialSection) {
-      setSection(initialSection);
+      setSection(isDemo && initialSection === 'REMOTE' ? 'ACCOUNT' : initialSection);
     }
-  }, [initialSection]);
+  }, [initialSection, isDemo]);
 
   // --- Minha senha ---
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
@@ -1009,15 +1013,17 @@ export function SettingsView({
             <IconBan size={15} />
             <span>Bloqueios (Sites e Apps)</span>
           </NavItem>
-          <NavItem
-            type="button"
-            data-settings-nav="REMOTE"
-            $active={section === 'REMOTE'}
-            onClick={() => setSection('REMOTE')}
-          >
-            <IconTv size={15} />
-            <span>Acesso Remoto</span>
-          </NavItem>
+          {!isDemo && (
+            <NavItem
+              type="button"
+              data-settings-nav="REMOTE"
+              $active={section === 'REMOTE'}
+              onClick={() => setSection('REMOTE')}
+            >
+              <IconTv size={15} />
+              <span>Acesso Remoto</span>
+            </NavItem>
+          )}
           <NavItem
             type="button"
             data-settings-nav="ENERGY"
@@ -1510,7 +1516,7 @@ export function SettingsView({
             />
           )}
 
-          {section === 'REMOTE' && (
+          {section === 'REMOTE' && !isDemo && (
             <RemoteAccessSettingsSection
               token={token}
               currentUser={currentUser}

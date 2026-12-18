@@ -2768,7 +2768,12 @@ router.post(
 router.get(
   "/remote/config",
   requireAuth,
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    if (req.user?.role === "DEMO") {
+      return res.status(403).json({
+        error: "Perfil de demonstração não tem permissão para visualizar configurações do servidor remoto.",
+      });
+    }
     const overview = await repository.getRemoteAccessOverview();
     return res.json(overview);
   }),
@@ -4185,6 +4190,11 @@ router.get(
   "/reports/executive",
   requireAuth,
   asyncHandler(async (req, res) => {
+    if (req.user?.role === "DEMO") {
+      return res.status(403).json({
+        error: "Perfil de demonstração não tem permissão para acessar relatórios executivos.",
+      });
+    }
     const report = await repository.getExecutiveReport({
       preset: req.query.preset || "30D",
       startDate: req.query.start_date || null,
@@ -4202,6 +4212,11 @@ router.get(
   "/reports/executive/xlsx",
   requireAuth,
   asyncHandler(async (req, res) => {
+    if (req.user?.role === "DEMO") {
+      return res.status(403).json({
+        error: "Perfil de demonstração não tem permissão para exportar relatórios.",
+      });
+    }
     const sectionsRaw = String(req.query.sections || "SLA,ENERGY,PRINTING,INVENTORY");
     const sections = sectionsRaw
       .split(",")
@@ -4248,6 +4263,11 @@ router.post(
   "/reports/executive/audit-export",
   requireAuth,
   asyncHandler(async (req, res) => {
+    if (req.user?.role === "DEMO") {
+      return res.status(403).json({
+        error: "Perfil de demonstração não tem permissão para exportar relatórios.",
+      });
+    }
     const fmt = String(req.body?.format || "PDF").toUpperCase().slice(0, 16);
     await repository.recordAuditLog({
       userId: req.user.id,

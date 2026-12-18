@@ -1001,6 +1001,7 @@ export function MonitoringAuditView({
   onRefreshFleet,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
+  const isDemo = currentUser?.role === 'DEMO';
   const [activeTab, setActiveTab] = useState(() =>
     isAdmin && auditTargetRequest?.machineId ? 'AUDIT' : 'ALERTS'
   );
@@ -1937,15 +1938,17 @@ export function MonitoringAuditView({
           <IconPower size={13} />
           <span>Consumo de Energia</span>
         </TabBtn>
-        <TabBtn
-          type="button"
-          data-monitoring-tab="REPORTS"
-          $active={activeTab === 'REPORTS'}
-          onClick={() => setActiveTab('REPORTS')}
-        >
-          <IconClipboardList size={13} />
-          <span>Relatórios</span>
-        </TabBtn>
+        {!isDemo && (
+          <TabBtn
+            type="button"
+            data-monitoring-tab="REPORTS"
+            $active={activeTab === 'REPORTS'}
+            onClick={() => setActiveTab('REPORTS')}
+          >
+            <IconClipboardList size={13} />
+            <span>Relatórios</span>
+          </TabBtn>
+        )}
         {isAdmin && (
           <TabBtn
             type="button"
@@ -1963,7 +1966,7 @@ export function MonitoringAuditView({
         )}
       </TabBar>
 
-      {activeTab === 'REPORTS' ? (
+      {activeTab === 'REPORTS' && !isDemo ? (
         <ExecutiveReportsView token={token} units={units} />
       ) : activeTab === 'ENERGY' ? (
         <EnergyMonitoringView

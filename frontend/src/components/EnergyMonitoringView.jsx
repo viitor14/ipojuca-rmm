@@ -590,6 +590,7 @@ export function EnergyMonitoringView({
   const [error, setError] = useState('');
 
   const isAdmin = currentUser?.role === 'ADMIN_N2';
+  const isDemo = currentUser?.role === 'DEMO';
 
   const loadEnergy = useCallback(async () => {
     if (!token) return;
@@ -772,9 +773,11 @@ export function EnergyMonitoringView({
             <option value="NETWORK">Somente Impressoras e Rede</option>
           </select>
 
-          <ActionBtn type="button" onClick={handleExportCsv} disabled={!data}>
-            <IconDownload size={13} /> CSV
-          </ActionBtn>
+          {!isDemo && (
+            <ActionBtn type="button" onClick={handleExportCsv} disabled={!data}>
+              <IconDownload size={13} /> CSV
+            </ActionBtn>
+          )}
 
           {isAdmin && onOpenEnergySettings && (
             <ActionBtn type="button" onClick={onOpenEnergySettings} data-energy-open-settings="true">

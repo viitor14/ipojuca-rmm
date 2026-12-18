@@ -6022,8 +6022,19 @@ test('53. Ciclo #98: Perfil DEMO (Teste) — somente visualização, bloqueio de
   assert.equal(unitsRes.status, 200);
   const machinesRes = await requestJson('GET', '/api/machines', { headers: demoHdr });
   assert.equal(machinesRes.status, 200);
+
+  // Relatórios executivos, exportações e config do servidor remoto BLOQUEADOS (403)
   const execRes = await requestJson('GET', '/api/reports/executive?preset=30D', { headers: demoHdr });
-  assert.equal(execRes.status, 200);
+  assert.equal(execRes.status, 403);
+  const xlsxRes = await requestJson('GET', '/api/reports/executive/xlsx?preset=30D', { headers: demoHdr });
+  assert.equal(xlsxRes.status, 403);
+  const auditExpRes = await requestJson('POST', '/api/reports/executive/audit-export', {
+    headers: demoHdr,
+    body: { format: 'PDF' },
+  });
+  assert.equal(auditExpRes.status, 403);
+  const remoteCfgRes = await requestJson('GET', '/api/remote/config', { headers: demoHdr });
+  assert.equal(remoteCfgRes.status, 403);
 
   // Download do agente BLOQUEADO (403)
   const dlRes = await requestJson('GET', '/api/agent/download', { headers: demoHdr });

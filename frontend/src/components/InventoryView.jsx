@@ -1257,6 +1257,7 @@ export function InventoryView({
   });
 
   const isAdmin = currentUser?.role === 'ADMIN_N2';
+  const isDemo = currentUser?.role === 'DEMO';
   const canMove = isAdmin || currentUser?.role === 'TECH_N1';
 
   const loadChanges = async () => {
@@ -1977,39 +1978,43 @@ export function InventoryView({
             <IconRefresh size={14} />
             <span>Atualizar</span>
           </ActionBtn>
-          <ActionBtn
-            type="button"
-            onClick={openPrintReportModal}
-            data-inventory-printing-pdf="true"
-            title="Gerar relatório em PDF com a quantidade de impressões por unidade, impressora e usuário"
-          >
-            <IconPrinter size={14} />
-            <span>Relatório de Impressões (PDF)</span>
-          </ActionBtn>
-          <ActionBtn
-            type="button"
-            $primary
-            onClick={activeTab === 'SOFTWARE' ? handleExportSoftwareCsv : handleExportCsv}
-            disabled={
-              activeTab === 'SOFTWARE'
-                ? filteredSoftwareCatalog.length === 0
-                : filteredMachines.length === 0
-            }
-            title={
-              activeTab === 'SOFTWARE'
-                ? 'Exportar catálogo de softwares filtrados em CSV (compatível com Excel)'
-                : 'Exportar estações filtradas em CSV (compatível com Excel)'
-            }
-          >
-            <IconDownload size={14} />
-            <span>
-              Exportar CSV (
-              {activeTab === 'SOFTWARE'
-                ? filteredSoftwareCatalog.length
-                : filteredMachines.length}
-              )
-            </span>
-          </ActionBtn>
+          {!isDemo && (
+            <>
+              <ActionBtn
+                type="button"
+                onClick={openPrintReportModal}
+                data-inventory-printing-pdf="true"
+                title="Gerar relatório em PDF com a quantidade de impressões por unidade, impressora e usuário"
+              >
+                <IconPrinter size={14} />
+                <span>Relatório de Impressões (PDF)</span>
+              </ActionBtn>
+              <ActionBtn
+                type="button"
+                $primary
+                onClick={activeTab === 'SOFTWARE' ? handleExportSoftwareCsv : handleExportCsv}
+                disabled={
+                  activeTab === 'SOFTWARE'
+                    ? filteredSoftwareCatalog.length === 0
+                    : filteredMachines.length === 0
+                }
+                title={
+                  activeTab === 'SOFTWARE'
+                    ? 'Exportar catálogo de softwares filtrados em CSV (compatível com Excel)'
+                    : 'Exportar estações filtradas em CSV (compatível com Excel)'
+                }
+              >
+                <IconDownload size={14} />
+                <span>
+                  Exportar CSV (
+                  {activeTab === 'SOFTWARE'
+                    ? filteredSoftwareCatalog.length
+                    : filteredMachines.length}
+                  )
+                </span>
+              </ActionBtn>
+            </>
+          )}
         </div>
       </PageHeader>
 
