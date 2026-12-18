@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import { comparePtBr, sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import {
   IconMoon,
@@ -426,7 +427,7 @@ export function PowerSchedulesSection({
         });
       }
     }
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    return [...map.values()].sort((a, b) => comparePtBr(a.name, b.name));
   }, [allMachines]);
 
   const loadSchedules = useCallback(async () => {
@@ -728,7 +729,7 @@ export function PowerSchedulesSection({
                   >
                     <option value="">Selecione...</option>
                     {form.scope_type === 'UNIT' &&
-                      units.map((u) => (
+                      sortByLabel(units, (u) => u.name).map((u) => (
                         <option key={u.id} value={u.id}>
                           {fixTextEncoding(u.name)} ({fixTextEncoding(u.neighborhood || 'Ipojuca')})
                         </option>
@@ -740,9 +741,10 @@ export function PowerSchedulesSection({
                         </option>
                       ))}
                     {form.scope_type === 'MACHINE' &&
-                      allMachines
-                        .filter((m) => Number(m.is_revoked || 0) !== 1)
-                        .map((m) => (
+                      sortByLabel(
+                        allMachines.filter((m) => Number(m.is_revoked || 0) !== 1),
+                        (m) => m.hostname
+                      ).map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.hostname} ({fixTextEncoding(m.unit_name || '')})
                           </option>
@@ -1022,7 +1024,7 @@ export function PowerSchedulesSection({
                   >
                     <option value="">Selecione...</option>
                     {bulkForm.scope_type === 'UNIT' &&
-                      units.map((u) => (
+                      sortByLabel(units, (u) => u.name).map((u) => (
                         <option key={u.id} value={u.id}>
                           {fixTextEncoding(u.name)} ({fixTextEncoding(u.neighborhood || 'Ipojuca')})
                         </option>

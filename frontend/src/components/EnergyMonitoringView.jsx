@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import { sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import {
   IconPower,
@@ -755,7 +756,7 @@ export function EnergyMonitoringView({
             onChange={(e) => setUnitFilter(e.target.value)}
           >
             <option value="ALL">Todas as unidades ({units.length})</option>
-            {units.map((u) => (
+            {sortByLabel(units, (u) => u.name).map((u) => (
               <option key={u.id} value={String(u.id)}>
                 {fixTextEncoding(u.name)}
               </option>

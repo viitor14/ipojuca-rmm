@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import styled from 'styled-components';
 import { rmmApi } from '../services/api';
+import { sortByLabel } from '../utils/sortOptions';
 import {
   DEVICE_TYPE_META,
   DEVICE_STATUS_META,
@@ -565,10 +566,12 @@ export function NetworkDevicesView({
     }
   }, [latestDiscoveryEvent, discoveryOpen, discUnitId]);
 
+  const sortedUnits = useMemo(() => sortByLabel(units, (u) => u.name), [units]);
+
   const sectorsForFormUnit = useMemo(() => {
-    const u = units.find((x) => Number(x.id) === Number(form.unit_id));
-    return u?.sectors || [];
-  }, [units, form.unit_id]);
+    const u = sortedUnits.find((x) => Number(x.id) === Number(form.unit_id));
+    return sortByLabel(u?.sectors || [], (s) => s.name);
+  }, [sortedUnits, form.unit_id]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -963,8 +966,8 @@ export function NetworkDevicesView({
             value={unitFilter}
             onChange={(e) => setUnitFilter(e.target.value)}
           >
-            <option value="ALL">Todas as unidades ({units.length})</option>
-            {units.map((u) => (
+            <option value="ALL">Todas as unidades ({sortedUnits.length})</option>
+            {sortedUnits.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name}
               </option>
@@ -977,7 +980,7 @@ export function NetworkDevicesView({
             onChange={(e) => setTypeFilter(e.target.value)}
           >
             <option value="ALL">Todos os tipos</option>
-            {Object.entries(DEVICE_TYPE_META).map(([k, meta]) => (
+            {sortByLabel(Object.entries(DEVICE_TYPE_META), ([, meta]) => meta.label).map(([k, meta]) => (
               <option key={k} value={k}>
                 {meta.label}
               </option>
@@ -1199,7 +1202,7 @@ export function NetworkDevicesView({
                       onChange={(e) => setForm({ ...form, unit_id: e.target.value, sector_id: '' })}
                     >
                       <option value="">Selecione...</option>
-                      {units.map((u) => (
+                      {sortedUnits.map((u) => (
                         <option key={u.id} value={u.id}>
                           {u.name}
                         </option>
@@ -1228,7 +1231,7 @@ export function NetworkDevicesView({
                       value={form.device_type}
                       onChange={(e) => setForm({ ...form, device_type: e.target.value })}
                     >
-                      {Object.entries(DEVICE_TYPE_META).map(([k, meta]) => (
+                      {sortByLabel(Object.entries(DEVICE_TYPE_META), ([, meta]) => meta.label).map(([k, meta]) => (
                         <option key={k} value={k}>
                           {meta.label}
                         </option>
@@ -1412,7 +1415,7 @@ export function NetworkDevicesView({
                       loadDiscoveredForUnit(e.target.value);
                     }}
                   >
-                    {units.map((u) => (
+                    {sortedUnits.map((u) => (
                       <option key={u.id} value={u.id}>
                         {u.name}
                       </option>
@@ -1429,9 +1432,12 @@ export function NetworkDevicesView({
                     <option value="AUTO">
                       Automático ({discProbe?.elected_machine ? `${discProbe.elected_machine.hostname} · ${discProbe.elected_machine.ip_address || 'LAN'}` : 'Sonda eleita'})
                     </option>
-                    {(discProbe?.candidates || [])
-                      .filter((c) => String(c.health_status || '').toUpperCase() !== 'OFFLINE')
-                      .map((c) => {
+                    {sortByLabel(
+                      (discProbe?.candidates || []).filter(
+                        (c) => String(c.health_status || '').toUpperCase() !== 'OFFLINE'
+                      ),
+                      (c) => c.hostname
+                    ).map((c) => {
                         const parts = String(c.ip_address || '').trim().split('.');
                         const subHint = parts.length === 4 ? ` · sub-rede ${parts[0]}.${parts[1]}.${parts[2]}.0/24` : '';
                         return (
@@ -1600,7 +1606,7 @@ export function NetworkDevicesView({
                         loadProbeUnit(e.target.value);
                       }}
                     >
-                      {units.map((u) => (
+                      {sortedUnits.map((u) => (
                         <option key={u.id} value={u.id}>
                           {u.name}
                         </option>
@@ -1627,7 +1633,7 @@ export function NetworkDevicesView({
                       disabled={probeForm.probe_mode !== 'PINNED'}
                     >
                       <option value="">Automática</option>
-                      {(probeDetail?.candidates || []).map((c) => (
+                      {sortByLabel(probeDetail?.candidates || [], (c) => c.hostname).map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.hostname} ({c.ip_address} · {c.health_status})
                         </option>

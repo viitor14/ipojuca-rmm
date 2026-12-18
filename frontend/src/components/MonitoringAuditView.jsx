@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import { comparePtBr, sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import { EnergyMonitoringView } from './EnergyMonitoringView';
 import { ExecutiveReportsView } from './ExecutiveReportsView';
@@ -1081,7 +1082,7 @@ export function MonitoringAuditView({
     try {
       const res = await rmmApi.getAuditActors(token);
       if (Array.isArray(res?.actors)) {
-        setAuditActors(res.actors);
+        setAuditActors(sortByLabel(res.actors, (a) => a.name));
       }
     } catch {
       // Silencioso
@@ -1123,12 +1124,10 @@ export function MonitoringAuditView({
       groups.get(uName).push(m);
     }
     return Array.from(groups.entries())
-      .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'))
+      .sort(([a], [b]) => comparePtBr(a, b))
       .map(([unitName, list]) => ({
         unitName,
-        machines: [...list].sort((a, b) =>
-          String(a.hostname || '').localeCompare(String(b.hostname || ''), 'pt-BR')
-        ),
+        machines: sortByLabel(list, (m) => m.hostname || ''),
       }));
   }, [units, allMachines]);
 
@@ -2054,7 +2053,7 @@ export function MonitoringAuditView({
               onChange={(e) => setUnitFilter(e.target.value)}
             >
               <option value="ALL">Todas as unidades</option>
-              {units.map((u) => (
+              {sortByLabel(units, (u) => u.name).map((u) => (
                 <option key={u.id} value={String(u.id)}>
                   {fixTextEncoding(u.name)}
                 </option>

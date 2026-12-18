@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { formatChassisLabel } from '../utils/machineState';
+import { comparePtBr, sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import {
   IconDownload,
@@ -728,14 +729,17 @@ export function ExecutiveReportsView({ token, units = [] }) {
     for (const u of units) {
       if (u.neighborhood) set.add(fixTextEncoding(u.neighborhood));
     }
-    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return [...set].sort(comparePtBr);
   }, [units]);
 
   const filteredUnits = useMemo(() => {
-    if (neighborhood === 'ALL') return units;
-    return units.filter(
-      (u) => fixTextEncoding(u.neighborhood || '').toLowerCase() === neighborhood.toLowerCase()
-    );
+    const list =
+      neighborhood === 'ALL'
+        ? units
+        : units.filter(
+            (u) => fixTextEncoding(u.neighborhood || '').toLowerCase() === neighborhood.toLowerCase()
+          );
+    return sortByLabel(list, (u) => u.name);
   }, [units, neighborhood]);
 
   const loadReport = useCallback(async () => {

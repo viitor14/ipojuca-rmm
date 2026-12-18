@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import { sortByLabel } from '../utils/sortOptions';
 import {
   IPOJUCA_NEIGHBORHOOD_SUGGESTIONS,
   resolveUnitNeighborhood,
@@ -477,14 +478,15 @@ export function UnitSectorManagerModal({
   const [targetSectorForReloc, setTargetSectorForReloc] = useState('');
 
   const otherUnits = useMemo(
-    () => units.filter((u) => Number(u.id) !== Number(activeUnit?.id)),
+    () => sortByLabel(units.filter((u) => Number(u.id) !== Number(activeUnit?.id)), (u) => u.name),
     [units, activeUnit]
   );
 
   const siblingSectors = useMemo(
     () =>
-      (activeUnit?.sectors || []).filter(
-        (s) => Number(s.id) !== Number(targetSector?.id)
+      sortByLabel(
+        (activeUnit?.sectors || []).filter((s) => Number(s.id) !== Number(targetSector?.id)),
+        (s) => s.name
       ),
     [activeUnit, targetSector]
   );

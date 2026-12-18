@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from "react";
 import styled, { keyframes } from "styled-components";
 import { RISK_LABELS, fixTextEncoding, isAgentOutdated, theme } from "../styles/theme";
 import { CHASSIS_OPTIONS, formatChassisLabel, resolveMachineChassis, resolveNominalRamGb } from "../utils/machineState";
+import { sortByLabel } from "../utils/sortOptions";
 import { rmmApi } from "../services/api";
 import {
   IconCrosshair,
@@ -3475,8 +3476,8 @@ export function DiagnosticDrawer({
               value={`${machine.unit_id}:${machine.sector_id}`}
               onChange={handleSectorChange}
             >
-              {units.map((u) =>
-                (u.sectors || []).map((s) => (
+              {sortByLabel(units, (u) => u.name).map((u) =>
+                sortByLabel(u.sectors || [], (s) => s.name).map((s) => (
                   <option key={`${u.id}:${s.id}`} value={`${u.id}:${s.id}`}>
                     {fixTextEncoding(u.name)} — {fixTextEncoding(s.name)}
                   </option>

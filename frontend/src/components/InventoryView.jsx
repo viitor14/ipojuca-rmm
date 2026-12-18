@@ -8,6 +8,7 @@ import {
   resolveNominalRamGb,
 } from '../utils/machineState';
 import { buildPrintingReportPdfHtml } from '../utils/printingReportPdf';
+import { comparePtBr, sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import {
@@ -1361,14 +1362,16 @@ export function InventoryView({
     return [...map.values()].sort((a, b) => {
       if (a.key === NO_NEIGHBORHOOD_KEY) return 1;
       if (b.key === NO_NEIGHBORHOOD_KEY) return -1;
-      return a.label.localeCompare(b.label, 'pt-BR');
+      return comparePtBr(a.label, b.label);
     });
   }, [units]);
 
+  const sortedUnits = useMemo(() => sortByLabel(units, (u) => u.name), [units]);
+
   const unitsInSelectedNeighborhood = useMemo(() => {
-    if (neighborhoodFilter === 'ALL') return units;
-    return units.filter((u) => getUnitNeighborhoodKey(u) === neighborhoodFilter);
-  }, [units, neighborhoodFilter]);
+    if (neighborhoodFilter === 'ALL') return sortedUnits;
+    return sortedUnits.filter((u) => getUnitNeighborhoodKey(u) === neighborhoodFilter);
+  }, [sortedUnits, neighborhoodFilter]);
 
   const allowedUnitIdSet = useMemo(
     () => new Set(unitsInSelectedNeighborhood.map((u) => Number(u.id))),
@@ -1514,19 +1517,24 @@ export function InventoryView({
   }, [activeMachines, latestAgentVersion]);
 
   const availableSectorsForDropdown = useMemo(() => {
-    if (unitFilter === 'ALL') {
-      return unitsInSelectedNeighborhood.flatMap((u) =>
-        (u.sectors || []).map((s) => ({
-          ...s,
-          unitName: fixTextEncoding(u.name),
-        }))
-      );
-    }
-    const u = unitsInSelectedNeighborhood.find((item) => Number(item.id) === Number(unitFilter));
-    return (u?.sectors || []).map((s) => ({
-      ...s,
-      unitName: fixTextEncoding(u.name),
-    }));
+    const rawSectors =
+      unitFilter === 'ALL'
+        ? unitsInSelectedNeighborhood.flatMap((u) =>
+            (u.sectors || []).map((s) => ({
+              ...s,
+              unitName: fixTextEncoding(u.name),
+            }))
+          )
+        : (() => {
+            const u = unitsInSelectedNeighborhood.find(
+              (item) => Number(item.id) === Number(unitFilter)
+            );
+            return (u?.sectors || []).map((s) => ({
+              ...s,
+              unitName: fixTextEncoding(u.name),
+            }));
+          })();
+    return sortByLabel(rawSectors, (s) => `${s.name || ''} ${s.unitName || ''}`);
   }, [unitsInSelectedNeighborhood, unitFilter]);
 
   const { availableRamOptions, hasUnknownRam } = useMemo(() => {
@@ -2398,8 +2406,8 @@ export function InventoryView({
                 setExpandedSoftwareKey(null);
               }}
             >
-              <option value="ALL">Todas as unidades ({units.length})</option>
-              {units.map((u) => (
+              <option value="ALL">Todas as unidades ({sortedUnits.length})</option>
+              {sortedUnits.map((u) => (
                 <option key={u.id} value={String(u.id)}>
                   {fixTextEncoding(u.name)}
                 </option>
@@ -3252,15 +3260,16 @@ export function InventoryView({
                 value={moveModal.unitId}
                 onChange={(e) => {
                   const nextUid = e.target.value;
-                  const nextUnit = units.find((u) => Number(u.id) === Number(nextUid));
+                  const nextUnit = sortedUnits.find((u) => Number(u.id) === Number(nextUid));
+                  const nextSectors = sortByLabel(nextUnit?.sectors || [], (s) => s.name);
                   setMoveModal((p) => ({
                     ...p,
                     unitId: nextUid,
-                    sectorId: String(nextUnit?.sectors?.[0]?.id || ''),
+                    sectorId: String(nextSectors[0]?.id || ''),
                   }));
                 }}
               >
-                {units.map((u) => (
+                {sortedUnits.map((u) => (
                   <option key={u.id} value={String(u.id)}>
                     {fixTextEncoding(u.name)}
                   </option>
@@ -3274,7 +3283,7 @@ export function InventoryView({
                 value={moveModal.sectorId}
                 onChange={(e) => setMoveModal((p) => ({ ...p, sectorId: e.target.value }))}
               >
-                {(moveTargetUnit?.sectors || []).map((s) => (
+                {sortByLabel(moveTargetUnit?.sectors || [], (s) => s.name).map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {fixTextEncoding(s.name)} ({s.code})
                   </option>
@@ -3449,10 +3458,10 @@ export function InventoryView({
               >
                 <option value="ALL">
                   {neighborhoodFilter !== 'ALL'
-                    ? `Todas do bairro ${neighborhoodFilter} (${unitsForPicker.length})`
-                    : `Todas as unidades (${units.length})`}
+                    ? `Todas do bairro ${neighborhoodFilter} (${unitsInSelectedNeighborhood.length})`
+                    : `Todas as unidades (${sortedUnits.length})`}
                 </option>
-                {(neighborhoodFilter !== 'ALL' ? unitsForPicker : units).map((u) => (
+                {(neighborhoodFilter !== 'ALL' ? unitsInSelectedNeighborhood : sortedUnits).map((u) => (
                   <option key={u.id} value={String(u.id)}>
                     {fixTextEncoding(u.name)}
                   </option>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
+import { sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import {
   IconBan,
@@ -870,7 +871,7 @@ export function EndpointPoliciesSection({
         });
       }
     }
-    return out;
+    return sortByLabel(out, (s) => `${s.unitName} ${s.name}`);
   }, [units]);
 
   const categoryLabelMap = useMemo(() => {
@@ -1619,7 +1620,7 @@ export function EndpointPoliciesSection({
                       >
                         <option value="">Escolha…</option>
                         {editor.scope_type === 'UNIT' &&
-                          units.map((u) => (
+                          sortByLabel(units, (u) => u.name).map((u) => (
                             <option key={u.id} value={u.id}>
                               {fixTextEncoding(u.name)} ({u.code})
                             </option>
@@ -1631,7 +1632,7 @@ export function EndpointPoliciesSection({
                             </option>
                           ))}
                         {editor.scope_type === 'MACHINE' &&
-                          allMachines.map((m) => (
+                          sortByLabel(allMachines, (m) => m.hostname).map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.hostname} ({fixTextEncoding(m.unit_name || '')} ·{' '}
                               {fixTextEncoding(m.sector_name || '')})
