@@ -1866,6 +1866,7 @@ export function InventoryView({
   }
 
   function openPrintReportModal() {
+    if (isDemo) return;
     const end = new Date();
     const start = new Date(end.getTime() - 29 * 86400000);
     setPrintReportModal({
@@ -2582,7 +2583,7 @@ export function InventoryView({
                                         Não instalado em ({missingMachines.length})
                                       </SoftwareSubTabBtn>
                                     </div>
-                                    {expandedSoftwareView === 'MISSING' && missingMachines.length > 0 && (
+                                    {!isDemo && expandedSoftwareView === 'MISSING' && missingMachines.length > 0 && (
                                       <MiniActionBtn
                                         type="button"
                                         onClick={() => handleExportMissingSoftwareCsv(sw, missingMachines)}
@@ -3365,7 +3366,7 @@ export function InventoryView({
         </ModalBackdrop>
       )}
 
-      {printReportModal.open && (
+      {!isDemo && printReportModal.open && (
         <ModalBackdrop
           onClick={() =>
             !printReportModal.busy &&

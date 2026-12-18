@@ -438,6 +438,7 @@ export function RemoteAccessSettingsSection({
   remoteSyncNonce = 0,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
+  const isDemo = currentUser?.role === 'DEMO';
   const canOperate = currentUser?.role === 'ADMIN_N2' || currentUser?.role === 'TECH_N1';
 
   const [loading, setLoading] = useState(true);
@@ -526,7 +527,10 @@ export function RemoteAccessSettingsSection({
 
   const loadOverview = useCallback(
     async ({ forceForm = false } = {}) => {
-      if (!token) return;
+      if (!token || isDemo) {
+        setLoading(false);
+        return;
+      }
       const seq = ++requestSeqRef.current;
       setLoading(true);
       try {
@@ -656,6 +660,8 @@ export function RemoteAccessSettingsSection({
   const hasServerCredentials = Boolean(form.server_host.trim() && form.public_key.trim());
   const vpsCmd = 'cd /opt/ipojuca-rmm && bash infrastructure/scripts/setup_rustdesk_vps.sh';
 
+  if (isDemo) return null;
+
   return (
     <Stack data-remote-settings-section="true">
       <KpiStrip>
@@ -703,13 +709,15 @@ export function RemoteAccessSettingsSection({
             </p>
           </div>
           <div style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-            <SecondaryBtn
-              type="button"
-              onClick={() => setShowVpsGuide((v) => !v)}
-            >
-              <IconTerminal size={13} />
-              <span>{showVpsGuide ? 'Ocultar guia da VPS' : 'Como subir na VPS'}</span>
-            </SecondaryBtn>
+            {isAdmin && (
+              <SecondaryBtn
+                type="button"
+                onClick={() => setShowVpsGuide((v) => !v)}
+              >
+                <IconTerminal size={13} />
+                <span>{showVpsGuide ? 'Ocultar guia da VPS' : 'Como subir na VPS'}</span>
+              </SecondaryBtn>
+            )}
             <SecondaryBtn type="button" onClick={() => loadOverview({ forceForm: true })} disabled={loading}>
               <IconRefresh size={13} />
               <span>Atualizar</span>
@@ -724,7 +732,7 @@ export function RemoteAccessSettingsSection({
             </Banner>
           )}
 
-          {showVpsGuide && (
+          {isAdmin && showVpsGuide && (
             <CodeSnippetBox>
               <div className="code-top">
                 <span>Execute na VPS (porta 21115–21117 TCP e 21116 UDP) para gerar a chave pública Ed25519 (-k _):</span>
