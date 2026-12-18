@@ -1840,3 +1840,34 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/NetworkDeviceDrawer.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@lead` + `@engineer` + `@designer` + `@frontend`):** **100% APROVADO (`52/52` + `PROBE_EXIT=0` + build limpo + OTA pronto)**.
+
+---
+
+## Ciclo #98 — Perfil Comercial `DEMO` (Somente Visualização e Bloqueio do Download do Agente) (`@lead` + `@security` + `@dba` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-18  
+**Ambiente:** Suíte automatizada backend (`53/53` testes, `fail 0`, `11,42s`), Build produção Vite (`693` módulos em `8,38s`, `SECRET_SCAN_HITS=0`), Migration #29 (`29_users_demo_role.sql`) + auto-migration idempotente no boot
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-290` a `CA-294`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-290** | [29_users_demo_role.sql](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/infrastructure/mysql/29_users_demo_role.sql), [01_schema_and_seed.sql](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/infrastructure/mysql/01_schema_and_seed.sql), [deploy_rmm_update.sh](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/infrastructure/scripts/deploy_rmm_update.sh) e [repository.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/database/repository.js) suportam `'DEMO'` em `users.role` e `createUser`/`updateUser` | Revisão DDL/JS + Teste #53 (`api.test.js`) | `ADMIN_N2` cria usuário `role='DEMO'` e realiza login real com sucesso | **APROVADO** |
+| **CA-291** | [api.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/routes/api.js) permite leituras (`GET /api/units`, `GET /api/machines`, `GET /api/reports/executive`) e bloqueia com HTTP `403` `GET /api/agent/download`, `POST /api/machines/:id/refresh-telemetry`, `POST /api/auth/change-password`, além de `POST /api/units`, `POST /api/command` e `POST /api/users` | Teste #53 (`api.test.js`) | Todas as consultas retornaram `200`; download, coleta, senha e mutações retornaram `403` | **APROVADO** |
+| **CA-292** | [App.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/App.jsx) oculta botões de download do agente (TopBar, estado vazio do mapa e menu mobile), exibe `"Teste (Demo)"` e passa `onDownloadAgent=null` e `onRefreshTelemetryNow=null` para perfil `DEMO` | Revisão JSX + `npm --prefix frontend run build` | Build limpo sem erros | **APROVADO** |
+| **CA-293** | [SettingsView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/SettingsView.jsx), [DiagnosticDrawer.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/DiagnosticDrawer.jsx) e [MessagesInboxView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/MessagesInboxView.jsx) oferecem criação de conta `DEMO`, bloqueiam troca de senha própria, ocultam botão de coleta sob demanda/remoção/movimento/chat para `DEMO` e exibem rótulo amigável | Revisão JSX + `npm --prefix frontend run build` | Build limpo; opção `DEMO` visível no modal de usuários para `ADMIN_N2` | **APROVADO** |
+| **CA-294** | Zero regressão nos 53 testes backend e `SECRET_SCAN_HITS = 0` no bundle de produção | `npm --prefix backend test` + `vite build` + `Select-String` | **53/53 PASS**, `SECRET_SCAN_HITS=0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `infrastructure/mysql/29_users_demo_role.sql` (novo)
+- `infrastructure/mysql/01_schema_and_seed.sql`
+- `infrastructure/scripts/deploy_rmm_update.sh`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/App.jsx`
+- `frontend/src/components/SettingsView.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/MessagesInboxView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security` + `@dba` + `@lead`):** **100% APROVADO (`53/53 PASS` + migration #29 + build limpo)**.

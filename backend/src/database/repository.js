@@ -686,6 +686,21 @@ class RmmRepository {
     } catch {
       // Coluna já ajustada
     }
+    // Ciclo #98: garante perfil DEMO no ENUM(role) da tabela users
+    try {
+      const [roleCols] = await this.pool.query(
+        `SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role' LIMIT 1`
+      );
+      const colType = String(roleCols?.[0]?.COLUMN_TYPE || '');
+      if (colType && !colType.includes("'DEMO'")) {
+        await this.pool.query(
+          "ALTER TABLE users MODIFY COLUMN role ENUM('DEMO', 'VIEWER', 'TECH_N1', 'ADMIN_N2') NOT NULL DEFAULT 'VIEWER'"
+        );
+      }
+    } catch {
+      // ENUM já atualizado
+    }
     try {
       await this.pool.query(
         'ALTER TABLE sectors ADD COLUMN room_theme VARCHAR(16) DEFAULT NULL AFTER name'
@@ -1703,7 +1718,7 @@ class RmmRepository {
   async createUser({ name, email, passwordHash, role = 'VIEWER' }) {
     const cleanName = String(name || '').trim().slice(0, 120);
     const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 160);
-    const allowedRoles = new Set(['VIEWER', 'TECH_N1', 'ADMIN_N2']);
+    const allowedRoles = new Set(['DEMO', 'VIEWER', 'TECH_N1', 'ADMIN_N2']);
     if (cleanName.length < 2) {
       throw createDomainError('Informe um nome válido (mínimo 2 caracteres).', 400);
     }
@@ -1711,7 +1726,7 @@ class RmmRepository {
       throw createDomainError('Informe um endereço de e-mail válido.', 400);
     }
     if (!allowedRoles.has(role)) {
-      throw createDomainError('Perfil inválido. Use VIEWER, TECH_N1 ou ADMIN_N2.', 400);
+      throw createDomainError('Perfil inválido. Use DEMO, VIEWER, TECH_N1 ou ADMIN_N2.', 400);
     }
 
     if (this.mode === 'mysql') {
@@ -1754,7 +1769,7 @@ class RmmRepository {
       throw createDomainError('Usuário não encontrado.', 404);
     }
 
-    const allowedRoles = new Set(['VIEWER', 'TECH_N1', 'ADMIN_N2']);
+    const allowedRoles = new Set(['DEMO', 'VIEWER', 'TECH_N1', 'ADMIN_N2']);
     const nextName = name !== undefined ? String(name || '').trim().slice(0, 120) : existing.name;
     const nextRole = role !== undefined ? String(role).trim() : existing.role;
     const nextActive =
@@ -1764,7 +1779,7 @@ class RmmRepository {
       throw createDomainError('Informe um nome válido (mínimo 2 caracteres).', 400);
     }
     if (!allowedRoles.has(nextRole)) {
-      throw createDomainError('Perfil inválido. Use VIEWER, TECH_N1 ou ADMIN_N2.', 400);
+      throw createDomainError('Perfil inválido. Use DEMO, VIEWER, TECH_N1 ou ADMIN_N2.', 400);
     }
 
     // Salvaguarda anti-lockout (@security): impede auto-desativacao/rebaixamento ou ficar sem ADMIN_N2 ativo

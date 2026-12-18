@@ -300,6 +300,9 @@ router.post("/auth/logout", requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post("/auth/change-password", requireAuth, authLimiter, asyncHandler(async (req, res) => {
+  if (req.user?.role === "DEMO") {
+    return res.status(403).json({ error: "Contas de demonstração não permitem alteração de senha." });
+  }
   const { current_password, new_password } = req.body || {};
   if (!current_password || !new_password) {
     return res.status(400).json({ error: "Senha atual e nova senha são obrigatórias." });
@@ -1272,6 +1275,9 @@ router.get("/inventory/software", requireAuth, asyncHandler(async (req, res) => 
 
 // 6.1. Coleta Manual de Telemetria Sob Demanda (Botão Manual do Operador)
 router.post("/machines/:id/refresh-telemetry", requireAuth, refreshLimiter, asyncHandler(async (req, res) => {
+  if (req.user?.role === "DEMO") {
+    return res.status(403).json({ error: "Perfil de demonstração é somente visualização e não pode acionar coleta remota." });
+  }
   try {
     const machine = await repository.findMachineById(req.params.id);
     if (!machine) {
@@ -1795,6 +1801,11 @@ router.get("/agent/version", downloadLimiter, (req, res) => {
 });
 
 router.get("/agent/download", downloadLimiter, requireOperatorOrAgentAuth, asyncHandler(async (req, res) => {
+  if (req.user?.role === "DEMO") {
+    return res.status(403).json({
+      error: "Perfil de demonstração (somente visualização) não tem permissão para baixar o instalador do agente.",
+    });
+  }
   const exePath = path.join(__dirname, "../../public/IpojucaRMM-Setup.exe");
   if (!fs.existsSync(exePath)) {
     return res

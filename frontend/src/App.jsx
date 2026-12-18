@@ -83,11 +83,12 @@ const ROLE_DISPLAY = {
   ADMIN_N2: 'Admin N2',
   TECH_N1: 'Suporte N1',
   VIEWER: 'Gestão',
+  DEMO: 'Teste (Demo)',
 };
 
 function formatOperatorName(name) {
   return String(name || 'Operador')
-    .replace(/\s*\((Admin\s*N2|Suporte\s*N1|Tech\s*N1|Gest[aã]o|Viewer)\)\s*$/i, '')
+    .replace(/\s*\((Admin\s*N2|Suporte\s*N1|Tech\s*N1|Gest[aã]o|Viewer|Teste|Demo)\)\s*$/i, '')
     .trim();
 }
 
@@ -3443,14 +3444,16 @@ function DashboardApp() {
           )}
 
           <TopRightCluster>
-            <SubtleIconBtn
-              type="button"
-              onClick={handleDownloadAgent}
-              title="Baixar instalador autenticado do Agente Windows (.exe)"
-            >
-              <IconDownload size={14} />
-              <span className="hide-compact">Agente</span>
-            </SubtleIconBtn>
+            {auth.user?.role !== 'DEMO' && (
+              <SubtleIconBtn
+                type="button"
+                onClick={handleDownloadAgent}
+                title="Baixar instalador autenticado do Agente Windows (.exe)"
+              >
+                <IconDownload size={14} />
+                <span className="hide-compact">Agente</span>
+              </SubtleIconBtn>
+            )}
 
             {auth.user?.role === 'ADMIN_N2' && (
               <SubtleIconBtn
@@ -4244,22 +4247,24 @@ function DashboardApp() {
                   }}
                 >
                   <span>Nenhuma estação encontrada nesta unidade.</span>
-                  <button
-                    type="button"
-                    onClick={handleDownloadAgent}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      padding: 0,
-                      cursor: 'pointer',
-                      color: theme.colors.brandPrimary,
-                      textDecoration: 'underline',
-                      fontWeight: 600,
-                      fontSize: 'inherit',
-                    }}
-                  >
-                    Baixar Agente (.exe)
-                  </button>
+                  {auth.user?.role !== 'DEMO' && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadAgent}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: theme.colors.brandPrimary,
+                        textDecoration: 'underline',
+                        fontWeight: 600,
+                        fontSize: 'inherit',
+                      }}
+                    >
+                      Baixar Agente (.exe)
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -4447,7 +4452,7 @@ function DashboardApp() {
               }
               onDispatchTask={handleDispatchTask}
               onLoadPrinters={handleLoadPrinters}
-              onRefreshTelemetryNow={handleRefreshTelemetryNow}
+              onRefreshTelemetryNow={auth.user?.role === 'DEMO' ? null : handleRefreshTelemetryNow}
               onUpdateMachineAgent={handleUpdateMachineAgent}
               onSendMessage={handleSendMessage}
               onAckMessages={handleAckMachineMessages}
@@ -4558,7 +4563,7 @@ function DashboardApp() {
                   units={units}
                   allMachines={allMachines}
                   agentInfo={agentInfo}
-                  onDownloadAgent={handleDownloadAgent}
+                  onDownloadAgent={auth.user?.role === 'DEMO' ? null : handleDownloadAgent}
                   onRevokeMachine={handleRevokeMachine}
                   initialSection={settingsInitialSection}
                   energyInitialSubTab={energyInitialSubTab}
@@ -4804,18 +4809,20 @@ function DashboardApp() {
               </div>
 
               <div className="m-sheet-footer">
-                <MobileNavItemBtn
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    handleDownloadAgent();
-                  }}
-                >
-                  <span className="item-left">
-                    <IconDownload size={17} />
-                    <span>Baixar Agente (.exe)</span>
-                  </span>
-                </MobileNavItemBtn>
+                {auth.user?.role !== 'DEMO' && (
+                  <MobileNavItemBtn
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleDownloadAgent();
+                    }}
+                  >
+                    <span className="item-left">
+                      <IconDownload size={17} />
+                      <span>Baixar Agente (.exe)</span>
+                    </span>
+                  </MobileNavItemBtn>
+                )}
                 {auth.user?.role === 'ADMIN_N2' && (
                   <MobileNavItemBtn
                     type="button"

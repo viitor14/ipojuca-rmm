@@ -5974,3 +5974,86 @@ test('52. Ciclo #97: Vinculação automática de impressões via porta Canon/MAC
   assert.equal(fastAudit.data.print_audit.totals.jobs_period, 1);
   assert.equal(fastAudit.data.print_audit.by_user[0].user_name, 'ana.regulacao');
 });
+
+test('53. Ciclo #98: Perfil DEMO (Teste) — somente visualização, bloqueio de download do agente, telemetria sob demanda, escrita e troca de senha', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // Cria uma máquina real para testar leitura e bloqueio de refresh/comandos
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c98-demo',
+      agent_token: 'tok-c98-demo',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.20.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'DESKTOP-C98', ip_address: '10.200.33.88', serial_number: 'SN-C98-1' },
+      metrics: { cpu_usage_pct: 15, ram_usage_pct: 40, disk_usage_pct: 30, temperature_c: 44 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const machineId = hb.data.machine_id;
+
+  // ADMIN_N2 cria conta DEMO
+  const createDemo = await requestJson('POST', '/api/users', {
+    headers: adminHdr,
+    body: {
+      name: 'Cliente Demonstração',
+      email: 'demo.comercial@ipojuca.local',
+      password: 'DemoPass@2026',
+      role: 'DEMO',
+    },
+  });
+  assert.equal(createDemo.status, 201);
+  assert.equal(createDemo.data.user.role, 'DEMO');
+
+  // Login real como DEMO
+  const loginRes = await requestJson('POST', '/api/auth/login', {
+    body: { email: 'demo.comercial@ipojuca.local', password: 'DemoPass@2026' },
+  });
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.data.user.role, 'DEMO');
+  const demoHdr = { Authorization: `Bearer ${loginRes.data.token}` };
+
+  // Leitura permitida
+  const unitsRes = await requestJson('GET', '/api/units', { headers: demoHdr });
+  assert.equal(unitsRes.status, 200);
+  const machinesRes = await requestJson('GET', '/api/machines', { headers: demoHdr });
+  assert.equal(machinesRes.status, 200);
+  const execRes = await requestJson('GET', '/api/reports/executive?preset=30D', { headers: demoHdr });
+  assert.equal(execRes.status, 200);
+
+  // Download do agente BLOQUEADO (403)
+  const dlRes = await requestJson('GET', '/api/agent/download', { headers: demoHdr });
+  assert.equal(dlRes.status, 403);
+
+  // Telemetria sob demanda, troca de senha e mutações BLOQUEADAS (403)
+  const refreshRes = await requestJson('POST', `/api/machines/${machineId}/refresh-telemetry`, { headers: demoHdr });
+  assert.equal(refreshRes.status, 403);
+
+  const pwRes = await requestJson('POST', '/api/auth/change-password', {
+    headers: demoHdr,
+    body: { current_password: 'DemoPass@2026', new_password: 'NovaSenha@2026' },
+  });
+  assert.equal(pwRes.status, 403);
+
+  const createUnitRes = await requestJson('POST', '/api/units', {
+    headers: demoHdr,
+    body: { name: 'Unidade Indevida', code: 'INDEV-01', unit_type: 'USF' },
+  });
+  assert.equal(createUnitRes.status, 403);
+
+  const cmdRes = await requestJson('POST', '/api/command', {
+    headers: demoHdr,
+    body: { machine_id: machineId, task_code: 'SYNC_TELEMETRY_NOW', params: {} },
+  });
+  assert.equal(cmdRes.status, 403);
+
+  const createUserRes = await requestJson('POST', '/api/users', {
+    headers: demoHdr,
+    body: { name: 'Outro User', email: 'outro@ipojuca.local', password: 'Password@123', role: 'ADMIN_N2' },
+  });
+  assert.equal(createUserRes.status, 403);
+});

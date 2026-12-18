@@ -2400,7 +2400,7 @@ export default function MessagesInboxView({
                 </>
               ) : (
                 <ReadOnlyBanner data-testid="inbox-readonly-banner">
-                  Modo somente leitura ({currentUser?.role || 'VIEWER'}): apenas Suporte N1 ou Admin
+                  Modo somente leitura ({currentUser?.role === 'DEMO' ? 'Teste (Demo)' : currentUser?.role === 'VIEWER' ? 'Gestão' : currentUser?.role || 'Gestão'}): apenas Suporte N1 ou Admin
                   N2 pode responder mensagens ou marcar conversas como atendidas.
                 </ReadOnlyBanner>
               )}

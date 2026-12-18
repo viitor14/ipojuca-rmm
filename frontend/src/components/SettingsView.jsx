@@ -29,6 +29,7 @@ const ROLE_LABELS = {
   ADMIN_N2: 'Admin N2',
   TECH_N1: 'Suporte N1',
   VIEWER: 'Gestão',
+  DEMO: 'Teste (Demo)',
 };
 
 const PageContainer = styled.div`
@@ -1057,6 +1058,11 @@ export function SettingsView({
                   </div>
                 </IdentityStrip>
 
+                {currentUser?.role === 'DEMO' ? (
+                  <Banner $type="info" style={{ marginTop: 14 }}>
+                    Esta conta utiliza o perfil Teste (Demo) somente visualização e não permite alteração de senha ou download do agente.
+                  </Banner>
+                ) : (
                 <FormStack onSubmit={handleChangeOwnPassword}>
                   <FieldGroup>
                     <label htmlFor="pw-current">Senha atual</label>
@@ -1137,6 +1143,7 @@ export function SettingsView({
                     </PrimaryBtn>
                   </div>
                 </FormStack>
+                )}
               </CardBody>
             </SurfaceCard>
           )}
@@ -1224,14 +1231,18 @@ export function SettingsView({
                                     ? 'rgba(45,106,79,0.12)'
                                     : u.role === 'TECH_N1'
                                       ? 'rgba(180,83,9,0.10)'
-                                      : 'rgba(100,116,139,0.11)'
+                                      : u.role === 'DEMO'
+                                        ? 'rgba(3,105,161,0.10)'
+                                        : 'rgba(100,116,139,0.11)'
                                 }
                                 $color={
                                   u.role === 'ADMIN_N2'
                                     ? '#2D6A4F'
                                     : u.role === 'TECH_N1'
                                       ? '#B45309'
-                                      : '#475569'
+                                      : u.role === 'DEMO'
+                                        ? '#0369A1'
+                                        : '#475569'
                                 }
                               >
                                 {ROLE_LABELS[u.role] || u.role}
@@ -1750,6 +1761,7 @@ export function SettingsView({
                       <option value="ADMIN_N2">Admin N2 (acesso completo + usuários + segurança)</option>
                       <option value="TECH_N1">Suporte N1 (mapa, ações de diagnóstico e unidades)</option>
                       <option value="VIEWER">Gestão (somente visualização e relatórios)</option>
+                      <option value="DEMO">Teste / Demonstração (somente visualização, sem download do agente)</option>
                     </select>
                   </FieldGroup>
 

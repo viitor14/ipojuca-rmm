@@ -2885,7 +2885,7 @@ export function DiagnosticDrawer({
   useEffect(() => {
     if (activeTab !== "CHAT" || collapsed || !machineIdForReset) return;
     if (unreadChatCount <= 0) return;
-    if (!onAckMessages || currentUser?.role === "VIEWER") return;
+    if (!onAckMessages || currentUser?.role === "VIEWER" || currentUser?.role === "DEMO") return;
     const ackKey = `${machineIdForReset}:${unreadChatCount}:${chatMessages.length}`;
     if (lastAckKeyRef.current === ackKey) return;
     lastAckKeyRef.current = ackKey;
@@ -3369,7 +3369,9 @@ export function DiagnosticDrawer({
     }
   }
 
-  const canMoveMachine = units.length > 0 && Boolean(onUpdateLocation) && currentUser?.role !== "VIEWER";
+  const isReadOnlyRole = currentUser?.role === "VIEWER" || currentUser?.role === "DEMO";
+  const isDemoRole = currentUser?.role === "DEMO";
+  const canMoveMachine = units.length > 0 && Boolean(onUpdateLocation) && !isReadOnlyRole;
   const canOpenMachineAudit = Boolean(onOpenMachineAudit) && currentUser?.role === "ADMIN_N2";
 
   return (
@@ -3406,7 +3408,7 @@ export function DiagnosticDrawer({
               >
                 {collapsed ? <IconChevronLeft size={15} /> : <IconChevronRight size={15} />}
               </IconToolBtn>
-              {onDeleteMachine && currentUser?.role !== "VIEWER" && (
+              {onDeleteMachine && !isReadOnlyRole && (
                 <IconToolBtn
                   type="button"
                   $danger
@@ -4582,7 +4584,7 @@ export function DiagnosticDrawer({
         </DrawerBody>
 
         {/* ZONA 4: RODAPÉ CONTEXTUAL FIXO */}
-        {!collapsed && (activeTab === "DIAG" || activeTab === "SOFTWARE") && (
+        {!collapsed && (activeTab === "DIAG" || activeTab === "SOFTWARE") && !isDemoRole && Boolean(onRefreshTelemetryNow) && (
           <DrawerFooter>
             <PrimaryFooterBtn
               type="button"
@@ -4663,7 +4665,7 @@ export function DiagnosticDrawer({
 
         {!collapsed && activeTab === "CHAT" && onSendMessage && (
           <DrawerFooter>
-            {currentUser?.role !== "VIEWER" ? (
+            {!isReadOnlyRole ? (
               <ChatForm onSubmit={handleSendChatMessage}>
                 <input
                   type="text"

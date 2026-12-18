@@ -10,10 +10,10 @@
 
 ---
 
-## 1. Status Atual do Projeto (Atualizado no Ciclo #97 — 2026-12-18)
+## 1. Status Atual do Projeto (Atualizado no Ciclo #98 — 2026-12-18)
 
 1. **Implantação na VPS (`31.97.86.253` / `root@srv912524`, caminho `/home/ipojuca-rmm`):**
-   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #97 — Auditoria de Impressões para Portas Canon/WSD por MAC/Nome (`v2.20.0-native-exe`) & Loader Editorial na Troca de Período do Drawer + Ciclo #96 Anti-OFFLINE por Sub-rede & Delta SNMP (Migration #28) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
+   - Repositório Oficial: `https://github.com/viitor14/ipojuca-rmm.git` (privado, branch `main`, **Ciclo #98 — Perfil Comercial `DEMO` Somente Visualização & Bloqueio do Download do Agente (Migration #29) + Ciclo #97 Auditoria Canon/WSD por MAC/Nome (`v2.20.0-native-exe`) & Loader Editorial + Ciclo #96 Anti-OFFLINE por Sub-rede & Delta SNMP (Migration #28) publicados em `origin/main`**, prontos para `git pull` + `bash infrastructure/scripts/deploy_rmm_update.sh` na VPS).
    - **Portas configuradas sem conflito com os outros containers da VPS:**
      - **Frontend (Dashboard 3D Digital Twin):** `http://31.97.86.253:8095`
      - **Backend (API Node.js + Socket.io):** `http://31.97.86.253:4005`
@@ -71,7 +71,7 @@
      - **Proteção de Encerramento via UAC Nativo do Windows (`WindowsAdminAuthenticator`):** encerrar pela bandeja (`Encerrar Agente`) dispara a tela nativa de **Controle de Conta de Usuário (UAC)** do Windows (`Verb = "runas"` + `--verify-admin-exit`), compatível nativamente com contas Administradoras **de rede/domínio (Active Directory / Entra ID)** e **locais**, sem senhas hardcoded; tarefa agendada configurada com `/RL LIMITED` (menor privilégio) e fallback nativo `credui.dll` (`CredUIPromptForWindowsCredentials`) caso o processo já tenha sido aberto elevado.
    - O diretório `agent/src/` permanece apenas como módulo de referência/testes automatizados.
 4. **Banco de Dados & Migrations (`infrastructure/mysql/`):**
-   - Migrations `02` a `28` (`14_remote_access_rustdesk.sql` a `28_network_snapshots_page_count.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations` e auto-migração idempotente no boot (`ensureMysqlSeedData()`). Volume persistente Docker `recordings_data:/var/lib/pulso-rmm/recordings` em `docker-compose.yml` e `ffmpeg` nativo no `backend/Dockerfile`.
+   - Migrations `02` a `29` (`14_remote_access_rustdesk.sql` a `29_users_demo_role.sql`) configuradas em `infrastructure/scripts/deploy_rmm_update.sh` com controle em `schema_migrations` e auto-migração idempotente no boot (`ensureMysqlSeedData()`). Volume persistente Docker `recordings_data:/var/lib/pulso-rmm/recordings` em `docker-compose.yml` e `ffmpeg` nativo no `backend/Dockerfile`.
 5. **Frontend Multimódulo, Ativos de Rede & Sonda Local, Acesso Remoto 1 Clique, Políticas & Categorias Editáveis, Digital Twin 3D ArchViz PBR Otimizado, Painel NOC e Central de Mensagens (`frontend/src/` — Ciclo #72):**
    - Lazy loading (`React.lazy` + `Suspense`) de `NetworkOverviewView`, `DigitalTwin3D`, `MessagesInboxView`, `ModelShowcase`, `InventoryView`, `MonitoringAuditView` e `SettingsView`.
    - **Monitoramento e Controle de Ativos de Rede (`Ciclo #72` — publicado em `origin/main`):** sub-aba **`Inventário → Ativos de Rede`** (`NetworkDevicesView.jsx`) com 5 KPIs, busca/filtros, descoberta assistida `/24` na LAN com promoção 1-clique, configurador de Sonda Local (`AUTO`/`PINNED`), **Drawer de Diagnóstico** (`NetworkDeviceDrawer.jsx` com barras de toner/páginas, grade visual de portas UP/DOWN do switch, painel elétrico do nobreak, histórico, `Testar agora`, `Abrir PC Sonda` e `Modo manutenção`), renderização no **Digital Twin 3D** (`NetworkDeviceModel.jsx`), badges no **Painel NOC** (`NetworkOverviewView.jsx`) e alertas em `MonitoringAuditView.jsx` + **n8n / WhatsApp**.
@@ -84,11 +84,11 @@
    - **Digital Twin Realista ArchViz PBR (Revisão Ciclo #21 — publicado em `1d32079`):** modo Pixel Art removido; arquitetura modular (`ArchitecturalShell`, `LightingEnvironment` com IBL local, `pbrMaterials` com 10 kits CC0 PBR em `1,79 MB`, `CameraController` com visão isométrica + **1ª Pessoa** `WASD`/arrastar/clique-no-piso/colisão AABB/forro `4000K`/`Esc`, `FirstPersonHud`, `layoutEngine`, `RoomFurniture` e `assetLoader` com Draco local `/draco/`) e script plug-and-play para curadoria de ativos de IA (`frontend/tools/blender/curate_ai_asset.py` + `manifest.json`). CSP de `frontend/nginx.conf` atualizada com `'wasm-unsafe-eval'`.
    - **Navegação Unificada na `TopBar` (`Rede | Mapa | Mensagens | Inventário | Monitoramento | Configurações`):** alternância instantânea sem recarregar nem desconectar o WebSocket, acompanhada do seletor escalável de unidades agrupado por bairro (`UnitNeighborhoodPicker`, `Ctrl+K`, navegação rápida `‹ ›`).
    - **Painel Executivo por Bairro & Modo TV / NOC (`NetworkOverviewView.jsx`, Ciclo #65):** resumo operacional de todas as unidades agrupadas por bairro com priorização automática por criticidade, KPIs clicáveis, filtros/busca, drill-down em 1 clique para o mapa 3D ou diretamente para a Central de Mensagens em estações com chat pendente, e Modo TV em tela cheia (`100vh` sem rolagem, alternância Claro/Escuro, rotação automática `15s` com pausa e atalho `Esc`).
-6. **Qualidade & Segurança Verificados (Ciclo #97 — Auditoria Canon/WSD & Loader Editorial; Ciclo #96 — Sub-rede & Delta SNMP):**
-   - `npm --prefix backend test`: **52/52 aprovados** (`fail 0`, `11,30s`), incluindo Teste #52 (`vinculação automática via porta CNMFNP_.../MAC e WSD/nome + rota rápida GET /api/network/devices/:id/print-audit com snmp_pages_period`).
-   - `npm --prefix frontend run build`: **APROVADO** (`693` módulos, `9,38s`, `SECRET_SCAN_HITS = 0`).
+6. **Qualidade & Segurança Verificados (Ciclo #98 — Perfil Comercial `DEMO`; Ciclo #97 — Auditoria Canon/WSD & Loader Editorial):**
+   - `npm --prefix backend test`: **53/53 aprovados** (`fail 0`, `11,42s`), incluindo Teste #53 (`perfil DEMO somente visualização, bloqueio HTTP 403 em GET /api/agent/download, refresh-telemetry, change-password, comandos e mutações`).
+   - `npm --prefix frontend run build`: **APROVADO** (`693` módulos, `8,38s`, `SECRET_SCAN_HITS = 0`).
    - `IpojucaRMM-Setup.exe` (`v2.20.0.0`, `300.544 B`, `SHA-256 9C5D33C078321D5F1B72698672166BC68B89D16E02E1650DE2E159C0B4AFCF81`): `--test-probe` = `PROBE_SELFTEST_OK` (`PROBE_EXIT=0`).
-   - Sem nova migration SQL neste ciclo (última migration ativa: `28_network_snapshots_page_count.sql`).
+   - Migration ativa mais recente: `29_users_demo_role.sql` (espêlho idempotente em `ensureMysqlSeedData()`).
 
 ---
 
