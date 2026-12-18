@@ -635,7 +635,9 @@ function sanitizePrintJobEntry(raw) {
   if (!raw) return null;
   const ip = isPrivateIpv4Strict(raw.printer_ip) ? String(raw.printer_ip).trim() : null;
   const host = normalizeDeviceHostname(raw.printer_hostname, { strict: false });
-  if (!ip && !host) return null;
+  const mac = normalizeMacAddress(raw.printer_mac);
+  const prnName = raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null;
+  if (!ip && !host && !mac && !prnName) return null;
   const userName = String(raw.user_name || 'Usuário').trim().slice(0, 80) || 'Usuário';
   const pages = Math.max(1, Math.min(50000, Math.round(Number(raw.pages || 1))));
   const copies = Math.max(1, Math.min(1000, Math.round(Number(raw.copies || 1))));
@@ -651,7 +653,8 @@ function sanitizePrintJobEntry(raw) {
   return {
     printer_ip: ip,
     printer_hostname: host,
-    printer_name: raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null,
+    printer_mac: mac,
+    printer_name: prnName,
     user_name: userName,
     event_record_id: recId,
     pages,
@@ -670,11 +673,14 @@ function sanitizePrintQueueEntry(raw) {
   if (!raw) return null;
   const ip = isPrivateIpv4Strict(raw.printer_ip) ? String(raw.printer_ip).trim() : null;
   const host = normalizeDeviceHostname(raw.printer_hostname, { strict: false });
-  if (!ip && !host) return null;
+  const mac = normalizeMacAddress(raw.printer_mac);
+  const prnName = raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null;
+  if (!ip && !host && !mac && !prnName) return null;
   return {
     printer_ip: ip,
     printer_hostname: host,
-    printer_name: raw.printer_name ? String(raw.printer_name).trim().slice(0, 100) : null,
+    printer_mac: mac,
+    printer_name: prnName,
     spooler_job_id: Math.max(0, Math.round(Number(raw.spooler_job_id || 0))),
     user_name: String(raw.user_name || 'Usuário').trim().slice(0, 80) || 'Usuário',
     pages_total: Math.max(0, Math.min(50000, Math.round(Number(raw.pages_total || 0)))),

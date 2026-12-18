@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import styled from 'styled-components';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import styled, { keyframes } from 'styled-components';
 import { rmmApi } from '../services/api';
 import {
   IconClose,
@@ -506,6 +506,66 @@ const KeyValueList = styled.div`
   }
 `;
 
+const spinThin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`;
+
+const sweepLine = keyframes`
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+`;
+
+const AuditProgressLine = styled.div`
+  position: relative;
+  height: 2px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(45, 106, 79, 0.12);
+  overflow: hidden;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 38%;
+    border-radius: 999px;
+    background: ${({ theme }) => theme.colors.brandPrimary};
+    animation: ${sweepLine} 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+`;
+
+const AuditSyncPill = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: ${({ theme }) => theme.colors.brandPrimary};
+  letter-spacing: 0.01em;
+
+  .ring {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1.6px solid rgba(45, 106, 79, 0.24);
+    border-top-color: ${({ theme }) => theme.colors.brandPrimary};
+    animation: ${spinThin} 0.72s linear infinite;
+    flex-shrink: 0;
+  }
+`;
+
+const AuditBodyFade = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: opacity 180ms ease;
+  opacity: ${({ $loading }) => ($loading ? 0.56 : 1)};
+  pointer-events: ${({ $loading }) => ($loading ? 'none' : 'auto')};
+`;
+
 const PeriodPills = styled.div`
   display: inline-flex;
   gap: 3px;
@@ -523,18 +583,23 @@ const PeriodPills = styled.div`
     padding: 3px 7px;
     border-radius: 4px;
     cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
 
     &.active {
       background: ${({ theme }) => theme.colors.bgSurface};
       color: ${({ theme }) => theme.colors.brandPrimary};
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
     }
+
+    &:disabled {
+      cursor: wait;
+    }
   }
 `;
 
 const MiniKpiGrid = styled.div`
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 6px;
 
   .mk {
@@ -638,10 +703,15 @@ export function NetworkDeviceDrawer({
 }) {
   const [detail, setDetail] = useState(null);
   const [auditDays, setAuditDays] = useState(30);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  const auditDaysRef = useRef(auditDays);
+  auditDaysRef.current = auditDays;
+  const auditReqIdRef = useRef(0);
 
   const canOperate = currentUser?.role === 'TECH_N1' || currentUser?.role === 'ADMIN_N2';
   const isAdmin = currentUser?.role === 'ADMIN_N2';
@@ -649,20 +719,46 @@ export function NetworkDeviceDrawer({
   const loadDetail = useCallback(async () => {
     if (!token || !deviceId) return;
     try {
-      const data = await rmmApi.getNetworkDeviceDetail(token, deviceId, auditDays);
+      const data = await rmmApi.getNetworkDeviceDetail(token, deviceId, auditDaysRef.current);
       setDetail(data);
     } catch (err) {
       setFeedback({ tone: 'danger', text: err.message || 'Falha ao carregar ativo de rede.' });
     } finally {
       setLoading(false);
     }
-  }, [token, deviceId, auditDays]);
+  }, [token, deviceId]);
 
   useEffect(() => {
     setLoading(true);
+    setAuditLoading(false);
     setFeedback(null);
     loadDetail();
   }, [loadDetail, syncNonce]);
+
+  const handleChangeAuditDays = useCallback(
+    async (nextDays) => {
+      if (!token || !deviceId || nextDays === auditDays) return;
+      setAuditDays(nextDays);
+      setAuditLoading(true);
+      const reqId = ++auditReqIdRef.current;
+      try {
+        const res = await rmmApi.getNetworkDevicePrintAudit(token, deviceId, nextDays);
+        if (auditReqIdRef.current !== reqId) return;
+        if (res?.print_audit) {
+          setDetail((prev) => (prev ? { ...prev, print_audit: res.print_audit } : prev));
+        }
+      } catch (err) {
+        if (auditReqIdRef.current === reqId) {
+          setFeedback({ tone: 'danger', text: err.message || 'Falha ao atualizar período de impressões.' });
+        }
+      } finally {
+        if (auditReqIdRef.current === reqId) {
+          setAuditLoading(false);
+        }
+      }
+    },
+    [token, deviceId, auditDays]
+  );
 
   if (!deviceId) return null;
 
@@ -1059,54 +1155,72 @@ export function NetworkDeviceDrawer({
                   </SectionCard>
 
                   {/* AUDITORIA DE IMPRESSÕES: QUANTAS E POR QUEM */}
-                  <SectionCard data-printer-audit="true">
+                  <SectionCard data-printer-audit="true" aria-busy={auditLoading}>
                     <div className="sec-head">
                       <span className="sec-title">
                         <IconActivity size={14} /> Impressões auditadas (por quem)
                       </span>
-                      <PeriodPills>
-                        {[
-                          { d: 1, label: 'Hoje' },
-                          { d: 7, label: '7d' },
-                          { d: 30, label: '30d' },
-                        ].map((opt) => (
-                          <button
-                            key={opt.d}
-                            type="button"
-                            className={auditDays === opt.d ? 'active' : ''}
-                            onClick={() => setAuditDays(opt.d)}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </PeriodPills>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        {auditLoading && (
+                          <AuditSyncPill role="status" aria-live="polite">
+                            <span className="ring" aria-hidden="true" />
+                            Atualizando…
+                          </AuditSyncPill>
+                        )}
+                        <PeriodPills>
+                          {[
+                            { d: 1, label: 'Hoje' },
+                            { d: 7, label: '7d' },
+                            { d: 30, label: '30d' },
+                          ].map((opt) => (
+                            <button
+                              key={opt.d}
+                              type="button"
+                              disabled={auditLoading}
+                              className={auditDays === opt.d ? 'active' : ''}
+                              onClick={() => handleChangeAuditDays(opt.d)}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </PeriodPills>
+                      </div>
                     </div>
 
-                    <MiniKpiGrid>
-                      <div className="mk">
-                        <span className="mk-lbl">Págs hoje</span>
-                        <span className="mk-val">{printAudit?.totals?.pages_today ?? 0}</span>
-                      </div>
-                      <div className="mk">
-                        <span className="mk-lbl">Págs ({auditDays}d)</span>
-                        <span className="mk-val">{printAudit?.totals?.pages_period ?? 0}</span>
-                      </div>
-                      <div className="mk">
-                        <span className="mk-lbl">Trabalhos</span>
-                        <span className="mk-val">{printAudit?.totals?.jobs_period ?? 0}</span>
-                      </div>
-                      <div className="mk">
-                        <span className="mk-lbl">Erros</span>
-                        <span
-                          className="mk-val"
-                          style={{
-                            color: (printAudit?.totals?.errors_period || 0) > 0 ? '#C81E1E' : undefined,
-                          }}
-                        >
-                          {printAudit?.totals?.errors_period ?? 0}
-                        </span>
-                      </div>
-                    </MiniKpiGrid>
+                    {auditLoading && <AuditProgressLine aria-hidden="true" />}
+
+                    <AuditBodyFade $loading={auditLoading}>
+                      <MiniKpiGrid>
+                        <div className="mk">
+                          <span className="mk-lbl">Págs hoje</span>
+                          <span className="mk-val">{printAudit?.totals?.pages_today ?? 0}</span>
+                        </div>
+                        <div className="mk">
+                          <span className="mk-lbl">Audit. ({auditDays}d)</span>
+                          <span className="mk-val">{printAudit?.totals?.pages_period ?? 0}</span>
+                        </div>
+                        <div className="mk">
+                          <span className="mk-lbl">Real SNMP ({auditDays}d)</span>
+                          <span className="mk-val" style={{ color: '#2D6A4F' }}>
+                            {printAudit?.totals?.snmp_pages_period ?? 0}
+                          </span>
+                        </div>
+                        <div className="mk">
+                          <span className="mk-lbl">Trabalhos</span>
+                          <span className="mk-val">{printAudit?.totals?.jobs_period ?? 0}</span>
+                        </div>
+                        <div className="mk">
+                          <span className="mk-lbl">Erros</span>
+                          <span
+                            className="mk-val"
+                            style={{
+                              color: (printAudit?.totals?.errors_period || 0) > 0 ? '#C81E1E' : undefined,
+                            }}
+                          >
+                            {printAudit?.totals?.errors_period ?? 0}
+                          </span>
+                        </div>
+                      </MiniKpiGrid>
 
                     {printAudit?.by_user && printAudit.by_user.length > 0 ? (
                       <>
@@ -1172,9 +1286,10 @@ export function NetworkDeviceDrawer({
                       </>
                     ) : (
                       <span className="sec-sub">
-                        Nenhuma impressão auditada neste período ainda. Assim que as estações com PulsoRMMService v2.10.1+ imprimirem nesta impressora, a contagem por usuário aparecerá aqui automaticamente (LGPD: títulos de documentos não são coletados).
+                        Nenhuma impressão auditada neste período ainda. Assim que as estações com PulsoRMMService v2.20.0+ imprimirem nesta impressora, a contagem por usuário aparecerá aqui automaticamente (LGPD: títulos de documentos não são coletados).
                       </span>
                     )}
+                    </AuditBodyFade>
                   </SectionCard>
                 </>
               )}

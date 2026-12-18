@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.19.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.20.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.19.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.20.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -5907,4 +5907,70 @@ test('51. Ciclo #96: Proteção anti-OFFLINE por troca de sub-rede do PC sonda e
   assert.ok(prtStat);
   assert.equal(prtStat.snmp_pages_period, 145);
   assert.equal(prtStat.lifetime_pages, 1145);
+});
+
+test('52. Ciclo #97: Vinculação automática de impressões via porta Canon/MAC e rota rápida /print-audit', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c97-reg',
+      agent_token: 'tok-c97-reg',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.20.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'DESKTOP-C97', ip_address: '10.200.33.15', serial_number: 'SN-C97-1' },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 30, disk_usage_pct: 25, temperature_c: 42 },
+    },
+  });
+  assert.equal(hb.status, 200);
+
+  const prtCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'iR1643i II REG',
+      device_type: 'PRINTER',
+      ip_address: '10.200.33.52',
+      mac_address: 'DC:C2:C9:5D:5F:DB',
+      model: 'Canon iR1643i II',
+    },
+  });
+  assert.equal(prtCreate.status, 201);
+  const devId = prtCreate.data.device.id;
+
+  // Envia trabalho vindo de porta Canon CNMFNP_DCC2C95D5FDB (sem IP direto no evento, apenas printer_mac + printer_name)
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c97-reg', 'X-Agent-Token': 'tok-c97-reg' };
+  const auditPost = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: null,
+          printer_hostname: null,
+          printer_mac: 'DC:C2:C9:5D:5F:DB',
+          printer_name: 'Canon iR1643i II',
+          user_name: 'ana.regulacao',
+          event_record_id: 9971,
+          pages: 9,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(auditPost.status, 200);
+  assert.equal(auditPost.data.inserted_jobs, 1);
+
+  const fastAudit = await requestJson('GET', `/api/network/devices/${devId}/print-audit?days=7`, {
+    headers: adminHdr,
+  });
+  assert.equal(fastAudit.status, 200);
+  assert.equal(fastAudit.data.print_audit.totals.pages_period, 9);
+  assert.equal(fastAudit.data.print_audit.totals.jobs_period, 1);
+  assert.equal(fastAudit.data.print_audit.by_user[0].user_name, 'ana.regulacao');
 });

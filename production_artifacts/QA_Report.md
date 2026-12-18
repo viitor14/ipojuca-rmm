@@ -1812,3 +1812,31 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/ExecutiveReportsView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@dba` + `@lead`):** **100% APROVADO (`51/51` + migration #28 + build limpo)**.
+
+---
+
+## Ciclo #97 — Auditoria de Impressões para Portas Canon/WSD (MAC/Nome) & Loader Editorial no Drawer (`@lead` + `@engineer` + `@designer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-18  
+**Ambiente:** Suíte automatizada backend (`52/52` testes, `fail 0`, `11,30s`), Auto-teste Agente `--test-probe` (`PROBE_EXIT=0`, `v2.20.0-native-exe`, `300.544 B`, `SHA-256 9C5D33C078321D5F1B72698672166BC68B89D16E02E1650DE2E159C0B4AFCF81`), Build produção Vite (`693` módulos em `9,38s`, `SECRET_SCAN_HITS=0`), zero migration SQL necessária
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-285` a `CA-289`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-285** | [PrintAuditCollector](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/agent/native/IpojucaAgent.cs) extrai `printer_mac` de portas proprietárias (`CNMFNP_DCC2C95D5FDB`, `CNBJNP_`), aceita portas `WSD-`, lê registro `WSD Port` / `Canon MFNP Port` / `Canon BJNP Port` / `Standard TCP/IP Port` e mantém fallback sem IP/host usando `printer_name` (LGPD intacta sem `document_name`) | `IpojucaRMM-Setup.exe --test-probe` (Caso `8.1`) | `PROBE_SELFTEST_OK` (`PROBE_EXIT=0`); `printer_mac=DC:C2:C9:5D:5F:DB`, `pages=5`, sem `document_name` | **APROVADO** |
+| **CA-286** | [sanitizePrintJobEntry](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/services/networkMonitoring.js) e [recordAgentPrintAuditReport](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/database/repository.js) preservam `printer_mac` e resolvem impressoras da unidade por IP -> Hostname -> MAC -> Nome/Modelo, além de incluir `snmp_pages_period` e `snmp_samples` em `getPrinterAuditSummary` | Teste #52 (`api.test.js`) | Jobs com porta `CNMFNP_...` e `WSD-` vinculados por MAC e por nome/modelo mesmo sem IP no `Param6` | **APROVADO** |
+| **CA-287** | Rota leve `GET /api/network/devices/:id/print-audit` em [api.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/routes/api.js) retorna apenas o resumo de auditoria (`getPrinterAuditSummary`) para o período selecionado sem recarregar todo o detalhe/snapshots | Teste #52 (`api.test.js`) | Retorno instantâneo com `period_days`, `totals` (`snmp_pages_period`, `pages_period`, `jobs_count`) e `by_user` | **APROVADO** |
+| **CA-288** | [NetworkDeviceDrawer.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/NetworkDeviceDrawer.jsx) desacopla troca de período (`Hoje | 7d | 30d`) de `loadDetail`, previne corridas com `auditReqIdRef`, aplica loader editorial (`AuditProgressLine`, `AuditSyncPill` "Atualizando…", `AuditBodyFade`, `aria-busy`) segundo `design-taste-frontend` e exibe KPI `Real SNMP` ao lado de `Audit.` | Revisão de código + `npm --prefix frontend run build` | Build limpo; transição visual imediata ao trocar `Hoje / 7d / 30d` | **APROVADO** |
+| **CA-289** | Bump para `2.20.0-native-exe` em [IpojucaAgent.cs](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/agent/native/IpojucaAgent.cs) e [api.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/routes/api.js) (OTA silencioso), zero regressão nos 52 testes e zero segredo no bundle | `npm --prefix backend test` (`52/52 PASS`) + `vite build` + `Select-String` | **52/52 PASS**, `PROBE_EXIT=0`, `SECRET_SCAN_HITS=0` | **APROVADO** |
+
+**Arquivos Criados / Modificados:**
+- `agent/native/IpojucaAgent.cs` (`v2.20.0-native-exe`)
+- `backend/public/IpojucaRMM-Setup.exe` (`300.544 B`)
+- `backend/src/services/networkMonitoring.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/components/NetworkDeviceDrawer.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@lead` + `@engineer` + `@designer` + `@frontend`):** **100% APROVADO (`52/52` + `PROBE_EXIT=0` + build limpo + OTA pronto)**.

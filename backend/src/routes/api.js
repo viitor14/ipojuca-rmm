@@ -42,6 +42,7 @@ const {
   classifyInventoryChange,
   formatHardwareChangeSummary,
 } = require("../services/hardwareChanges");
+const { sanitizeNetworkDevice } = require("../services/networkMonitoring");
 const socketHub = require("../realtime/socketHub");
 const fs = require("fs");
 const path = require("path");
@@ -80,7 +81,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.19.0-native-exe";
+const LATEST_AGENT_VERSION = "2.20.0-native-exe";
 
 function sanitizeLoggedUserInput(rawValue, maxLen = 120, isDisplay = false) {
   if (rawValue === undefined) return undefined;
@@ -3574,12 +3575,14 @@ router.get(
     if (!raw) {
       return res.status(404).json({ error: "Impressora não encontrada." });
     }
-    const detail = await repository.getNetworkDeviceDetail(req.params.id, {
-      days: req.query.days ? Number(req.query.days) : 30,
-    });
+    const safeDevice = sanitizeNetworkDevice(raw);
+    const printAudit = await repository.getPrinterAuditSummary(
+      safeDevice || raw,
+      { days: req.query.days ? Number(req.query.days) : 30 },
+    );
     return res.json({
       device_id: Number(raw.id),
-      print_audit: detail.print_audit,
+      print_audit: printAudit,
     });
   }),
 );

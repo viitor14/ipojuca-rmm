@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.19.0.0")]
-[assembly: AssemblyFileVersion("2.19.0.0")]
+[assembly: AssemblyVersion("2.20.0.0")]
+[assembly: AssemblyFileVersion("2.20.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.19.0-native-exe";
-        public const string DISPLAY_VERSION = "2.19.0";
+        public const string CURRENT_VERSION = "2.20.0-native-exe";
+        public const string DISPLAY_VERSION = "2.20.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -12309,6 +12309,13 @@ namespace IpojucaRMM
                 if (Convert.ToString(evHostJob["user_name"]) != "joao.triagem" || Convert.ToInt32(evHostJob["pages"]) != 3) return 86;
                 if (evHostJob.ContainsKey("document_name")) return 87;
 
+                // 8.1 Ciclo #97: Porta Canon CNMFNP_DCC2C95D5FDB extrai MAC DC:C2:C9:5D:5F:DB mesmo sem IP no Param6
+                string sampleCanon307 = "<Event><System><EventID>307</EventID><EventRecordID>5514</EventRecordID></System><UserData><DocumentPrinted><Param1>14</Param1><Param2>REL_CONFIDENCIAL.pdf</Param2><Param3>ana.reg</Param3><Param4>\\\\PC-REG01</Param4><Param5>Canon iR1643i II</Param5><Param6>CNMFNP_DCC2C95D5FDB</Param6><Param7>12400</Param7><Param8>5</Param8></DocumentPrinted></UserData></Event>";
+                Dictionary<string, object> evCanonJob = PrintAuditCollector.ParsePrintEventXml(sampleCanon307, 307, 5514, DateTime.UtcNow, new Dictionary<string, string>(), null);
+                if (evCanonJob == null || Convert.ToString(evCanonJob["printer_mac"]) != "DC:C2:C9:5D:5F:DB") return 110;
+                if (Convert.ToString(evCanonJob["user_name"]) != "ana.reg" || Convert.ToInt32(evCanonJob["pages"]) != 5) return 111;
+                if (evCanonJob.ContainsKey("document_name")) return 112;
+
                 // 9. Ciclo #73: Mapeamento SMBIOS de Chassi e Parser de Plano de Energia (somente leitura)
                 if (HardwareCollector.MapSmbiosChassisType(10) != "LAPTOP") return 88;
                 if (HardwareCollector.MapSmbiosChassisType(35) != "MINI_PC") return 89;
@@ -12444,13 +12451,28 @@ namespace IpojucaRMM
             return NetworkProbeEngine.IsPrivateIpv4Strict(ip) ? ip : null;
         }
 
+        public static string ExtractMacFromPortName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            Match m12 = Regex.Match(raw, @"(?:^|[_\-:\s])([0-9A-Fa-f]{12})(?:$|[_\-:\s])");
+            if (!m12.Success)
+                m12 = Regex.Match(raw, @"([0-9A-Fa-f]{12})");
+            if (m12.Success)
+            {
+                string hex = m12.Groups[1].Value.ToUpperInvariant();
+                return hex.Substring(0, 2) + ":" + hex.Substring(2, 2) + ":" + hex.Substring(4, 2) + ":" +
+                       hex.Substring(6, 2) + ":" + hex.Substring(8, 2) + ":" + hex.Substring(10, 2);
+            }
+            return NetworkProbeEngine.NormalizeMacStrict(raw);
+        }
+
         public static bool IsLocalNonNetworkPort(string portName)
         {
-            if (string.IsNullOrWhiteSpace(portName)) return true;
+            if (string.IsNullOrWhiteSpace(portName)) return false;
             string u = portName.Trim().ToUpperInvariant();
             if (u.StartsWith("USB") || u.StartsWith("LPT") || u.StartsWith("COM") || u.StartsWith("FILE:") ||
                 u.StartsWith("PORTPROMPT:") || u.StartsWith("SHRFAX:") || u.StartsWith("NUL:") ||
-                u.StartsWith("DOT4") || u.StartsWith("TS0") || u.StartsWith("WSD-") ||
+                u.StartsWith("DOT4") || u.StartsWith("TS0") ||
                 u.Contains("XPS") || u.Contains("PDF") || u.Contains("ONENOTE") || u.Contains("FAX"))
             {
                 return true;
@@ -12458,23 +12480,34 @@ namespace IpojucaRMM
             return false;
         }
 
-        private static void TryReadWsdPortAddress(string portName, out string ip, out string host)
+        private static void TryReadMonitorPortAddress(string portName, out string ip, out string host)
         {
             ip = null;
             host = null;
-            if (string.IsNullOrWhiteSpace(portName) || !portName.StartsWith("WSD-", StringComparison.OrdinalIgnoreCase)) return;
-            try
+            if (string.IsNullOrWhiteSpace(portName)) return;
+            string[] monitorBases = new string[]
             {
-                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\" + portName, false))
+                @"SYSTEM\CurrentControlSet\Control\Print\Monitors\WSD Port\Ports\",
+                @"SYSTEM\CurrentControlSet\Control\Print\Monitors\Canon MFNP Port\Ports\",
+                @"SYSTEM\CurrentControlSet\Control\Print\Monitors\Canon BJNP Port\Ports\",
+                @"SYSTEM\CurrentControlSet\Control\Print\Monitors\Standard TCP/IP Port\Ports\",
+            };
+            foreach (string basePath in monitorBases)
+            {
+                try
                 {
-                    if (k == null) return;
-                    string rawIp = Convert.ToString(k.GetValue("PrinterIPAddress") ?? k.GetValue("IPAddress") ?? "").Trim();
-                    string rawHost = Convert.ToString(k.GetValue("HostName") ?? k.GetValue("PrinterHostName") ?? "").Trim();
-                    ip = ExtractPrivateIpFromText(rawIp);
-                    host = NetworkProbeEngine.NormalizeHostnameStrict(rawHost);
+                    using (RegistryKey k = Registry.LocalMachine.OpenSubKey(basePath + portName, false))
+                    {
+                        if (k == null) continue;
+                        string rawIp = Convert.ToString(k.GetValue("PrinterIPAddress") ?? k.GetValue("IPAddress") ?? k.GetValue("IP") ?? k.GetValue("Address") ?? "").Trim();
+                        string rawHost = Convert.ToString(k.GetValue("HostName") ?? k.GetValue("PrinterHostName") ?? "").Trim();
+                        if (string.IsNullOrEmpty(ip)) ip = ExtractPrivateIpFromText(rawIp);
+                        if (string.IsNullOrEmpty(host)) host = NetworkProbeEngine.NormalizeHostnameStrict(rawHost);
+                        if (!string.IsNullOrEmpty(ip)) return;
+                    }
                 }
+                catch { }
             }
-            catch { }
         }
 
         private void RefreshPrinterAddressCaches(out Dictionary<string, string> ipMap, out Dictionary<string, string> hostMap)
@@ -12544,9 +12577,9 @@ namespace IpojucaRMM
                             if (!portToHost.TryGetValue(port, out host) && !IsLocalNonNetworkPort(port))
                                 host = NetworkProbeEngine.NormalizeHostnameStrict(port);
 
-                            if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(host) && port.StartsWith("WSD-", StringComparison.OrdinalIgnoreCase))
+                            if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(host))
                             {
-                                TryReadWsdPortAddress(port, out ip, out host);
+                                TryReadMonitorPortAddress(port, out ip, out host);
                                 if (string.IsNullOrEmpty(ip) && !string.IsNullOrEmpty(host))
                                     ip = NetworkProbeEngine.ResolvePrivateIpv4ByHostname(host);
                             }
@@ -12613,6 +12646,8 @@ namespace IpojucaRMM
                     errMsg = "Falha ao imprimir no spooler Windows";
                 }
 
+                if (IsLocalNonNetworkPort(portName)) return null;
+
                 string ip = ExtractPrivateIpFromText(portName);
                 if (string.IsNullOrEmpty(ip) && printerIpMap != null)
                 {
@@ -12630,12 +12665,21 @@ namespace IpojucaRMM
                     else if (!string.IsNullOrEmpty(printerName) && printerHostMap.ContainsKey(printerName))
                         printerHost = printerHostMap[printerName];
                 }
-                if (string.IsNullOrEmpty(printerHost) && !string.IsNullOrEmpty(portName) && !IsLocalNonNetworkPort(portName) && string.IsNullOrEmpty(ExtractPrivateIpFromText(portName)))
+                if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(printerHost) && !string.IsNullOrEmpty(portName))
+                {
+                    string monIp, monHost;
+                    TryReadMonitorPortAddress(portName, out monIp, out monHost);
+                    if (!string.IsNullOrEmpty(monIp)) ip = monIp;
+                    if (!string.IsNullOrEmpty(monHost)) printerHost = monHost;
+                }
+                string printerMac = ExtractMacFromPortName(portName);
+                if (string.IsNullOrEmpty(printerHost) && string.IsNullOrEmpty(printerMac) && !string.IsNullOrEmpty(portName) && string.IsNullOrEmpty(ExtractPrivateIpFromText(portName)))
                 {
                     printerHost = NetworkProbeEngine.NormalizeHostnameStrict(portName);
                 }
 
-                if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(printerHost)) return null;
+                if (string.IsNullOrEmpty(ip) && string.IsNullOrEmpty(printerHost) && string.IsNullOrEmpty(printerMac) && string.IsNullOrWhiteSpace(printerName))
+                    return null;
 
                 if (string.IsNullOrWhiteSpace(userName)) userName = "Usuario";
                 if (pages < 1) pages = 1;
@@ -12644,6 +12688,7 @@ namespace IpojucaRMM
                 {
                     { "printer_ip", ip },
                     { "printer_hostname", printerHost },
+                    { "printer_mac", printerMac },
                     { "printer_name", printerName },
                     { "user_name", userName },
                     { "event_record_id", recordId },

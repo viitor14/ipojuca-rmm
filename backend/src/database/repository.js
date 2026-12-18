@@ -8245,7 +8245,7 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       try {
         const [dRows] = await this.pool.execute(
-          'SELECT id, ip_address, hostname, sys_name FROM network_devices WHERE unit_id = ?',
+          'SELECT id, ip_address, hostname, sys_name, mac_address, name, model FROM network_devices WHERE unit_id = ?',
           [uid]
         );
         unitDevices = dRows;
@@ -8256,7 +8256,14 @@ class RmmRepository {
       unitDevices = this.networkDevices.filter((d) => Number(d.unit_id) === uid);
     }
 
-    const resolveDeviceId = (ipAddr, prnHost) => {
+    const normMacHex = (v) => String(v || '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+    const normPrinterTokens = (v) =>
+      String(v || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const resolveDeviceId = (ipAddr, prnHost, prnMac = null, prnName = null) => {
       if (ipAddr) {
         const byIp = unitDevices.find((d) => d.ip_address === ipAddr);
         if (byIp) return Number(byIp.id);
@@ -8267,6 +8274,26 @@ class RmmRepository {
         );
         if (byHost) return Number(byHost.id);
       }
+      const targetMacHex = normMacHex(prnMac);
+      if (targetMacHex.length === 12) {
+        const byMac = unitDevices.find((d) => normMacHex(d.mac_address) === targetMacHex);
+        if (byMac) return Number(byMac.id);
+      }
+      const targetName = normPrinterTokens(prnName);
+      if (targetName.length >= 5) {
+        const printersOnly = unitDevices.filter(
+          (d) => !d.device_type || String(d.device_type).toUpperCase() === 'PRINTER'
+        );
+        const byModelOrName = printersOnly.find((d) => {
+          const candName = normPrinterTokens(d.name);
+          const candModel = normPrinterTokens(d.model);
+          return (
+            (candModel.length >= 5 && (targetName.includes(candModel) || candModel.includes(targetName))) ||
+            (candName.length >= 5 && (targetName.includes(candName) || candName.includes(targetName)))
+          );
+        });
+        if (byModelOrName) return Number(byModelOrName.id);
+      }
       return null;
     };
 
@@ -8276,7 +8303,10 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       try {
         for (const j of jobs) {
-          const devId = resolveDeviceId(j.printer_ip, j.printer_hostname);
+          const devId = resolveDeviceId(j.printer_ip, j.printer_hostname, j.printer_mac, j.printer_name);
+          const matchedDev = devId ? unitDevices.find((d) => Number(d.id) === devId) : null;
+          const storedIp = j.printer_ip || matchedDev?.ip_address || null;
+          const storedHost = j.printer_hostname || matchedDev?.hostname || matchedDev?.sys_name || null;
           if (devId) touchedDeviceIds.add(devId);
           const [res] = await this.pool.execute(
             `INSERT IGNORE INTO network_print_jobs
@@ -8287,8 +8317,8 @@ class RmmRepository {
               uid,
               devId,
               mid,
-              j.printer_ip,
-              j.printer_hostname,
+              storedIp,
+              storedHost,
               j.printer_name,
               j.user_name,
               hostname,
@@ -8307,7 +8337,10 @@ class RmmRepository {
         // Atualiza fila ao vivo desta estação (substituição limpa para refletir conclusão/remoção)
         await this.pool.execute('DELETE FROM network_print_queue WHERE machine_id = ?', [mid]);
         for (const q of queue) {
-          const devId = resolveDeviceId(q.printer_ip, q.printer_hostname);
+          const devId = resolveDeviceId(q.printer_ip, q.printer_hostname, q.printer_mac, q.printer_name);
+          const matchedDev = devId ? unitDevices.find((d) => Number(d.id) === devId) : null;
+          const storedIp = q.printer_ip || matchedDev?.ip_address || null;
+          const storedHost = q.printer_hostname || matchedDev?.hostname || matchedDev?.sys_name || null;
           if (devId) touchedDeviceIds.add(devId);
           await this.pool.execute(
             `INSERT INTO network_print_queue
@@ -8318,8 +8351,8 @@ class RmmRepository {
               uid,
               devId,
               mid,
-              q.printer_ip,
-              q.printer_hostname,
+              storedIp,
+              storedHost,
               q.printer_name,
               q.spooler_job_id,
               q.user_name,
@@ -8337,7 +8370,8 @@ class RmmRepository {
       }
     } else {
       for (const j of jobs) {
-        const devId = resolveDeviceId(j.printer_ip, j.printer_hostname);
+        const devId = resolveDeviceId(j.printer_ip, j.printer_hostname, j.printer_mac, j.printer_name);
+        const matchedDev = devId ? unitDevices.find((d) => Number(d.id) === devId) : null;
         if (devId) touchedDeviceIds.add(devId);
         const dup =
           j.event_record_id > 0 &&
@@ -8352,6 +8386,8 @@ class RmmRepository {
           machine_id: mid,
           machine_hostname: hostname,
           ...j,
+          printer_ip: j.printer_ip || matchedDev?.ip_address || null,
+          printer_hostname: j.printer_hostname || matchedDev?.hostname || matchedDev?.sys_name || null,
           created_at: new Date().toISOString(),
         });
         insertedJobs += 1;
@@ -8363,7 +8399,8 @@ class RmmRepository {
       const nowIso = new Date().toISOString();
       this.networkPrintQueue = this.networkPrintQueue.filter((q) => Number(q.machine_id) !== mid);
       for (const q of queue) {
-        const devId = resolveDeviceId(q.printer_ip, q.printer_hostname);
+        const devId = resolveDeviceId(q.printer_ip, q.printer_hostname, q.printer_mac, q.printer_name);
+        const matchedDev = devId ? unitDevices.find((d) => Number(d.id) === devId) : null;
         if (devId) touchedDeviceIds.add(devId);
         this.networkPrintQueue.push({
           id: this.nextPrintQueueId++,
@@ -8372,6 +8409,8 @@ class RmmRepository {
           machine_id: mid,
           machine_hostname: hostname,
           ...q,
+          printer_ip: q.printer_ip || matchedDev?.ip_address || null,
+          printer_hostname: q.printer_hostname || matchedDev?.hostname || matchedDev?.sys_name || null,
           updated_at: nowIso,
         });
       }
@@ -8499,6 +8538,13 @@ class RmmRepository {
       .sort((a, b) => b.pages_total - a.pages_total || b.jobs_count - a.jobs_count)
       .slice(0, 20);
 
+    const snmpDeltaMap = await this.getPrinterSnmpPageDeltas({
+      deviceIds: [devId],
+      sinceDate: new Date(cutoffMs),
+      untilDate: new Date(),
+    });
+    const snmpDelta = snmpDeltaMap.get(devId) || { delta_pages: 0, samples: 0 };
+
     return {
       days: safeDays,
       totals: {
@@ -8506,6 +8552,8 @@ class RmmRepository {
         pages_today: pagesToday,
         jobs_period: jobsPeriod,
         pages_period: pagesPeriod,
+        snmp_pages_period: Number(snmpDelta.delta_pages || 0),
+        snmp_samples: Number(snmpDelta.samples || 0),
         errors_period: errorsPeriod,
         unique_users: byUser.length,
       },
