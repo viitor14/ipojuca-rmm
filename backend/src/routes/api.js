@@ -81,7 +81,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.21.0-native-exe";
+const LATEST_AGENT_VERSION = "2.22.0-native-exe";
 
 function sanitizeLoggedUserInput(rawValue, maxLen = 120, isDisplay = false) {
   if (rawValue === undefined) return undefined;
@@ -3964,6 +3964,43 @@ router.post(
       });
     }
     return res.json({ status: "ok", ...outcome });
+  }),
+);
+
+// 17.13 Remover erro/item da fila de impressão no painel (TECH_N1 / ADMIN_N2, auditado)
+router.delete(
+  "/network/print-queue/:id",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const entryId = Number(req.params.id);
+    const removed = await repository.dismissPrintQueueEntry(entryId);
+    if (!removed) {
+      return res.status(404).json({ error: "Item da fila de impressão não encontrado." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: removed.machine_id ? Number(removed.machine_id) : null,
+      actionType: "PRINT_QUEUE_ENTRY_DISMISSED",
+      ipAddress: req.ip,
+      details: {
+        queue_entry_id: entryId,
+        device_id: removed.device_id ? Number(removed.device_id) : null,
+        printer_name: removed.printer_name || null,
+        user_name: removed.user_name || null,
+        spooler_job_id: removed.spooler_job_id || null,
+      },
+    });
+    if (removed.device_id) {
+      socketHub.broadcastToDashboard("network:print_updated", {
+        unit_id: removed.unit_id ? Number(removed.unit_id) : null,
+        machine_id: removed.machine_id ? Number(removed.machine_id) : null,
+        device_ids: [Number(removed.device_id)],
+        inserted_jobs: 0,
+        queue_count: 0,
+      });
+    }
+    return res.json({ status: "ok", deleted_id: entryId });
   }),
 );
 

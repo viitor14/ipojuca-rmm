@@ -1919,3 +1919,34 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/NetworkDevicesView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@lead` + `@engineer` + `@frontend`):** **100% APROVADO (`55/55 PASS` + `PROBE_EXIT=0` + build limpo + OTA pronto)**.
+
+---
+
+## Ciclo #102 — Limpar Fila de Impressão sem Reiniciar Spooler (`v2.22.0`), Modal de Fila & Exclusão de Erro (`@lead` + `@security` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-22  
+**Ambiente:** Suíte automatizada backend (`56/56` testes, `fail 0`, `12,21s`), Auto-teste Agente `--test-probe` (`PROBE_EXIT=0`, `v2.22.0-native-exe`, `305.664 B`, `SHA-256 B79B48BB83E4EA9894293CEEE508F8A4CC877347A54EA3CCFF9A4122D651BD27`), Build produção Vite (`694` módulos em `17,81s`, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-303` a `CA-307`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-303** | Nova tarefa homologada `CLEAR_PRINT_QUEUE` em [IpojucaAgent.cs](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/agent/native/IpojucaAgent.cs) remove trabalhos presos via `Win32_PrintJob.Delete()` filtrando por `job_id`/`printer_name` (`ShouldCancelPrintJob`), mantendo o serviço `Spooler` ativo | `IpojucaRMM-Setup.exe --test-probe` (Caso `8.3`) | `PROBE_SELFTEST_OK` (`PROBE_EXIT=0`); seleção precisa por `job_id` e nome de impressora | **APROVADO** |
+| **CA-304** | [taskCatalog.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/config/taskCatalog.js) valida `job_id` e sanitiza `printer_name` contra injeção (`;|&$<>`), restringindo execução a `TECH_N1`/`ADMIN_N2` | Teste #56 (`api.test.js`) | `ADMIN_N2` despachou (`202`); `HP; whoami` bloqueado (`400`); `DEMO` bloqueado (`403`) | **APROVADO** |
+| **CA-305** | `DELETE /api/network/print-queue/:id` em [api.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/routes/api.js) + `dismissPrintQueueEntry` em [repository.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/database/repository.js) remove o erro do painel com auditoria `PRINT_QUEUE_ENTRY_DISMISSED` e atualização via Socket.io | Teste #56 (`api.test.js`) | `DEMO` bloqueado (`403`); `ADMIN_N2` removeu (`200`), zerando `live_queue` e registrando log auditado | **APROVADO** |
+| **CA-306** | [NetworkDeviceDrawer.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/NetworkDeviceDrawer.jsx), [DiagnosticDrawer.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/DiagnosticDrawer.jsx) e [MonitoringAuditView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/MonitoringAuditView.jsx) exibem modal de gerenciamento da fila (abrir/fechar), botão **`Limpar fila (sem reiniciar Spooler)`** e botão de excluir erro (`IconTrash`) | Revisão JSX + `npm --prefix frontend run build` | Build limpo (`694` módulos, `17,81s`) | **APROVADO** |
+| **CA-307** | Zero regressão nos 56 testes backend e `SECRET_SCAN_HITS = 0` no bundle de produção | `npm --prefix backend test` + `vite build` + `Select-String` | **56/56 PASS**, `PROBE_EXIT=0`, `SECRET_SCAN_HITS=0` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `agent/native/IpojucaAgent.cs` (`v2.22.0-native-exe`)
+- `backend/public/IpojucaRMM-Setup.exe` (`305.664 B`)
+- `backend/src/config/taskCatalog.js`
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/services/api.js`
+- `frontend/src/components/NetworkDeviceDrawer.jsx`
+- `frontend/src/components/DiagnosticDrawer.jsx`
+- `frontend/src/components/MonitoringAuditView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@security` + `@lead` + `@engineer` + `@frontend`):** **100% APROVADO (`56/56 PASS` + `PROBE_EXIT=0` + build limpo + OTA pronto)**.

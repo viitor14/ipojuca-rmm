@@ -687,6 +687,95 @@ const QueueRow = styled.div`
     font-size: 0.69rem;
     color: ${({ $err, theme }) => ($err ? '#991B1B' : theme.colors.textMuted)};
   }
+
+  .q-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+`;
+
+const QueueModalBackdrop = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(16, 22, 19, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+`;
+
+const QueueModalCard = styled.div`
+  width: min(440px, 100%);
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: 10px;
+  box-shadow: 0 18px 46px rgba(15, 23, 20, 0.22);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  .qm-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .qm-head h3 {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .qm-sub {
+    margin: 3px 0 0;
+    font-size: 0.74rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+
+  .qm-info {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 5px 12px;
+    font-size: 0.75rem;
+  }
+
+  .qm-info .k {
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+
+  .qm-info .v {
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-weight: 600;
+    text-align: right;
+  }
+
+  .qm-note {
+    font-size: 0.73rem;
+    line-height: 1.45;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    margin: 0;
+  }
+
+  .qm-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .qm-foot {
+    display: flex;
+    justify-content: flex-end;
+  }
 `;
 
 export function NetworkDeviceDrawer({
@@ -708,6 +797,7 @@ export function NetworkDeviceDrawer({
   const [busy, setBusy] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [queueModalItem, setQueueModalItem] = useState(null);
 
   const auditDaysRef = useRef(auditDays);
   auditDaysRef.current = auditDays;
@@ -831,23 +921,50 @@ export function NetworkDeviceDrawer({
     }
   };
 
-  const handleRestartStationSpooler = async (machineId, machineHostname) => {
-    if (!canOperate || busy || !machineId) return;
+  const handleClearQueueWithoutRestart = async (q) => {
+    if (!canOperate || busy || !q?.machine_id) return;
     setBusy(true);
     setFeedback(null);
     try {
       await rmmApi.dispatchAuthorizedTask(token, {
-        machineId,
-        taskCode: 'RESTART_SPOOLER',
-        parameters: {},
-        reason: `Limpar fila de impressão travada (${device?.name || device?.ip_address})`,
+        machineId: q.machine_id,
+        taskCode: 'CLEAR_PRINT_QUEUE',
+        parameters: {
+          job_id: Number(q.spooler_job_id || 0),
+          printer_name: q.printer_name || device?.name || '',
+        },
+        reason: `Limpar fila da impressora sem reiniciar Spooler (${device?.name || device?.ip_address})`,
       });
+      if (q.id) {
+        await rmmApi.dismissPrintQueueEntry(token, q.id).catch(() => {});
+      }
+      setQueueModalItem(null);
+      await loadDetail();
       setFeedback({
         tone: 'ok',
-        text: `Reinício do Spooler enviado para ${machineHostname || 'a estação'}. A fila deve normalizar em instantes.`,
+        text: `Limpeza da fila enviada para ${q.machine_hostname || 'a estação'} sem reiniciar o serviço Spooler.`,
       });
     } catch (err) {
-      setFeedback({ tone: 'danger', text: err.message || 'Falha ao reiniciar spooler.' });
+      setFeedback({ tone: 'danger', text: err.message || 'Falha ao limpar fila de impressão.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDismissQueueEntry = async (q) => {
+    if (!canOperate || busy || !q?.id) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await rmmApi.dismissPrintQueueEntry(token, q.id);
+      if (queueModalItem?.id === q.id) setQueueModalItem(null);
+      await loadDetail();
+      setFeedback({
+        tone: 'ok',
+        text: 'Erro de fila de impressão removido do painel.',
+      });
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message || 'Falha ao excluir erro da fila.' });
     } finally {
       setBusy(false);
     }
@@ -1136,16 +1253,35 @@ export function NetworkDeviceDrawer({
                               {q.pages_total > 0 ? ` · ${q.pages_printed}/${q.pages_total} pág(s)` : ''}
                             </span>
                           </div>
-                          {canOperate && q.machine_id && (
-                            <Btn
-                              type="button"
-                              style={{ height: 26, padding: '0 8px', fontSize: '0.7rem' }}
-                              disabled={busy}
-                              onClick={() => handleRestartStationSpooler(q.machine_id, q.machine_hostname)}
-                              title="Reiniciar serviço Spooler na estação para destravar a fila"
-                            >
-                              Limpar fila
-                            </Btn>
+                          {canOperate && (
+                            <div className="q-actions">
+                              {q.machine_id && (
+                                <Btn
+                                  type="button"
+                                  data-queue-open-modal="true"
+                                  style={{ height: 26, padding: '0 8px', fontSize: '0.7rem' }}
+                                  disabled={busy}
+                                  onClick={() => setQueueModalItem(q)}
+                                  title="Abrir opções para limpar a fila sem reiniciar o Spooler"
+                                >
+                                  Limpar fila
+                                </Btn>
+                              )}
+                              {q.id && (
+                                <Btn
+                                  type="button"
+                                  $variant="danger"
+                                  data-queue-dismiss-btn="true"
+                                  style={{ height: 26, width: 26, padding: 0 }}
+                                  disabled={busy}
+                                  onClick={() => handleDismissQueueEntry(q)}
+                                  title="Excluir este erro da fila no painel"
+                                  aria-label="Excluir erro da fila no painel"
+                                >
+                                  <IconTrash size={12} />
+                                </Btn>
+                              )}
+                            </div>
                           )}
                         </QueueRow>
                       ))
@@ -1499,6 +1635,95 @@ export function NetworkDeviceDrawer({
           )}
         </DrawerBody>
       </DrawerPanel>
+
+      {queueModalItem && (
+        <QueueModalBackdrop
+          onClick={() => !busy && setQueueModalItem(null)}
+        >
+          <QueueModalCard
+            role="dialog"
+            aria-modal="true"
+            aria-label="Gerenciar erro na fila de impressão"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="qm-head">
+              <div>
+                <h3>Gerenciar fila de impressão</h3>
+                <p className="qm-sub">
+                  {queueModalItem.printer_name || device?.name || 'Impressora'}
+                </p>
+              </div>
+              <Btn
+                type="button"
+                style={{ height: 28, width: 28, padding: 0 }}
+                disabled={busy}
+                onClick={() => setQueueModalItem(null)}
+                aria-label="Fechar modal"
+                title="Fechar"
+              >
+                <IconClose size={14} />
+              </Btn>
+            </div>
+
+            <div className="qm-info">
+              <span className="k">Estação</span>
+              <span className="v">{queueModalItem.machine_hostname || '—'}</span>
+              <span className="k">Usuário</span>
+              <span className="v">{queueModalItem.user_name || '—'}</span>
+              <span className="k">Status</span>
+              <span className="v">{queueModalItem.job_status || '—'}</span>
+              <span className="k">Páginas</span>
+              <span className="v">
+                {queueModalItem.pages_total > 0
+                  ? `${queueModalItem.pages_printed || 0}/${queueModalItem.pages_total}`
+                  : '—'}
+              </span>
+            </div>
+
+            <p className="qm-note">
+              A limpeza cancela o trabalho na fila do Windows <strong>sem reiniciar o serviço Spooler</strong>.
+              Se o erro já foi resolvido localmente ou o computador está offline, você pode apenas excluir o alerta da fila no painel.
+            </p>
+
+            <div className="qm-actions">
+              {queueModalItem.machine_id && (
+                <Btn
+                  type="button"
+                  $variant="primary"
+                  data-queue-clear-no-restart="true"
+                  disabled={busy}
+                  onClick={() => handleClearQueueWithoutRestart(queueModalItem)}
+                >
+                  <IconPrinter size={13} />
+                  <span>{busy ? 'Enviando...' : 'Limpar fila (sem reiniciar Spooler)'}</span>
+                </Btn>
+              )}
+              {queueModalItem.id && (
+                <Btn
+                  type="button"
+                  $variant="danger"
+                  data-queue-modal-dismiss="true"
+                  disabled={busy}
+                  onClick={() => handleDismissQueueEntry(queueModalItem)}
+                >
+                  <IconTrash size={13} />
+                  <span>Excluir erro do painel</span>
+                </Btn>
+              )}
+            </div>
+
+            <div className="qm-foot">
+              <Btn
+                type="button"
+                disabled={busy}
+                onClick={() => setQueueModalItem(null)}
+              >
+                Fechar
+              </Btn>
+            </div>
+          </QueueModalCard>
+        </QueueModalBackdrop>
+      )}
     </Backdrop>
   );
 }

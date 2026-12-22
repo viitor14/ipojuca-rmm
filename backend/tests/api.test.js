@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.21.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.22.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.21.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.22.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -6267,4 +6267,124 @@ test('55. Ciclo #101: Match exato de nome iR1643i II ADM sem colidir com iR1643i
   assert.equal(auditBase.status, 200);
   assert.equal(auditBase.data.print_audit.totals.pages_period, 0);
   assert.equal(auditBase.data.print_audit.totals.jobs_period, 0);
+});
+
+test('56. Ciclo #102: Tarefa CLEAR_PRINT_QUEUE sem reiniciar Spooler e exclusão de erro da fila DELETE /api/network/print-queue/:id', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // Cria usuário DEMO para validar bloqueio RBAC
+  const demoCreate = await requestJson('POST', '/api/users', {
+    headers: adminHdr,
+    body: { name: 'Demo Fila', email: 'demo.fila@ipojuca.local', password: 'DemoPassword@2026', role: 'DEMO' },
+  });
+  assert.equal(demoCreate.status, 201);
+  const demoHdr = { Authorization: `Bearer ${createJwtToken(demoCreate.data.user)}` };
+
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c102-q',
+      agent_token: 'tok-c102-q',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'SMSTIC-PE060D4H', ip_address: '10.200.33.77', serial_number: 'SN-C102-1' },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 32, disk_usage_pct: 25, temperature_c: 42 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const machineId = hb.data.machine_id;
+
+  const prt = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'iR1643i II ADM',
+      device_type: 'PRINTER',
+      ip_address: '10.200.33.244',
+      mac_address: 'DC:C2:C9:5C:0B:08',
+      model: 'Canon iR1643i II',
+    },
+  });
+  assert.equal(prt.status, 201);
+  const devId = prt.data.device.id;
+
+  // Reporta trabalho em erro na fila
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c102-q', 'X-Agent-Token': 'tok-c102-q' };
+  const qRes = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [],
+      queue: [
+        {
+          printer_ip: '10.200.33.244',
+          printer_name: 'iR1643i II ADM',
+          spooler_job_id: 42,
+          user_name: 'marilia.martins',
+          pages_total: 33,
+          pages_printed: 0,
+          job_status: 'Erro | Imprimindo',
+          is_error: true,
+        },
+      ],
+    },
+  });
+  assert.equal(qRes.status, 200);
+  assert.equal(qRes.data.queue_count, 1);
+
+  const beforeAudit = await requestJson('GET', `/api/network/devices/${devId}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(beforeAudit.status, 200);
+  assert.equal(beforeAudit.data.print_audit.live_queue.length, 1);
+  const queueEntryId = beforeAudit.data.print_audit.live_queue[0].id;
+
+  // Despacho válido de CLEAR_PRINT_QUEUE (sem reiniciar Spooler)
+  const cmdOk = await requestJson('POST', '/api/command', {
+    headers: adminHdr,
+    body: {
+      machine_id: machineId,
+      task_code: 'CLEAR_PRINT_QUEUE',
+      parameters: { job_id: 42, printer_name: 'iR1643i II ADM' },
+    },
+  });
+  assert.ok([200, 202].includes(cmdOk.status));
+
+  // Bloqueio contra injeção em printer_name e RBAC DEMO
+  const cmdBad = await requestJson('POST', '/api/command', {
+    headers: adminHdr,
+    body: {
+      machine_id: machineId,
+      task_code: 'CLEAR_PRINT_QUEUE',
+      parameters: { job_id: 42, printer_name: 'HP; whoami' },
+    },
+  });
+  assert.equal(cmdBad.status, 400);
+
+  const cmdDemo = await requestJson('POST', '/api/command', {
+    headers: demoHdr,
+    body: {
+      machine_id: machineId,
+      task_code: 'CLEAR_PRINT_QUEUE',
+      parameters: { job_id: 42 },
+    },
+  });
+  assert.equal(cmdDemo.status, 403);
+
+  const delDemo = await requestJson('DELETE', `/api/network/print-queue/${queueEntryId}`, { headers: demoHdr });
+  assert.equal(delDemo.status, 403);
+
+  // Exclusão do erro da fila pelo ADMIN_N2
+  const delOk = await requestJson('DELETE', `/api/network/print-queue/${queueEntryId}`, { headers: adminHdr });
+  assert.equal(delOk.status, 200);
+  assert.equal(delOk.data.deleted_id, queueEntryId);
+
+  const afterAudit = await requestJson('GET', `/api/network/devices/${devId}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(afterAudit.status, 200);
+  assert.equal(afterAudit.data.print_audit.live_queue.length, 0);
+
+  const auditLogsRes = await requestJson('GET', '/api/audit-logs?action_type=PRINT_QUEUE_ENTRY_DISMISSED', { headers: adminHdr });
+  assert.equal(auditLogsRes.status, 200);
+  assert.ok(auditLogsRes.data.logs.some((l) => l.action_type === 'PRINT_QUEUE_ENTRY_DISMISSED'));
 });

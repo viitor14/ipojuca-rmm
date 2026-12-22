@@ -45,6 +45,31 @@ const TASK_CATALOG = Object.freeze({
       return { valid: true, sanitized: {} };
     },
   },
+  CLEAR_PRINT_QUEUE: {
+    code: 'CLEAR_PRINT_QUEUE',
+    title: 'Limpar Fila de Impressão',
+    description: 'Cancela trabalhos presos na fila da impressora sem reiniciar o serviço Spooler.',
+    riskLevel: 'LOW',
+    allowedRoles: ['TECH_N1', 'ADMIN_N2'],
+    validateParams(params = {}) {
+      const sanitized = {};
+      if (params.job_id !== undefined && params.job_id !== null && params.job_id !== '') {
+        const jid = Number(params.job_id);
+        if (!Number.isInteger(jid) || jid < 0 || jid > 100000000) {
+          return { valid: false, error: 'Parâmetro job_id inválido.' };
+        }
+        if (jid > 0) sanitized.job_id = jid;
+      }
+      if (params.printer_name !== undefined && params.printer_name !== null && params.printer_name !== '') {
+        const pName = String(params.printer_name).trim().slice(0, 96);
+        if (/[;|&$`<>]/.test(pName)) {
+          return { valid: false, error: 'Parâmetro printer_name contém caracteres não permitidos.' };
+        }
+        if (pName) sanitized.printer_name = pName;
+      }
+      return { valid: true, sanitized };
+    },
+  },
   COLLECT_NETWORK_DIAG: {
     code: 'COLLECT_NETWORK_DIAG',
     title: 'Diagnóstico de Rede Local',

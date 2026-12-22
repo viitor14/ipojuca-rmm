@@ -728,6 +728,7 @@ const ACTION_LABELS = {
   POWER_SCHEDULE_DELETED: 'Agenda de desligamento removida',
   AGENT_POWER_SCHEDULED_SHUTDOWN: 'Desligamento automático executado',
   AGENT_POWER_USER_DEFERRED: 'Desligamento adiado pelo usuário',
+  PRINT_QUEUE_ENTRY_DISMISSED: 'Erro de fila de impressão excluído',
 };
 
 function sanitizeCsvCell(value) {

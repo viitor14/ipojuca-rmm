@@ -73,6 +73,12 @@ const TASK_UI_META = {
     subtitle: "Destrava o serviço e a fila de impressão",
     Icon: IconPrinter,
   },
+  CLEAR_PRINT_QUEUE: {
+    group: "MAINT",
+    label: "Limpar fila de impressão",
+    subtitle: "Cancela trabalhos travados sem reiniciar o Spooler",
+    Icon: IconPrinter,
+  },
   CLEAR_TEMP_CACHE: {
     group: "MAINT",
     label: "Limpar temporários",

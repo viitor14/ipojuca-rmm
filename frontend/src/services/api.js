@@ -538,6 +538,12 @@ export const rmmApi = {
       token,
     });
   },
+  dismissPrintQueueEntry(token, entryId) {
+    return request(`/api/network/print-queue/${encodeURIComponent(String(entryId))}`, {
+      method: 'DELETE',
+      token,
+    });
+  },
   createNetworkDevice(token, payload) {
     return request('/api/network/devices', { method: 'POST', token, body: payload });
   },

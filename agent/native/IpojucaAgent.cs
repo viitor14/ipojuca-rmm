@@ -31,15 +31,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Agente Corporativo Windows (Servico LocalSystem + Bandeja Multi-Usuario AD) de Telemetria, Politicas de Bloqueio, Acesso Remoto RustDesk, Sonda Local de Rede, Auditoria de Impressoes, OTA Silencioso e Chat TI")]
 [assembly: AssemblyCompany("Pulso RMM")]
 [assembly: AssemblyProduct("PulsoRMMService")]
-[assembly: AssemblyVersion("2.21.0.0")]
-[assembly: AssemblyFileVersion("2.21.0.0")]
+[assembly: AssemblyVersion("2.22.0.0")]
+[assembly: AssemblyFileVersion("2.22.0.0")]
 
 namespace IpojucaRMM
 {
     public class AgentConfig
     {
-        public const string CURRENT_VERSION = "2.21.0-native-exe";
-        public const string DISPLAY_VERSION = "2.21.0";
+        public const string CURRENT_VERSION = "2.22.0-native-exe";
+        public const string DISPLAY_VERSION = "2.22.0";
         public string BackendUrl = "http://31.97.86.253:4005";
         public string EnrollmentKey = "rmm-ipojuca-enroll-2026";
         public bool Enrolled = false;
@@ -4743,6 +4743,9 @@ namespace IpojucaRMM
                 case "RESTART_SPOOLER":
                     return new TaskResult(true, RestartPrintSpooler(onTriggerHeartbeat));
 
+                case "CLEAR_PRINT_QUEUE":
+                    return new TaskResult(true, ClearPrinterQueueWithoutRestart(parameters, onTriggerHeartbeat));
+
                 case "FLUSH_DNS_WINSOCK":
                     return new TaskResult(true, FlushDnsAndArp());
 
@@ -5258,6 +5261,78 @@ namespace IpojucaRMM
             catch (Exception ex)
             {
                 return "Tentativa de reinício do Spooler concluída: " + ex.Message;
+            }
+        }
+
+        public static bool ShouldCancelPrintJob(int targetJobId, string targetPrinterName, int jobId, string rawWmiJobName)
+        {
+            if (targetJobId > 0)
+            {
+                return jobId == targetJobId;
+            }
+            if (!string.IsNullOrWhiteSpace(targetPrinterName))
+            {
+                string raw = (rawWmiJobName ?? "").Trim();
+                string prn = raw.Contains(",") ? raw.Split(',')[0].Trim() : raw;
+                string tgt = targetPrinterName.Trim();
+                return string.Equals(prn, tgt, StringComparison.OrdinalIgnoreCase) ||
+                       prn.IndexOf(tgt, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            return true;
+        }
+
+        private static string ClearPrinterQueueWithoutRestart(Dictionary<string, object> parameters, Action onTriggerHeartbeat)
+        {
+            int targetJobId = 0;
+            string targetPrinterName = "";
+            if (parameters != null)
+            {
+                object jObj;
+                if (parameters.TryGetValue("job_id", out jObj) && jObj != null)
+                {
+                    int.TryParse(Convert.ToString(jObj).Trim(), out targetJobId);
+                }
+                object pObj;
+                if (parameters.TryGetValue("printer_name", out pObj) && pObj != null)
+                {
+                    targetPrinterName = Convert.ToString(pObj).Trim();
+                }
+            }
+
+            int removed = 0;
+            int failed = 0;
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT * FROM Win32_PrintJob"))
+                {
+                    foreach (ManagementObject obj in s.Get())
+                    {
+                        int jobId = 0;
+                        int.TryParse(Convert.ToString(obj["JobId"] ?? "0"), out jobId);
+                        string rawName = Convert.ToString(obj["Name"] ?? "").Trim();
+                        if (!ShouldCancelPrintJob(targetJobId, targetPrinterName, jobId, rawName)) continue;
+                        try
+                        {
+                            obj.Delete();
+                            removed++;
+                        }
+                        catch
+                        {
+                            failed++;
+                        }
+                    }
+                }
+                if (onTriggerHeartbeat != null) onTriggerHeartbeat();
+                if (removed == 0 && failed == 0)
+                {
+                    return string.Format("Nenhum trabalho pendente encontrado na fila de {0} (serviço Spooler mantido ativo).", Environment.MachineName);
+                }
+                string detail = failed > 0 ? string.Format(" ({0} falha(s) ao cancelar)", failed) : "";
+                return string.Format("{0} trabalho(s) cancelado(s) da fila em {1} sem reiniciar o serviço Spooler{2}.", removed, Environment.MachineName, detail);
+            }
+            catch (Exception ex)
+            {
+                return "Falha ao limpar fila sem reiniciar o Spooler: " + ex.Message;
             }
         }
 
@@ -12326,6 +12401,11 @@ namespace IpojucaRMM
                 if (evWsdJob == null || Convert.ToString(evWsdJob["printer_ip"]) != "10.200.33.244") return 115;
                 if (Convert.ToString(evWsdJob["printer_mac"]) != "DC:C2:C9:5C:0B:08") return 116;
                 if (evWsdJob["printer_hostname"] != null) return 117;
+
+                // 8.3 Ciclo #102: Selecao precisa de trabalho na fila para cancelar sem reiniciar Spooler
+                if (!RemoteTaskExecutor.ShouldCancelPrintJob(42, "iR1643i II ADM", 42, "iR1643i II ADM, 42")) return 118;
+                if (RemoteTaskExecutor.ShouldCancelPrintJob(42, "iR1643i II ADM", 43, "iR1643i II ADM, 43")) return 119;
+                if (!RemoteTaskExecutor.ShouldCancelPrintJob(0, "iR1643i II ADM", 7, "iR1643i II ADM, 7") || RemoteTaskExecutor.ShouldCancelPrintJob(0, "iR1643i II ADM", 8, "GX4000 series, 8")) return 120;
 
                 // 9. Ciclo #73: Mapeamento SMBIOS de Chassi e Parser de Plano de Energia (somente leitura)
                 if (HardwareCollector.MapSmbiosChassisType(10) != "LAPTOP") return 88;

@@ -8491,6 +8491,29 @@ class RmmRepository {
     };
   }
 
+  async dismissPrintQueueEntry(entryId) {
+    const id = Number(entryId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          'SELECT * FROM network_print_queue WHERE id = ? LIMIT 1',
+          [id]
+        );
+        if (!rows.length) return null;
+        await this.pool.execute('DELETE FROM network_print_queue WHERE id = ?', [id]);
+        return rows[0];
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return null;
+        throw err;
+      }
+    }
+    const idx = this.networkPrintQueue.findIndex((q) => Number(q.id) === id);
+    if (idx < 0) return null;
+    const [removed] = this.networkPrintQueue.splice(idx, 1);
+    return removed;
+  }
+
   async getPrinterAuditSummary(device, { days = 30 } = {}) {
     const safeDays = Math.min(365, Math.max(1, Number(days) || 30));
     const devId = Number(device.id);
@@ -8530,7 +8553,7 @@ class RmmRepository {
         periodJobs = jRows;
 
         const [qRows] = await this.pool.execute(
-          `SELECT id, machine_id, machine_hostname, spooler_job_id, user_name,
+          `SELECT id, machine_id, machine_hostname, printer_name, spooler_job_id, user_name,
                   pages_total, pages_printed, job_status, is_error, submitted_at, updated_at
              FROM network_print_queue
             WHERE unit_id = ?
