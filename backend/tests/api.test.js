@@ -372,7 +372,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
 
   const verRes = await requestJson('GET', '/api/agent/version');
   assert.equal(verRes.status, 200);
-  assert.equal(verRes.data.latest_version, '2.20.0-native-exe');
+  assert.equal(verRes.data.latest_version, '2.21.0-native-exe');
   assert.match(String(verRes.data.sha256 || ''), /^[a-f0-9]{64}$/i);
 
   const updateRes = await requestJson(
@@ -401,7 +401,7 @@ test('8. Auto-Enrollment de Máquina Real e Botão Manual de Coleta de Telemetri
   // Anti-downgrade: versão igual ou superior à do servidor NÃO recebe auto-update
   const pollSameVer = await requestJson(
     'GET',
-    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.20.0-native-exe&idle_seconds=10',
+    '/api/agent/pending?agent_uuid=agt-win-posto-teste01&agent_version=2.21.0-native-exe&idle_seconds=10',
     {
       headers: {
         'X-Agent-Uuid': 'agt-win-posto-teste01',
@@ -6183,4 +6183,88 @@ test('54. Ciclo #99: Isolamento de auditoria entre múltiplas impressoras do mes
   assert.equal(audit242.data.print_audit.totals.pages_period, 0);
   assert.equal(audit242.data.print_audit.totals.jobs_period, 0);
   assert.equal(audit242.data.print_audit.by_user.length, 0);
+});
+
+test('55. Ciclo #101: Match exato de nome iR1643i II ADM sem colidir com iR1643i II e resolução WSD por IP/MAC', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c101-adm',
+      agent_token: 'tok-c101-adm',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.21.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'DESKTOP-C101', ip_address: '10.200.33.210', serial_number: 'SN-C101-1' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 30, disk_usage_pct: 25, temperature_c: 42 },
+    },
+  });
+  assert.equal(hb.status, 200);
+
+  const mk = async (name, ip, mac) => {
+    const res = await requestJson('POST', '/api/network/devices', {
+      headers: adminHdr,
+      body: {
+        unit_id: 1,
+        sector_id: 1,
+        name,
+        device_type: 'PRINTER',
+        ip_address: ip,
+        mac_address: mac,
+        model: 'Canon iR1643i II',
+      },
+    });
+    assert.equal(res.status, 201);
+    return res.data.device.id;
+  };
+
+  const idBase = await mk('iR1643i II', '10.200.33.185', 'DC:C2:C9:5D:5A:2E');
+  const idAdm = await mk('iR1643i II ADM', '10.200.33.244', 'DC:C2:C9:5C:0B:08');
+
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c101-adm', 'X-Agent-Token': 'tok-c101-adm' };
+  const postRes = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          // Sem IP/MAC — deve vencer por match exato de nome ("iR1643i II ADM") sem colidir com "iR1643i II"
+          printer_ip: null,
+          printer_hostname: null,
+          printer_mac: null,
+          printer_name: 'iR1643i II ADM',
+          user_name: 'vitor.franca',
+          event_record_id: 10101,
+          pages: 2,
+          status: 'COMPLETED',
+        },
+        {
+          // Com IP e MAC reais extraídos de Location + Printer UUID v1 da porta WSD
+          printer_ip: '10.200.33.244',
+          printer_hostname: null,
+          printer_mac: 'DC:C2:C9:5C:0B:08',
+          printer_name: 'iR1643i II ADM',
+          user_name: 'maria.adm',
+          event_record_id: 10102,
+          pages: 3,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(postRes.status, 200);
+  assert.equal(postRes.data.inserted_jobs, 2);
+
+  const auditAdm = await requestJson('GET', `/api/network/devices/${idAdm}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(auditAdm.status, 200);
+  assert.equal(auditAdm.data.print_audit.totals.pages_period, 5);
+  assert.equal(auditAdm.data.print_audit.totals.jobs_period, 2);
+
+  const auditBase = await requestJson('GET', `/api/network/devices/${idBase}/print-audit?days=1`, { headers: adminHdr });
+  assert.equal(auditBase.status, 200);
+  assert.equal(auditBase.data.print_audit.totals.pages_period, 0);
+  assert.equal(auditBase.data.print_audit.totals.jobs_period, 0);
 });

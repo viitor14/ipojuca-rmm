@@ -1892,3 +1892,30 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `backend/tests/api.test.js`
 
 **Parecer do Gate de Qualidade (`@qa` + `@dba` + `@lead`):** **100% APROVADO (`54/54 PASS`)**.
+
+---
+
+## Ciclo #101 — Resolução Real de Portas WSD (`Location` + `Printer UUID v1`) no Agente `v2.21.0`, Match Exato de Nome e Badge `Toner OK` (`@lead` + `@engineer` + `@frontend` + `@qa`)
+
+**Data:** 2026-12-22  
+**Ambiente:** Suíte automatizada backend (`55/55` testes, `fail 0`, `12,25s`), Auto-teste Agente `--test-probe` (`PROBE_EXIT=0`, `v2.21.0-native-exe`, `303.616 B`, `SHA-256 D45A1DB3073FF9D1A18CCFA69216B9455313E10E57C956D09B5A7BE89BA5BB61`), Build produção Vite (`694` módulos em `9,84s`, `SECRET_SCAN_HITS=0`)
+
+### Matriz de Verificação dos Critérios de Aceitação (`CA-298` a `CA-302`)
+
+| ID | Critério de Aceitação | Verificação Executada | Resultado Obtido | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **CA-298** | `PrintAuditCollector` em [IpojucaAgent.cs](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/agent/native/IpojucaAgent.cs) ignora GUIDs de portas `WSD-`/`IPP-` como hostname/MAC (`IsWsdOrIppGuidPort`), lê IP real de `Win32_Printer.Location` / Registro `Printers\<name>\Location` e extrai MAC real de `Printer UUID` v1 (`ExtractMacFromUuidV1`) | `IpojucaRMM-Setup.exe --test-probe` (Caso `8.2`) + reflexão ao vivo no Windows | `PROBE_SELFTEST_OK` (`PROBE_EXIT=0`); estação local resolveu `iR1643i II ADM` → `10.200.33.244` e `DC:C2:C9:5C:0B:08` sem hostname GUID | **APROVADO** |
+| **CA-299** | `resolveDeviceId` em [repository.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/database/repository.js) prioriza match exato de nome (`exactNameMatches`) antes de substring, evitando colisão entre `iR1643i II ADM` e `iR1643i II` | Teste #55 (`api.test.js`) | Jobs com `iR1643i II ADM` (sem IP/MAC e com IP/MAC WSD) vinculados exclusivamente a `iR1643i II ADM` (`5` págs, `2` trabalhos; `iR1643i II` manteve `0`) | **APROVADO** |
+| **CA-300** | Tabela de ativos em [NetworkDevicesView.jsx](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/frontend/src/components/NetworkDevicesView.jsx) exibe **`Toner OK`** e contador de páginas quando a impressora reporta status `OK` sem porcentagem numérica | Revisão JSX + `npm --prefix frontend run build` | Build limpo (`694` módulos, `9,84s`) | **APROVADO** |
+| **CA-301** | Versão oficial atualizada para `2.21.0-native-exe` em [IpojucaAgent.cs](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/agent/native/IpojucaAgent.cs) e [api.js](file:///C:/Users/vitor.franca/Desktop/Vitor/monitor/ipojuca-rmm/backend/src/routes/api.js) (OTA silencioso) | Teste #8 + Teste #55 | Estações `v2.20.0` receberão atualização OTA automática | **APROVADO** |
+| **CA-302** | Zero regressão nos 55 testes backend e `SECRET_SCAN_HITS = 0` no bundle de produção | `npm --prefix backend test` + `vite build` + `Select-String` | **55/55 PASS**, `PROBE_EXIT=0`, `SECRET_SCAN_HITS=0` | **APROVADO** |
+
+**Arquivos Modificados:**
+- `agent/native/IpojucaAgent.cs` (`v2.21.0-native-exe`)
+- `backend/public/IpojucaRMM-Setup.exe` (`303.616 B`)
+- `backend/src/database/repository.js`
+- `backend/src/routes/api.js`
+- `backend/tests/api.test.js`
+- `frontend/src/components/NetworkDevicesView.jsx`
+
+**Parecer do Gate de Qualidade (`@qa` + `@lead` + `@engineer` + `@frontend`):** **100% APROVADO (`55/55 PASS` + `PROBE_EXIT=0` + build limpo + OTA pronto)**.

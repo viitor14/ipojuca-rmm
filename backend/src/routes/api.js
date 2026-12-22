@@ -81,7 +81,7 @@ const pendingRemoteNoticeByAgent = new Map();
 const taskResultWaiters = new Map();
 const heartbeatWaitersByAgent = new Map();
 
-const LATEST_AGENT_VERSION = "2.20.0-native-exe";
+const LATEST_AGENT_VERSION = "2.21.0-native-exe";
 
 function sanitizeLoggedUserInput(rawValue, maxLen = 120, isDisplay = false) {
   if (rawValue === undefined) return undefined;

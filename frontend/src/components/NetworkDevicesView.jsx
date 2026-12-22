@@ -861,12 +861,15 @@ export function NetworkDevicesView({
           </div>
         );
       }
+      const hasTonerOk =
+        Array.isArray(m.toners) &&
+        m.toners.some((t) => String(t?.status || '').toUpperCase() === 'OK' || Boolean(t?.label));
       return (
         <div>
-          <span style={{ color: '#64748B', fontSize: '0.73rem' }}>
-            {m.ipp_ok ? 'IPP ativo' : 'Ping / Porta'}
+          <span style={{ color: hasTonerOk ? '#1F7A54' : '#64748B', fontSize: '0.73rem', fontWeight: hasTonerOk ? 600 : 400 }}>
+            {hasTonerOk ? 'Toner OK' : m.ipp_ok ? 'IPP ativo' : 'Ping / Porta'}
           </span>
-          {(Number(d.pages_today || 0) > 0 || Number(d.queue_count || 0) > 0) && pagesLine}
+          {(Number(m.page_count || 0) > 0 || Number(d.pages_today || 0) > 0 || Number(d.queue_count || 0) > 0) && pagesLine}
         </div>
       );
     }

@@ -8348,6 +8348,10 @@ class RmmRepository {
         const printersOnly = unitDevices.filter(
           (d) => !d.device_type || String(d.device_type).toUpperCase() === 'PRINTER'
         );
+        const exactNameMatches = printersOnly.filter(
+          (d) => normPrinterTokens(d.name) === targetName
+        );
+        if (exactNameMatches.length === 1) return Number(exactNameMatches[0].id);
         const nameMatches = printersOnly.filter((d) => {
           const candName = normPrinterTokens(d.name);
           const candModel = normPrinterTokens(d.model);
