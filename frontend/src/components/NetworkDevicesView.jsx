@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import styled from 'styled-components';
+import styled, { keyframes } from 'styled-components';
 import { rmmApi } from '../services/api';
 import { sortByLabel } from '../utils/sortOptions';
 import {
@@ -326,6 +326,21 @@ const MiniTonerBar = styled.div`
     font-weight: 700;
     color: ${({ theme }) => theme.colors.textPrimary};
   }
+`;
+
+const shimmer = keyframes`
+  0% { background-position: -220px 0; }
+  100% { background-position: 220px 0; }
+`;
+
+const SkeletonBar = styled.span`
+  display: inline-block;
+  width: ${({ $w }) => $w || '56px'};
+  height: ${({ $h }) => $h || '22px'};
+  border-radius: 5px;
+  background: linear-gradient(90deg, #e7ebe8 25%, #f3f5f3 50%, #e7ebe8 75%);
+  background-size: 440px 100%;
+  animation: ${shimmer} 1.3s ease-in-out infinite;
 `;
 
 const EmptyBox = styled.div`
@@ -912,38 +927,94 @@ export function NetworkDevicesView({
           <span className="k-label">
             <span className="k-dot" /> Ativos monitorados
           </span>
-          <span className="k-val">{summary?.total ?? devices.length}</span>
-          <span className="k-sub">
-            {summary?.by_type?.PRINTER || 0} imp · {(summary?.by_type?.SWITCH || 0) + (summary?.by_type?.ROUTER || 0)} rede · {summary?.by_type?.UPS || 0} nobreak
-          </span>
+          {loading && !summary ? (
+            <>
+              <span className="k-val"><SkeletonBar $w="48px" $h="26px" /></span>
+              <span className="k-sub"><SkeletonBar $w="126px" $h="11px" /></span>
+            </>
+          ) : (
+            <>
+              <span className="k-val">{summary?.total ?? devices.length}</span>
+              <span className="k-sub">
+                {summary?.by_type?.PRINTER || 0} imp ·{' '}
+                {(summary?.by_type?.SWITCH || 0) +
+                  (summary?.by_type?.ROUTER || 0) +
+                  (summary?.by_type?.ACCESS_POINT || 0)}{' '}
+                rede · {summary?.by_type?.UPS || 0} nobreak
+                {Number(summary?.by_type?.OTHER || 0) > 0
+                  ? ` · ${summary.by_type.OTHER} outro(s)`
+                  : ''}
+              </span>
+            </>
+          )}
         </KpiCell>
         <KpiCell $dot="#1F7A54">
           <span className="k-label">
             <span className="k-dot" /> Online
           </span>
-          <span className="k-val">{summary?.online ?? 0}</span>
-          <span className="k-sub">Operacionais na LAN</span>
+          {loading && !summary ? (
+            <>
+              <span className="k-val"><SkeletonBar $w="44px" $h="26px" /></span>
+              <span className="k-sub"><SkeletonBar $w="104px" $h="11px" /></span>
+            </>
+          ) : (
+            <>
+              <span className="k-val">{summary?.online ?? 0}</span>
+              <span className="k-sub">Operacionais na LAN</span>
+            </>
+          )}
         </KpiCell>
         <KpiCell $dot="#D97706">
           <span className="k-label">
             <span className="k-dot" /> Alertas / Toner
           </span>
-          <span className="k-val">{(summary?.warning ?? 0) + (summary?.critical ?? 0)}</span>
-          <span className="k-sub">{summary?.open_alerts ?? 0} alerta(s) aberto(s)</span>
+          {loading && !summary ? (
+            <>
+              <span className="k-val"><SkeletonBar $w="40px" $h="26px" /></span>
+              <span className="k-sub"><SkeletonBar $w="120px" $h="11px" /></span>
+            </>
+          ) : (
+            <>
+              <span className="k-val">
+                {summary?.open_alerts ?? (summary?.warning ?? 0) + (summary?.critical ?? 0)}
+              </span>
+              <span className="k-sub">
+                {(summary?.warning ?? 0) + (summary?.critical ?? 0)} ativo(s) em atenção/crítico
+              </span>
+            </>
+          )}
         </KpiCell>
         <KpiCell $dot="#C81E1E">
           <span className="k-label">
             <span className="k-dot" /> Offline
           </span>
-          <span className="k-val">{summary?.offline ?? 0}</span>
-          <span className="k-sub">Após 2 falhas consecutivas</span>
+          {loading && !summary ? (
+            <>
+              <span className="k-val"><SkeletonBar $w="40px" $h="26px" /></span>
+              <span className="k-sub"><SkeletonBar $w="116px" $h="11px" /></span>
+            </>
+          ) : (
+            <>
+              <span className="k-val">{summary?.offline ?? 0}</span>
+              <span className="k-sub">Após 2 falhas consecutivas</span>
+            </>
+          )}
         </KpiCell>
         <KpiCell $dot="#2D6A4F">
           <span className="k-label">
             <span className="k-dot" /> Sondas ativas
           </span>
-          <span className="k-val">{summary?.active_probes ?? 0}</span>
-          <span className="k-sub">De {units.length} unidade(s)</span>
+          {loading && !summary ? (
+            <>
+              <span className="k-val"><SkeletonBar $w="40px" $h="26px" /></span>
+              <span className="k-sub"><SkeletonBar $w="92px" $h="11px" /></span>
+            </>
+          ) : (
+            <>
+              <span className="k-val">{summary?.active_probes ?? 0}</span>
+              <span className="k-sub">De {units.length} unidade(s)</span>
+            </>
+          )}
         </KpiCell>
       </KpiBand>
 
@@ -1027,9 +1098,32 @@ export function NetworkDevicesView({
 
       <TableCard>
         {loading ? (
-          <EmptyBox>
-            <p>Carregando ativos de rede monitorados...</p>
-          </EmptyBox>
+          <StyledTable aria-busy="true" aria-label="Carregando ativos de rede">
+            <thead>
+              <tr>
+                <th>Equipamento</th>
+                <th>Unidade & Setor</th>
+                <th>Endereço (IP / Hostname)</th>
+                <th>Saúde & Métricas</th>
+                <th>Latência / Sonda</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'right' }}>Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[1, 2, 3, 4].map((row) => (
+                <tr key={row} style={{ cursor: 'default' }}>
+                  <td><SkeletonBar $w="150px" $h="16px" /></td>
+                  <td><SkeletonBar $w="118px" $h="15px" /></td>
+                  <td><SkeletonBar $w="96px" $h="15px" /></td>
+                  <td><SkeletonBar $w="84px" $h="15px" /></td>
+                  <td><SkeletonBar $w="64px" $h="15px" /></td>
+                  <td><SkeletonBar $w="58px" $h="18px" /></td>
+                  <td style={{ textAlign: 'right' }}><SkeletonBar $w="56px" $h="22px" /></td>
+                </tr>
+              ))}
+            </tbody>
+          </StyledTable>
         ) : filtered.length === 0 ? (
           <EmptyBox>
             <h3>Nenhum ativo de rede cadastrado neste filtro</h3>

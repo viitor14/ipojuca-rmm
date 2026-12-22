@@ -1931,6 +1931,19 @@ export default function MessagesInboxView({
     return items;
   }, [threadMessages]);
 
+  const hasInboxFilters =
+    statusFilter !== 'ALL' ||
+    neighborhoodFilter !== 'ALL' ||
+    unitFilter !== 'ALL' ||
+    Boolean(searchQuery.trim());
+
+  const handleClearInboxFilters = () => {
+    setStatusFilter('ALL');
+    setNeighborhoodFilter('ALL');
+    setUnitFilter('ALL');
+    setSearchQuery('');
+  };
+
   return (
     <InboxShell data-testid="messages-inbox-view">
       {/* COLUNA 1: FILA UNIFICADA DE CONVERSAS */}
@@ -2068,6 +2081,18 @@ export default function MessagesInboxView({
               {summary.pending_messages > 0
                 ? `${summary.pending_messages} mensagem(ns) aguardando`
                 : 'Fila em dia'}
+              {hasInboxFilters && (
+                <>
+                  {' · '}
+                  <button
+                    type="button"
+                    onClick={handleClearInboxFilters}
+                    style={{ textDecoration: 'underline', fontWeight: 600 }}
+                  >
+                    Limpar filtros
+                  </button>
+                </>
+              )}
             </span>
             <button
               type="button"
@@ -2100,9 +2125,9 @@ export default function MessagesInboxView({
                   ? 'Todas as estações da rede já foram respondidas ou marcadas como atendidas.'
                   : 'Ajuste os filtros ou clique em "+ Nova" para iniciar um chat com qualquer estação.'}
               </p>
-              {statusFilter !== 'ALL' && (
-                <SmallIconBtn type="button" onClick={() => setStatusFilter('ALL')}>
-                  Ver todas as conversas
+              {hasInboxFilters && (
+                <SmallIconBtn type="button" onClick={handleClearInboxFilters}>
+                  Limpar filtros
                 </SmallIconBtn>
               )}
             </QueueEmpty>
@@ -2145,12 +2170,20 @@ export default function MessagesInboxView({
                     </span>
                   </div>
                   <div className="c-meta">
-                    {c.last_client_sender && (
-                      <>
-                        <strong>{fixTextEncoding(c.last_client_sender)}</strong>
-                        <span>·</span>
-                      </>
-                    )}
+                    {(() => {
+                      const liveM = machineById.get(Number(c.machine_id));
+                      const activeUser =
+                        c.last_client_sender ||
+                        (c.health_status !== 'OFFLINE'
+                          ? c.logged_user || liveM?.logged_user
+                          : null);
+                      return activeUser ? (
+                        <>
+                          <strong>{fixTextEncoding(activeUser)}</strong>
+                          <span>·</span>
+                        </>
+                      ) : null;
+                    })()}
                     <span>
                       {fixTextEncoding(c.unit_name)} · {fixTextEncoding(c.sector_code || c.sector_name)}
                     </span>

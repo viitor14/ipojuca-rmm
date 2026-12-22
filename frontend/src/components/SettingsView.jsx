@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { fixTextEncoding } from '../styles/theme';
+import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
 import { rmmApi } from '../services/api';
 import { EndpointPoliciesSection } from './EndpointPoliciesSection';
 import { RemoteAccessSettingsSection } from './RemoteAccessSettingsSection';
@@ -16,6 +16,7 @@ import {
   IconTrash,
   IconClose,
   IconDownload,
+  IconUploadCloud,
   IconCopy,
   IconCheck,
   IconBan,
@@ -104,6 +105,35 @@ const SideNav = styled.nav`
       display: none;
     }
   }
+`;
+
+const NavGroupLabel = styled.div`
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: ${({ theme }) => theme.colors.textMuted};
+  padding: 10px 11px 4px;
+
+  &:first-child {
+    padding-top: 4px;
+  }
+
+  @media (max-width: 900px) {
+    display: none;
+  }
+`;
+
+const NavCountBadge = styled.span`
+  margin-left: auto;
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-variant-numeric: tabular-nums;
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(180, 83, 9, 0.12);
+  color: #b45309;
 `;
 
 const NavItem = styled.button`
@@ -660,6 +690,7 @@ export function SettingsView({
   allMachines = [],
   agentInfo = null,
   onDownloadAgent,
+  onUpdateAllAgents = null,
   onRevokeMachine,
   initialSection = null,
   energyInitialSubTab = 'TARIFF',
@@ -798,6 +829,50 @@ export function SettingsView({
     }
   }
   const [copiedSha, setCopiedSha] = useState(false);
+  const [otaModal, setOtaModal] = useState({
+    open: false,
+    confirmText: '',
+    busy: false,
+    type: '',
+    msg: '',
+  });
+
+  const otaStats = useMemo(() => {
+    const latestVer = agentInfo?.latest_version || '2.22.0-native-exe';
+    const active = allMachines.filter((m) => !Number(m.is_revoked));
+    const online = active.filter((m) => m.health_status !== 'OFFLINE');
+    const outdated = active.filter(
+      (m) => m.agent_version && isAgentOutdated(m.agent_version, latestVer)
+    );
+    return {
+      latestVer,
+      activeCount: active.length,
+      onlineCount: online.length,
+      outdatedCount: outdated.length,
+    };
+  }, [allMachines, agentInfo]);
+
+  async function handleSubmitOtaAll(e) {
+    e.preventDefault();
+    if (!onUpdateAllAgents || otaModal.confirmText.trim().toUpperCase() !== 'ATUALIZAR') return;
+    setOtaModal((prev) => ({ ...prev, busy: true, type: '', msg: '' }));
+    try {
+      const res = await onUpdateAllAgents();
+      setOtaModal((prev) => ({
+        ...prev,
+        busy: false,
+        type: 'success',
+        msg: res?.message || 'Ordem de atualização OTA enviada para as estações cadastradas.',
+      }));
+    } catch (err) {
+      setOtaModal((prev) => ({
+        ...prev,
+        busy: false,
+        type: 'error',
+        msg: err?.message || 'Falha ao enviar ordem de atualização global.',
+      }));
+    }
+  }
 
   const loadUsers = useCallback(async () => {
     if (!token || !isAdmin) return;
@@ -976,6 +1051,7 @@ export function SettingsView({
 
       <SettingsGrid>
         <SideNav aria-label="Seções de configurações">
+          <NavGroupLabel>Conta e acesso</NavGroupLabel>
           <NavItem
             type="button"
             $active={section === 'ACCOUNT'}
@@ -985,24 +1061,31 @@ export function SettingsView({
             <span>Minha conta e senha</span>
           </NavItem>
           {isAdmin && (
-            <>
-              <NavItem
-                type="button"
-                $active={section === 'USERS'}
-                onClick={() => setSection('USERS')}
-              >
-                <IconUsers size={15} />
-                <span>Usuários e permissões</span>
-              </NavItem>
-              <NavItem
-                type="button"
-                $active={section === 'AGENTS'}
-                onClick={() => setSection('AGENTS')}
-              >
-                <IconShieldCheck size={15} />
-                <span>Agentes e segurança</span>
-              </NavItem>
-            </>
+            <NavItem
+              type="button"
+              $active={section === 'USERS'}
+              onClick={() => setSection('USERS')}
+            >
+              <IconUsers size={15} />
+              <span>Usuários e permissões</span>
+            </NavItem>
+          )}
+
+          <NavGroupLabel>Frota e segurança</NavGroupLabel>
+          {isAdmin && (
+            <NavItem
+              type="button"
+              $active={section === 'AGENTS'}
+              onClick={() => setSection('AGENTS')}
+            >
+              <IconShieldCheck size={15} />
+              <span>Agentes e segurança</span>
+              {otaStats.outdatedCount > 0 && (
+                <NavCountBadge title="Agentes desatualizados">
+                  {otaStats.outdatedCount}
+                </NavCountBadge>
+              )}
+            </NavItem>
           )}
           <NavItem
             type="button"
@@ -1024,6 +1107,8 @@ export function SettingsView({
               <span>Acesso Remoto</span>
             </NavItem>
           )}
+
+          <NavGroupLabel>Operação e limites</NavGroupLabel>
           <NavItem
             type="button"
             data-settings-nav="ENERGY"
@@ -1354,10 +1439,27 @@ export function SettingsView({
                     <h2>Instalador oficial do Agente Windows</h2>
                     <p>Instalador corporativo por máquina (Serviço Windows + todos os usuários AD, sem aviso no boot). Suporta modo silencioso via GPO (--silent).</p>
                   </div>
-                  <PrimaryBtn type="button" onClick={onDownloadAgent}>
-                    <IconDownload size={14} />
-                    <span>Baixar IpojucaRMM-Setup.exe</span>
-                  </PrimaryBtn>
+                  <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+                    {onUpdateAllAgents && (
+                      <SecondaryBtn
+                        type="button"
+                        data-settings-ota-all-btn="true"
+                        onClick={() =>
+                          setOtaModal({ open: true, confirmText: '', busy: false, type: '', msg: '' })
+                        }
+                      >
+                        <IconUploadCloud size={14} />
+                        <span>
+                          Atualizar todos (OTA)
+                          {otaStats.outdatedCount > 0 ? ` · ${otaStats.outdatedCount}` : ''}
+                        </span>
+                      </SecondaryBtn>
+                    )}
+                    <PrimaryBtn type="button" onClick={onDownloadAgent}>
+                      <IconDownload size={14} />
+                      <span>Baixar IpojucaRMM-Setup.exe</span>
+                    </PrimaryBtn>
+                  </div>
                 </CardHead>
                 <CardBody>
                   <AgentMetaGrid>
@@ -1708,6 +1810,87 @@ export function SettingsView({
           )}
         </ContentPanel>
       </SettingsGrid>
+
+      {otaModal.open && (
+        <ModalBackdrop
+          onClick={() =>
+            !otaModal.busy &&
+            setOtaModal({ open: false, confirmText: '', busy: false, type: '', msg: '' })
+          }
+        >
+          <ModalCard onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="m-head">
+              <h3>Atualização global de agentes (OTA)</h3>
+              <MiniBtn
+                type="button"
+                disabled={otaModal.busy}
+                onClick={() =>
+                  setOtaModal({ open: false, confirmText: '', busy: false, type: '', msg: '' })
+                }
+                aria-label="Fechar"
+              >
+                <IconClose size={13} />
+              </MiniBtn>
+            </div>
+            <p style={{ fontSize: '0.81rem', color: '#475569', lineHeight: 1.5, margin: 0 }}>
+              Esta ação enviará uma ordem silenciosa com validação obrigatória SHA-256 para{' '}
+              <strong>{otaStats.activeCount} estação(ões)</strong> ativa(s) ({otaStats.onlineCount}{' '}
+              online · <strong>{otaStats.outdatedCount}</strong> desatualizada(s)), visando a versão{' '}
+              <strong>v{String(otaStats.latestVer).replace(/-native-exe$/i, '')}</strong>.
+            </p>
+            <form
+              onSubmit={handleSubmitOtaAll}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              {!otaModal.type && (
+                <FieldGroup>
+                  <label htmlFor="ota-confirm-input">
+                    Digite <strong>ATUALIZAR</strong> para confirmar o envio em massa
+                  </label>
+                  <input
+                    id="ota-confirm-input"
+                    type="text"
+                    autoFocus
+                    placeholder="ATUALIZAR"
+                    style={{ paddingRight: 11, fontFamily: 'monospace', fontWeight: 700 }}
+                    value={otaModal.confirmText}
+                    onChange={(e) =>
+                      setOtaModal((prev) => ({ ...prev, confirmText: e.target.value }))
+                    }
+                  />
+                </FieldGroup>
+              )}
+              {otaModal.msg && (
+                <Banner $type={otaModal.type === 'error' ? 'error' : 'success'}>
+                  {otaModal.msg}
+                </Banner>
+              )}
+              <div className="m-foot">
+                <SecondaryBtn
+                  type="button"
+                  disabled={otaModal.busy}
+                  onClick={() =>
+                    setOtaModal({ open: false, confirmText: '', busy: false, type: '', msg: '' })
+                  }
+                >
+                  {otaModal.msg ? 'Fechar' : 'Cancelar'}
+                </SecondaryBtn>
+                {!otaModal.msg && (
+                  <PrimaryBtn
+                    type="submit"
+                    disabled={
+                      otaModal.busy ||
+                      otaModal.confirmText.trim().toUpperCase() !== 'ATUALIZAR'
+                    }
+                  >
+                    {otaModal.busy ? 'Enviando...' : 'Confirmar envio OTA'}
+                  </PrimaryBtn>
+                )}
+              </div>
+            </form>
+          </ModalCard>
+        </ModalBackdrop>
+      )}
 
       {/* MODAL DE USUÁRIOS (CRIAR / EDITAR / REDEFINIR SENHA / EXCLUIR) */}
       {userModal.mode && (

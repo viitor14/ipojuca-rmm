@@ -11,6 +11,7 @@ import { buildPrintingReportPdfHtml } from '../utils/printingReportPdf';
 import { comparePtBr, sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
+import { FleetChartsPanel } from './FleetChartsPanel';
 import {
   NO_NEIGHBORHOOD_KEY,
   formatNeighborhoodLabel,
@@ -824,6 +825,7 @@ const StyledTable = styled.table`
     align-items: center;
     gap: 6px;
     text-align: left;
+    white-space: nowrap;
 
     &:hover {
       color: ${({ theme }) => theme.colors.brandPrimary};
@@ -894,6 +896,322 @@ const RowActions = styled.div`
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+`;
+
+const MoreMenuBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid ${({ $open, theme }) =>
+    $open ? theme.colors.brandPrimary : theme.colors.borderSubtle};
+  background: ${({ $open, theme }) =>
+    $open ? theme.colors.brandPrimarySubtle : theme.colors.bgSurface};
+  color: ${({ $open, theme }) =>
+    $open ? theme.colors.brandPrimary : theme.colors.textSecondary};
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceHover};
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const FloatingRowMenu = styled.div`
+  position: fixed;
+  z-index: 120;
+  min-width: 196px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+`;
+
+const FloatingRowMenuItem = styled.button`
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: ${({ $danger, $accent, theme }) =>
+    $danger
+      ? theme.colors.status.CRITICAL
+      : $accent
+        ? theme.colors.brandPrimary
+        : theme.colors.textPrimary};
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: ${({ $danger, theme }) =>
+      $danger ? 'rgba(200, 30, 30, 0.08)' : theme.colors.bgSurfaceSubtle};
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+`;
+
+const FilterToggleBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid
+    ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : theme.colors.borderSubtle};
+  background: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimarySubtle : theme.colors.bgSurface};
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textPrimary};
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+
+  .f-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.67rem;
+    font-weight: 700;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: ${({ theme }) => theme.colors.brandPrimary};
+    color: #ffffff;
+  }
+`;
+
+const AdvancedFiltersRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+
+  select {
+    height: 32px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    border-radius: ${({ theme }) => theme.radius.sm};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+    font-size: 0.76rem;
+    padding: 0 9px;
+    flex: 1 1 150px;
+    max-width: 215px;
+
+    &:focus {
+      outline: none;
+      border-color: ${({ theme }) => theme.colors.brandPrimary};
+      box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.1);
+    }
+  }
+`;
+
+const ActiveChipsRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: ${({ theme }) => theme.colors.textSecondary};
+
+  .ac-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(45, 106, 79, 0.25);
+    background: rgba(45, 106, 79, 0.08);
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    font-size: 0.7rem;
+    font-weight: 600;
+
+    button {
+      border: none;
+      background: none;
+      padding: 0;
+      color: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      opacity: 0.75;
+
+      &:hover {
+        opacity: 1;
+      }
+    }
+  }
+
+  .ac-count {
+    margin-left: auto;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+`;
+
+const ClickableKpiCell = styled(KpiCell).attrs({ as: 'button', type: 'button' })`
+  width: 100%;
+  text-align: left;
+  border-top: none;
+  border-left: none;
+  border-bottom: none;
+  background: ${({ $active, $color }) =>
+    $active ? `${$color || '#2D6A4F'}12` : 'transparent'};
+  box-shadow: ${({ $active, $color }) =>
+    $active ? `inset 0 -3px 0 ${$color || '#2D6A4F'}` : 'none'};
+  cursor: pointer;
+  transition: background 140ms ease, box-shadow 140ms ease;
+
+  &:hover {
+    background: ${({ $active, $color, theme }) =>
+      $active ? `${$color || '#2D6A4F'}1A` : theme.colors.bgSurfaceSubtle};
+  }
+
+  .k-inline-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    border: 1px solid ${({ $chipActive }) =>
+      $chipActive ? 'rgba(194, 65, 12, 0.45)' : 'rgba(100, 116, 139, 0.25)'};
+    background: ${({ $chipActive }) =>
+      $chipActive ? 'rgba(234, 88, 12, 0.14)' : 'rgba(100, 116, 139, 0.08)'};
+    color: ${({ $chipActive }) => ($chipActive ? '#C2410C' : '#475569')};
+    cursor: pointer;
+    margin-left: 4px;
+  }
+`;
+
+const AnalyticsBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+
+  .ab-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .ab-filter-note {
+    font-size: 0.69rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(45, 106, 79, 0.09);
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+
+  .ab-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+`;
+
+const SegmentedToggle = styled.div`
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  gap: 2px;
+
+  button {
+    height: 26px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-size: 0.71rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &.active {
+      background: ${({ theme }) => theme.colors.brandPrimarySubtle};
+      color: ${({ theme }) => theme.colors.brandPrimary};
+      font-weight: 700;
+    }
+  }
+`;
+
+const StatusStack = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+`;
+
+const ReasonHint = styled.span`
+  font-weight: 700;
+  color: ${({ $critical }) => ($critical ? '#B91C1C' : '#92400E')};
+`;
+
+const NeutralRevokedPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  margin-top: 2px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, $hasItems }) =>
+      $active
+        ? 'rgba(200, 30, 30, 0.5)'
+        : $hasItems
+          ? 'rgba(200, 30, 30, 0.25)'
+          : 'rgba(100, 116, 139, 0.2)'};
+  background: ${({ $active, $hasItems }) =>
+    $active
+      ? 'rgba(200, 30, 30, 0.14)'
+      : $hasItems
+        ? 'rgba(200, 30, 30, 0.06)'
+        : 'rgba(100, 116, 139, 0.06)'};
+  color: ${({ $hasItems }) => ($hasItems ? '#B91C1C' : '#64748B')};
+  font-size: 0.66rem;
+  font-weight: 700;
+  cursor: pointer;
+  width: fit-content;
 `;
 
 const MiniActionBtn = styled.button`
@@ -1089,7 +1407,9 @@ const FIELD_LABELS = {
   hostname: 'Hostname',
   ram_total_mb: 'Memória RAM',
   ram_total_gb: 'Memória RAM',
+  ram_gb: 'Memória RAM',
   disk_total_gb: 'Disco total',
+  disk_gb: 'Disco total',
   disk_type: 'Tipo de disco',
   cpu_model: 'Processador',
   manufacturer: 'Fabricante',
@@ -1101,6 +1421,74 @@ const FIELD_LABELS = {
   os_version: 'Sistema Operacional',
   agent_uuid: 'Rebind de agente',
 };
+
+const OEM_JUNK_RE =
+  /^(to be filled by o\.?e\.?m\.?|system product name|default string|not specified|none|unknown|o\.?e\.?m\.?|chassis|sku|invalid|n\/a|-+|0+|system manufacturer)$/i;
+
+function cleanHardwareModel(model, hardwareModel, cpuModel) {
+  const candidates = [model, hardwareModel];
+  for (const raw of candidates) {
+    const trimmed = fixTextEncoding(String(raw || '')).trim();
+    if (trimmed && !OEM_JUNK_RE.test(trimmed)) return trimmed;
+  }
+  const cpu = fixTextEncoding(String(cpuModel || '')).trim();
+  if (cpu && !OEM_JUNK_RE.test(cpu)) return cpu;
+  return 'Modelo não informado';
+}
+
+function formatOfflineAgo(machine) {
+  const st = deriveMachineOperationalState(machine);
+  if (!st.hasValidLastSeen || st.offlineSeconds === null) {
+    return 'Sem comunicação registrada';
+  }
+  const secs = st.offlineSeconds;
+  if (secs < 60) return 'Desligado agora';
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `Desligado há ${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Desligado há ${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `Sem comunicação há ${days} ${days === 1 ? 'dia' : 'dias'}`;
+}
+
+function getAlertHighlights(machine) {
+  const result = { cpu: false, ram: false, disk: false, extraLabel: null };
+  const status = machine?.health_status;
+  if (status !== 'WARNING' && status !== 'CRITICAL') return result;
+
+  const cpu = Number(machine?.cpu_usage_pct || 0);
+  const ram = Number(machine?.ram_usage_pct || 0);
+  const dsk = Number(machine?.disk_usage_pct || 0);
+  const temp = Number(machine?.cpu_temp_c || 0);
+  const rawReason = String(machine?.health_reason || '').trim();
+
+  if (cpu >= 80) result.cpu = true;
+  if (ram >= 80) result.ram = true;
+  if (dsk >= 80) result.disk = true;
+
+  if (/cpu|processador/i.test(rawReason)) result.cpu = true;
+  if (/ram|mem[oó]ria/i.test(rawReason)) result.ram = true;
+  if (/disco|disk|armazen/i.test(rawReason)) result.disk = true;
+
+  if (temp >= 75 || /temp/i.test(rawReason)) {
+    result.extraLabel = temp > 0 ? `Temp ${Math.round(temp)}°C` : 'Temp';
+  } else if (/spooler/i.test(rawReason)) {
+    result.extraLabel = 'Spooler';
+  }
+
+  if (!result.cpu && !result.ram && !result.disk && !result.extraLabel) {
+    const maxVal = Math.max(cpu, ram, dsk);
+    if (maxVal > 0) {
+      if (dsk === maxVal) result.disk = true;
+      else if (ram === maxVal) result.ram = true;
+      else result.cpu = true;
+    } else if (rawReason && !/normal/i.test(rawReason)) {
+      result.extraLabel = rawReason.length > 22 ? `${rawReason.slice(0, 21)}…` : rawReason;
+    }
+  }
+
+  return result;
+}
 
 const CHANGE_CATEGORY_OPTIONS = [
   { key: 'HARDWARE', label: 'Peças físicas' },
@@ -1176,6 +1564,8 @@ export function InventoryView({
   hardwareSyncNonce = 0,
   initialTab = null,
   onConsumeInitialTab = null,
+  filterRequest = null,
+  onConsumeFilterRequest = null,
   unseenHardwareCount = 0,
   onMarkHardwareChangesSeen = null,
   latestDiscoveryEvent = null,
@@ -1199,6 +1589,17 @@ export function InventoryView({
   const [diskTypeFilter, setDiskTypeFilter] = useState('ALL');
   const [osFilter, setOsFilter] = useState('ALL');
   const [versionFilter, setVersionFilter] = useState('ALL');
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('pulso_inv_charts_open');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [analyticsView, setAnalyticsView] = useState('CHARTS'); // 'CHARTS' | 'LIST'
+  const [openRowMenu, setOpenRowMenu] = useState(null); // { id, top, right }
   const [copiedKey, setCopiedKey] = useState('');
   const [changes, setChanges] = useState([]);
   const [changeCategory, setChangeCategory] = useState('HARDWARE');
@@ -1232,6 +1633,7 @@ export function InventoryView({
   const [softwareSort, setSoftwareSort] = useState('ALPHA'); // 'ALPHA' | 'COUNT'
   const [expandedSoftwareKey, setExpandedSoftwareKey] = useState(null);
   const [expandedSoftwareView, setExpandedSoftwareView] = useState('INSTALLED'); // 'INSTALLED' | 'MISSING'
+  const [expandedSoftwareSearch, setExpandedSoftwareSearch] = useState('');
   const [moveModal, setMoveModal] = useState({
     open: false,
     machine: null,
@@ -1293,6 +1695,48 @@ export function InventoryView({
       onConsumeInitialTab?.();
     }
   }, [initialTab, onConsumeInitialTab]);
+
+  useEffect(() => {
+    if (!filterRequest?.nonce) return;
+    setActiveTab(filterRequest.tab || 'EQUIPMENT');
+    setSearch('');
+    setNeighborhoodFilter('ALL');
+    setUnitFilter(filterRequest.unitId ? String(filterRequest.unitId) : 'ALL');
+    setSectorFilter('ALL');
+    setStatusFilter(filterRequest.status || 'ALL');
+    setChassisFilter('ALL');
+    setRamFilter('ALL');
+    setDiskTypeFilter('ALL');
+    setOsFilter('ALL');
+    setVersionFilter('ALL');
+    onConsumeFilterRequest?.();
+  }, [filterRequest, onConsumeFilterRequest]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pulso_inv_charts_open', analyticsOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [analyticsOpen]);
+
+  useEffect(() => {
+    if (!openRowMenu) return undefined;
+    const onClose = () => setOpenRowMenu(null);
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpenRowMenu(null);
+    };
+    window.addEventListener('click', onClose);
+    window.addEventListener('scroll', onClose, true);
+    window.addEventListener('resize', onClose);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onClose);
+      window.removeEventListener('scroll', onClose, true);
+      window.removeEventListener('resize', onClose);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openRowMenu]);
 
   useEffect(() => {
     if (activeTab === 'CHANGES' && onMarkHardwareChangesSeen) {
@@ -1388,7 +1832,61 @@ export function InventoryView({
     [allMachines]
   );
 
-  // Quantitativo por Unidade (respeita filtro de bairro e inclui unidades com 0 PCs)
+  const matchesBaseContextFilters = (m, { ignoreUnit = false, ignoreSector = false } = {}) => {
+    if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) return false;
+    if (!ignoreUnit && unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) return false;
+    if (!ignoreSector && sectorFilter !== 'ALL' && Number(m.sector_id) !== Number(sectorFilter)) return false;
+    if (chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) return false;
+    if (!matchesRamFilter(m, ramFilter)) return false;
+    if (!matchesDiskFilter(m, diskTypeFilter)) return false;
+    if (!matchesOsFilter(m, osFilter)) return false;
+    const q = search.trim().toLowerCase();
+    if (q) {
+      const hay = [
+        m.hostname,
+        m.logged_user,
+        m.logged_user_display,
+        formatChassisLabel(m),
+        m.ip_address,
+        m.mac_address,
+        m.serial_number,
+        m.cpu_model,
+        m.model,
+        m.hardware_model,
+        m.disk_type,
+        m.os_version,
+        m.unit_name,
+        m.unit_neighborhood,
+        m.sector_name,
+        m.sector_code,
+      ]
+        .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
+        .join(' ');
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  };
+
+  // Máquinas ativas filtradas pelo contexto (exclui statusFilter para KPIs clicáveis permanecerem consistentes)
+  const contextFilteredMachines = useMemo(
+    () => activeMachines.filter((m) => matchesBaseContextFilters(m)),
+    [
+      activeMachines,
+      neighborhoodFilter,
+      allowedUnitIdSet,
+      unitFilter,
+      sectorFilter,
+      chassisFilter,
+      ramFilter,
+      diskTypeFilter,
+      osFilter,
+      versionFilter,
+      search,
+      latestAgentVersion,
+    ]
+  );
+
+  // Quantitativo por Unidade (reativo aos filtros de bairro/hardware/busca, mantendo todas as unidades clicáveis)
   const unitCounts = useMemo(() => {
     const map = new Map();
     for (const u of unitsInSelectedNeighborhood) {
@@ -1405,8 +1903,8 @@ export function InventoryView({
       });
     }
     for (const m of activeMachines) {
+      if (!matchesBaseContextFilters(m, { ignoreUnit: true, ignoreSector: true })) continue;
       const uid = Number(m.unit_id);
-      if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(uid)) continue;
       if (!map.has(uid)) {
         map.set(uid, {
           id: uid,
@@ -1430,9 +1928,21 @@ export function InventoryView({
     return Array.from(map.values()).sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
-  }, [unitsInSelectedNeighborhood, activeMachines, neighborhoodFilter, allowedUnitIdSet]);
+  }, [
+    unitsInSelectedNeighborhood,
+    activeMachines,
+    neighborhoodFilter,
+    allowedUnitIdSet,
+    chassisFilter,
+    ramFilter,
+    diskTypeFilter,
+    osFilter,
+    versionFilter,
+    search,
+    latestAgentVersion,
+  ]);
 
-  // Quantitativo por Setor (respeita bairro e unidade clicada)
+  // Quantitativo por Setor (reativo aos filtros de bairro/unidade/hardware/busca, mantendo setores irmãos clicáveis)
   const sectorCounts = useMemo(() => {
     const map = new Map();
     const targetUnits =
@@ -1458,8 +1968,7 @@ export function InventoryView({
     }
 
     for (const m of activeMachines) {
-      if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) continue;
-      if (unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) continue;
+      if (!matchesBaseContextFilters(m, { ignoreSector: true })) continue;
       const sid = Number(m.sector_id);
       if (!map.has(sid)) {
         map.set(sid, {
@@ -1486,35 +1995,65 @@ export function InventoryView({
     return Array.from(map.values()).sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
-  }, [unitsInSelectedNeighborhood, activeMachines, unitFilter, neighborhoodFilter, allowedUnitIdSet]);
+  }, [
+    unitsInSelectedNeighborhood,
+    activeMachines,
+    unitFilter,
+    neighborhoodFilter,
+    allowedUnitIdSet,
+    chassisFilter,
+    ramFilter,
+    diskTypeFilter,
+    osFilter,
+    versionFilter,
+    search,
+    latestAgentVersion,
+  ]);
 
   const maxUnitTotal = Math.max(1, ...unitCounts.map((u) => u.total));
   const maxSectorTotal = Math.max(1, ...sectorCounts.map((s) => s.total));
 
   const kpis = useMemo(() => {
     let online = 0;
-    let attention = 0;
+    let normal = 0;
+    let warning = 0;
+    let critical = 0;
     let offline = 0;
+    let offline24h = 0;
     let outdated = 0;
     let desktops = 0;
     let laptops = 0;
-    for (const m of activeMachines) {
+    for (const m of contextFilteredMachines) {
       const ch = resolveMachineChassis(m);
       if (ch === 'LAPTOP') laptops += 1;
       else if (ch === 'DESKTOP') desktops += 1;
-      if (m.health_status === 'OFFLINE') offline += 1;
-      else {
+      if (m.health_status === 'OFFLINE') {
+        offline += 1;
+        if (deriveMachineOperationalState(m).isOffline24h) offline24h += 1;
+      } else {
         online += 1;
-        if (m.health_status === 'WARNING' || m.health_status === 'CRITICAL') {
-          attention += 1;
-        }
+        if (m.health_status === 'CRITICAL') critical += 1;
+        else if (m.health_status === 'WARNING') warning += 1;
+        else normal += 1;
       }
       if (m.agent_version && isAgentOutdated(m.agent_version, latestAgentVersion)) {
         outdated += 1;
       }
     }
-    return { total: activeMachines.length, online, attention, offline, outdated, desktops, laptops };
-  }, [activeMachines, latestAgentVersion]);
+    return {
+      total: contextFilteredMachines.length,
+      online,
+      normal,
+      warning,
+      critical,
+      attention: warning + critical,
+      offline,
+      offline24h,
+      outdated,
+      desktops,
+      laptops,
+    };
+  }, [contextFilteredMachines, latestAgentVersion]);
 
   const availableSectorsForDropdown = useMemo(() => {
     const rawSectors =
@@ -1561,66 +2100,34 @@ export function InventoryView({
   );
 
   const filteredMachines = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allMachines.filter((m) => {
-      if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) return false;
-      if (unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) return false;
-      if (sectorFilter !== 'ALL' && Number(m.sector_id) !== Number(sectorFilter)) return false;
-      if (statusFilter === 'REVOKED') {
-        if (!Number(m.is_revoked)) return false;
-      } else {
-        if (Number(m.is_revoked)) return false;
-        if (statusFilter === 'ONLINE') {
-          if (m.health_status === 'OFFLINE') return false;
-        } else if (statusFilter === 'OFFLINE_24H') {
-          if (!deriveMachineOperationalState(m).isOffline24h) return false;
-        } else if (statusFilter !== 'ALL' && m.health_status !== statusFilter) {
-          return false;
-        }
+    const matchesVersion = (m) => {
+      if (versionFilter === 'OUTDATED') return isAgentOutdated(m.agent_version, latestAgentVersion);
+      if (versionFilter === 'CURRENT') return !isAgentOutdated(m.agent_version, latestAgentVersion);
+      return true;
+    };
+    if (statusFilter === 'REVOKED') {
+      return revokedMachines.filter((m) => matchesBaseContextFilters(m) && matchesVersion(m));
+    }
+    return contextFilteredMachines.filter((m) => {
+      if (!matchesVersion(m)) return false;
+      if (statusFilter === 'ONLINE') return m.health_status !== 'OFFLINE';
+      if (statusFilter === 'ATTENTION') {
+        return m.health_status === 'WARNING' || m.health_status === 'CRITICAL';
       }
-      if (chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) {
-        return false;
+      if (statusFilter === 'OFFLINE_24H') {
+        return deriveMachineOperationalState(m).isOffline24h;
       }
-      if (!matchesRamFilter(m, ramFilter)) return false;
-      if (!matchesDiskFilter(m, diskTypeFilter)) return false;
-      if (!matchesOsFilter(m, osFilter)) return false;
-      if (versionFilter === 'OUTDATED') {
-        if (!isAgentOutdated(m.agent_version, latestAgentVersion)) return false;
-      } else if (versionFilter === 'CURRENT') {
-        if (isAgentOutdated(m.agent_version, latestAgentVersion)) return false;
-      }
-      if (q) {
-        const hay = [
-          m.hostname,
-          m.logged_user,
-          m.logged_user_display,
-          formatChassisLabel(m),
-          m.ip_address,
-          m.mac_address,
-          m.serial_number,
-          m.cpu_model,
-          m.model,
-          m.hardware_model,
-          m.disk_type,
-          m.os_version,
-          m.unit_name,
-          m.unit_neighborhood,
-          m.sector_name,
-          m.sector_code,
-        ]
-          .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
-          .join(' ');
-        if (!hay.includes(q)) return false;
-      }
+      if (statusFilter !== 'ALL') return m.health_status === statusFilter;
       return true;
     });
   }, [
-    allMachines,
+    contextFilteredMachines,
+    revokedMachines,
+    statusFilter,
     neighborhoodFilter,
     allowedUnitIdSet,
     unitFilter,
     sectorFilter,
-    statusFilter,
     chassisFilter,
     ramFilter,
     diskTypeFilter,
@@ -1652,17 +2159,40 @@ export function InventoryView({
     );
   }, [changes, changeSearch]);
 
-  const hasActiveFilter =
+  const hasActiveContextFilter =
     neighborhoodFilter !== 'ALL' ||
     unitFilter !== 'ALL' ||
     sectorFilter !== 'ALL' ||
-    statusFilter !== 'ALL' ||
     chassisFilter !== 'ALL' ||
     ramFilter !== 'ALL' ||
     diskTypeFilter !== 'ALL' ||
     osFilter !== 'ALL' ||
     versionFilter !== 'ALL' ||
     search.trim().length > 0;
+
+  const hasActiveFilter = hasActiveContextFilter || statusFilter !== 'ALL';
+
+  const advancedFilterCount = [
+    statusFilter !== 'ALL',
+    chassisFilter !== 'ALL',
+    ramFilter !== 'ALL',
+    diskTypeFilter !== 'ALL',
+    osFilter !== 'ALL',
+    versionFilter !== 'ALL',
+  ].filter(Boolean).length;
+
+  function clearAllEquipmentFilters() {
+    setSearch('');
+    setNeighborhoodFilter('ALL');
+    setUnitFilter('ALL');
+    setSectorFilter('ALL');
+    setStatusFilter('ALL');
+    setChassisFilter('ALL');
+    setRamFilter('ALL');
+    setDiskTypeFilter('ALL');
+    setOsFilter('ALL');
+    setVersionFilter('ALL');
+  }
 
   const selectedUnitObj =
     unitFilter !== 'ALL'
@@ -1777,6 +2307,48 @@ export function InventoryView({
     link.href = url;
     const stamp = new Date().toISOString().slice(0, 10);
     link.download = `pulso-rmm-softwares-${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+  }
+
+  function handleExportChangesCsv() {
+    const headers = [
+      'Data / Hora',
+      'Estacao',
+      'Unidade',
+      'Setor',
+      'Campo',
+      'Classificacao',
+      'Antes',
+      'Depois',
+    ];
+    const rows = filteredChanges.map((c) => {
+      const dir = getDirectionBadge(c);
+      return [
+        formatDateTime(c.changed_at),
+        c.hostname || `PC #${c.machine_id}`,
+        fixTextEncoding(c.unit_name || ''),
+        fixTextEncoding(c.sector_name || ''),
+        FIELD_LABELS[c.field_name] || c.field_name,
+        dir.label,
+        formatChangeValue(c.field_name, c.old_value),
+        formatChangeValue(c.field_name, c.new_value),
+      ];
+    });
+    const csvLines = [
+      headers.map(sanitizeCsvCell).join(';'),
+      ...rows.map((r) => r.map(sanitizeCsvCell).join(';')),
+    ];
+    const blob = new Blob([`\uFEFF${csvLines.join('\r\n')}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.download = `pulso-rmm-alteracoes-hardware-${stamp}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1998,30 +2570,44 @@ export function InventoryView({
                 <IconPrinter size={14} />
                 <span>Relatório de Impressões (PDF)</span>
               </ActionBtn>
-              <ActionBtn
-                type="button"
-                $primary
-                onClick={activeTab === 'SOFTWARE' ? handleExportSoftwareCsv : handleExportCsv}
-                disabled={
-                  activeTab === 'SOFTWARE'
-                    ? filteredSoftwareCatalog.length === 0
-                    : filteredMachines.length === 0
-                }
-                title={
-                  activeTab === 'SOFTWARE'
-                    ? 'Exportar catálogo de softwares filtrados em CSV (compatível com Excel)'
-                    : 'Exportar estações filtradas em CSV (compatível com Excel)'
-                }
-              >
-                <IconDownload size={14} />
-                <span>
-                  Exportar CSV (
-                  {activeTab === 'SOFTWARE'
-                    ? filteredSoftwareCatalog.length
-                    : filteredMachines.length}
-                  )
-                </span>
-              </ActionBtn>
+              {activeTab !== 'NETWORK_DEVICES' && (
+                <ActionBtn
+                  type="button"
+                  $primary
+                  onClick={
+                    activeTab === 'SOFTWARE'
+                      ? handleExportSoftwareCsv
+                      : activeTab === 'CHANGES'
+                        ? handleExportChangesCsv
+                        : handleExportCsv
+                  }
+                  disabled={
+                    activeTab === 'SOFTWARE'
+                      ? filteredSoftwareCatalog.length === 0
+                      : activeTab === 'CHANGES'
+                        ? filteredChanges.length === 0
+                        : filteredMachines.length === 0
+                  }
+                  title={
+                    activeTab === 'SOFTWARE'
+                      ? 'Exportar catálogo de softwares filtrados em CSV (compatível com Excel)'
+                      : activeTab === 'CHANGES'
+                        ? 'Exportar histórico de alterações de hardware filtrado em CSV'
+                        : 'Exportar estações filtradas em CSV (compatível com Excel)'
+                  }
+                >
+                  <IconDownload size={14} />
+                  <span>
+                    Exportar CSV (
+                    {activeTab === 'SOFTWARE'
+                      ? filteredSoftwareCatalog.length
+                      : activeTab === 'CHANGES'
+                        ? filteredChanges.length
+                        : filteredMachines.length}
+                    )
+                  </span>
+                </ActionBtn>
+              )}
             </>
           )}
         </div>
@@ -2069,259 +2655,6 @@ export function InventoryView({
         </div>
       </TabBar>
 
-      {/* FAIXA DE INDICADORES CONSOLIDADOS (ESTACOES) */}
-      {activeTab !== 'NETWORK_DEVICES' && activeTab !== 'SOFTWARE' && (
-      <>
-      <KpiBand aria-label="Resumo quantitativo da frota">
-        <KpiCell $color="#1E2420">
-          <span className="k-label">
-            <span className="k-dot" />
-            Total de estações
-          </span>
-          <span className="k-val">{kpis.total}</span>
-          <span className="k-sub">
-            {kpis.desktops} Desk · {kpis.laptops} Note · {units.length}{' '}
-            {units.length === 1 ? 'unidade' : 'unidades'}
-          </span>
-        </KpiCell>
-        <KpiCell $color="#2D6A4F">
-          <span className="k-label">
-            <span className="k-dot" />
-            Online
-          </span>
-          <span className="k-val">{kpis.online}</span>
-          <span className="k-sub">
-            {kpis.total ? `${Math.round((kpis.online / kpis.total) * 100)}% da frota` : '—'}
-          </span>
-        </KpiCell>
-        <KpiCell $color="#B45309">
-          <span className="k-label">
-            <span className="k-dot" />
-            Atenção / Crítico
-          </span>
-          <span className="k-val">{kpis.attention}</span>
-          <span className="k-sub">Uso elevado ou falha ativa</span>
-        </KpiCell>
-        <KpiCell $color="#64748B">
-          <span className="k-label">
-            <span className="k-dot" />
-            Offline
-          </span>
-          <span className="k-val">{kpis.offline}</span>
-          <span className="k-sub">Sem heartbeat recente</span>
-        </KpiCell>
-        <KpiCell $color="#B45309">
-          <span className="k-label">
-            <span className="k-dot" />
-            Agentes desatualizados
-          </span>
-          <span className="k-val">{kpis.outdated}</span>
-          <span className="k-sub">Versão oficial v{latestAgentVersion.split('-')[0]}</span>
-        </KpiCell>
-      </KpiBand>
-
-      {/* PAINEL DE QUANTITATIVOS POR UNIDADE E POR SETOR */}
-      <QuantPanel aria-label="Quantitativo de computadores por unidade e setor">
-        <QuantColumn>
-          <QuantHead>
-            <div className="q-title">
-              <IconBuilding size={14} />
-              <span>Quantitativo por unidade</span>
-            </div>
-            <div className="q-meta">
-              {unitFilter !== 'ALL' && (
-                <ResetPill
-                  type="button"
-                  onClick={() => {
-                    setUnitFilter('ALL');
-                    setSectorFilter('ALL');
-                  }}
-                >
-                  Todas
-                </ResetPill>
-              )}
-              <span className="q-count">{unitCounts.length} unidades</span>
-            </div>
-          </QuantHead>
-          <QuantList>
-            {unitCounts.map((u) => {
-              const isSelected = String(u.id) === String(unitFilter);
-              const share = kpis.total > 0 ? Math.round((u.total / kpis.total) * 100) : 0;
-              const onlineCount = u.normal + u.warning + u.critical;
-              return (
-                <QuantRow
-                  key={u.id}
-                  type="button"
-                  $active={isSelected}
-                  onClick={() => {
-                    if (isSelected) {
-                      setUnitFilter('ALL');
-                      setSectorFilter('ALL');
-                    } else {
-                      setUnitFilter(String(u.id));
-                      setSectorFilter('ALL');
-                    }
-                  }}
-                  title={`Clique para filtrar estações de ${u.name}`}
-                >
-                  <div className="qr-top">
-                    <div className="qr-name-wrap">
-                      <span className="qr-name">{u.name}</span>
-                      {(u.neighborhood || u.code) && (
-                        <span className="qr-sub">
-                          {u.neighborhood || u.code}
-                          {u.neighborhood && u.code ? ` · ${u.code}` : ''}
-                        </span>
-                      )}
-                    </div>
-                    <span className="qr-total">
-                      {u.total} {u.total === 1 ? 'PC' : 'PCs'}
-                      <span className="qr-pct">{share}%</span>
-                    </span>
-                  </div>
-                  <div className="qr-bar-row">
-                    <div className="qr-track">
-                      <div
-                        className="qr-seg"
-                        style={{
-                          width: `${(u.normal / maxUnitTotal) * 100}%`,
-                          background: '#2D6A4F',
-                        }}
-                      />
-                      <div
-                        className="qr-seg"
-                        style={{
-                          width: `${(u.warning / maxUnitTotal) * 100}%`,
-                          background: '#B45309',
-                        }}
-                      />
-                      <div
-                        className="qr-seg"
-                        style={{
-                          width: `${(u.critical / maxUnitTotal) * 100}%`,
-                          background: '#C81E1E',
-                        }}
-                      />
-                      <div
-                        className="qr-seg"
-                        style={{
-                          width: `${(u.offline / maxUnitTotal) * 100}%`,
-                          background: '#94A3B8',
-                        }}
-                      />
-                    </div>
-                    <span className="qr-breakdown">
-                      {u.total === 0
-                        ? 'Sem estações'
-                        : `${onlineCount} ${onlineCount === 1 ? 'ligado' : 'ligados'} · ${u.offline} ${u.offline === 1 ? 'desligado' : 'desligados'}`}
-                    </span>
-                  </div>
-                </QuantRow>
-              );
-            })}
-          </QuantList>
-        </QuantColumn>
-
-        <QuantColumn>
-          <QuantHead>
-            <div className="q-title">
-              <IconLayers size={14} />
-              <span>
-                {selectedUnitObj
-                  ? `Setores — ${fixTextEncoding(selectedUnitObj.name)}`
-                  : 'Quantitativo por setor'}
-              </span>
-            </div>
-            <div className="q-meta">
-              {sectorFilter !== 'ALL' && (
-                <ResetPill type="button" onClick={() => setSectorFilter('ALL')}>
-                  Limpar setor
-                </ResetPill>
-              )}
-              <span className="q-count">{sectorCounts.length} setores</span>
-            </div>
-          </QuantHead>
-          <QuantList>
-            {sectorCounts.length === 0 ? (
-              <EmptyBox>Nenhum setor cadastrado nesta unidade.</EmptyBox>
-            ) : (
-              sectorCounts.map((s) => {
-                const isSelected = String(s.id) === String(sectorFilter);
-                const onlineCount = s.normal + s.warning + s.critical;
-                return (
-                  <QuantRow
-                    key={s.id}
-                    type="button"
-                    $active={isSelected}
-                    onClick={() => {
-                      if (isSelected) {
-                        setSectorFilter('ALL');
-                      } else {
-                        setUnitFilter(String(s.unitId));
-                        setSectorFilter(String(s.id));
-                      }
-                    }}
-                    title={`Clique para filtrar estações do setor ${s.name}`}
-                  >
-                    <div className="qr-top">
-                      <div className="qr-name-wrap">
-                        <span className="qr-name">{s.name}</span>
-                        <span className="qr-sub">
-                          {s.code}
-                          {unitFilter === 'ALL' && s.unitName ? ` · ${s.unitName}` : ''}
-                        </span>
-                      </div>
-                      <span className="qr-total">
-                        {s.total} {s.total === 1 ? 'PC' : 'PCs'}
-                      </span>
-                    </div>
-                    <div className="qr-bar-row">
-                      <div className="qr-track">
-                        <div
-                          className="qr-seg"
-                          style={{
-                            width: `${(s.normal / maxSectorTotal) * 100}%`,
-                            background: '#2D6A4F',
-                          }}
-                        />
-                        <div
-                          className="qr-seg"
-                          style={{
-                            width: `${(s.warning / maxSectorTotal) * 100}%`,
-                            background: '#B45309',
-                          }}
-                        />
-                        <div
-                          className="qr-seg"
-                          style={{
-                            width: `${(s.critical / maxSectorTotal) * 100}%`,
-                            background: '#C81E1E',
-                          }}
-                        />
-                        <div
-                          className="qr-seg"
-                          style={{
-                            width: `${(s.offline / maxSectorTotal) * 100}%`,
-                            background: '#94A3B8',
-                          }}
-                        />
-                      </div>
-                      <span className="qr-breakdown">
-                        {s.total === 0
-                          ? 'Vazio'
-                          : `${onlineCount} ${onlineCount === 1 ? 'ligado' : 'ligados'} · ${s.offline} ${s.offline === 1 ? 'desligado' : 'desligados'}`}
-                      </span>
-                    </div>
-                  </QuantRow>
-                );
-              })
-            )}
-          </QuantList>
-        </QuantColumn>
-      </QuantPanel>
-      </>
-      )}
-
       {activeTab === 'NETWORK_DEVICES' ? (
         <NetworkDevicesView
           token={token}
@@ -2337,8 +2670,108 @@ export function InventoryView({
         />
       ) : activeTab === 'SOFTWARE' ? (
         <>
+          <FilterBar>
+            <div className="search-box">
+              <span className="search-ico">
+                <IconSearch size={14} />
+              </span>
+              <input
+                type="text"
+                data-fleet-software-search="true"
+                aria-label="Buscar software instalado na frota"
+                placeholder="Buscar por nome do programa, fabricante, versão ou hostname..."
+                value={softwareSearch}
+                onChange={(e) => setSoftwareSearch(e.target.value)}
+              />
+            </div>
+
+            <select
+              aria-label="Filtrar softwares por unidade"
+              data-fleet-software-unit="true"
+              value={softwareUnitFilter}
+              onChange={(e) => {
+                setSoftwareUnitFilter(e.target.value);
+                setExpandedSoftwareKey(null);
+                setExpandedSoftwareSearch('');
+              }}
+            >
+              <option value="ALL">Todas as unidades ({sortedUnits.length})</option>
+              {sortedUnits.map((u) => (
+                <option key={u.id} value={String(u.id)}>
+                  {fixTextEncoding(u.name)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrar softwares por escopo de instalação"
+              data-fleet-software-scope="true"
+              value={softwareScopeFilter}
+              onChange={(e) => {
+                setSoftwareScopeFilter(e.target.value);
+                setExpandedSoftwareKey(null);
+                setExpandedSoftwareSearch('');
+              }}
+            >
+              <option value="ALL">Todos os escopos</option>
+              <option value="MACHINE">Sistema (HKLM 64/32-bit)</option>
+              <option value="USER">Perfil do usuário (AppData)</option>
+            </select>
+
+            <select
+              aria-label="Ordenar lista de softwares"
+              data-fleet-software-sort="true"
+              value={softwareSort}
+              onChange={(e) => setSoftwareSort(e.target.value)}
+            >
+              <option value="ALPHA">Ordem alfabética (A → Z)</option>
+              <option value="COUNT">Mais instalados primeiro</option>
+            </select>
+
+            {(softwareSearch.trim() ||
+              softwareUnitFilter !== 'ALL' ||
+              softwareScopeFilter !== 'ALL') && (
+              <ActionBtn
+                type="button"
+                onClick={() => {
+                  setSoftwareSearch('');
+                  setSoftwareUnitFilter('ALL');
+                  setSoftwareScopeFilter('ALL');
+                  setExpandedSoftwareKey(null);
+                  setExpandedSoftwareSearch('');
+                }}
+              >
+                <IconClose size={13} />
+                <span>Limpar filtros</span>
+              </ActionBtn>
+            )}
+          </FilterBar>
+
           <SoftwareKpiBand aria-label="Resumo de softwares instalados na frota">
-            <KpiCell $color="#1E2420">
+            <KpiCell
+              $color="#1E2420"
+              role="button"
+              tabIndex={0}
+              title="Mostrar todos os escopos"
+              onClick={() => {
+                setSoftwareScopeFilter('ALL');
+                setExpandedSoftwareKey(null);
+                setExpandedSoftwareSearch('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSoftwareScopeFilter('ALL');
+                  setExpandedSoftwareKey(null);
+                  setExpandedSoftwareSearch('');
+                }
+              }}
+              style={{
+                cursor: 'pointer',
+                background:
+                  softwareScopeFilter === 'ALL' ? 'rgba(30, 36, 32, 0.03)' : undefined,
+              }}
+            >
               <span className="k-label">
                 <span className="k-dot" />
                 Programas distintos
@@ -2370,91 +2803,44 @@ export function InventoryView({
                 Máquinas com coleta de softwares ativa (v2.15+)
               </span>
             </KpiCell>
-            <KpiCell $color="#B45309">
+            <KpiCell
+              $color="#B45309"
+              role="button"
+              tabIndex={0}
+              title="Filtrar apenas softwares instalados no perfil do usuário"
+              onClick={() => {
+                setSoftwareScopeFilter((prev) => (prev === 'USER' ? 'ALL' : 'USER'));
+                setExpandedSoftwareKey(null);
+                setExpandedSoftwareSearch('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSoftwareScopeFilter((prev) => (prev === 'USER' ? 'ALL' : 'USER'));
+                  setExpandedSoftwareKey(null);
+                  setExpandedSoftwareSearch('');
+                }
+              }}
+              style={{
+                cursor: 'pointer',
+                background:
+                  softwareScopeFilter === 'USER' ? 'rgba(180, 83, 9, 0.08)' : undefined,
+                boxShadow:
+                  softwareScopeFilter === 'USER' ? 'inset 0 -2px 0 #B45309' : undefined,
+              }}
+            >
               <span className="k-label">
                 <span className="k-dot" />
                 Perfil do usuário
               </span>
               <span className="k-val">{softwareSummary.user_scope_installations}</span>
               <span className="k-sub">
-                Instalados em AppData / perfil local (HKU)
+                {softwareScopeFilter === 'USER'
+                  ? 'Filtro ativo · clique para limpar'
+                  : 'Instalados em AppData / perfil local (HKU)'}
               </span>
             </KpiCell>
           </SoftwareKpiBand>
-
-          <FilterBar>
-            <div className="search-box">
-              <span className="search-ico">
-                <IconSearch size={14} />
-              </span>
-              <input
-                type="text"
-                data-fleet-software-search="true"
-                aria-label="Buscar software instalado na frota"
-                placeholder="Buscar por nome do programa, fabricante, versão ou hostname..."
-                value={softwareSearch}
-                onChange={(e) => setSoftwareSearch(e.target.value)}
-              />
-            </div>
-
-            <select
-              aria-label="Filtrar softwares por unidade"
-              data-fleet-software-unit="true"
-              value={softwareUnitFilter}
-              onChange={(e) => {
-                setSoftwareUnitFilter(e.target.value);
-                setExpandedSoftwareKey(null);
-              }}
-            >
-              <option value="ALL">Todas as unidades ({sortedUnits.length})</option>
-              {sortedUnits.map((u) => (
-                <option key={u.id} value={String(u.id)}>
-                  {fixTextEncoding(u.name)}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Filtrar softwares por escopo de instalação"
-              data-fleet-software-scope="true"
-              value={softwareScopeFilter}
-              onChange={(e) => {
-                setSoftwareScopeFilter(e.target.value);
-                setExpandedSoftwareKey(null);
-              }}
-            >
-              <option value="ALL">Todos os escopos</option>
-              <option value="MACHINE">Sistema (HKLM 64/32-bit)</option>
-              <option value="USER">Perfil do usuário (AppData)</option>
-            </select>
-
-            <select
-              aria-label="Ordenar lista de softwares"
-              data-fleet-software-sort="true"
-              value={softwareSort}
-              onChange={(e) => setSoftwareSort(e.target.value)}
-            >
-              <option value="ALPHA">Ordem alfabética (A → Z)</option>
-              <option value="COUNT">Mais instalados primeiro</option>
-            </select>
-
-            {(softwareSearch.trim() ||
-              softwareUnitFilter !== 'ALL' ||
-              softwareScopeFilter !== 'ALL') && (
-              <ActionBtn
-                type="button"
-                onClick={() => {
-                  setSoftwareSearch('');
-                  setSoftwareUnitFilter('ALL');
-                  setSoftwareScopeFilter('ALL');
-                  setExpandedSoftwareKey(null);
-                }}
-              >
-                <IconClose size={13} />
-                <span>Limpar filtros</span>
-              </ActionBtn>
-            )}
-          </FilterBar>
 
           <TableCard data-fleet-software-table="true">
             <TableScroller>
@@ -2502,9 +2888,28 @@ export function InventoryView({
                       const missingMachines = inventoriedMachinesList.filter(
                         (im) => !installedIdSet.has(Number(im.machine_id))
                       );
+                      const totalInv = Math.max(
+                        0,
+                        Number(softwareSummary.inventoried_machines || inventoriedMachinesList.length || 0)
+                      );
+                      const coveragePct =
+                        totalInv > 0
+                          ? Math.min(100, Math.round((Number(sw.machine_count || 0) / totalInv) * 100))
+                          : 0;
+                      const expQ = expandedSoftwareSearch.trim().toLowerCase();
+                      const matchExpMachine = (item) => {
+                        if (!expQ) return true;
+                        return [item.hostname, item.unit_name, item.sector_name, item.version]
+                          .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
+                          .join(' ')
+                          .includes(expQ);
+                      };
+                      const visibleInstalledMachines = (sw.machines || []).filter(matchExpMachine);
+                      const visibleMissingMachines = missingMachines.filter(matchExpMachine);
 
                       const toggleExpandRow = () => {
                         setExpandedSoftwareKey((prev) => {
+                          setExpandedSoftwareSearch('');
                           if (prev === sw.key) return null;
                           setExpandedSoftwareView('INSTALLED');
                           return sw.key;
@@ -2560,11 +2965,33 @@ export function InventoryView({
                                 <span className="sw-cnt">{sw.machine_count}</span>
                                 <span>{sw.machine_count === 1 ? 'estação' : 'estações'}</span>
                               </SoftwareExpandBtn>
-                              {missingMachines.length > 0 && (
-                                <div className="sub-line" style={{ maxWidth: 'none', textAlign: 'right' }}>
-                                  Falta em {missingMachines.length}
-                                </div>
-                              )}
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  width: 96,
+                                  height: 4,
+                                  borderRadius: 999,
+                                  background: 'rgba(30, 36, 32, 0.08)',
+                                  marginLeft: 'auto',
+                                  marginTop: 5,
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${coveragePct}%`,
+                                    height: '100%',
+                                    background: '#2D6A4F',
+                                    borderRadius: 999,
+                                  }}
+                                />
+                              </div>
+                              <div className="sub-line" style={{ maxWidth: 'none', textAlign: 'right', marginTop: 3 }}>
+                                {coveragePct}% da frota
+                                {missingMachines.length > 0
+                                  ? ` · falta em ${missingMachines.length}`
+                                  : ' · completo'}
+                              </div>
                             </td>
                           </tr>
                           {isOpen && (
@@ -2591,20 +3018,48 @@ export function InventoryView({
                                         Não instalado em ({missingMachines.length})
                                       </SoftwareSubTabBtn>
                                     </div>
-                                    {!isDemo && expandedSoftwareView === 'MISSING' && missingMachines.length > 0 && (
-                                      <MiniActionBtn
-                                        type="button"
-                                        onClick={() => handleExportMissingSoftwareCsv(sw, missingMachines)}
-                                        title="Exportar estações sem este programa em CSV"
-                                      >
-                                        <IconDownload size={12} />
-                                        <span>Exportar ausentes</span>
-                                      </MiniActionBtn>
-                                    )}
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                      {(expandedSoftwareView === 'INSTALLED'
+                                        ? sw.machines.length
+                                        : missingMachines.length) > 0 && (
+                                        <input
+                                          type="text"
+                                          aria-label="Filtrar estações neste programa"
+                                          placeholder="Filtrar estação, unidade ou setor..."
+                                          value={expandedSoftwareSearch}
+                                          onChange={(e) => setExpandedSoftwareSearch(e.target.value)}
+                                          style={{
+                                            height: 28,
+                                            minWidth: 210,
+                                            padding: '0 9px',
+                                            borderRadius: 6,
+                                            border: '1px solid rgba(30, 36, 32, 0.16)',
+                                            background: '#FFFFFF',
+                                            fontSize: '0.73rem',
+                                            color: '#1E2420',
+                                          }}
+                                        />
+                                      )}
+                                      {!isDemo && expandedSoftwareView === 'MISSING' && missingMachines.length > 0 && (
+                                        <MiniActionBtn
+                                          type="button"
+                                          onClick={() => handleExportMissingSoftwareCsv(sw, missingMachines)}
+                                          title="Exportar estações sem este programa em CSV"
+                                        >
+                                          <IconDownload size={12} />
+                                          <span>Exportar ausentes</span>
+                                        </MiniActionBtn>
+                                      )}
+                                    </div>
                                   </div>
                                   {expandedSoftwareView === 'INSTALLED' ? (
+                                    visibleInstalledMachines.length === 0 ? (
+                                      <div style={{ fontSize: '0.76rem', color: '#5B655F' }}>
+                                        Nenhuma estação corresponde ao filtro “{expandedSoftwareSearch.trim()}”.
+                                      </div>
+                                    ) : (
                                     <div className="swm-grid">
-                                      {sw.machines.map((inst, idx) => {
+                                      {visibleInstalledMachines.map((inst, idx) => {
                                         const stMeta =
                                           STATUS_META[inst.health_status] || STATUS_META.OFFLINE;
                                         return (
@@ -2649,13 +3104,18 @@ export function InventoryView({
                                         );
                                       })}
                                     </div>
+                                    )
                                   ) : missingMachines.length === 0 ? (
                                     <div style={{ fontSize: '0.76rem', color: '#2D6A4F', fontWeight: 600 }}>
                                       Todas as {inventoriedMachinesList.length} estações sincronizadas já possuem este programa instalado.
                                     </div>
+                                  ) : visibleMissingMachines.length === 0 ? (
+                                    <div style={{ fontSize: '0.76rem', color: '#5B655F' }}>
+                                      Nenhuma estação ausente corresponde ao filtro “{expandedSoftwareSearch.trim()}”.
+                                    </div>
                                   ) : (
                                     <div className="swm-grid">
-                                      {missingMachines.map((m) => {
+                                      {visibleMissingMachines.map((m) => {
                                         const stMeta =
                                           STATUS_META[m.health_status] || STATUS_META.OFFLINE;
                                         return (
@@ -2716,6 +3176,7 @@ export function InventoryView({
         </>
       ) : activeTab === 'EQUIPMENT' ? (
         <>
+          {/* A) FILTROS NO TOPO */}
           <FilterBar>
             <div className="search-box">
               <span className="search-ico">
@@ -2778,122 +3239,619 @@ export function InventoryView({
               ))}
             </select>
 
-            <select
-              aria-label="Filtrar por status"
-              data-inventory-filter="status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="ALL">Todos os status</option>
-              <option value="ONLINE">Online</option>
-              <option value="NORMAL">Online (saudável)</option>
-              <option value="WARNING">Atenção</option>
-              <option value="CRITICAL">Crítico</option>
-              <option value="OFFLINE">Offline</option>
-              <option value="OFFLINE_24H">Offline &gt;24h ({offline24hCount})</option>
-              <option value="REVOKED">Revogados ({revokedMachines.length})</option>
-            </select>
-
-            <RevokedFilterBtn
+            <FilterToggleBtn
               type="button"
-              data-inventory-revoked-btn="true"
-              $active={statusFilter === 'REVOKED'}
-              onClick={() =>
-                setStatusFilter((prev) => (prev === 'REVOKED' ? 'ALL' : 'REVOKED'))
-              }
-              title="Exibir estações removidas do painel ou com credencial revogada"
+              data-inventory-advanced-toggle="true"
+              $active={advancedFiltersOpen || advancedFilterCount > 0}
+              onClick={() => setAdvancedFiltersOpen((prev) => !prev)}
             >
-              <IconBan size={13} />
-              <span>Revogados ({revokedMachines.length})</span>
-            </RevokedFilterBtn>
-
-            <select
-              aria-label="Filtrar por tipo de equipamento"
-              data-inventory-filter="chassis"
-              value={chassisFilter}
-              onChange={(e) => setChassisFilter(e.target.value)}
-            >
-              <option value="ALL">Todos os tipos</option>
-              <option value="DESKTOP">Desktop</option>
-              <option value="LAPTOP">Notebook</option>
-              <option value="MINI_PC">Mini PC</option>
-              <option value="ALL_IN_ONE">All-in-One</option>
-              <option value="SERVER">Servidor</option>
-            </select>
-
-            <select
-              aria-label="Filtrar por memória RAM"
-              data-inventory-filter="ram"
-              value={ramFilter}
-              onChange={(e) => setRamFilter(e.target.value)}
-            >
-              <option value="ALL">Todas as RAMs</option>
-              {availableRamOptions.map((opt) => (
-                <option key={opt.gb} value={String(opt.gb)}>
-                  {opt.gb} GB RAM ({opt.count})
-                </option>
-              ))}
-              {hasUnknownRam && (
-                <option value="UNKNOWN">RAM não informada</option>
-              )}
-            </select>
-
-            <select
-              aria-label="Filtrar por tipo de disco"
-              data-inventory-filter="disk"
-              value={diskTypeFilter}
-              onChange={(e) => setDiskTypeFilter(e.target.value)}
-            >
-              <option value="ALL">Todos os discos</option>
-              <option value="HDD">HD / HDD</option>
-              <option value="SSD">SSD (todos)</option>
-              <option value="NVME">NVMe</option>
-            </select>
-
-            <select
-              aria-label="Filtrar por sistema operacional"
-              data-inventory-filter="os"
-              value={osFilter}
-              onChange={(e) => setOsFilter(e.target.value)}
-            >
-              <option value="ALL">Todos os sistemas</option>
-              <option value="WIN11">Windows 11</option>
-              <option value="WIN10">Windows 10</option>
-              <option value="SERVER">Windows Server</option>
-              <option value="OTHER">Legado / Outros</option>
-            </select>
-
-            <select
-              aria-label="Filtrar por versão do agente"
-              value={versionFilter}
-              onChange={(e) => setVersionFilter(e.target.value)}
-            >
-              <option value="ALL">Todas as versões</option>
-              <option value="CURRENT">Agente atualizado</option>
-              <option value="OUTDATED">Agente desatualizado</option>
-            </select>
-
-            {hasActiveFilter && (
-              <ResetPill
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  setNeighborhoodFilter('ALL');
-                  setUnitFilter('ALL');
-                  setSectorFilter('ALL');
-                  setStatusFilter('ALL');
-                  setChassisFilter('ALL');
-                  setRamFilter('ALL');
-                  setDiskTypeFilter('ALL');
-                  setOsFilter('ALL');
-                  setVersionFilter('ALL');
-                }}
-              >
-                Limpar filtros
-              </ResetPill>
-            )}
+              <span>Filtros avançados</span>
+              {advancedFilterCount > 0 && <span className="f-cnt">{advancedFilterCount}</span>}
+              {advancedFiltersOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+            </FilterToggleBtn>
           </FilterBar>
 
+          {advancedFiltersOpen && (
+            <AdvancedFiltersRow aria-label="Filtros avançados de hardware e status">
+              <select
+                aria-label="Filtrar por status"
+                data-inventory-filter="status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="ALL">Todos os status</option>
+                <option value="ONLINE">Online (todos ligados)</option>
+                <option value="NORMAL">Online saudável</option>
+                <option value="ATTENTION">Atenção / Crítico (online)</option>
+                <option value="WARNING">Somente Atenção</option>
+                <option value="CRITICAL">Somente Crítico</option>
+                <option value="OFFLINE">Offline</option>
+                <option value="OFFLINE_24H">Offline &gt;24h ({offline24hCount})</option>
+                <option value="REVOKED">Revogados ({revokedMachines.length})</option>
+              </select>
+
+              <select
+                aria-label="Filtrar por tipo de equipamento"
+                data-inventory-filter="chassis"
+                value={chassisFilter}
+                onChange={(e) => setChassisFilter(e.target.value)}
+              >
+                <option value="ALL">Todos os tipos</option>
+                <option value="DESKTOP">Desktop</option>
+                <option value="LAPTOP">Notebook</option>
+                <option value="MINI_PC">Mini PC</option>
+                <option value="ALL_IN_ONE">All-in-One</option>
+                <option value="SERVER">Servidor</option>
+              </select>
+
+              <select
+                aria-label="Filtrar por memória RAM"
+                data-inventory-filter="ram"
+                value={ramFilter}
+                onChange={(e) => setRamFilter(e.target.value)}
+              >
+                <option value="ALL">Todas as RAMs</option>
+                {availableRamOptions.map((opt) => (
+                  <option key={opt.gb} value={String(opt.gb)}>
+                    {opt.gb} GB RAM ({opt.count})
+                  </option>
+                ))}
+                {hasUnknownRam && (
+                  <option value="UNKNOWN">RAM não informada</option>
+                )}
+              </select>
+
+              <select
+                aria-label="Filtrar por tipo de disco"
+                data-inventory-filter="disk"
+                value={diskTypeFilter}
+                onChange={(e) => setDiskTypeFilter(e.target.value)}
+              >
+                <option value="ALL">Todos os discos</option>
+                <option value="HDD">HD / HDD</option>
+                <option value="SSD">SSD (todos)</option>
+                <option value="NVME">NVMe</option>
+              </select>
+
+              <select
+                aria-label="Filtrar por sistema operacional"
+                data-inventory-filter="os"
+                value={osFilter}
+                onChange={(e) => setOsFilter(e.target.value)}
+              >
+                <option value="ALL">Todos os sistemas</option>
+                <option value="WIN11">Windows 11</option>
+                <option value="WIN10">Windows 10</option>
+                <option value="SERVER">Windows Server</option>
+                <option value="OTHER">Legado / Outros</option>
+              </select>
+
+              <select
+                aria-label="Filtrar por versão do agente"
+                value={versionFilter}
+                onChange={(e) => setVersionFilter(e.target.value)}
+              >
+                <option value="ALL">Todas as versões</option>
+                <option value="CURRENT">Agente atualizado</option>
+                <option value="OUTDATED">Agente desatualizado</option>
+              </select>
+            </AdvancedFiltersRow>
+          )}
+
+          {hasActiveFilter && (
+            <ActiveChipsRow aria-label="Filtros ativos">
+              {search.trim() && (
+                <span className="ac-chip">
+                  Busca: &ldquo;{search.trim()}&rdquo;
+                  <button type="button" onClick={() => setSearch('')} aria-label="Remover busca">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {neighborhoodFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Bairro: {formatNeighborhoodLabel(neighborhoodFilter)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNeighborhoodFilter('ALL');
+                      setUnitFilter('ALL');
+                      setSectorFilter('ALL');
+                    }}
+                    aria-label="Remover filtro de bairro"
+                  >
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {unitFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Unidade: {selectedUnitObj ? fixTextEncoding(selectedUnitObj.name) : unitFilter}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnitFilter('ALL');
+                      setSectorFilter('ALL');
+                    }}
+                    aria-label="Remover filtro de unidade"
+                  >
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {sectorFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Setor:{' '}
+                  {fixTextEncoding(
+                    availableSectorsForDropdown.find((s) => String(s.id) === String(sectorFilter))?.name ||
+                      sectorFilter
+                  )}
+                  <button type="button" onClick={() => setSectorFilter('ALL')} aria-label="Remover filtro de setor">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {statusFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Status:{' '}
+                  {statusFilter === 'ONLINE'
+                    ? 'Online'
+                    : statusFilter === 'ATTENTION'
+                      ? 'Atenção / Crítico'
+                      : statusFilter === 'OFFLINE_24H'
+                        ? 'Offline >24h'
+                        : statusFilter === 'REVOKED'
+                          ? 'Revogados'
+                          : STATUS_META[statusFilter]?.label || statusFilter}
+                  <button type="button" onClick={() => setStatusFilter('ALL')} aria-label="Remover filtro de status">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {chassisFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Tipo: {formatChassisLabel(chassisFilter)}
+                  <button type="button" onClick={() => setChassisFilter('ALL')} aria-label="Remover filtro de tipo">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {ramFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  RAM: {ramFilter === 'UNKNOWN' ? 'Não informada' : `${ramFilter} GB`}
+                  <button type="button" onClick={() => setRamFilter('ALL')} aria-label="Remover filtro de RAM">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {diskTypeFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Disco: {diskTypeFilter}
+                  <button type="button" onClick={() => setDiskTypeFilter('ALL')} aria-label="Remover filtro de disco">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {osFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Sistema: {osFilter}
+                  <button type="button" onClick={() => setOsFilter('ALL')} aria-label="Remover filtro de sistema">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              {versionFilter !== 'ALL' && (
+                <span className="ac-chip">
+                  Agente: {versionFilter === 'OUTDATED' ? 'Desatualizado' : 'Atualizado'}
+                  <button type="button" onClick={() => setVersionFilter('ALL')} aria-label="Remover filtro de versão">
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              )}
+              <ResetPill type="button" onClick={clearAllEquipmentFilters}>
+                Limpar tudo
+              </ResetPill>
+              <span className="ac-count">
+                Exibindo {filteredMachines.length} de{' '}
+                {statusFilter === 'REVOKED' ? revokedMachines.length : activeMachines.length} estações
+              </span>
+            </ActiveChipsRow>
+          )}
+
+          {/* B) FAIXA DE QUANTITATIVOS REATIVOS E CLICÁVEIS */}
+          <KpiBand aria-label="Resumo quantitativo da frota filtrado">
+            <ClickableKpiCell
+              $color="#1E2420"
+              $active={statusFilter === 'ALL' && versionFilter === 'ALL'}
+              onClick={() => {
+                setStatusFilter('ALL');
+                setVersionFilter('ALL');
+              }}
+              title="Exibir todas as estações deste filtro"
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Total {hasActiveContextFilter ? '(filtrado)' : 'de estações'}
+              </span>
+              <span className="k-val">{kpis.total}</span>
+              <span className="k-sub">
+                {kpis.desktops} Desk · {kpis.laptops} Note
+              </span>
+            </ClickableKpiCell>
+
+            <ClickableKpiCell
+              $color="#2D6A4F"
+              $active={statusFilter === 'ONLINE' && versionFilter === 'ALL'}
+              onClick={() => {
+                setVersionFilter('ALL');
+                setStatusFilter((prev) =>
+                  prev === 'ONLINE' && versionFilter === 'ALL' ? 'ALL' : 'ONLINE'
+                );
+              }}
+              title="Filtrar estações online (inclui saudáveis, atenção e críticos)"
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Online
+              </span>
+              <span className="k-val">{kpis.online}</span>
+              <span className="k-sub">
+                {kpis.normal} saudáveis · {kpis.warning} atenção · {kpis.critical} críticos
+              </span>
+            </ClickableKpiCell>
+
+            <ClickableKpiCell
+              $color="#B45309"
+              $active={
+                versionFilter === 'ALL' &&
+                (statusFilter === 'ATTENTION' ||
+                  statusFilter === 'WARNING' ||
+                  statusFilter === 'CRITICAL')
+              }
+              onClick={() => {
+                setVersionFilter('ALL');
+                setStatusFilter((prev) =>
+                  prev === 'ATTENTION' && versionFilter === 'ALL' ? 'ALL' : 'ATTENTION'
+                );
+              }}
+              title="Filtrar estações online que estão em atenção ou estado crítico"
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Atenção / Crítico
+              </span>
+              <span className="k-val">{kpis.attention}</span>
+              <span className="k-sub">
+                {kpis.warning} atenção · {kpis.critical} críticos (online)
+              </span>
+            </ClickableKpiCell>
+
+            <ClickableKpiCell
+              $color="#64748B"
+              $active={
+                versionFilter === 'ALL' &&
+                (statusFilter === 'OFFLINE' || statusFilter === 'OFFLINE_24H')
+              }
+              $chipActive={versionFilter === 'ALL' && statusFilter === 'OFFLINE_24H'}
+              onClick={() => {
+                setVersionFilter('ALL');
+                setStatusFilter((prev) =>
+                  prev === 'OFFLINE' && versionFilter === 'ALL' ? 'ALL' : 'OFFLINE'
+                );
+              }}
+              title="Filtrar estações desligadas ou sem heartbeat recente"
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Offline
+              </span>
+              <span className="k-val">{kpis.offline}</span>
+              <span className="k-sub">
+                Sem comunicação
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="k-inline-chip"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setVersionFilter('ALL');
+                    setStatusFilter((prev) =>
+                      prev === 'OFFLINE_24H' && versionFilter === 'ALL' ? 'ALL' : 'OFFLINE_24H'
+                    );
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setVersionFilter('ALL');
+                      setStatusFilter((prev) =>
+                        prev === 'OFFLINE_24H' && versionFilter === 'ALL' ? 'ALL' : 'OFFLINE_24H'
+                      );
+                    }
+                  }}
+                  title="Filtrar somente estações offline há mais de 24 horas"
+                >
+                  {kpis.offline24h} &gt;24h
+                </span>
+              </span>
+            </ClickableKpiCell>
+
+            <ClickableKpiCell
+              $color="#B45309"
+              $active={versionFilter === 'OUTDATED'}
+              onClick={() => {
+                setStatusFilter('ALL');
+                setVersionFilter((prev) =>
+                  prev === 'OUTDATED' && statusFilter === 'ALL' ? 'ALL' : 'OUTDATED'
+                );
+              }}
+              title="Filtrar estações com agente desatualizado"
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Agentes desatualizados
+              </span>
+              <span className="k-val">{kpis.outdated}</span>
+              <NeutralRevokedPill
+                as="span"
+                role="button"
+                tabIndex={0}
+                data-inventory-revoked-btn="true"
+                $hasItems={revokedMachines.length > 0}
+                $active={statusFilter === 'REVOKED' && versionFilter === 'ALL'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setVersionFilter('ALL');
+                  setStatusFilter((prev) =>
+                    prev === 'REVOKED' && versionFilter === 'ALL' ? 'ALL' : 'REVOKED'
+                  );
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setVersionFilter('ALL');
+                    setStatusFilter((prev) =>
+                      prev === 'REVOKED' && versionFilter === 'ALL' ? 'ALL' : 'REVOKED'
+                    );
+                  }
+                }}
+                title="Exibir estações removidas do painel ou com credencial revogada"
+              >
+                <IconBan size={10} />
+                Revogados ({revokedMachines.length})
+              </NeutralRevokedPill>
+            </ClickableKpiCell>
+          </KpiBand>
+
+          {/* C) ANALYTICS COLAPSÁVEL (GRÁFICOS PIZZA & TORRE / LISTA) */}
+          <AnalyticsBar>
+            <div className="ab-left">
+              <span>Gráficos &amp; distribuição</span>
+              {hasActiveContextFilter && (
+                <span className="ab-filter-note">
+                  Filtro ativo · {contextFilteredMachines.length} de {activeMachines.length} estações
+                </span>
+              )}
+            </div>
+            <div className="ab-right">
+              {analyticsOpen && (
+                <SegmentedToggle role="tablist" aria-label="Visualização da distribuição">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={analyticsView === 'CHARTS'}
+                    className={analyticsView === 'CHARTS' ? 'active' : ''}
+                    onClick={() => setAnalyticsView('CHARTS')}
+                  >
+                    Gráficos (Pizza &amp; Torre)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={analyticsView === 'LIST'}
+                    className={analyticsView === 'LIST' ? 'active' : ''}
+                    onClick={() => setAnalyticsView('LIST')}
+                  >
+                    Lista por unidade / setor
+                  </button>
+                </SegmentedToggle>
+              )}
+              <MiniActionBtn
+                type="button"
+                onClick={() => setAnalyticsOpen((prev) => !prev)}
+                aria-expanded={analyticsOpen}
+              >
+                {analyticsOpen ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+                <span>{analyticsOpen ? 'Recolher' : 'Mostrar gráficos'}</span>
+              </MiniActionBtn>
+            </div>
+          </AnalyticsBar>
+
+          {analyticsOpen &&
+            (analyticsView === 'CHARTS' ? (
+              <FleetChartsPanel
+                machines={contextFilteredMachines}
+                unitCounts={unitCounts}
+                sectorCounts={sectorCounts}
+                unitFilter={unitFilter}
+                sectorFilter={sectorFilter}
+                statusFilter={statusFilter}
+                selectedUnitName={selectedUnitObj ? fixTextEncoding(selectedUnitObj.name) : null}
+                onSelectStatus={(nextStatus) => setStatusFilter(nextStatus)}
+                onSelectUnit={(nextUnitId) => {
+                  if (String(unitFilter) === String(nextUnitId)) {
+                    setUnitFilter('ALL');
+                    setSectorFilter('ALL');
+                  } else {
+                    setUnitFilter(String(nextUnitId));
+                    setSectorFilter('ALL');
+                  }
+                }}
+                onSelectSector={(nextSectorId, nextUnitId) => {
+                  if (String(sectorFilter) === String(nextSectorId)) {
+                    setSectorFilter('ALL');
+                  } else {
+                    setUnitFilter(String(nextUnitId));
+                    setSectorFilter(String(nextSectorId));
+                  }
+                }}
+              />
+            ) : (
+              <QuantPanel aria-label="Quantitativo de computadores por unidade e setor">
+                <QuantColumn>
+                  <QuantHead>
+                    <div className="q-title">
+                      <IconBuilding size={14} />
+                      <span>Quantitativo por unidade</span>
+                    </div>
+                    <div className="q-meta">
+                      {unitFilter !== 'ALL' && (
+                        <ResetPill
+                          type="button"
+                          onClick={() => {
+                            setUnitFilter('ALL');
+                            setSectorFilter('ALL');
+                          }}
+                        >
+                          Todas
+                        </ResetPill>
+                      )}
+                      <span className="q-count">{unitCounts.length} unidades</span>
+                    </div>
+                  </QuantHead>
+                  <QuantList>
+                    {unitCounts.map((u) => {
+                      const isSelected = String(u.id) === String(unitFilter);
+                      const denom = unitCounts.reduce((acc, item) => acc + item.total, 0);
+                      const share = denom > 0 ? Math.round((u.total / denom) * 100) : 0;
+                      const onlineCount = u.normal + u.warning + u.critical;
+                      return (
+                        <QuantRow
+                          key={u.id}
+                          type="button"
+                          $active={isSelected}
+                          onClick={() => {
+                            if (isSelected) {
+                              setUnitFilter('ALL');
+                              setSectorFilter('ALL');
+                            } else {
+                              setUnitFilter(String(u.id));
+                              setSectorFilter('ALL');
+                            }
+                          }}
+                          title={`Clique para filtrar estações de ${u.name}`}
+                        >
+                          <div className="qr-top">
+                            <div className="qr-name-wrap">
+                              <span className="qr-name">{u.name}</span>
+                              {(u.neighborhood || u.code) && (
+                                <span className="qr-sub">
+                                  {u.neighborhood || u.code}
+                                  {u.neighborhood && u.code ? ` · ${u.code}` : ''}
+                                </span>
+                              )}
+                            </div>
+                            <span className="qr-total">
+                              {u.total} {u.total === 1 ? 'PC' : 'PCs'}
+                              <span className="qr-pct">{share}%</span>
+                            </span>
+                          </div>
+                          <div className="qr-bar-row">
+                            <div className="qr-track">
+                              <div className="qr-seg" style={{ width: `${(u.normal / maxUnitTotal) * 100}%`, background: '#2D6A4F' }} />
+                              <div className="qr-seg" style={{ width: `${(u.warning / maxUnitTotal) * 100}%`, background: '#B45309' }} />
+                              <div className="qr-seg" style={{ width: `${(u.critical / maxUnitTotal) * 100}%`, background: '#C81E1E' }} />
+                              <div className="qr-seg" style={{ width: `${(u.offline / maxUnitTotal) * 100}%`, background: '#94A3B8' }} />
+                            </div>
+                            <span className="qr-breakdown">
+                              {u.total === 0
+                                ? 'Sem estações'
+                                : `${onlineCount} ${onlineCount === 1 ? 'ligado' : 'ligados'} · ${u.offline} ${u.offline === 1 ? 'desligado' : 'desligados'}`}
+                            </span>
+                          </div>
+                        </QuantRow>
+                      );
+                    })}
+                  </QuantList>
+                </QuantColumn>
+
+                <QuantColumn>
+                  <QuantHead>
+                    <div className="q-title">
+                      <IconLayers size={14} />
+                      <span>
+                        {selectedUnitObj
+                          ? `Setores — ${fixTextEncoding(selectedUnitObj.name)}`
+                          : 'Quantitativo por setor'}
+                      </span>
+                    </div>
+                    <div className="q-meta">
+                      {sectorFilter !== 'ALL' && (
+                        <ResetPill type="button" onClick={() => setSectorFilter('ALL')}>
+                          Limpar setor
+                        </ResetPill>
+                      )}
+                      <span className="q-count">{sectorCounts.length} setores</span>
+                    </div>
+                  </QuantHead>
+                  <QuantList>
+                    {sectorCounts.length === 0 ? (
+                      <EmptyBox>Nenhum setor cadastrado nesta unidade.</EmptyBox>
+                    ) : (
+                      sectorCounts.map((s) => {
+                        const isSelected = String(s.id) === String(sectorFilter);
+                        const onlineCount = s.normal + s.warning + s.critical;
+                        return (
+                          <QuantRow
+                            key={s.id}
+                            type="button"
+                            $active={isSelected}
+                            onClick={() => {
+                              if (isSelected) {
+                                setSectorFilter('ALL');
+                              } else {
+                                setUnitFilter(String(s.unitId));
+                                setSectorFilter(String(s.id));
+                              }
+                            }}
+                            title={`Clique para filtrar estações do setor ${s.name}`}
+                          >
+                            <div className="qr-top">
+                              <div className="qr-name-wrap">
+                                <span className="qr-name">{s.name}</span>
+                                <span className="qr-sub">
+                                  {s.code}
+                                  {unitFilter === 'ALL' && s.unitName ? ` · ${s.unitName}` : ''}
+                                </span>
+                              </div>
+                              <span className="qr-total">
+                                {s.total} {s.total === 1 ? 'PC' : 'PCs'}
+                              </span>
+                            </div>
+                            <div className="qr-bar-row">
+                              <div className="qr-track">
+                                <div className="qr-seg" style={{ width: `${(s.normal / maxSectorTotal) * 100}%`, background: '#2D6A4F' }} />
+                                <div className="qr-seg" style={{ width: `${(s.warning / maxSectorTotal) * 100}%`, background: '#B45309' }} />
+                                <div className="qr-seg" style={{ width: `${(s.critical / maxSectorTotal) * 100}%`, background: '#C81E1E' }} />
+                                <div className="qr-seg" style={{ width: `${(s.offline / maxSectorTotal) * 100}%`, background: '#94A3B8' }} />
+                              </div>
+                              <span className="qr-breakdown">
+                                {s.total === 0
+                                  ? 'Vazio'
+                                  : `${onlineCount} ${onlineCount === 1 ? 'ligado' : 'ligados'} · ${s.offline} ${s.offline === 1 ? 'desligado' : 'desligados'}`}
+                              </span>
+                            </div>
+                          </QuantRow>
+                        );
+                      })
+                    )}
+                  </QuantList>
+                </QuantColumn>
+              </QuantPanel>
+            ))}
+
+          {/* D) TABELA LIMPA DE ESTAÇÕES */}
           <TableCard>
             <TableScroller>
               {filteredMachines.length === 0 ? (
@@ -2979,15 +3937,71 @@ export function InventoryView({
                             </div>
                           </td>
                           <td>
-                            <StatusBadge $bg={st.bg} $color={st.color}>
-                              <i />
-                              {st.label}
-                            </StatusBadge>
-                            <div className="sub-line mono">
-                              CPU {Number(m.cpu_usage_pct || 0).toFixed(0)}% · RAM{' '}
-                              {Number(m.ram_usage_pct || 0).toFixed(0)}% · DSK{' '}
-                              {Number(m.disk_usage_pct || 0).toFixed(0)}%
-                            </div>
+                            {(() => {
+                              const opState = deriveMachineOperationalState(m);
+                              const isOffline = m.health_status === 'OFFLINE';
+                              const isAlert =
+                                m.health_status === 'WARNING' || m.health_status === 'CRITICAL';
+                              const isCrit = m.health_status === 'CRITICAL';
+                              const hl = getAlertHighlights(m);
+                              const cpuText = `CPU ${Number(m.cpu_usage_pct || 0).toFixed(0)}%`;
+                              const ramText = `RAM ${Number(m.ram_usage_pct || 0).toFixed(0)}%`;
+                              const dskText = `DSK ${Number(m.disk_usage_pct || 0).toFixed(0)}%`;
+                              return (
+                                <>
+                                  <StatusStack>
+                                    {isOffline ? (
+                                      <StatusBadge
+                                        $bg={
+                                          opState.isOffline24h
+                                            ? 'rgba(234, 88, 12, 0.12)'
+                                            : STATUS_META.OFFLINE.bg
+                                        }
+                                        $color={
+                                          opState.isOffline24h ? '#C2410C' : STATUS_META.OFFLINE.color
+                                        }
+                                      >
+                                        <i />
+                                        {opState.isOffline24h ? 'Offline >24h' : 'Offline'}
+                                      </StatusBadge>
+                                    ) : (
+                                      <>
+                                        <StatusBadge
+                                          $bg={STATUS_META.NORMAL.bg}
+                                          $color={STATUS_META.NORMAL.color}
+                                        >
+                                          <i />
+                                          Online
+                                        </StatusBadge>
+                                        {isAlert && (
+                                          <StatusBadge $bg={st.bg} $color={st.color}>
+                                            <i />
+                                            {st.label}
+                                          </StatusBadge>
+                                        )}
+                                      </>
+                                    )}
+                                  </StatusStack>
+                                  {isOffline ? (
+                                    <div className="sub-line">{formatOfflineAgo(m)}</div>
+                                  ) : (
+                                    <div className="sub-line mono">
+                                      {hl.cpu ? <ReasonHint $critical={isCrit}>{cpuText}</ReasonHint> : cpuText}
+                                      {' · '}
+                                      {hl.ram ? <ReasonHint $critical={isCrit}>{ramText}</ReasonHint> : ramText}
+                                      {' · '}
+                                      {hl.disk ? <ReasonHint $critical={isCrit}>{dskText}</ReasonHint> : dskText}
+                                      {hl.extraLabel && (
+                                        <>
+                                          {' · '}
+                                          <ReasonHint $critical={isCrit}>{hl.extraLabel}</ReasonHint>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </td>
                           <td>
                             <CopyChip
@@ -3007,14 +4021,19 @@ export function InventoryView({
                           <td>
                             {(() => {
                               const ramGb = resolveNominalRamGb(m) || null;
-                              const hwMain =
-                                m.model || m.hardware_model || m.cpu_model || '—';
+                              const hwMain = cleanHardwareModel(
+                                m.model,
+                                m.hardware_model,
+                                m.cpu_model
+                              );
                               const hwSub = [
                                 ramGb ? `${ramGb}GB RAM` : null,
                                 m.disk_total_gb
                                   ? `${m.disk_total_gb}GB${m.disk_type && m.disk_type !== 'UNKNOWN' ? ` ${m.disk_type}` : ''}`
                                   : null,
-                                m.serial_number || null,
+                                m.serial_number && !OEM_JUNK_RE.test(String(m.serial_number).trim())
+                                  ? m.serial_number
+                                  : null,
                               ]
                                 .filter(Boolean)
                                 .join(' · ');
@@ -3051,66 +4070,53 @@ export function InventoryView({
                             <div className="sub-line">{formatDateTime(m.last_seen_at)}</div>
                           </td>
                           <td>
-                            <RowActions>
-                              {!revoked && (
-                                <MiniActionBtn
-                                  type="button"
-                                  $accent
-                                  onClick={() => onOpenMachineInMap?.(m)}
-                                  title="Focar estação no mapa"
-                                >
-                                  <IconMapPin size={12} />
-                                  <span>Mapa</span>
-                                </MiniActionBtn>
-                              )}
-                              {!revoked && canMove && (
-                                <MiniActionBtn
-                                  type="button"
-                                  onClick={() => openMoveModal(m)}
-                                  title="Mover estação de unidade ou setor"
-                                >
-                                  <IconEdit size={12} />
-                                  <span>Mover</span>
-                                </MiniActionBtn>
-                              )}
-                              {isAdmin && (
-                                <MiniActionBtn
-                                  type="button"
-                                  data-inventory-reactivate-btn={revoked ? 'true' : undefined}
-                                  $danger={!revoked}
-                                  $accent={revoked}
-                                  disabled={revokeBusyId === m.id}
-                                  onClick={() => handleToggleRevoke(m)}
-                                  title={
-                                    revoked
-                                      ? 'Reativar comunicação do agente e restaurar no Mapa 3D'
-                                      : 'Revogar credencial do agente'
-                                  }
-                                >
-                                  {revoked ? <IconShieldCheck size={12} /> : <IconBan size={12} />}
-                                  <span>{revoked ? 'Reativar' : 'Revogar'}</span>
-                                </MiniActionBtn>
-                              )}
-                              {revoked && isAdmin && onDeleteMachine && (
-                                <MiniActionBtn
-                                  type="button"
-                                  data-inventory-perm-delete-btn="true"
-                                  $danger
-                                  onClick={() =>
-                                    setPermDeleteModal({
-                                      open: true,
-                                      machine: m,
-                                      busy: false,
-                                      error: '',
-                                    })
-                                  }
-                                  title="Excluir definitivamente esta estação e todo o histórico do banco"
-                                >
-                                  <IconTrash size={12} />
-                                  <span>Excluir definitivamente</span>
-                                </MiniActionBtn>
-                              )}
-                            </RowActions>
+                            {(() => {
+                              const hasSecondary = (!revoked && canMove) || isAdmin;
+                              const isMenuOpen = openRowMenu?.id === m.id;
+                              return (
+                                <RowActions>
+                                  {!revoked && (
+                                    <MiniActionBtn
+                                      type="button"
+                                      $accent
+                                      onClick={() => onOpenMachineInMap?.(m)}
+                                      title="Focar estação no mapa"
+                                    >
+                                      <IconMapPin size={12} />
+                                      <span>Mapa</span>
+                                    </MiniActionBtn>
+                                  )}
+                                  {hasSecondary && (
+                                    <MoreMenuBtn
+                                      type="button"
+                                      $open={isMenuOpen}
+                                      aria-label={`Mais ações para ${m.hostname}`}
+                                      aria-expanded={isMenuOpen}
+                                      data-inventory-reactivate-btn={revoked ? 'true' : undefined}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (isMenuOpen) {
+                                          setOpenRowMenu(null);
+                                          return;
+                                        }
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        const menuHeight = revoked ? 92 : 96;
+                                        const openUp =
+                                          window.innerHeight - rect.bottom < menuHeight + 16;
+                                        setOpenRowMenu({
+                                          id: m.id,
+                                          machine: m,
+                                          top: openUp ? rect.top - menuHeight : rect.bottom + 4,
+                                          right: Math.max(8, window.innerWidth - rect.right),
+                                        });
+                                      }}
+                                    >
+                                      ⋯
+                                    </MoreMenuBtn>
+                                  )}
+                                </RowActions>
+                              );
+                            })()}
                           </td>
                         </tr>
                       );
@@ -3232,6 +4238,68 @@ export function InventoryView({
           </TableCard>
         </>
       )}
+
+      {openRowMenu?.machine && (() => {
+        const m = openRowMenu.machine;
+        const revoked = Boolean(Number(m.is_revoked));
+        return (
+          <FloatingRowMenu
+            role="menu"
+            style={{ top: openRowMenu.top, right: openRowMenu.right }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {!revoked && canMove && (
+              <FloatingRowMenuItem
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenRowMenu(null);
+                  openMoveModal(m);
+                }}
+              >
+                <IconEdit size={13} />
+                <span>Mover unidade / setor</span>
+              </FloatingRowMenuItem>
+            )}
+            {isAdmin && (
+              <FloatingRowMenuItem
+                type="button"
+                role="menuitem"
+                $danger={!revoked}
+                $accent={revoked}
+                disabled={revokeBusyId === m.id}
+                onClick={() => {
+                  setOpenRowMenu(null);
+                  handleToggleRevoke(m);
+                }}
+              >
+                {revoked ? <IconShieldCheck size={13} /> : <IconBan size={13} />}
+                <span>{revoked ? 'Reativar acesso' : 'Revogar agente'}</span>
+              </FloatingRowMenuItem>
+            )}
+            {revoked && isAdmin && onDeleteMachine && (
+              <FloatingRowMenuItem
+                type="button"
+                role="menuitem"
+                data-inventory-perm-delete-btn="true"
+                $danger
+                onClick={() => {
+                  setOpenRowMenu(null);
+                  setPermDeleteModal({
+                    open: true,
+                    machine: m,
+                    busy: false,
+                    error: '',
+                  });
+                }}
+              >
+                <IconTrash size={13} />
+                <span>Excluir definitivamente</span>
+              </FloatingRowMenuItem>
+            )}
+          </FloatingRowMenu>
+        );
+      })()}
 
       {moveModal.open && moveModal.machine && (
         <ModalBackdrop

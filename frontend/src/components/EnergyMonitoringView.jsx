@@ -620,6 +620,19 @@ export function EnergyMonitoringView({
   const byUnit = data?.by_unit || [];
   const timeSeries = data?.time_series || [];
 
+  const activeScheduleLabel = useMemo(() => {
+    if (unitFilter !== 'ALL') {
+      const selected = byUnit.find((u) => Number(u.unit_id) === Number(unitFilter));
+      if (selected?.is_24h) return 'regime 24h';
+      if (selected?.schedule?.work_start_hour !== undefined && selected?.schedule?.work_end_hour !== undefined) {
+        return `${selected.schedule.work_start_hour}h–${selected.schedule.work_end_hour}h`;
+      }
+    }
+    const startH = settings.work_start_hour ?? 7;
+    const endH = settings.work_end_hour ?? 17;
+    return `${startH}h–${endH}h padrão`;
+  }, [unitFilter, byUnit, settings.work_start_hour, settings.work_end_hour]);
+
   const sortedUnits = useMemo(() => {
     const arr = [...byUnit];
     if (viewMode === 'INSTALLED') {
@@ -717,6 +730,7 @@ export function EnergyMonitoringView({
             data-energy-mode="REAL"
             className={viewMode === 'REAL' ? 'active' : ''}
             onClick={() => setViewMode('REAL')}
+            title="Soma kWh real apenas enquanto cada equipamento permanece ligado (ONLINE)"
           >
             <IconActivity size={14} /> Consumo real (ligados)
           </button>
@@ -725,6 +739,7 @@ export function EnergyMonitoringView({
             data-energy-mode="INSTALLED"
             className={viewMode === 'INSTALLED' ? 'active' : ''}
             onClick={() => setViewMode('INSTALLED')}
+            title="Estima orçamento de energia considerando toda a frota cadastrada (mesmo desligados)"
           >
             <IconPower size={14} /> Projeção por frota (hora / dia / mês)
           </button>
@@ -921,7 +936,7 @@ export function EnergyMonitoringView({
               <InsightBanner $tone="warn">
                 <span>
                   <IconAlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  <strong>Oportunidade de economia:</strong> desligando estações ociosas fora do expediente ({settings.work_start_hour}h–{settings.work_end_hour}h), a rede pode economizar aproximadamente{' '}
+                  <strong>Oportunidade de economia:</strong> desligando estações ociosas fora do expediente ({activeScheduleLabel}), a rede pode economizar aproximadamente{' '}
                   <strong>{fmtBrl(real.estimated_monthly_savings_brl)}/mês</strong> ({fmtNum((real.after_hours_kwh * (days === 30 ? 1 : 30 / days)), 1)} kWh/mês).
                 </span>
                 <span style={{ fontSize: '0.71rem', opacity: 0.9 }}>

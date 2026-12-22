@@ -16,6 +16,8 @@ import {
   IconPlay,
   IconShieldCheck,
   IconClose,
+  IconChevronDown,
+  IconChevronRight,
 } from './Icons';
 
 const PageContainer = styled.div`
@@ -197,6 +199,241 @@ const KpiCell = styled.div`
     line-height: 1.1;
   }
 `;
+
+const AlertKpiBtn = styled.button`
+  padding: 14px 18px;
+  border: none;
+  border-right: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ $active, theme }) =>
+    $active ? 'rgba(45, 106, 79, 0.08)' : theme.colors.bgSurface};
+  box-shadow: ${({ $active, theme }) =>
+    $active ? `inset 0 -2px 0 ${theme.colors.brandPrimary}` : 'none'};
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
+  transition: background 140ms ease, box-shadow 140ms ease;
+
+  &:last-child {
+    border-right: none;
+  }
+
+  &:hover {
+    background: ${({ $active, theme }) =>
+      $active ? 'rgba(45, 106, 79, 0.11)' : theme.colors.bgSurfaceSubtle};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: -2px;
+  }
+
+  @media (max-width: 820px) {
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    &:nth-child(2n) {
+      border-right: none;
+    }
+
+    &:nth-last-child(-n + 2) {
+      border-bottom: none;
+    }
+  }
+
+  .k-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .k-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: ${({ $color }) => $color};
+  }
+
+  .k-val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+`;
+
+const SegmentedToggle = styled.div`
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  gap: 2px;
+
+  button {
+    height: 28px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-family: ${({ theme }) => theme.fonts.sans};
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease;
+
+    &[data-active='true'] {
+      background: ${({ theme }) => theme.colors.bgSurface};
+      color: ${({ theme }) => theme.colors.textPrimary};
+      box-shadow: 0 1px 2px rgba(20, 26, 22, 0.08);
+    }
+
+    &:hover:not([data-active='true']) {
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+  }
+`;
+
+const ActiveFilterStrip = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: ${({ theme }) => theme.colors.textSecondary};
+
+  .afs-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .afs-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .afs-clear {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+`;
+
+const ActiveChipBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  font-size: 0.71rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  }
+`;
+
+const AlertGroupSubList = styled.div`
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  padding: 10px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  .ag-row {
+    display: grid;
+    grid-template-columns: 90px minmax(0, 1fr) 120px 150px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    background: ${({ theme }) => theme.colors.bgSurface};
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    border-radius: ${({ theme }) => theme.radius.sm};
+    font-size: 0.76rem;
+
+    @media (max-width: 820px) {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+
+  .ag-msg {
+    font-weight: 500;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .ag-metric {
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    margin-top: 1px;
+  }
+
+  .ag-time {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    text-align: right;
+    white-space: nowrap;
+
+    @media (max-width: 820px) {
+      text-align: left;
+    }
+  }
+`;
+
+const METRIC_LABELS = {
+  CPU_USAGE_PCT: 'Uso de CPU',
+  CPU: 'Uso de CPU',
+  RAM_USAGE_PCT: 'Uso de RAM',
+  RAM: 'Uso de RAM',
+  DISK_USAGE_PCT: 'Uso de Disco',
+  DISK: 'Uso de Disco',
+  TEMPERATURE_C: 'Temperatura',
+  TEMP: 'Temperatura',
+  INACTIVITY_24H: 'Inatividade >24h',
+  OFFLINE: 'Offline',
+  OFFLINE_24H: 'Offline >24h',
+  SPOOLER_DOWN: 'Spooler parado',
+  PRINTER_TONER: 'Toner / Suprimento',
+  PRINTER_ERROR: 'Erro de impressora',
+  NETWORK_DEVICE: 'Ativo de rede',
+  HARDWARE_CHANGE: 'Alteração de hardware',
+  TELEMETRY: 'Telemetria',
+};
+
+function formatMetricLabel(metric) {
+  const raw = String(metric || '').trim().toUpperCase();
+  if (!raw) return 'Telemetria';
+  return METRIC_LABELS[raw] || raw.replace(/_/g, ' ');
+}
 
 const FilterBar = styled.div`
   display: flex;
@@ -570,6 +807,110 @@ const MiniBtn = styled.button`
   &:hover {
     background: ${({ theme }) => theme.colors.brandPrimarySubtle};
     border-color: rgba(45, 106, 79, 0.3);
+  }
+`;
+
+const AuditActionToolbar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurface};
+
+  .aat-info {
+    font-size: 0.76rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    strong {
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+  }
+
+  .aat-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+`;
+
+const NoiseInfoBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid rgba(100, 116, 139, 0.28);
+  background: rgba(248, 250, 252, 0.96);
+  color: #334155;
+  font-size: 0.76rem;
+
+  .nib-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+`;
+
+const ConfirmBackdrop = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(15, 23, 42, 0.4);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+`;
+
+const ConfirmModalCard = styled.div`
+  width: min(470px, 100%);
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.22);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  h3 {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  p {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.48;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .cm-note {
+    padding: 9px 11px;
+    border-radius: 7px;
+    border: 1px solid rgba(180, 83, 9, 0.26);
+    background: rgba(180, 83, 9, 0.08);
+    color: #92400e;
+    font-size: 0.74rem;
+    line-height: 1.42;
+  }
+
+  .cm-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
   }
 `;
 
@@ -1010,7 +1351,24 @@ export function MonitoringAuditView({
   const [alertSearch, setAlertSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [metricFilter, setMetricFilter] = useState('ALL');
   const [unitFilter, setUnitFilter] = useState('ALL');
+  const [alertsViewMode, setAlertsViewMode] = useState(() => {
+    try {
+      return window.localStorage.getItem('pulso_alerts_view_mode') || 'GROUPED';
+    } catch {
+      return 'GROUPED';
+    }
+  });
+  const [expandedAlertGroups, setExpandedAlertGroups] = useState({});
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pulso_alerts_view_mode', alertsViewMode);
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [alertsViewMode]);
 
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditTotal, setAuditTotal] = useState(0);
@@ -1038,9 +1396,15 @@ export function MonitoringAuditView({
   const [chainResult, setChainResult] = useState(null);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [exportToast, setExportToast] = useState('');
+  const [csvConfirmOpen, setCsvConfirmOpen] = useState(false);
+  const [hideAgentAuthNoise, setHideAgentAuthNoise] = useState(false);
   const [auditHostNotice, setAuditHostNotice] = useState('');
   const [unseenLiveAuditIds, setUnseenLiveAuditIds] = useState([]);
   const [recordingModalUuid, setRecordingModalUuid] = useState(null);
+
+  const AUDIT_CSV_CAP = 10000;
+  const effectiveAuditCount = Math.max(auditTotal, auditLogs.length);
+  const effectiveExportCount = Math.min(effectiveAuditCount, AUDIT_CSV_CAP);
 
   const auditReqSeqRef = useRef(0);
   const processedLiveAuditIdsRef = useRef(new Set());
@@ -1598,12 +1962,37 @@ export function MonitoringAuditView({
     return [...liveInactivity, ...normalizedNetAlerts, ...alerts];
   }, [allMachines, alerts, networkAlerts]);
 
+  const contextAlerts = useMemo(() => {
+    const q = alertSearch.trim().toLowerCase();
+    return combinedAlerts.filter((a) => {
+      if (unitFilter !== 'ALL') {
+        const machine = allMachines.find((m) => Number(m.id) === Number(a.machine_id));
+        const uid = a.unit_id || machine?.unit_id;
+        if (Number(uid) !== Number(unitFilter)) return false;
+      }
+      if (q) {
+        const hay = [
+          a.hostname,
+          a.unit_name,
+          a.message,
+          a.metric_name,
+          formatMetricLabel(a.metric_name),
+          a.status,
+        ]
+          .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
+          .join(' ');
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [combinedAlerts, unitFilter, alertSearch, allMachines]);
+
   const alertKpis = useMemo(() => {
     let open = 0;
     let critical = 0;
     let inactivity = 0;
     let resolved = 0;
-    for (const a of combinedAlerts) {
+    for (const a of contextAlerts) {
       if (a.status === 'RESOLVED') {
         resolved += 1;
       } else {
@@ -1612,34 +2001,105 @@ export function MonitoringAuditView({
         if (a.metric_name === 'INACTIVITY_24H') inactivity += 1;
       }
     }
-    return { open, critical, inactivity, resolved };
-  }, [combinedAlerts]);
+    return { open, critical, inactivity, resolved, total: contextAlerts.length };
+  }, [contextAlerts]);
 
   const filteredAlerts = useMemo(() => {
-    const q = alertSearch.trim().toLowerCase();
-    return combinedAlerts.filter((a) => {
+    return contextAlerts.filter((a) => {
       if (severityFilter !== 'ALL' && a.severity !== severityFilter) return false;
       if (statusFilter === 'OPEN' && a.status === 'RESOLVED') return false;
       if (statusFilter === 'RESOLVED' && a.status !== 'RESOLVED') return false;
-      if (unitFilter !== 'ALL') {
-        const machine = allMachines.find((m) => Number(m.id) === Number(a.machine_id));
-        const uid = a.unit_id || machine?.unit_id;
-        if (Number(uid) !== Number(unitFilter)) return false;
-      }
-      if (q) {
-        const hay = [a.hostname, a.unit_name, a.message, a.metric_name, a.status]
-          .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
-          .join(' ');
-        if (!hay.includes(q)) return false;
-      }
+      if (metricFilter === 'INACTIVITY_24H' && a.metric_name !== 'INACTIVITY_24H') return false;
       return true;
     });
-  }, [combinedAlerts, severityFilter, statusFilter, unitFilter, alertSearch, allMachines]);
+  }, [contextAlerts, severityFilter, statusFilter, metricFilter]);
+
+  const groupedAlerts = useMemo(() => {
+    const map = new Map();
+    for (const a of filteredAlerts) {
+      const key = a.machine_id
+        ? `m:${Number(a.machine_id)}`
+        : a.network_device_id
+          ? `nd:${Number(a.network_device_id)}`
+          : `h:${String(a.hostname || a.id)}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          machine_id: a.machine_id || null,
+          is_network_device: Boolean(a.is_network_device),
+          hostname: a.hostname || `PC #${a.machine_id}`,
+          unit_name: a.unit_name || '',
+          items: [],
+          openCount: 0,
+          criticalCount: 0,
+          latestAt: 0,
+          topSeverity: 'WARNING',
+          latestItem: a,
+        });
+      }
+      const g = map.get(key);
+      g.items.push(a);
+      const ts = Date.parse(a.triggered_at || a.created_at || '') || 0;
+      if (ts >= g.latestAt) {
+        g.latestAt = ts;
+        g.latestItem = a;
+      }
+      if (a.status !== 'RESOLVED') {
+        g.openCount += 1;
+        if (a.severity === 'CRITICAL') {
+          g.criticalCount += 1;
+          g.topSeverity = 'CRITICAL';
+        }
+      } else if (g.openCount === 0 && a.severity === 'CRITICAL') {
+        g.topSeverity = 'CRITICAL';
+      }
+    }
+    const groups = [...map.values()].map((g) => ({
+      ...g,
+      items: [...g.items].sort(
+        (x, y) =>
+          (Date.parse(y.triggered_at || y.created_at || '') || 0) -
+          (Date.parse(x.triggered_at || x.created_at || '') || 0)
+      ),
+    }));
+    return groups.sort((a, b) => {
+      if ((b.criticalCount > 0) !== (a.criticalCount > 0)) {
+        return b.criticalCount > 0 ? 1 : -1;
+      }
+      if ((b.openCount > 0) !== (a.openCount > 0)) {
+        return b.openCount > 0 ? 1 : -1;
+      }
+      return b.latestAt - a.latestAt;
+    });
+  }, [filteredAlerts]);
+
+  const hasAlertFilters =
+    Boolean(alertSearch.trim()) ||
+    severityFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    unitFilter !== 'ALL' ||
+    metricFilter !== 'ALL';
+
+  const handleClearAlertFilters = () => {
+    setAlertSearch('');
+    setSeverityFilter('ALL');
+    setStatusFilter('ALL');
+    setUnitFilter('ALL');
+    setMetricFilter('ALL');
+  };
+
+  const agentAuthFailedCount = useMemo(
+    () => auditLogs.filter((l) => l.action_type === 'AGENT_AUTH_FAILED').length,
+    [auditLogs]
+  );
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
     const targetMachineNum = auditMachineId !== 'ALL' ? Number(auditMachineId) : null;
     return auditLogs.filter((l) => {
+      if (hideAgentAuthNoise && auditCategory === 'ALL' && l.action_type === 'AGENT_AUTH_FAILED') {
+        return false;
+      }
       if (targetMachineNum && Number(l.machine_id) !== targetMachineNum) return false;
       const cls = classifyAuditAction(l.action_type);
       if (auditCategory !== 'ALL') {
@@ -1670,7 +2130,7 @@ export function MonitoringAuditView({
       }
       return true;
     });
-  }, [auditLogs, auditCategory, auditSearch, auditMachineId, machineIpMap]);
+  }, [auditLogs, auditCategory, auditSearch, auditMachineId, machineIpMap, hideAgentAuthNoise]);
 
   async function handleVerifyAuditChain() {
     if (!token || !isAdmin || chainVerifying) return;
@@ -1861,44 +2321,6 @@ export function MonitoringAuditView({
           </p>
         </div>
         <div style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          {activeTab === 'AUDIT' && isAdmin && (
-            <>
-              <ActionBtn
-                type="button"
-                data-audit-verify-chain-btn="true"
-                onClick={handleVerifyAuditChain}
-                disabled={chainVerifying}
-                title="Verificar integridade criptográfica HMAC-SHA-256 de toda a trilha de auditoria"
-              >
-                <IconShieldCheck size={14} />
-                <span>{chainVerifying ? 'Verificando...' : 'Verificar integridade'}</span>
-              </ActionBtn>
-              <ActionBtn
-                type="button"
-                data-audit-print-report-btn="true"
-                onClick={handlePrintForensicReport}
-                disabled={filteredAuditLogs.length === 0}
-                title="Gerar Relatório Forense imprimível (PDF) com selo de integridade"
-              >
-                <IconClipboardList size={14} />
-                <span>Relatório (PDF)</span>
-              </ActionBtn>
-              <ActionBtn
-                type="button"
-                data-audit-export-csv-btn="true"
-                onClick={handleExportAuditCsv}
-                disabled={auditTotal === 0 || exportingCsv}
-                title="Exportar CSV completo do servidor com selo SHA-256 (auditado)"
-              >
-                <IconDownload size={14} />
-                <span>
-                  {exportingCsv
-                    ? 'Exportando...'
-                    : `Exportar CSV (${Math.max(auditTotal, filteredAuditLogs.length)})`}
-                </span>
-              </ActionBtn>
-            </>
-          )}
           <ActionBtn
             type="button"
             onClick={() => {
@@ -1983,37 +2405,6 @@ export function MonitoringAuditView({
         />
       ) : activeTab === 'ALERTS' ? (
         <>
-          <KpiBand>
-            <KpiCell $color="#B45309">
-              <span className="k-label">
-                <span className="k-dot" />
-                Alertas ativos
-              </span>
-              <span className="k-val">{alertKpis.open}</span>
-            </KpiCell>
-            <KpiCell $color="#C81E1E">
-              <span className="k-label">
-                <span className="k-dot" />
-                Críticos abertos
-              </span>
-              <span className="k-val">{alertKpis.critical}</span>
-            </KpiCell>
-            <KpiCell $color="#B45309">
-              <span className="k-label">
-                <span className="k-dot" />
-                Inatividade &gt;24h
-              </span>
-              <span className="k-val">{alertKpis.inactivity}</span>
-            </KpiCell>
-            <KpiCell $color="#2D6A4F">
-              <span className="k-label">
-                <span className="k-dot" />
-                Resolvidos
-              </span>
-              <span className="k-val">{alertKpis.resolved}</span>
-            </KpiCell>
-          </KpiBand>
-
           <FilterBar>
             <div className="search-box">
               <span className="search-ico">
@@ -2060,7 +2451,198 @@ export function MonitoringAuditView({
                 </option>
               ))}
             </select>
+
+            <SegmentedToggle role="group" aria-label="Modo de visualização dos alertas">
+              <button
+                type="button"
+                data-active={alertsViewMode === 'GROUPED'}
+                onClick={() => setAlertsViewMode('GROUPED')}
+              >
+                Agrupados
+              </button>
+              <button
+                type="button"
+                data-active={alertsViewMode === 'LIST'}
+                onClick={() => setAlertsViewMode('LIST')}
+              >
+                Lista
+              </button>
+            </SegmentedToggle>
           </FilterBar>
+
+          {hasAlertFilters && (
+            <ActiveFilterStrip aria-label="Filtros ativos de alertas">
+              <div className="afs-left">
+                {unitFilter !== 'ALL' && (
+                  <ActiveChipBtn
+                    type="button"
+                    onClick={() => setUnitFilter('ALL')}
+                    title="Remover filtro de unidade"
+                  >
+                    <span>
+                      Unidade:{' '}
+                      {fixTextEncoding(
+                        units.find((u) => String(u.id) === String(unitFilter))?.name || unitFilter
+                      )}
+                    </span>
+                    <IconClose size={11} />
+                  </ActiveChipBtn>
+                )}
+                {severityFilter !== 'ALL' && (
+                  <ActiveChipBtn
+                    type="button"
+                    onClick={() => setSeverityFilter('ALL')}
+                    title="Remover filtro de severidade"
+                  >
+                    <span>Severidade: {severityFilter === 'CRITICAL' ? 'Crítico' : 'Atenção'}</span>
+                    <IconClose size={11} />
+                  </ActiveChipBtn>
+                )}
+                {statusFilter !== 'ALL' && (
+                  <ActiveChipBtn
+                    type="button"
+                    onClick={() => setStatusFilter('ALL')}
+                    title="Remover filtro de situação"
+                  >
+                    <span>Situação: {statusFilter === 'OPEN' ? 'Abertos' : 'Resolvidos'}</span>
+                    <IconClose size={11} />
+                  </ActiveChipBtn>
+                )}
+                {metricFilter !== 'ALL' && (
+                  <ActiveChipBtn
+                    type="button"
+                    onClick={() => setMetricFilter('ALL')}
+                    title="Remover filtro de métrica"
+                  >
+                    <span>Métrica: {formatMetricLabel(metricFilter)}</span>
+                    <IconClose size={11} />
+                  </ActiveChipBtn>
+                )}
+                {alertSearch.trim() && (
+                  <ActiveChipBtn
+                    type="button"
+                    onClick={() => setAlertSearch('')}
+                    title="Limpar busca"
+                  >
+                    <span>Busca: “{alertSearch.trim()}”</span>
+                    <IconClose size={11} />
+                  </ActiveChipBtn>
+                )}
+              </div>
+              <div className="afs-right">
+                <span>
+                  Exibindo <strong>{filteredAlerts.length}</strong>{' '}
+                  {filteredAlerts.length === 1 ? 'alerta' : 'alertas'} em{' '}
+                  <strong>{groupedAlerts.length}</strong>{' '}
+                  {groupedAlerts.length === 1 ? 'estação' : 'estações'}
+                </span>
+                <button type="button" className="afs-clear" onClick={handleClearAlertFilters}>
+                  Limpar filtros
+                </button>
+              </div>
+            </ActiveFilterStrip>
+          )}
+
+          <KpiBand aria-label="Resumo operacional de alertas">
+            <AlertKpiBtn
+              type="button"
+              $color="#B45309"
+              $active={
+                statusFilter === 'OPEN' &&
+                severityFilter === 'ALL' &&
+                metricFilter === 'ALL'
+              }
+              onClick={() => {
+                if (
+                  statusFilter === 'OPEN' &&
+                  severityFilter === 'ALL' &&
+                  metricFilter === 'ALL'
+                ) {
+                  setStatusFilter('ALL');
+                } else {
+                  setStatusFilter('OPEN');
+                  setSeverityFilter('ALL');
+                  setMetricFilter('ALL');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Alertas ativos
+              </span>
+              <span className="k-val">{alertKpis.open}</span>
+            </AlertKpiBtn>
+            <AlertKpiBtn
+              type="button"
+              $color="#C81E1E"
+              $active={
+                statusFilter === 'OPEN' &&
+                severityFilter === 'CRITICAL' &&
+                metricFilter === 'ALL'
+              }
+              onClick={() => {
+                if (
+                  statusFilter === 'OPEN' &&
+                  severityFilter === 'CRITICAL' &&
+                  metricFilter === 'ALL'
+                ) {
+                  setStatusFilter('ALL');
+                  setSeverityFilter('ALL');
+                } else {
+                  setStatusFilter('OPEN');
+                  setSeverityFilter('CRITICAL');
+                  setMetricFilter('ALL');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Críticos abertos
+              </span>
+              <span className="k-val">{alertKpis.critical}</span>
+            </AlertKpiBtn>
+            <AlertKpiBtn
+              type="button"
+              $color="#B45309"
+              $active={metricFilter === 'INACTIVITY_24H'}
+              onClick={() => {
+                if (metricFilter === 'INACTIVITY_24H') {
+                  setMetricFilter('ALL');
+                  setStatusFilter('ALL');
+                } else {
+                  setStatusFilter('OPEN');
+                  setSeverityFilter('ALL');
+                  setMetricFilter('INACTIVITY_24H');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Inatividade &gt;24h
+              </span>
+              <span className="k-val">{alertKpis.inactivity}</span>
+            </AlertKpiBtn>
+            <AlertKpiBtn
+              type="button"
+              $color="#2D6A4F"
+              $active={statusFilter === 'RESOLVED'}
+              onClick={() => {
+                if (statusFilter === 'RESOLVED') {
+                  setStatusFilter('ALL');
+                } else {
+                  setStatusFilter('RESOLVED');
+                  setSeverityFilter('ALL');
+                  setMetricFilter('ALL');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Resolvidos
+              </span>
+              <span className="k-val">{alertKpis.resolved}</span>
+            </AlertKpiBtn>
+          </KpiBand>
 
           <TableCard>
             <TableScroller>
@@ -2068,6 +2650,171 @@ export function MonitoringAuditView({
                 <EmptyBox>
                   Nenhum alerta encontrado para os filtros selecionados.
                 </EmptyBox>
+              ) : alertsViewMode === 'GROUPED' ? (
+                <StyledTable>
+                  <thead>
+                    <tr>
+                      <th>Severidade</th>
+                      <th>Estação</th>
+                      <th>Ocorrência mais recente</th>
+                      <th>Situação</th>
+                      <th>Registro</th>
+                      <th>Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupedAlerts.map((group) => {
+                      const isCrit = group.topSeverity === 'CRITICAL';
+                      const isAllResolved = group.openCount === 0;
+                      const latest = group.latestItem;
+                      const isExpanded = Boolean(expandedAlertGroups[group.key]);
+                      const hasMany = group.items.length > 1;
+                      const toggleGroup = () =>
+                        setExpandedAlertGroups((prev) => ({
+                          ...prev,
+                          [group.key]: !prev[group.key],
+                        }));
+                      return (
+                        <React.Fragment key={group.key}>
+                          <tr
+                            data-alert-group-row={group.key}
+                            style={{ cursor: hasMany ? 'pointer' : 'default' }}
+                            onClick={hasMany ? toggleGroup : undefined}
+                          >
+                            <td>
+                              <Pill
+                                $bg={isCrit ? 'rgba(200,30,30,0.10)' : 'rgba(180,83,9,0.11)'}
+                                $color={isCrit ? '#C81E1E' : '#B45309'}
+                              >
+                                {isCrit ? 'Crítico' : 'Atenção'}
+                              </Pill>
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 700 }}>
+                                {fixTextEncoding(group.hostname)}
+                              </div>
+                              <div className="sub">{fixTextEncoding(group.unit_name || '—')}</div>
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 500 }}>
+                                {fixTextEncoding(latest.message)}
+                              </div>
+                              <div className="sub" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span>{formatMetricLabel(latest.metric_name)}</span>
+                                {latest.external_ticket_id && (
+                                  <span>· Chamado #{latest.external_ticket_id}</span>
+                                )}
+                                {hasMany && (
+                                  <Pill
+                                    $bg="rgba(30, 36, 32, 0.07)"
+                                    $color="#334155"
+                                    style={{ fontSize: '0.67rem', padding: '1px 6px' }}
+                                  >
+                                    +{group.items.length - 1}{' '}
+                                    {group.items.length - 1 === 1 ? 'ocorrência' : 'ocorrências'}
+                                  </Pill>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <Pill
+                                $bg={isAllResolved ? 'rgba(45,106,79,0.10)' : 'rgba(180,83,9,0.11)'}
+                                $color={isAllResolved ? '#2D6A4F' : '#B45309'}
+                              >
+                                {isAllResolved
+                                  ? 'Resolvido'
+                                  : group.openCount > 1
+                                    ? `${group.openCount} abertos`
+                                    : latest.metric_name === 'INACTIVITY_24H'
+                                      ? 'Inativo >24h'
+                                      : latest.status || 'Aberto'}
+                              </Pill>
+                            </td>
+                            <td className="mono">
+                              {formatDateTime(latest.triggered_at || latest.created_at)}
+                            </td>
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                {hasMany && (
+                                  <MiniBtn
+                                    type="button"
+                                    onClick={toggleGroup}
+                                    title={isExpanded ? 'Recolher ocorrências' : 'Expandir todas as ocorrências desta estação'}
+                                  >
+                                    {isExpanded ? (
+                                      <IconChevronDown size={12} />
+                                    ) : (
+                                      <IconChevronRight size={12} />
+                                    )}
+                                    <span>Detalhes ({group.items.length})</span>
+                                  </MiniBtn>
+                                )}
+                                {group.machine_id ? (
+                                  <MiniBtn
+                                    type="button"
+                                    onClick={() => openAlertInMap(latest)}
+                                    title="Abrir estação afetada no mapa"
+                                  >
+                                    <IconMapPin size={12} />
+                                    <span>Abrir no mapa</span>
+                                  </MiniBtn>
+                                ) : !hasMany ? (
+                                  '—'
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                          {hasMany && isExpanded && (
+                            <tr data-alert-group-expanded="true">
+                              <td colSpan={6} style={{ padding: 0 }}>
+                                <AlertGroupSubList>
+                                  {group.items.map((al) => {
+                                    const itemCrit = al.severity === 'CRITICAL';
+                                    const itemRes = al.status === 'RESOLVED';
+                                    return (
+                                      <div key={al.id || al.incident_key} className="ag-row">
+                                        <div>
+                                          <Pill
+                                            $bg={itemCrit ? 'rgba(200,30,30,0.10)' : 'rgba(180,83,9,0.11)'}
+                                            $color={itemCrit ? '#C81E1E' : '#B45309'}
+                                          >
+                                            {itemCrit ? 'Crítico' : 'Atenção'}
+                                          </Pill>
+                                        </div>
+                                        <div>
+                                          <div className="ag-msg">{fixTextEncoding(al.message)}</div>
+                                          <div className="ag-metric">
+                                            {formatMetricLabel(al.metric_name)}
+                                            {al.external_ticket_id ? ` · Chamado #${al.external_ticket_id}` : ''}
+                                          </div>
+                                        </div>
+                                        <div>
+                                          <Pill
+                                            $bg={itemRes ? 'rgba(45,106,79,0.10)' : 'rgba(180,83,9,0.11)'}
+                                            $color={itemRes ? '#2D6A4F' : '#B45309'}
+                                          >
+                                            {itemRes
+                                              ? 'Resolvido'
+                                              : al.metric_name === 'INACTIVITY_24H'
+                                                ? 'Inativo >24h'
+                                                : al.status || 'Aberto'}
+                                          </Pill>
+                                        </div>
+                                        <div className="ag-time">
+                                          {formatDateTime(al.triggered_at || al.created_at)}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </AlertGroupSubList>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </StyledTable>
               ) : (
                 <StyledTable>
                   <thead>
@@ -2102,8 +2849,8 @@ export function MonitoringAuditView({
                           </td>
                           <td>
                             <div style={{ fontWeight: 500 }}>{fixTextEncoding(al.message)}</div>
-                            <div className="sub mono">
-                              {al.metric_name || 'TELEMETRY'}
+                            <div className="sub">
+                              {formatMetricLabel(al.metric_name)}
                               {al.external_ticket_id ? ` · Chamado #${al.external_ticket_id}` : ''}
                             </div>
                           </td>
@@ -2145,6 +2892,56 @@ export function MonitoringAuditView({
         </>
       ) : (
         <>
+          {isAdmin && (
+            <AuditActionToolbar>
+              <span className="aat-info">
+                Trilha imutável (HMAC-SHA-256) ·{' '}
+                <strong>{effectiveAuditCount.toLocaleString('pt-BR')}</strong> registro(s) no filtro atual
+                {auditTotal > AUDIT_CSV_CAP ? ` (CSV limitado aos ${AUDIT_CSV_CAP.toLocaleString('pt-BR')} mais recentes)` : ''}
+              </span>
+              <div className="aat-btns">
+                <ActionBtn
+                  type="button"
+                  data-audit-verify-chain-btn="true"
+                  onClick={handleVerifyAuditChain}
+                  disabled={chainVerifying}
+                  title="Verificar integridade criptográfica HMAC-SHA-256 de toda a trilha de auditoria"
+                >
+                  <IconShieldCheck size={14} />
+                  <span>{chainVerifying ? 'Verificando...' : 'Verificar integridade'}</span>
+                </ActionBtn>
+                <ActionBtn
+                  type="button"
+                  data-audit-print-report-btn="true"
+                  onClick={handlePrintForensicReport}
+                  disabled={filteredAuditLogs.length === 0}
+                  title="Gerar Relatório Forense imprimível (PDF) com selo de integridade"
+                >
+                  <IconClipboardList size={14} />
+                  <span>Relatório (PDF)</span>
+                </ActionBtn>
+                <ActionBtn
+                  type="button"
+                  data-audit-export-csv-btn="true"
+                  onClick={() => setCsvConfirmOpen(true)}
+                  disabled={effectiveExportCount === 0 || exportingCsv}
+                  title={
+                    auditTotal > AUDIT_CSV_CAP
+                      ? `Exportar os ${AUDIT_CSV_CAP.toLocaleString('pt-BR')} registros mais recentes (limite do servidor) com selo SHA-256`
+                      : 'Exportar CSV do servidor com selo SHA-256 (auditado)'
+                  }
+                >
+                  <IconDownload size={14} />
+                  <span>
+                    {exportingCsv
+                      ? 'Exportando...'
+                      : `Exportar CSV (${effectiveExportCount.toLocaleString('pt-BR')})`}
+                  </span>
+                </ActionBtn>
+              </div>
+            </AuditActionToolbar>
+          )}
+
           <FilterBar>
             <div className="search-box">
               <span className="search-ico">
@@ -2269,7 +3066,10 @@ export function MonitoringAuditView({
                     type="button"
                     data-audit-category={cat.key}
                     $active={auditCategory === cat.key}
-                    onClick={() => setAuditCategory(cat.key)}
+                    onClick={() => {
+                      if (cat.key === 'SECURITY') setHideAgentAuthNoise(false);
+                      setAuditCategory(cat.key);
+                    }}
                   >
                     <span>{cat.label}</span>
                     {countVal !== null && <CatCount> ({countVal})</CatCount>}
@@ -2391,6 +3191,31 @@ export function MonitoringAuditView({
               {auditError}
             </div>
           )}
+
+          {auditCategory === 'ALL' &&
+            auditLogs.length > 0 &&
+            (agentAuthFailedCount >= 10 || agentAuthFailedCount * 2 >= auditLogs.length) && (
+              <NoiseInfoBar role="status">
+                <span>
+                  <strong>{agentAuthFailedCount}</strong> de {auditLogs.length} registros carregados
+                  são falhas de autenticação de agente (<code>AGENT_AUTH_FAILED</code>).
+                </span>
+                <div className="nib-actions">
+                  <MiniBtn
+                    type="button"
+                    onClick={() => setHideAgentAuthNoise((prev) => !prev)}
+                  >
+                    {hideAgentAuthNoise ? 'Mostrar falhas de agente' : 'Ocultar nesta página'}
+                  </MiniBtn>
+                  <MiniBtn type="button" onClick={() => setAuditCategory('TASKS')}>
+                    Ver Tarefas
+                  </MiniBtn>
+                  <MiniBtn type="button" onClick={() => setAuditCategory('USERS')}>
+                    Ver Usuários
+                  </MiniBtn>
+                </div>
+              </NoiseInfoBar>
+            )}
 
           <TableCard>
             <TableScroller>
@@ -2592,6 +3417,47 @@ export function MonitoringAuditView({
             )}
           </TableCard>
         </>
+      )}
+
+      {csvConfirmOpen && (
+        <ConfirmBackdrop onClick={() => !exportingCsv && setCsvConfirmOpen(false)}>
+          <ConfirmModalCard onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <h3>Confirmar exportação forense (CSV)</h3>
+            <p>
+              Você está prestes a exportar{' '}
+              <strong>{effectiveExportCount.toLocaleString('pt-BR')} registro(s)</strong>
+              {auditTotal > AUDIT_CSV_CAP
+                ? ` (de ${auditTotal.toLocaleString('pt-BR')} no total — o servidor limita o CSV aos ${AUDIT_CSV_CAP.toLocaleString('pt-BR')} eventos mais recentes).`
+                : ' da trilha de auditoria filtrada.'}
+            </p>
+            <div className="cm-note">
+              <strong>Aviso LGPD &amp; Auditoria:</strong> o arquivo contém endereços IP (LAN/WAN),
+              identificadores de estação e e-mails de operadores. Esta exportação será selada com
+              SHA-256 e registrada automaticamente na própria trilha de auditoria.
+            </div>
+            <div className="cm-foot">
+              <ActionBtn
+                type="button"
+                disabled={exportingCsv}
+                onClick={() => setCsvConfirmOpen(false)}
+              >
+                Cancelar
+              </ActionBtn>
+              <ActionBtn
+                type="button"
+                style={{ background: '#2D6A4F', borderColor: '#2D6A4F', color: '#FFFFFF' }}
+                disabled={exportingCsv}
+                onClick={async () => {
+                  setCsvConfirmOpen(false);
+                  await handleExportAuditCsv();
+                }}
+              >
+                <IconDownload size={14} />
+                <span>Confirmar e baixar CSV</span>
+              </ActionBtn>
+            </div>
+          </ConfirmModalCard>
+        </ConfirmBackdrop>
       )}
 
       {isAdmin && recordingModalUuid && (

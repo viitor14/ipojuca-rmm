@@ -745,14 +745,30 @@ const HairlineV = styled.span`
   }
 `;
 
-const UserMenuChip = styled.div`
+const UserMenuWrap = styled.div`
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+`;
+
+const UserMenuChip = styled.button`
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 4px 3px 5px;
+  padding: 3px 8px 3px 4px;
   border-radius: ${({ theme }) => theme.radius.sm};
-  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
-  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  border: 1px solid
+    ${({ $open, theme }) =>
+      $open ? theme.colors.brandPrimary : theme.colors.borderSubtle};
+  background: ${({ $open, theme }) =>
+    $open ? theme.colors.bgSurface : theme.colors.bgSurfaceSubtle};
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceHover};
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+  }
 
   .u-avatar {
     width: 26px;
@@ -766,13 +782,14 @@ const UserMenuChip = styled.div`
     align-items: center;
     justify-content: center;
     letter-spacing: -0.02em;
+    flex-shrink: 0;
   }
 
   .u-meta {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     line-height: 1.15;
-    padding-right: 4px;
   }
 
   .u-name {
@@ -791,13 +808,283 @@ const UserMenuChip = styled.div`
     color: ${({ theme }) => theme.colors.textSecondary};
   }
 
+  .u-caret {
+    color: ${({ theme }) => theme.colors.textMuted};
+    display: inline-flex;
+    transition: transform 140ms ease;
+    transform: ${({ $open }) => ($open ? 'rotate(180deg)' : 'rotate(0deg)')};
+  }
+
   @media (max-width: 1260px) {
     gap: 4px;
-    padding: 3px;
+    padding: 3px 5px 3px 3px;
 
     .u-meta {
       display: none;
     }
+  }
+`;
+
+const UserDropdown = styled.div`
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 100;
+  min-width: 236px;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  border-radius: 10px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  .ud-head {
+    padding: 8px 10px 10px;
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    margin-bottom: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ud-name {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .ud-email {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    word-break: break-all;
+  }
+
+  .ud-role {
+    display: inline-flex;
+    width: fit-content;
+    margin-top: 3px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.65rem;
+    font-weight: 700;
+    background: rgba(45, 106, 79, 0.1);
+    color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+
+  .ud-sep {
+    height: 1px;
+    background: ${({ theme }) => theme.colors.borderSubtle};
+    margin: 4px 2px;
+  }
+`;
+
+const UserDropdownItem = styled.button`
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: ${({ $danger, theme }) =>
+    $danger ? theme.colors.status.CRITICAL : theme.colors.textPrimary};
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: ${({ $danger, theme }) =>
+      $danger ? 'rgba(200, 30, 30, 0.08)' : theme.colors.bgSurfaceSubtle};
+  }
+`;
+
+const QuickSearchTrigger = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 9px 0 10px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  color: ${({ theme }) => theme.colors.textSecondary};
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  kbd {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.64rem;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+
+  @media (max-width: 1360px) {
+    kbd {
+      display: none;
+    }
+  }
+`;
+
+const QuickSearchBackdrop = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 11vh 16px 24px;
+  pointer-events: auto;
+`;
+
+const QuickSearchCard = styled.div`
+  width: min(560px, 100%);
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  border-radius: 12px;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.24);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  .qs-input-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    color: ${({ theme }) => theme.colors.textMuted};
+
+    input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 0.9rem;
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+
+    kbd {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-size: 0.66rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+      background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+      color: ${({ theme }) => theme.colors.textSecondary};
+    }
+  }
+
+  .qs-list {
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .qs-empty {
+    padding: 26px 16px;
+    text-align: center;
+    font-size: 0.8rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .qs-foot {
+    padding: 8px 14px;
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+`;
+
+const QuickSearchResultBtn = styled.button`
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 7px;
+  background: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimarySubtle : 'transparent'};
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  }
+
+  .qr-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .qr-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: ${({ $dot }) => $dot || '#2D6A4F'};
+  }
+
+  .qr-copy {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .qr-title {
+    font-size: 0.81rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .qr-sub {
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .qr-right {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 `;
 
@@ -1943,7 +2230,12 @@ export default function App() {
 function DashboardApp() {
   const [auth, setAuth] = useState({ token: null, user: null, checking: true });
   const [sessionNotice, setSessionNotice] = useState('');
-  const [updateAllConfirm, setUpdateAllConfirm] = useState({ open: false, busy: false, resultMsg: '' });
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [quickSearchQuery, setQuickSearchQuery] = useState('');
+  const [quickSearchIndex, setQuickSearchIndex] = useState(0);
+  const userMenuRef = useRef(null);
+  const quickSearchInputRef = useRef(null);
   const [units, setUnits] = useState([]);
   const [selectedUnitId, setSelectedUnitId] = useState(1);
   const [allMachines, setAllMachines] = useState([]);
@@ -2008,6 +2300,7 @@ function DashboardApp() {
   const [softwareSyncNonce, setSoftwareSyncNonce] = useState(0);
   const [hardwareSyncNonce, setHardwareSyncNonce] = useState(0);
   const [inventoryInitialTab, setInventoryInitialTab] = useState(null);
+  const [inventoryFilterRequest, setInventoryFilterRequest] = useState(null);
   const [hardwareChangeToast, setHardwareChangeToast] = useState(null);
   const [hardwareChangesSnapshot, setHardwareChangesSnapshot] = useState({ latestId: 0, ids: [] });
   const [healthThresholds, setHealthThresholds] = useState(null);
@@ -2915,23 +3208,10 @@ function DashboardApp() {
     return res;
   }
 
-  async function handleConfirmUpdateAllAgents() {
-    setUpdateAllConfirm((prev) => ({ ...prev, busy: true, resultMsg: '' }));
-    try {
-      const res = await rmmApi.updateAllAgents(auth.token);
-      await loadAllData(auth.token, selectedUnitId, selectedMachineId);
-      setUpdateAllConfirm({
-        open: true,
-        busy: false,
-        resultMsg: res.message || 'Ordem de atualização enviada para todas as máquinas.',
-      });
-    } catch (err) {
-      setUpdateAllConfirm({
-        open: true,
-        busy: false,
-        resultMsg: `Falha ao enviar atualização: ${err.message}`,
-      });
-    }
+  async function handleRunUpdateAllAgents() {
+    const res = await rmmApi.updateAllAgents(auth.token);
+    await loadAllData(auth.token, selectedUnitId, selectedMachineId);
+    return res;
   }
 
   async function handleSendMessage(machineId, text) {
@@ -3037,6 +3317,16 @@ function DashboardApp() {
     setActiveModule('MAP');
   }
 
+  function handleOpenInventoryFromOverview({ unit, status = 'ALL', tab = 'EQUIPMENT' } = {}) {
+    setInventoryFilterRequest({
+      unitId: unit?.id ? String(unit.id) : 'ALL',
+      status: status || 'ALL',
+      tab: tab || 'EQUIPMENT',
+      nonce: Date.now(),
+    });
+    setActiveModule('INVENTORY');
+  }
+
   function handleOpenUnitChatFromOverview(unit, machine) {
     if (!unit || !machine) return;
     setSelectedUnitId(Number(unit.id));
@@ -3100,11 +3390,155 @@ function DashboardApp() {
     setCameraMode('ISO');
   }, []);
 
+  const isMapFocusMode = activeModule === 'MAP' && Boolean(selectedMachine) && drawerOpen;
+
+  const handleExitFocusMode = useCallback(() => {
+    setDrawerOpen(false);
+    setSelectedMachineId(null);
+    if (cameraModeRef.current !== 'FIRST_PERSON') {
+      setSelectedSectorId(null);
+      setCameraMode('ISO');
+    }
+  }, []);
+
   const handleUserOrbit = useCallback(() => {
     if (cameraModeRef.current !== 'FREE' && cameraModeRef.current !== 'FIRST_PERSON') {
       setCameraMode('FREE');
     }
   }, []);
+
+  // Atalho global Ctrl+K / Cmd+K para busca rápida de estações e ativos de rede
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (!auth.token) return;
+        e.preventDefault();
+        setUserMenuOpen(false);
+        setQuickSearchOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (quickSearchOpen) {
+          e.preventDefault();
+          setQuickSearchOpen(false);
+        } else if (userMenuOpen) {
+          setUserMenuOpen(false);
+        } else if (
+          isMapFocusMode &&
+          cameraModeRef.current !== 'FIRST_PERSON' &&
+          !managerModal?.isOpen
+        ) {
+          const tag = (document.activeElement?.tagName || '').toUpperCase();
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+            e.preventDefault();
+            handleExitFocusMode();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [auth.token, quickSearchOpen, userMenuOpen, isMapFocusMode, managerModal?.isOpen, handleExitFocusMode]);
+
+  useEffect(() => {
+    if (!quickSearchOpen) return;
+    setQuickSearchIndex(0);
+    const id = requestAnimationFrame(() => quickSearchInputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [quickSearchOpen]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return undefined;
+    const onDocClick = (e) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [userMenuOpen]);
+
+  const quickSearchResults = useMemo(() => {
+    if (!quickSearchOpen) return [];
+    const q = quickSearchQuery.trim().toLowerCase();
+    const machineItems = (allMachines || [])
+      .filter((m) => !Number(m.is_revoked))
+      .filter((m) => {
+        if (!q) return true;
+        return [
+          m.hostname,
+          m.logged_user,
+          m.logged_user_display,
+          m.ip_address,
+          m.mac_address,
+          m.serial_number,
+          m.unit_name,
+          m.sector_name,
+        ]
+          .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
+          .join(' ')
+          .includes(q);
+      })
+      .slice(0, 8)
+      .map((m) => ({
+        kind: 'MACHINE',
+        key: `m-${m.id}`,
+        title: m.hostname,
+        subtitle: [
+          m.logged_user ? m.logged_user : null,
+          fixTextEncoding(m.unit_name || ''),
+          fixTextEncoding(m.sector_name || ''),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        right: m.ip_address || '—',
+        dot:
+          m.health_status === 'CRITICAL'
+            ? '#C81E1E'
+            : m.health_status === 'WARNING'
+              ? '#B45309'
+              : m.health_status === 'OFFLINE'
+                ? '#94A3B8'
+                : '#2D6A4F',
+        machine: m,
+      }));
+
+    const netItems = (networkDevices || [])
+      .filter((d) => {
+        if (!q) return false;
+        return [d.name, d.ip_address, d.hostname, d.model, d.vendor, d.unit_name]
+          .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
+          .join(' ')
+          .includes(q);
+      })
+      .slice(0, 4)
+      .map((d) => ({
+        kind: 'NETDEV',
+        key: `n-${d.id}`,
+        title: d.name,
+        subtitle: [d.device_type === 'PRINTER' ? 'Impressora' : 'Ativo de Rede', fixTextEncoding(d.unit_name || '')]
+          .filter(Boolean)
+          .join(' · '),
+        right: d.ip_address || d.hostname || '—',
+        dot: d.health_status === 'OFFLINE' ? '#C81E1E' : d.health_status === 'WARNING' ? '#B45309' : '#2D6A4F',
+        device: d,
+      }));
+
+    return [...machineItems, ...netItems].slice(0, 12);
+  }, [quickSearchOpen, quickSearchQuery, allMachines, networkDevices]);
+
+  function handleSelectQuickResult(item) {
+    if (!item) return;
+    setQuickSearchOpen(false);
+    setQuickSearchQuery('');
+    if (item.kind === 'MACHINE' && item.machine) {
+      handleOpenMachineInMap(item.machine);
+    } else if (item.kind === 'NETDEV' && item.device) {
+      const u = units.find((x) => Number(x.id) === Number(item.device.unit_id));
+      if (u) handleOpenUnitFromOverview(u);
+      setSelectedNetworkDeviceId(item.device.id);
+    }
+  }
 
   // Tecla Esc sai da 1ª Pessoa e retorna suavemente à visão geral isométrica
   useEffect(() => {
@@ -3113,13 +3547,13 @@ function DashboardApp() {
       if (e.key !== 'Escape') return;
       const tag = (document.activeElement?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (managerModal.open || updateAllConfirm.open) return;
+      if (managerModal.open || quickSearchOpen) return;
       e.preventDefault();
       handleExitToOverview();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModule, cameraMode, managerModal.open, updateAllConfirm.open, handleExitToOverview]);
+  }, [activeModule, cameraMode, managerModal.open, quickSearchOpen, handleExitToOverview]);
 
   async function handleDeleteMachine(machineId, { permanent = false } = {}) {
     await rmmApi.deleteMachine(auth.token, machineId, { permanent });
@@ -3308,10 +3742,22 @@ function DashboardApp() {
                 <StatusDot
                   className="brand-dot-inline"
                   $color={socketConnected ? theme.colors.status.NORMAL : theme.colors.status.WARNING}
-                  title={socketConnected ? 'Tempo real ativo' : 'Reconectando'}
+                  title={
+                    socketConnected
+                      ? 'Conexão em tempo real ativa (WebSocket)'
+                      : 'Reconectando ao servidor em tempo real...'
+                  }
+                  aria-label={socketConnected ? 'Tempo real ativo' : 'Reconectando'}
                 />
               </span>
-              <span className="brand-status">
+              <span
+                className="brand-status"
+                title={
+                  socketConnected
+                    ? 'Eventos e telemetria sendo atualizados ao vivo'
+                    : 'Tentando restabelecer conexão ao vivo'
+                }
+              >
                 <StatusDot $color={socketConnected ? theme.colors.status.NORMAL : theme.colors.status.WARNING} />
                 <span>{socketConnected ? 'Tempo real ativo' : 'Reconectando'}</span>
               </span>
@@ -3444,47 +3890,105 @@ function DashboardApp() {
           )}
 
           <TopRightCluster>
-            {auth.user?.role !== 'DEMO' && (
-              <SubtleIconBtn
-                type="button"
-                onClick={handleDownloadAgent}
-                title="Baixar instalador autenticado do Agente Windows (.exe)"
-              >
-                <IconDownload size={14} />
-                <span className="hide-compact">Agente</span>
-              </SubtleIconBtn>
-            )}
-
-            {auth.user?.role === 'ADMIN_N2' && (
-              <SubtleIconBtn
-                type="button"
-                $accent
-                onClick={() => setUpdateAllConfirm({ open: true, busy: false, resultMsg: '' })}
-                title="Enviar atualização silenciosa (OTA) para todas as máquinas"
-              >
-                <IconUploadCloud size={14} />
-                <span className="hide-compact">Atualizar todos</span>
-              </SubtleIconBtn>
-            )}
+            <QuickSearchTrigger
+              type="button"
+              data-global-search-trigger="true"
+              onClick={() => {
+                setUserMenuOpen(false);
+                setQuickSearchOpen(true);
+              }}
+              title="Buscar estação, usuário, IP, MAC ou impressora (Ctrl+K)"
+              aria-label="Buscar equipamento (Ctrl+K)"
+            >
+              <IconSearch size={13} />
+              <span className="hide-compact">Buscar...</span>
+              <kbd>Ctrl K</kbd>
+            </QuickSearchTrigger>
 
             <HairlineV aria-hidden="true" />
 
-            <UserMenuChip title={auth.user.email}>
-              <span className="u-avatar">{getInitials(auth.user.name)}</span>
-              <div className="u-meta">
-                <span className="u-name">{formatOperatorName(auth.user.name)}</span>
-                <span className="u-role">{ROLE_DISPLAY[auth.user.role] || auth.user.role}</span>
-              </div>
-              <RailIconBtn
+            <UserMenuWrap ref={userMenuRef}>
+              <UserMenuChip
                 type="button"
-                $danger
-                onClick={() => handleLogout('')}
-                title="Encerrar sessão"
-                aria-label="Encerrar sessão"
+                $open={userMenuOpen}
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                data-user-menu-trigger="true"
+                title={`${auth.user.name} (${auth.user.email})`}
+                onClick={() => setUserMenuOpen((prev) => !prev)}
               >
-                <IconLogout size={14} />
-              </RailIconBtn>
-            </UserMenuChip>
+                <span className="u-avatar">{getInitials(auth.user.name)}</span>
+                <div className="u-meta">
+                  <span className="u-name">{formatOperatorName(auth.user.name)}</span>
+                  <span className="u-role">{ROLE_DISPLAY[auth.user.role] || auth.user.role}</span>
+                </div>
+                <span className="u-caret">
+                  <IconChevronDown size={13} />
+                </span>
+              </UserMenuChip>
+
+              {userMenuOpen && (
+                <UserDropdown role="menu" aria-label="Menu da conta">
+                  <div className="ud-head">
+                    <span className="ud-name">{formatOperatorName(auth.user.name)}</span>
+                    <span className="ud-email">{auth.user.email}</span>
+                    <span className="ud-role">{ROLE_DISPLAY[auth.user.role] || auth.user.role}</span>
+                  </div>
+                  <UserDropdownItem
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setSettingsInitialSection('ACCOUNT');
+                      setActiveModule('SETTINGS');
+                    }}
+                  >
+                    <IconSettings size={14} />
+                    <span>Minha conta e senha</span>
+                  </UserDropdownItem>
+                  {auth.user?.role !== 'DEMO' && (
+                    <UserDropdownItem
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        handleDownloadAgent();
+                      }}
+                    >
+                      <IconDownload size={14} />
+                      <span>Baixar instalador (.exe)</span>
+                    </UserDropdownItem>
+                  )}
+                  {auth.user?.role === 'ADMIN_N2' && (
+                    <UserDropdownItem
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setSettingsInitialSection('AGENTS');
+                        setActiveModule('SETTINGS');
+                      }}
+                    >
+                      <IconUploadCloud size={14} />
+                      <span>Atualizar agentes (OTA)</span>
+                    </UserDropdownItem>
+                  )}
+                  <div className="ud-sep" />
+                  <UserDropdownItem
+                    type="button"
+                    role="menuitem"
+                    $danger
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      handleLogout('');
+                    }}
+                  >
+                    <IconLogout size={14} />
+                    <span>Sair da conta</span>
+                  </UserDropdownItem>
+                </UserDropdown>
+              )}
+            </UserMenuWrap>
           </TopRightCluster>
 
           <MobileMenuBtn
@@ -3506,6 +4010,113 @@ function DashboardApp() {
         <MapStageRow>
           <MapMainColumn>
           <ViewportToolbarRow>
+            {isMapFocusMode ? (
+              <ViewportControlPill data-map-focus-bar="true" style={{ maxWidth: '100%' }}>
+                <SegmentedBtn
+                  type="button"
+                  $active
+                  data-map-focus-exit="true"
+                  onClick={handleExitFocusMode}
+                  title="Sair do modo foco e voltar à visão geral da unidade (Esc)"
+                >
+                  <IconChevronLeft size={14} />
+                  <span>Voltar à visão geral</span>
+                </SegmentedBtn>
+                <HairlineV aria-hidden="true" />
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    padding: '0 8px',
+                    fontSize: '0.76rem',
+                    minWidth: 0,
+                  }}
+                >
+                  <StatusDot
+                    $color={
+                      theme.colors.status[selectedMachine.health_status] ||
+                      theme.colors.status.NORMAL
+                    }
+                  />
+                  <span
+                    style={{
+                      fontFamily: theme.fonts.mono,
+                      fontWeight: 700,
+                      color: theme.colors.textPrimary,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {fixTextEncoding(selectedMachine.hostname)}
+                  </span>
+                  {selectedMachine.logged_user &&
+                    selectedMachine.health_status !== 'OFFLINE' && (
+                      <span
+                        style={{
+                          color: theme.colors.brandPrimary,
+                          fontWeight: 600,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        · {selectedMachine.logged_user}
+                      </span>
+                    )}
+                  <span
+                    style={{
+                      color: theme.colors.textSecondary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      maxWidth: 280,
+                    }}
+                  >
+                    {fixTextEncoding(
+                      selectedMachine.sector_name ||
+                        selectedMachine.sector_code ||
+                        'Sem setor'
+                    )}
+                    {activeUnit?.name ? ` · ${fixTextEncoding(activeUnit.name)}` : ''}
+                  </span>
+                </div>
+                <HairlineV aria-hidden="true" />
+                <SegmentedBtn
+                  type="button"
+                  $active={cameraMode === 'FOCUS'}
+                  onClick={() => setCameraMode('FOCUS')}
+                  title="Centralizar câmera no computador selecionado"
+                >
+                  Foco
+                </SegmentedBtn>
+                <SegmentedBtn
+                  type="button"
+                  $active={cameraMode === 'FIRST_PERSON'}
+                  data-toolbar-action="toggle-fp"
+                  onClick={() => {
+                    if (cameraMode === 'FIRST_PERSON') {
+                      handleExitToOverview();
+                    } else {
+                      const targetSec =
+                        (activeUnit?.sectors || []).find(
+                          (s) => Number(s.id) === Number(selectedMachine?.sector_id)
+                        ) ||
+                        selectedSector ||
+                        (activeUnit?.sectors || [])[0] ||
+                        null;
+                      handleEnterSector(targetSec);
+                    }
+                  }}
+                  title={
+                    cameraMode === 'FIRST_PERSON'
+                      ? 'Sair da 1ª pessoa e voltar à visão geral (Esc)'
+                      : 'Entrar na sala desta estação em 1ª pessoa'
+                  }
+                >
+                  <IconDoorOpen size={13} />
+                  <span>1ª Pessoa</span>
+                </SegmentedBtn>
+              </ViewportControlPill>
+            ) : (
+              <>
             <ViewportControlPill>
               {topControlsCollapsed ? (
                 <>
@@ -3807,10 +4418,12 @@ function DashboardApp() {
                 )}
               </OperationalFilterBar>
             )}
+              </>
+            )}
           </ViewportToolbarRow>
 
           <MiddleWorkspace>
-            {(() => {
+            {!isMapFocusMode && (() => {
               const liveInactivityAlerts = machines
                 .map((m) => ({ machine: m, info: getInactivityInfo(m, nowTimestamp) }))
                 .filter(({ info }) => info.isInactive24h)
@@ -4194,6 +4807,7 @@ function DashboardApp() {
             )}
           </MiddleWorkspace>
 
+          {!isMapFocusMode && (
           <DockShell>
             <DockToggleBtn
               type="button"
@@ -4399,13 +5013,14 @@ function DashboardApp() {
               })}
             </BottomMatrixDock>
           </DockShell>
+          )}
           </MapMainColumn>
 
           {(!leftRailCollapsed || (drawerOpen && diagnostics)) && (
             <FloatingOverlayBackdrop
               onClick={() => {
                 setLeftRailCollapsed(true);
-                setDrawerOpen(false);
+                handleExitFocusMode();
               }}
               aria-hidden="true"
             />
@@ -4459,7 +5074,7 @@ function DashboardApp() {
               onUpdateLocation={handleUpdateLocation}
               onDeleteMachine={handleDeleteMachine}
               onFocusCamera={() => setCameraMode('FOCUS')}
-              onClose={() => setDrawerOpen(false)}
+              onClose={handleExitFocusMode}
             />
           )}
         </MapStageRow>
@@ -4475,6 +5090,7 @@ function DashboardApp() {
                   nowTimestamp={nowTimestamp}
                   socketConnected={socketConnected}
                   onOpenUnitInMap={handleOpenUnitFromOverview}
+                  onOpenInventoryWithFilter={handleOpenInventoryFromOverview}
                   onOpenMachineChatInMap={handleOpenUnitChatFromOverview}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
@@ -4509,6 +5125,8 @@ function DashboardApp() {
                   hardwareSyncNonce={hardwareSyncNonce}
                   initialTab={inventoryInitialTab}
                   onConsumeInitialTab={() => setInventoryInitialTab(null)}
+                  filterRequest={inventoryFilterRequest}
+                  onConsumeFilterRequest={() => setInventoryFilterRequest(null)}
                   unseenHardwareCount={
                     auth.user?.role === 'ADMIN_N2' ? unseenHardwareChangesCount : 0
                   }
@@ -4564,6 +5182,7 @@ function DashboardApp() {
                   allMachines={allMachines}
                   agentInfo={agentInfo}
                   onDownloadAgent={auth.user?.role === 'DEMO' ? null : handleDownloadAgent}
+                  onUpdateAllAgents={auth.user?.role === 'ADMIN_N2' ? handleRunUpdateAllAgents : null}
                   onRevokeMachine={handleRevokeMachine}
                   initialSection={settingsInitialSection}
                   energyInitialSubTab={energyInitialSubTab}
@@ -4828,7 +5447,8 @@ function DashboardApp() {
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
-                      setUpdateAllConfirm({ open: true, busy: false, resultMsg: '' });
+                      setSettingsInitialSection('AGENTS');
+                      setActiveModule('SETTINGS');
                     }}
                   >
                     <span className="item-left">
@@ -4899,43 +5519,80 @@ function DashboardApp() {
         />
       )}
 
-      {updateAllConfirm.open && (
-        <ConfirmBackdrop
-          onClick={() =>
-            !updateAllConfirm.busy &&
-            setUpdateAllConfirm({ open: false, busy: false, resultMsg: '' })
-          }
-        >
-          <ConfirmCard onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h3>Confirmar atualização global de agentes</h3>
-            <p>
-              Esta operação enviará ordem de atualização silenciosa (com verificação obrigatória
-              SHA-256) para todas as <strong>{totalSummary.total} estação(ões)</strong> cadastradas
-              no painel.
-            </p>
-            {updateAllConfirm.resultMsg && (
-              <div className="modal-result">{updateAllConfirm.resultMsg}</div>
-            )}
-            <div className="modal-actions">
-              <ModalSecondaryBtn
-                type="button"
-                disabled={updateAllConfirm.busy}
-                onClick={() => setUpdateAllConfirm({ open: false, busy: false, resultMsg: '' })}
-              >
-                {updateAllConfirm.resultMsg ? 'Fechar' : 'Cancelar'}
-              </ModalSecondaryBtn>
-              {!updateAllConfirm.resultMsg && (
-                <ModalPrimaryBtn
-                  type="button"
-                  disabled={updateAllConfirm.busy}
-                  onClick={handleConfirmUpdateAllAgents}
-                >
-                  {updateAllConfirm.busy ? 'Enviando...' : 'Confirmar atualização'}
-                </ModalPrimaryBtn>
+      {quickSearchOpen && (
+        <QuickSearchBackdrop onClick={() => setQuickSearchOpen(false)}>
+          <QuickSearchCard
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Busca rápida global"
+            data-global-search-modal="true"
+          >
+            <div className="qs-input-row">
+              <IconSearch size={16} />
+              <input
+                ref={quickSearchInputRef}
+                type="text"
+                placeholder="Buscar estação por hostname, usuário, IP, MAC, serial ou impressora..."
+                value={quickSearchQuery}
+                onChange={(e) => {
+                  setQuickSearchQuery(e.target.value);
+                  setQuickSearchIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setQuickSearchIndex((prev) =>
+                      quickSearchResults.length === 0 ? 0 : (prev + 1) % quickSearchResults.length
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setQuickSearchIndex((prev) =>
+                      quickSearchResults.length === 0
+                        ? 0
+                        : (prev - 1 + quickSearchResults.length) % quickSearchResults.length
+                    );
+                  } else if (e.key === 'Enter' && quickSearchResults[quickSearchIndex]) {
+                    e.preventDefault();
+                    handleSelectQuickResult(quickSearchResults[quickSearchIndex]);
+                  }
+                }}
+              />
+              <kbd>ESC</kbd>
+            </div>
+            <div className="qs-list">
+              {quickSearchResults.length === 0 ? (
+                <div className="qs-empty">
+                  Nenhuma estação ou ativo de rede encontrado para &ldquo;{quickSearchQuery}&rdquo;.
+                </div>
+              ) : (
+                quickSearchResults.map((item, idx) => (
+                  <QuickSearchResultBtn
+                    key={item.key}
+                    type="button"
+                    $dot={item.dot}
+                    $active={idx === quickSearchIndex}
+                    onMouseEnter={() => setQuickSearchIndex(idx)}
+                    onClick={() => handleSelectQuickResult(item)}
+                  >
+                    <span className="qr-left">
+                      <span className="qr-dot" />
+                      <span className="qr-copy">
+                        <span className="qr-title">{item.title}</span>
+                        <span className="qr-sub">{item.subtitle || 'Sem unidade vinculada'}</span>
+                      </span>
+                    </span>
+                    <span className="qr-right">{item.right}</span>
+                  </QuickSearchResultBtn>
+                ))
               )}
             </div>
-          </ConfirmCard>
-        </ConfirmBackdrop>
+            <div className="qs-foot">
+              <span>↑↓ navegar · Enter abrir no Mapa 3D</span>
+              <span>{quickSearchResults.length} resultado(s)</span>
+            </div>
+          </QuickSearchCard>
+        </QuickSearchBackdrop>
       )}
 
       {auth.user?.role === 'ADMIN_N2' && hardwareChangeToast && (

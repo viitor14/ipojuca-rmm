@@ -7,6 +7,7 @@ import {
   IconAlertTriangle,
   IconArrowRight,
   IconCheckCircle,
+  IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
   IconClock,
@@ -23,6 +24,7 @@ import {
   IconTv,
   IconWifi,
 } from './Icons';
+import { FleetChartsPanel } from './FleetChartsPanel';
 import {
   NO_NEIGHBORHOOD_KEY,
   formatNeighborhoodLabel,
@@ -466,6 +468,155 @@ const SortSelect = styled.select`
   }
 `;
 
+const FilterSelect = styled(SortSelect)`
+  min-width: 170px;
+  max-width: 230px;
+
+  @media (max-width: 900px) {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    height: 34px;
+  }
+`;
+
+const ActiveFiltersRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+  font-size: 0.74rem;
+  color: ${({ theme }) => theme.colors.textSecondary};
+
+  .af-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .af-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .af-clear {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.brandPrimary};
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+
+    &:hover {
+      color: ${({ theme }) => theme.colors.brandPrimaryHover};
+    }
+  }
+`;
+
+const FilterChipTag = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid ${({ theme }) => theme.colors.borderStrong};
+  background: ${({ theme }) => theme.colors.bgSurface};
+  color: ${({ theme }) => theme.colors.textPrimary};
+  font-size: 0.71rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+    border-color: ${({ theme }) => theme.colors.brandPrimary};
+  }
+`;
+
+const ChartsSectionWrap = styled.section`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+`;
+
+const ChartsToggleHead = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+
+  .ct-meta {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .ct-title {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    letter-spacing: -0.01em;
+  }
+
+  .ct-sub {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ct-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    color: ${({ theme }) => theme.colors.textSecondary};
+    border-radius: ${({ theme }) => theme.radius.sm};
+    padding: 4px 10px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+
+    &:hover {
+      background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+      color: ${({ theme }) => theme.colors.textPrimary};
+      border-color: ${({ theme }) => theme.colors.borderStrong};
+    }
+  }
+`;
+
+const InlineKpiPill = styled.span`
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: ${({ $active }) => ($active ? '#EA580C' : 'rgba(234, 88, 12, 0.12)')};
+  color: ${({ $active }) => ($active ? '#FFFFFF' : '#9A3412')};
+  font-weight: 700;
+  font-size: 0.67rem;
+  line-height: 1.4;
+  margin-right: 5px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+
+  &:hover {
+    background: ${({ $active }) => ($active ? '#C2410C' : 'rgba(234, 88, 12, 0.2)')};
+  }
+`;
+
 const NeighborhoodSection = styled.section`
   display: flex;
   flex-direction: column;
@@ -672,16 +823,82 @@ const UnitCard = styled.article`
     height: 22px;
     padding: 0 8px;
     border-radius: 6px;
+    border: 1px solid transparent;
+    font-family: inherit;
     font-size: 0.72rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    cursor: pointer;
+    transition:
+      filter 130ms ease,
+      border-color 130ms ease,
+      transform 100ms ease;
+
+    &:hover {
+      filter: brightness(0.95);
+      border-color: currentColor;
+    }
+
+    &:active {
+      transform: scale(0.97);
+    }
+
+    &:focus-visible {
+      outline: 2px solid #2d6a4f;
+      outline-offset: 1px;
+    }
 
     i {
       width: 6px;
       height: 6px;
       border-radius: 50%;
       flex-shrink: 0;
+    }
+  }
+
+  .uc-link-btn {
+    border: none;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    &:focus-visible {
+      outline: 2px solid #2d6a4f;
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+  }
+
+  button.uc-state {
+    border: 1px solid transparent;
+    font-family: inherit;
+    cursor: pointer;
+    transition:
+      filter 130ms ease,
+      border-color 130ms ease,
+      transform 100ms ease;
+
+    &:hover {
+      filter: brightness(0.96);
+      border-color: currentColor;
+    }
+
+    &:active {
+      transform: scale(0.97);
+    }
+
+    &:focus-visible {
+      outline: 2px solid #2d6a4f;
+      outline-offset: 1px;
     }
   }
 
@@ -1108,12 +1325,21 @@ export function NetworkOverviewView({
   nowTimestamp,
   socketConnected = false,
   onOpenUnitInMap,
+  onOpenInventoryWithFilter,
   onOpenMachineChatInMap,
   onRefreshFleet,
 }) {
   const [search, setSearch] = useState('');
+  const [neighborhoodFilter, setNeighborhoodFilter] = useState('ALL');
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('PRIORITY');
+  const [chartsOpen, setChartsOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem('pulso_net_charts_open') !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [tvMode, setTvMode] = useState(false);
   const [tvOnlyIncidents, setTvOnlyIncidents] = useState(false);
   const [tvDark, setTvDark] = useState(() => {
@@ -1146,6 +1372,14 @@ export function NetworkOverviewView({
       /* armazenamento indisponível */
     }
   }, [tvDark]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pulso_net_charts_open', chartsOpen ? '1' : '0');
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [chartsOpen]);
 
   // Agregação única por unidade usando machineState.js (zero segunda fonte de verdade)
   const unitCards = useMemo(() => {
@@ -1259,17 +1493,29 @@ export function NetworkOverviewView({
     };
   }, [allMachines, unitCards, nowTimestamp]);
 
-  const filteredCards = useMemo(() => {
+  const neighborhoodOptions = useMemo(() => {
+    const map = new Map();
+    for (const c of unitCards) {
+      if (!map.has(c.neighborhoodKey)) {
+        map.set(c.neighborhoodKey, {
+          key: c.neighborhoodKey,
+          label: c.neighborhoodLabel,
+          count: 0,
+        });
+      }
+      map.get(c.neighborhoodKey).count += 1;
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === NO_NEIGHBORHOOD_KEY) return 1;
+      if (b.key === NO_NEIGHBORHOOD_KEY) return -1;
+      return a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' });
+    });
+  }, [unitCards]);
+
+  const contextCards = useMemo(() => {
     const q = normalizeText(search.trim());
     return unitCards.filter((c) => {
-      if (severityFilter === 'ALERTS' && !c.hasIncident) return false;
-      if (severityFilter === 'CRITICAL' && c.summary.critical === 0) return false;
-      if (severityFilter === 'OFFLINE_24H' && c.summary.offline24h === 0) return false;
-      if (severityFilter === 'MESSAGES' && c.summary.totalPendingMessages === 0) return false;
-      if (
-        severityFilter === 'HEALTHY' &&
-        (c.summary.total === 0 || c.hasIncident || c.summary.offline > 0)
-      ) {
+      if (neighborhoodFilter !== 'ALL' && c.neighborhoodKey !== neighborhoodFilter) {
         return false;
       }
       if (q) {
@@ -1280,7 +1526,81 @@ export function NetworkOverviewView({
       }
       return true;
     });
-  }, [unitCards, severityFilter, search]);
+  }, [unitCards, neighborhoodFilter, search]);
+
+  const contextMachines = useMemo(() => {
+    const allowedIds = new Set(contextCards.map((c) => Number(c.id)));
+    return allMachines.filter((m) => allowedIds.has(Number(m.unit_id)));
+  }, [allMachines, contextCards]);
+
+  const reactiveKpis = useMemo(() => {
+    const fleet = computeUnitOperationalSummary(contextMachines, nowTimestamp);
+    const unitsWithIncident = contextCards.filter((c) => c.hasIncident).length;
+    const unitsCritical = contextCards.filter((c) => c.summary.critical > 0).length;
+    const unitsAttention = contextCards.filter(
+      (c) => c.summary.critical > 0 || c.summary.warning > 0
+    ).length;
+    const unitsOffline = contextCards.filter((c) => c.summary.offline > 0).length;
+    const unitsOff24 = contextCards.filter((c) => c.summary.offline24h > 0).length;
+    const unitsWithMsgs = contextCards.filter((c) => c.summary.totalPendingMessages > 0).length;
+    const unitsHealthy = contextCards.filter(
+      (c) => c.summary.total > 0 && !c.hasIncident && c.summary.offline === 0
+    ).length;
+    const availabilityPct =
+      fleet.total > 0 ? Math.round((fleet.online / fleet.total) * 100) : null;
+    const neighborhoodCount = new Set(contextCards.map((c) => c.neighborhoodKey)).size;
+
+    return {
+      ...fleet,
+      availabilityPct,
+      unitsTotal: contextCards.length,
+      unitsWithIncident,
+      unitsCritical,
+      unitsAttention,
+      unitsOffline,
+      unitsOff24,
+      unitsWithMsgs,
+      unitsHealthy,
+      neighborhoodCount,
+    };
+  }, [contextMachines, contextCards, nowTimestamp]);
+
+  const chartUnitCounts = useMemo(
+    () =>
+      contextCards.map((c) => ({
+        id: c.id,
+        name: c.name,
+        total: c.summary.total,
+        normal: c.summary.normal,
+        warning: c.summary.warning,
+        critical: c.summary.critical,
+        offline: c.summary.offline,
+      })),
+    [contextCards]
+  );
+
+  const hasContextFilters = Boolean(search.trim()) || neighborhoodFilter !== 'ALL';
+  const hasActiveFilters = hasContextFilters || severityFilter !== 'ALL';
+
+  const filteredCards = useMemo(() => {
+    return contextCards.filter((c) => {
+      if (severityFilter === 'ALERTS' && !c.hasIncident) return false;
+      if (severityFilter === 'ATTENTION' && c.summary.critical === 0 && c.summary.warning === 0) return false;
+      if (severityFilter === 'CRITICAL' && c.summary.critical === 0) return false;
+      if (severityFilter === 'WARNING' && c.summary.warning === 0) return false;
+      if (severityFilter === 'NORMAL' && c.summary.normal === 0) return false;
+      if (severityFilter === 'OFFLINE' && c.summary.offline === 0) return false;
+      if (severityFilter === 'OFFLINE_24H' && c.summary.offline24h === 0) return false;
+      if (severityFilter === 'MESSAGES' && c.summary.totalPendingMessages === 0) return false;
+      if (
+        severityFilter === 'HEALTHY' &&
+        (c.summary.total === 0 || c.hasIncident || c.summary.offline > 0)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [contextCards, severityFilter]);
 
   const neighborhoodGroups = useMemo(() => {
     const map = new Map();
@@ -1696,18 +2016,47 @@ export function NetworkOverviewView({
     );
   }
 
+  const SEVERITY_LABELS = {
+    ALERTS: 'Com alertas',
+    ATTENTION: 'Atenção / Crítico',
+    CRITICAL: 'Críticas',
+    WARNING: 'Em atenção',
+    NORMAL: 'Com estações saudáveis',
+    OFFLINE: 'Com estações offline',
+    OFFLINE_24H: 'Offline >24h',
+    MESSAGES: 'Com mensagens',
+    HEALTHY: 'Totalmente saudáveis',
+  };
+
+  const selectedNeighborhoodLabel =
+    neighborhoodFilter === 'ALL'
+      ? null
+      : neighborhoodOptions.find((n) => n.key === neighborhoodFilter)?.label ||
+        formatNeighborhoodLabel(neighborhoodFilter);
+
+  const handleClearAllFilters = () => {
+    setSearch('');
+    setNeighborhoodFilter('ALL');
+    setSeverityFilter('ALL');
+  };
+
   return (
     <PageContainer data-noc-view="root">
       <PageHeader>
         <div className="head-copy">
           <h1>Saúde da rede por bairro</h1>
           <p>
-            {globalKpis.unitsTotal}{' '}
-            {globalKpis.unitsTotal === 1 ? 'unidade' : 'unidades'} ·{' '}
-            {globalKpis.neighborhoodCount}{' '}
-            {globalKpis.neighborhoodCount === 1 ? 'bairro' : 'bairros'} ·{' '}
-            {globalKpis.total}{' '}
-            {globalKpis.total === 1 ? 'estação monitorada' : 'estações monitoradas'}
+            {hasContextFilters
+              ? `${reactiveKpis.unitsTotal} de ${globalKpis.unitsTotal} ${globalKpis.unitsTotal === 1 ? 'unidade' : 'unidades'}`
+              : `${globalKpis.unitsTotal} ${globalKpis.unitsTotal === 1 ? 'unidade' : 'unidades'}`}{' '}
+            · {hasContextFilters ? reactiveKpis.neighborhoodCount : globalKpis.neighborhoodCount}{' '}
+            {(hasContextFilters ? reactiveKpis.neighborhoodCount : globalKpis.neighborhoodCount) === 1
+              ? 'bairro'
+              : 'bairros'}{' '}
+            · {hasContextFilters ? reactiveKpis.total : globalKpis.total}{' '}
+            {(hasContextFilters ? reactiveKpis.total : globalKpis.total) === 1
+              ? 'estação monitorada'
+              : 'estações monitoradas'}
             {socketConnected ? ' · Tempo real ativo' : ''}
           </p>
         </div>
@@ -1730,114 +2079,6 @@ export function NetworkOverviewView({
         </div>
       </PageHeader>
 
-      <KpiBand aria-label="Resumo global da rede">
-        <KpiCell
-          type="button"
-          $clickable
-          $active={severityFilter === 'ALL'}
-          $color="#2D6A4F"
-          onClick={() => setSeverityFilter('ALL')}
-        >
-          <span className="k-label">
-            <span className="k-dot" />
-            Disponibilidade da rede
-          </span>
-          <span className="k-val">{globalKpis.availabilityPct}%</span>
-          <span className="k-sub">
-            {globalKpis.online} de {globalKpis.total} estações online
-          </span>
-        </KpiCell>
-
-        <KpiCell
-          type="button"
-          $clickable
-          $active={severityFilter === 'CRITICAL'}
-          $color={OPERATIONAL_VISUALS.CRITICAL.accent}
-          $valColor={
-            globalKpis.critical > 0 ? OPERATIONAL_VISUALS.CRITICAL.text : undefined
-          }
-          onClick={() =>
-            setSeverityFilter((prev) => (prev === 'CRITICAL' ? 'ALL' : 'CRITICAL'))
-          }
-        >
-          <span className="k-label">
-            <span className="k-dot" />
-            Atenção / Crítico
-          </span>
-          <span className="k-val">{globalKpis.critical + globalKpis.warning}</span>
-          <span className="k-sub">
-            {globalKpis.critical} {globalKpis.critical === 1 ? 'crítico' : 'críticos'} ·{' '}
-            {globalKpis.warning} atenção
-          </span>
-        </KpiCell>
-
-        <KpiCell
-          type="button"
-          $clickable
-          $active={severityFilter === 'OFFLINE_24H'}
-          $color={OPERATIONAL_VISUALS.OFFLINE_24H.beacon}
-          $valColor={
-            globalKpis.offline24h > 0 ? OPERATIONAL_VISUALS.OFFLINE_24H.text : undefined
-          }
-          onClick={() =>
-            setSeverityFilter((prev) => (prev === 'OFFLINE_24H' ? 'ALL' : 'OFFLINE_24H'))
-          }
-        >
-          <span className="k-label">
-            <span className="k-dot" />
-            Offline &gt;24h
-          </span>
-          <span className="k-val">{globalKpis.offline24h}</span>
-          <span className="k-sub">
-            {globalKpis.offline} offline no total · {globalKpis.unitsOff24} unid.
-          </span>
-        </KpiCell>
-
-        <KpiCell
-          type="button"
-          $clickable
-          $active={severityFilter === 'MESSAGES'}
-          $color={MESSAGE_ACCENT}
-          $valColor={
-            globalKpis.totalPendingMessages > 0 ? MESSAGE_ACCENT : undefined
-          }
-          onClick={() =>
-            setSeverityFilter((prev) => (prev === 'MESSAGES' ? 'ALL' : 'MESSAGES'))
-          }
-        >
-          <span className="k-label">
-            <span className="k-dot" />
-            Mensagens pendentes
-          </span>
-          <span className="k-val">{globalKpis.totalPendingMessages}</span>
-          <span className="k-sub">
-            em {globalKpis.unitsWithMsgs}{' '}
-            {globalKpis.unitsWithMsgs === 1 ? 'unidade' : 'unidades'}
-          </span>
-        </KpiCell>
-
-        <KpiCell
-          type="button"
-          $clickable
-          $active={severityFilter === 'ALERTS'}
-          $color="#334155"
-          onClick={() =>
-            setSeverityFilter((prev) => (prev === 'ALERTS' ? 'ALL' : 'ALERTS'))
-          }
-        >
-          <span className="k-label">
-            <span className="k-dot" />
-            Unidades com incidente
-          </span>
-          <span className="k-val">
-            {globalKpis.unitsWithIncident}/{globalKpis.unitsTotal}
-          </span>
-          <span className="k-sub">
-            {globalKpis.unitsHealthy} totalmente saudáveis
-          </span>
-        </KpiCell>
-      </KpiBand>
-
       <ControlsBar role="toolbar" aria-label="Filtros da visão geral da rede">
         <ControlsLeft>
           <SearchWrap>
@@ -1852,41 +2093,55 @@ export function NetworkOverviewView({
             />
           </SearchWrap>
 
+          <FilterSelect
+            aria-label="Filtrar por bairro"
+            data-noc-neighborhood-filter="select"
+            value={neighborhoodFilter}
+            onChange={(e) => setNeighborhoodFilter(e.target.value)}
+          >
+            <option value="ALL">Todos os bairros ({neighborhoodOptions.length})</option>
+            {neighborhoodOptions.map((n) => (
+              <option key={n.key} value={n.key}>
+                {n.label} ({n.count})
+              </option>
+            ))}
+          </FilterSelect>
+
           <FilterGroup>
             {[
-              { id: 'ALL', label: 'Todas', count: globalKpis.unitsTotal },
+              { id: 'ALL', label: 'Todas', count: reactiveKpis.unitsTotal },
               {
                 id: 'ALERTS',
                 label: 'Com alertas',
-                count: globalKpis.unitsWithIncident,
+                count: reactiveKpis.unitsWithIncident,
                 tone: '#1E2420',
                 bg: 'rgba(30, 36, 32, 0.08)',
               },
               {
                 id: 'CRITICAL',
                 label: 'Críticas',
-                count: globalKpis.unitsCritical,
+                count: reactiveKpis.unitsCritical,
                 tone: OPERATIONAL_VISUALS.CRITICAL.text,
                 bg: OPERATIONAL_VISUALS.CRITICAL.pillBg,
               },
               {
                 id: 'OFFLINE_24H',
                 label: 'Offline >24h',
-                count: globalKpis.unitsOff24,
+                count: reactiveKpis.unitsOff24,
                 tone: OPERATIONAL_VISUALS.OFFLINE_24H.text,
                 bg: OPERATIONAL_VISUALS.OFFLINE_24H.pillBg,
               },
               {
                 id: 'MESSAGES',
                 label: 'Com mensagens',
-                count: globalKpis.unitsWithMsgs,
+                count: reactiveKpis.unitsWithMsgs,
                 tone: MESSAGE_ACCENT,
                 bg: 'rgba(15, 118, 110, 0.11)',
               },
               {
                 id: 'HEALTHY',
                 label: 'Saudáveis',
-                count: globalKpis.unitsHealthy,
+                count: reactiveKpis.unitsHealthy,
                 tone: OPERATIONAL_VISUALS.NORMAL.text,
                 bg: OPERATIONAL_VISUALS.NORMAL.pillBg,
               },
@@ -1928,16 +2183,253 @@ export function NetworkOverviewView({
         </SortSelect>
       </ControlsBar>
 
+      {hasActiveFilters && (
+        <ActiveFiltersRow aria-label="Filtros ativos">
+          <div className="af-left">
+            {selectedNeighborhoodLabel && (
+              <FilterChipTag
+                type="button"
+                onClick={() => setNeighborhoodFilter('ALL')}
+                title="Remover filtro de bairro"
+              >
+                <span>Bairro: {selectedNeighborhoodLabel}</span>
+                <IconClose size={11} />
+              </FilterChipTag>
+            )}
+            {search.trim() && (
+              <FilterChipTag
+                type="button"
+                onClick={() => setSearch('')}
+                title="Remover busca"
+              >
+                <span>Busca: “{search.trim()}”</span>
+                <IconClose size={11} />
+              </FilterChipTag>
+            )}
+            {severityFilter !== 'ALL' && (
+              <FilterChipTag
+                type="button"
+                onClick={() => setSeverityFilter('ALL')}
+                title="Remover filtro de status"
+              >
+                <span>Status: {SEVERITY_LABELS[severityFilter] || severityFilter}</span>
+                <IconClose size={11} />
+              </FilterChipTag>
+            )}
+          </div>
+          <div className="af-right">
+            <span>
+              Exibindo <strong>{filteredCards.length}</strong> de {unitCards.length}{' '}
+              {unitCards.length === 1 ? 'unidade' : 'unidades'}
+            </span>
+            <button type="button" className="af-clear" onClick={handleClearAllFilters}>
+              Limpar tudo
+            </button>
+          </div>
+        </ActiveFiltersRow>
+      )}
+
+      <KpiBand aria-label="Resumo operacional da rede">
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'ALL'}
+          $color="#2D6A4F"
+          onClick={() => setSeverityFilter('ALL')}
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Disponibilidade / Online
+          </span>
+          <span className="k-val">
+            {reactiveKpis.availabilityPct === null ? '—' : `${reactiveKpis.availabilityPct}%`}
+          </span>
+          <span className="k-sub">
+            {reactiveKpis.online} de {reactiveKpis.total} online
+          </span>
+          <span className="k-sub" style={{ fontSize: '0.68rem', opacity: 0.9 }}>
+            {reactiveKpis.normal} saudáveis · {reactiveKpis.warning} atenção · {reactiveKpis.critical} críticos
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={
+            severityFilter === 'ATTENTION' ||
+            severityFilter === 'CRITICAL' ||
+            severityFilter === 'WARNING'
+          }
+          $color={OPERATIONAL_VISUALS.CRITICAL.accent}
+          $valColor={
+            reactiveKpis.critical > 0
+              ? OPERATIONAL_VISUALS.CRITICAL.text
+              : reactiveKpis.warning > 0
+                ? OPERATIONAL_VISUALS.WARNING.text
+                : undefined
+          }
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'ATTENTION' ? 'ALL' : 'ATTENTION'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Atenção / Crítico
+          </span>
+          <span className="k-val">{reactiveKpis.critical + reactiveKpis.warning}</span>
+          <span className="k-sub">
+            {reactiveKpis.critical} {reactiveKpis.critical === 1 ? 'crítico' : 'críticos'} ·{' '}
+            {reactiveKpis.warning} atenção
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'OFFLINE' || severityFilter === 'OFFLINE_24H'}
+          $color={OPERATIONAL_VISUALS.OFFLINE_24H.beacon}
+          $valColor={
+            reactiveKpis.offline24h > 0 ? OPERATIONAL_VISUALS.OFFLINE_24H.text : undefined
+          }
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'OFFLINE' ? 'ALL' : 'OFFLINE'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Offline
+          </span>
+          <span className="k-val">{reactiveKpis.offline}</span>
+          <span className="k-sub">
+            {reactiveKpis.offline24h > 0 ? (
+              <>
+                <InlineKpiPill
+                  $active={severityFilter === 'OFFLINE_24H'}
+                  role="button"
+                  tabIndex={0}
+                  title="Filtrar apenas unidades com máquinas offline há mais de 24h"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSeverityFilter((prev) =>
+                      prev === 'OFFLINE_24H' ? 'ALL' : 'OFFLINE_24H'
+                    );
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSeverityFilter((prev) =>
+                        prev === 'OFFLINE_24H' ? 'ALL' : 'OFFLINE_24H'
+                      );
+                    }
+                  }}
+                >
+                  &gt;24h: {reactiveKpis.offline24h}
+                </InlineKpiPill>
+                {reactiveKpis.unitsOffline} unid.
+              </>
+            ) : (
+              'Nenhuma parada >24h'
+            )}
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'MESSAGES'}
+          $color={MESSAGE_ACCENT}
+          $valColor={
+            reactiveKpis.totalPendingMessages > 0 ? MESSAGE_ACCENT : undefined
+          }
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'MESSAGES' ? 'ALL' : 'MESSAGES'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Mensagens pendentes
+          </span>
+          <span className="k-val">{reactiveKpis.totalPendingMessages}</span>
+          <span className="k-sub">
+            em {reactiveKpis.unitsWithMsgs}{' '}
+            {reactiveKpis.unitsWithMsgs === 1 ? 'unidade' : 'unidades'}
+          </span>
+        </KpiCell>
+
+        <KpiCell
+          type="button"
+          $clickable
+          $active={severityFilter === 'ALERTS'}
+          $color="#334155"
+          onClick={() =>
+            setSeverityFilter((prev) => (prev === 'ALERTS' ? 'ALL' : 'ALERTS'))
+          }
+        >
+          <span className="k-label">
+            <span className="k-dot" />
+            Unidades com incidente
+          </span>
+          <span className="k-val">
+            {reactiveKpis.unitsWithIncident}/{reactiveKpis.unitsTotal}
+          </span>
+          <span className="k-sub">
+            {reactiveKpis.unitsHealthy} totalmente saudáveis
+          </span>
+        </KpiCell>
+      </KpiBand>
+
+      <ChartsSectionWrap aria-label="Visão gráfica da rede">
+        <ChartsToggleHead>
+          <div className="ct-meta">
+            <span className="ct-title">Visão gráfica da rede</span>
+            <span className="ct-sub">
+              {contextMachines.length}{' '}
+              {contextMachines.length === 1 ? 'estação' : 'estações'} · {contextCards.length}{' '}
+              {contextCards.length === 1 ? 'unidade' : 'unidades'}
+              {hasContextFilters ? ' (filtrado)' : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="ct-btn"
+            aria-expanded={chartsOpen}
+            onClick={() => setChartsOpen((prev) => !prev)}
+          >
+            <span>{chartsOpen ? 'Recolher gráficos' : 'Mostrar gráficos'}</span>
+            <IconChevronDown
+              size={13}
+              style={{
+                transform: chartsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                transition: 'transform 150ms ease',
+              }}
+            />
+          </button>
+        </ChartsToggleHead>
+
+        {chartsOpen && (
+          <FleetChartsPanel
+            machines={contextMachines}
+            unitCounts={chartUnitCounts}
+            statusFilter={
+              ['NORMAL', 'WARNING', 'CRITICAL', 'OFFLINE', 'ATTENTION'].includes(severityFilter)
+                ? severityFilter
+                : 'ALL'
+            }
+            unitBarSubtitle="Clique em uma coluna para abrir a unidade no Mapa 3D"
+            onSelectStatus={(nextStatus) => setSeverityFilter(nextStatus || 'ALL')}
+            onSelectUnit={(unitId) => {
+              const found = unitCards.find((c) => Number(c.id) === Number(unitId));
+              if (found && onOpenUnitInMap) onOpenUnitInMap(found.unit);
+            }}
+          />
+        )}
+      </ChartsSectionWrap>
+
       {neighborhoodGroups.length === 0 ? (
         <EmptyStateCard>
           <span>Nenhuma unidade corresponde aos filtros aplicados.</span>
-          <ActionBtn
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setSeverityFilter('ALL');
-            }}
-          >
+          <ActionBtn type="button" onClick={handleClearAllFilters}>
             Limpar filtros
           </ActionBtn>
         </EmptyStateCard>
@@ -2028,6 +2520,21 @@ export function NetworkOverviewView({
                           ? OPERATIONAL_VISUALS.WARNING.text
                           : '#1B4332';
 
+                const openInv = (status, tab = 'EQUIPMENT') =>
+                  onOpenInventoryWithFilter &&
+                  onOpenInventoryWithFilter({ unit: card.unit, status, tab });
+
+                const headerStatusFilter =
+                  card.health === 'CRITICAL'
+                    ? 'CRITICAL'
+                    : card.health === 'WARNING'
+                      ? 'WARNING'
+                      : card.health === 'OFFLINE_24H'
+                        ? 'OFFLINE_24H'
+                        : card.health === 'OFFLINE'
+                          ? 'OFFLINE'
+                          : 'ONLINE';
+
                 return (
                   <UnitCard
                     key={card.id}
@@ -2050,25 +2557,55 @@ export function NetworkOverviewView({
                           {sectorCount === 1 ? 'setor' : 'setores'}
                         </span>
                       </div>
-                      <span className="uc-state" data-noc-unit-status={card.health}>
-                        {card.health === 'CRITICAL' && <IconAlertOctagon size={12} />}
-                        {card.health === 'WARNING' && <IconAlertTriangle size={12} />}
-                        {card.health === 'OFFLINE_24H' && <IconClock size={12} />}
-                        {card.health === 'NORMAL' && <IconCheckCircle size={12} />}
-                        <span>{pres.label}</span>
-                      </span>
+                      {summary.total > 0 && onOpenInventoryWithFilter ? (
+                        <button
+                          type="button"
+                          className="uc-state"
+                          data-noc-unit-status={card.health}
+                          onClick={() => openInv(headerStatusFilter)}
+                          title={`Ver estações (${pres.label}) de ${card.name} no Inventário`}
+                        >
+                          {card.health === 'CRITICAL' && <IconAlertOctagon size={12} />}
+                          {card.health === 'WARNING' && <IconAlertTriangle size={12} />}
+                          {card.health === 'OFFLINE_24H' && <IconClock size={12} />}
+                          {card.health === 'NORMAL' && <IconCheckCircle size={12} />}
+                          <span>{pres.label}</span>
+                        </button>
+                      ) : (
+                        <span className="uc-state" data-noc-unit-status={card.health}>
+                          {card.health === 'CRITICAL' && <IconAlertOctagon size={12} />}
+                          {card.health === 'WARNING' && <IconAlertTriangle size={12} />}
+                          {card.health === 'OFFLINE_24H' && <IconClock size={12} />}
+                          {card.health === 'NORMAL' && <IconCheckCircle size={12} />}
+                          <span>{pres.label}</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="uc-avail-block">
                       <div className="uc-avail-row">
                         <span className="uc-avail-copy">
                           {summary.total > 0 ? (
-                            <>
-                              <strong>
-                                {summary.online} de {summary.total}
-                              </strong>{' '}
-                              {summary.total === 1 ? 'estação online' : 'estações online'}
-                            </>
+                            onOpenInventoryWithFilter ? (
+                              <button
+                                type="button"
+                                className="uc-link-btn"
+                                onClick={() => openInv(summary.online > 0 ? 'ONLINE' : 'ALL')}
+                                title={`Ver estações ${summary.online > 0 ? 'online' : ''} de ${card.name} no Inventário`}
+                              >
+                                <strong>
+                                  {summary.online} de {summary.total}
+                                </strong>{' '}
+                                {summary.total === 1 ? 'estação online' : 'estações online'}
+                              </button>
+                            ) : (
+                              <>
+                                <strong>
+                                  {summary.online} de {summary.total}
+                                </strong>{' '}
+                                {summary.total === 1 ? 'estação online' : 'estações online'}
+                              </>
+                            )
                           ) : (
                             'Sem estações vinculadas'
                           )}
@@ -2140,36 +2677,67 @@ export function NetworkOverviewView({
                       {hasStationNotes ? (
                         <>
                           {summary.critical > 0 && (
-                            <span className="uc-tag uc-tag--crit">
+                            <button
+                              type="button"
+                              className="uc-tag uc-tag--crit"
+                              onClick={() => openInv('CRITICAL')}
+                              title={`Ver ${summary.critical} estação(ões) crítica(s) de ${card.name} no Inventário`}
+                            >
                               <i aria-hidden="true" />
                               {summary.critical}{' '}
                               {summary.critical === 1 ? 'crítico' : 'críticos'}
-                            </span>
+                            </button>
                           )}
                           {summary.warning > 0 && (
-                            <span className="uc-tag uc-tag--warn">
+                            <button
+                              type="button"
+                              className="uc-tag uc-tag--warn"
+                              onClick={() => openInv('WARNING')}
+                              title={`Ver ${summary.warning} estação(ões) em atenção de ${card.name} no Inventário`}
+                            >
                               <i aria-hidden="true" />
                               {summary.warning} em atenção
-                            </span>
+                            </button>
                           )}
                           {summary.offline24h > 0 && (
-                            <span className="uc-tag uc-tag--off24">
+                            <button
+                              type="button"
+                              className="uc-tag uc-tag--off24"
+                              onClick={() => openInv('OFFLINE_24H')}
+                              title={`Ver ${summary.offline24h} estação(ões) paradas >24h de ${card.name} no Inventário`}
+                            >
                               <i aria-hidden="true" />
                               {summary.offline24h}{' '}
                               {summary.offline24h === 1 ? 'parado >24h' : 'parados >24h'}
-                            </span>
+                            </button>
                           )}
                           {offLt24 > 0 && (
-                            <span className="uc-tag uc-tag--off">
+                            <button
+                              type="button"
+                              className="uc-tag uc-tag--off"
+                              onClick={() => openInv('OFFLINE')}
+                              title={`Ver estações desligadas de ${card.name} no Inventário`}
+                            >
                               <i aria-hidden="true" />
                               {offLt24} {offLt24 === 1 ? 'desligado' : 'desligados'}
-                            </span>
+                            </button>
                           )}
                         </>
                       ) : summary.total > 0 ? (
-                        <span className="uc-healthy-note">
-                          Todas as estações operando normalmente
-                        </span>
+                        onOpenInventoryWithFilter ? (
+                          <button
+                            type="button"
+                            className="uc-link-btn uc-healthy-note"
+                            onClick={() => openInv('ONLINE')}
+                            title={`Ver estações saudáveis de ${card.name} no Inventário`}
+                          >
+                            Todas as estações operando normalmente
+                          </button>
+                        ) : (
+                          <span className="uc-healthy-note">
+                            Todas as estações operando normalmente
+                          </span>
+                        )
                       ) : (
                         <span className="uc-empty-note">
                           Nenhuma estação cadastrada nesta unidade
@@ -2182,7 +2750,29 @@ export function NetworkOverviewView({
                         {hasNet && (
                           <div
                             className="uc-infra-row"
-                            title="Impressoras, switches, roteadores e nobreaks monitorados nesta unidade"
+                            title={
+                              onOpenInventoryWithFilter
+                                ? `Ver ativos de rede de ${card.name} no Inventário`
+                                : 'Impressoras, switches, roteadores e nobreaks monitorados nesta unidade'
+                            }
+                            style={onOpenInventoryWithFilter ? { cursor: 'pointer' } : undefined}
+                            role={onOpenInventoryWithFilter ? 'button' : undefined}
+                            tabIndex={onOpenInventoryWithFilter ? 0 : undefined}
+                            onClick={
+                              onOpenInventoryWithFilter
+                                ? () => openInv('ALL', 'NETWORK_DEVICES')
+                                : undefined
+                            }
+                            onKeyDown={
+                              onOpenInventoryWithFilter
+                                ? (e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      openInv('ALL', 'NETWORK_DEVICES');
+                                    }
+                                  }
+                                : undefined
+                            }
                           >
                             <span className="uc-ir-left">
                               <IconWifi size={13} />
