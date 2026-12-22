@@ -486,10 +486,131 @@ class RmmRepository {
     this._transcodeChain = Promise.resolve();
     this._lastStaleSweepAt = 0;
     this._energyOverviewCache = new Map();
+    this.resetHotCaches();
     this.resetMemoryStore();
   }
 
+  resetHotCaches() {
+    this._hotCache = new Map();
+    this._machineByUuidCache = new Map();
+    this._unitProbeBundleCache = new Map();
+    this._pendingServerMsgAgents = new Set();
+    this._pendingServerMsgSeeded = false;
+    this._activeRemoteSessionMachines = new Set();
+    this._activeRemoteSessionsSeeded = false;
+    this._rotateRequestedMachines = new Set();
+    this._rotateRequestedSeeded = false;
+    this._activeInactivityAlertMachines = new Set();
+    this._activeInactivityAlertsSeeded = false;
+  }
+
+  _getHotCache(key) {
+    const entry = this._hotCache?.get(key);
+    if (!entry) return { hit: false, value: undefined };
+    if (Date.now() >= entry.expiresAt) {
+      this._hotCache.delete(key);
+      return { hit: false, value: undefined };
+    }
+    return { hit: true, value: entry.value };
+  }
+
+  _setHotCache(key, value, ttlMs = 60000) {
+    if (!this._hotCache) this._hotCache = new Map();
+    this._hotCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+    return value;
+  }
+
+  _invalidateHotCache(keyOrPrefix) {
+    if (!this._hotCache) return;
+    if (this._hotCache.has(keyOrPrefix)) {
+      this._hotCache.delete(keyOrPrefix);
+      return;
+    }
+    for (const k of this._hotCache.keys()) {
+      if (k.startsWith(keyOrPrefix)) this._hotCache.delete(k);
+    }
+  }
+
+  _invalidateMachineUuidCache(agentUuid = null) {
+    if (!this._machineByUuidCache) return;
+    if (agentUuid) {
+      this._machineByUuidCache.delete(String(agentUuid));
+    } else {
+      this._machineByUuidCache.clear();
+    }
+  }
+
+  _invalidateUnitProbeBundleCache(unitId = null) {
+    if (!this._unitProbeBundleCache) return;
+    if (unitId !== null && unitId !== undefined) {
+      this._unitProbeBundleCache.delete(Number(unitId));
+    } else {
+      this._unitProbeBundleCache.clear();
+    }
+  }
+
+  async _ensurePendingServerMsgSeeded() {
+    if (this.mode !== 'mysql' || this._pendingServerMsgSeeded) return;
+    this._pendingServerMsgSeeded = true;
+    try {
+      const [rows] = await this.pool.query(
+        `SELECT DISTINCT agent_uuid FROM machine_messages WHERE direction = 'SERVER_TO_CLIENT' AND delivered_to_agent = 0`
+      );
+      for (const r of rows) {
+        if (r.agent_uuid) this._pendingServerMsgAgents.add(String(r.agent_uuid).trim());
+      }
+    } catch {
+      this._pendingServerMsgSeeded = false;
+    }
+  }
+
+  async _ensureActiveRemoteSessionsSeeded() {
+    if (this.mode !== 'mysql' || this._activeRemoteSessionsSeeded) return;
+    this._activeRemoteSessionsSeeded = true;
+    try {
+      const [rows] = await this.pool.query(
+        `SELECT DISTINCT machine_id FROM remote_sessions WHERE status = 'ACTIVE'`
+      );
+      for (const r of rows) {
+        if (r.machine_id) this._activeRemoteSessionMachines.add(Number(r.machine_id));
+      }
+    } catch {
+      this._activeRemoteSessionsSeeded = false;
+    }
+  }
+
+  async _ensureRotateRequestedSeeded() {
+    if (this.mode !== 'mysql' || this._rotateRequestedSeeded) return;
+    this._rotateRequestedSeeded = true;
+    try {
+      const [rows] = await this.pool.query(
+        `SELECT machine_id FROM machine_remote_access WHERE rotate_requested = 1`
+      );
+      for (const r of rows) {
+        if (r.machine_id) this._rotateRequestedMachines.add(Number(r.machine_id));
+      }
+    } catch {
+      this._rotateRequestedSeeded = false;
+    }
+  }
+
+  async _ensureActiveInactivityAlertsSeeded() {
+    if (this.mode !== 'mysql' || this._activeInactivityAlertsSeeded) return;
+    this._activeInactivityAlertsSeeded = true;
+    try {
+      const [rows] = await this.pool.query(
+        `SELECT DISTINCT machine_id FROM alerts WHERE metric_name = 'INACTIVITY_24H' AND status IN ('OPEN', 'ACKNOWLEDGED')`
+      );
+      for (const r of rows) {
+        if (r.machine_id) this._activeInactivityAlertMachines.add(Number(r.machine_id));
+      }
+    } catch {
+      this._activeInactivityAlertsSeeded = false;
+    }
+  }
+
   resetMemoryStore() {
+    this.resetHotCaches();
     if (this._transcodeTimers) {
       for (const timer of this._transcodeTimers.values()) {
         clearTimeout(timer);
@@ -651,6 +772,9 @@ class RmmRepository {
         charset: 'utf8mb4',
         waitForConnections: true,
         connectionLimit: 25,
+        queueLimit: 200,
+        enableKeepAlive: true,
+        idleTimeout: 60000,
         connectTimeout: 2500,
       });
       await pool.query('SELECT 1');
@@ -1867,14 +1991,22 @@ class RmmRepository {
   }
 
   async findMachineByAgentUuid(agentUuid) {
+    const key = String(agentUuid || '').trim();
+    if (!key) return null;
     if (this.mode === 'mysql') {
+      const cached = this._machineByUuidCache?.get(key);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.value;
+      }
       const [rows] = await this.pool.execute(
         'SELECT * FROM machines WHERE agent_uuid = ? LIMIT 1',
-        [agentUuid]
+        [key]
       );
-      return rows[0] || null;
+      const found = rows[0] || null;
+      this._machineByUuidCache?.set(key, { value: found, expiresAt: Date.now() + 10000 });
+      return found;
     }
-    return this.machines.find((m) => m.agent_uuid === agentUuid) || null;
+    return this.machines.find((m) => m.agent_uuid === key) || null;
   }
 
   async getPendingMessageStatsMap(machineId = null) {
@@ -2366,6 +2498,11 @@ class RmmRepository {
     } else {
       this.lastInventoryChangesByMachine.delete(Number(machine.id));
     }
+    this._invalidateMachineUuidCache(machine.agent_uuid);
+    this._invalidateUnitProbeBundleCache(machine.unit_id);
+    if (updatedFields.unit_id && Number(updatedFields.unit_id) !== Number(machine.unit_id)) {
+      this._invalidateUnitProbeBundleCache(updatedFields.unit_id);
+    }
     return this.findMachineById(machine.id);
   }
 
@@ -2378,6 +2515,9 @@ class RmmRepository {
         [machineId, metricName]
       );
       if (existing.length > 0) {
+        if (metricName === 'INACTIVITY_24H') {
+          this._activeInactivityAlertMachines?.add(Number(machineId));
+        }
         return { alert: existing[0], isNew: false };
       }
       const uniqueKey = `${incidentKey}_${Date.now()}`;
@@ -2389,6 +2529,9 @@ class RmmRepository {
       const [created] = await this.pool.execute('SELECT * FROM alerts WHERE id = ?', [
         result.insertId,
       ]);
+      if (metricName === 'INACTIVITY_24H') {
+        this._activeInactivityAlertMachines?.add(Number(machineId));
+      }
       return { alert: created[0], isNew: true };
     }
 
@@ -2467,6 +2610,9 @@ class RmmRepository {
           WHERE machine_id = ? AND metric_name = ? AND status IN ('OPEN', 'ACKNOWLEDGED')`,
         [Number(machineId), String(metricName)]
       );
+      if (metricName === 'INACTIVITY_24H') {
+        this._activeInactivityAlertMachines?.delete(Number(machineId));
+      }
       return;
     }
     for (const a of this.alerts) {
@@ -2497,6 +2643,12 @@ class RmmRepository {
     const inactiveIdle = !isOffline && idleSec >= limitSec;
 
     if (!inactiveOffline && !inactiveIdle) {
+      if (this.mode === 'mysql') {
+        await this._ensureActiveInactivityAlertsSeeded();
+        if (!this._activeInactivityAlertMachines.has(Number(machine.id))) {
+          return { alert: null, isNew: false, resolved: false };
+        }
+      }
       await this.resolveMachineAlertByMetric(machine.id, 'INACTIVITY_24H');
       return { alert: null, isNew: false, resolved: true };
     }
@@ -2688,6 +2840,9 @@ class RmmRepository {
         [numericMachineId, String(agentUuid), cleanDir, cleanSender, cleanMessage, deliveredFlag]
       );
       if (cleanDir === 'SERVER_TO_CLIENT') {
+        if (!deliveredFlag && agentUuid) {
+          this._pendingServerMsgAgents?.add(String(agentUuid).trim());
+        }
         try {
           await this.pool.execute(
             `UPDATE machine_messages
@@ -3130,6 +3285,10 @@ class RmmRepository {
     const uuid = String(agentUuid || '').trim();
     if (!uuid) return [];
     if (this.mode === 'mysql') {
+      await this._ensurePendingServerMsgSeeded();
+      if (this._pendingServerMsgSeeded && !this._pendingServerMsgAgents.has(uuid)) {
+        return [];
+      }
       const [rows] = await this.pool.execute(
         `SELECT * FROM machine_messages
           WHERE agent_uuid = ? AND direction = 'SERVER_TO_CLIENT' AND delivered_to_agent = 0
@@ -3143,6 +3302,7 @@ class RmmRepository {
           ids
         );
       }
+      this._pendingServerMsgAgents.delete(uuid);
       return rows;
     }
 
@@ -3859,6 +4019,8 @@ class RmmRepository {
           `UPDATE machines SET health_status = 'OFFLINE' WHERE id = ?`,
           [m.id]
         );
+        this._invalidateMachineUuidCache(m.agent_uuid);
+        this._invalidateUnitProbeBundleCache(m.unit_id);
         transitioned.push(await this.findMachineById(m.id));
       }
       return transitioned;
@@ -3892,9 +4054,13 @@ class RmmRepository {
     currentIpAddress = '',
     cpuUsagePct = null,
     loggedUser = undefined,
-    loggedUserDisplay = undefined
+    loggedUserDisplay = undefined,
+    knownMachine = null
   ) {
-    const machine = await this.findMachineByAgentUuid(agentUuid);
+    const machine =
+      knownMachine && knownMachine.agent_uuid === agentUuid
+        ? knownMachine
+        : await this.findMachineByAgentUuid(agentUuid);
     if (!machine) return null;
     const nowIso = new Date().toISOString();
     const wasOffline = machine.health_status === 'OFFLINE';
@@ -3927,10 +4093,11 @@ class RmmRepository {
     const idleChangedSignificantly =
       hasIdle &&
       (lastBroadcastIdle === undefined ||
-        Math.abs(parsedIdle - lastBroadcastIdle) >= 5 ||
-        (parsedIdle < 5 && prevIdle >= 5) ||
+        Math.abs(parsedIdle - lastBroadcastIdle) >= 60 ||
+        (parsedIdle < 15 && prevIdle >= 15) ||
         (parsedIdle >= 180 && prevIdle < 180) ||
-        (parsedIdle >= 1800 && prevIdle < 1800));
+        (parsedIdle >= 1800 && prevIdle < 1800) ||
+        (parsedIdle >= 86400 && prevIdle < 86400));
 
     const nowMs = Date.now();
     const lastWriteMs = this.lastPresenceWriteByMachine.get(machine.id) || 0;
@@ -3940,7 +4107,7 @@ class RmmRepository {
       ipChanged ||
       loggedUserChanged ||
       idleChangedSignificantly ||
-      nowMs - lastWriteMs >= 15000;
+      nowMs - lastWriteMs >= 25000;
 
     if (idleChangedSignificantly) {
       this.lastBroadcastedIdleByMachine.set(machine.id, parsedIdle);
@@ -3965,6 +4132,23 @@ class RmmRepository {
           ]
         );
         this.lastPresenceWriteByMachine.set(machine.id, nowMs);
+        this._machineByUuidCache?.set(String(machine.agent_uuid), {
+          value: {
+            ...machine,
+            health_status: nextStatus,
+            agent_version: resolvedVer,
+            ip_address: resolvedIp,
+            idle_seconds: parsedIdle,
+            cpu_usage_pct: parsedCpu,
+            logged_user: nextLoggedUser,
+            logged_user_display: nextLoggedUserDisplay,
+            last_seen_at: nowIso,
+          },
+          expiresAt: nowMs + 10000,
+        });
+        if (wasOffline || versionChanged || ipChanged) {
+          this._invalidateUnitProbeBundleCache(machine.unit_id);
+        }
         if (ipChanged) {
           await this.recordInventoryChanges(machine.id, [
             {
@@ -4038,7 +4222,12 @@ class RmmRepository {
   async deleteMachineById(machineId) {
     const id = Number(machineId);
     if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute('SELECT agent_uuid, unit_id FROM machines WHERE id = ? LIMIT 1', [id]);
       const [result] = await this.pool.execute('DELETE FROM machines WHERE id = ?', [id]);
+      if (rows[0]) {
+        this._invalidateMachineUuidCache(rows[0].agent_uuid);
+        this._invalidateUnitProbeBundleCache(rows[0].unit_id);
+      }
       return Number(result?.affectedRows || 0) > 0;
     }
     const idx = this.machines.findIndex((m) => m.id === id);
@@ -4060,7 +4249,12 @@ class RmmRepository {
         [flag, flag, id]
       );
       if (Number(result?.affectedRows || 0) === 0) return null;
-      return this.findMachineById(id);
+      const updated = await this.findMachineById(id);
+      if (updated) {
+        this._invalidateMachineUuidCache(updated.agent_uuid);
+        this._invalidateUnitProbeBundleCache(updated.unit_id);
+      }
+      return updated;
     }
 
     const machine = this.machines.find((m) => m.id === id);
@@ -4097,6 +4291,8 @@ class RmmRepository {
         'UPDATE machines SET unit_id = ?, sector_id = ?, pos_x = ?, pos_z = ?, updated_at = NOW() WHERE id = ?',
         [nextUnitId, nextSectorId, posX, posZ, id]
       );
+      this._invalidateMachineUuidCache();
+      this._invalidateUnitProbeBundleCache();
       return this.findMachineById(id);
     }
 
@@ -4488,11 +4684,15 @@ class RmmRepository {
   async findUnitById(unitId) {
     const id = Number(unitId);
     if (this.mode === 'mysql') {
-      const [rows] = await this.pool.execute(
-        'SELECT * FROM health_units WHERE id = ? AND is_active = 1 LIMIT 1',
-        [id]
-      );
-      return rows[0] || null;
+      const cached = this._getHotCache('units_map');
+      if (cached.hit) {
+        return cached.value.get(id) || null;
+      }
+      const [allRows] = await this.pool.query('SELECT * FROM health_units WHERE is_active = 1');
+      const map = new Map();
+      for (const r of allRows) map.set(Number(r.id), r);
+      this._setHotCache('units_map', map, 60000);
+      return map.get(id) || null;
     }
     return this.units.find((u) => u.id === id) || null;
   }
@@ -4623,6 +4823,7 @@ class RmmRepository {
       });
     }
 
+    this._invalidateHotCache('units_map');
     const units = await this.listUnitsWithSummary();
     return units.find((u) => u.id === createdUnitId) || null;
   }
@@ -4746,6 +4947,7 @@ class RmmRepository {
       existing.address = cleanAddress;
     }
 
+    this._invalidateHotCache('units_map');
     const units = await this.listUnitsWithSummary();
     return units.find((u) => u.id === id) || null;
   }
@@ -4822,6 +5024,8 @@ class RmmRepository {
     if (this.mode === 'mysql') {
       await this.pool.execute('DELETE FROM sectors WHERE unit_id = ?', [id]);
       await this.pool.execute('DELETE FROM health_units WHERE id = ?', [id]);
+      this._invalidateHotCache('units_map');
+      this._invalidateUnitProbeBundleCache(id);
     } else {
       this.sectors = this.sectors.filter((s) => s.unit_id !== id);
       this.units = this.units.filter((u) => u.id !== id);
@@ -5110,11 +5314,13 @@ class RmmRepository {
 
   async listEndpointPolicies() {
     if (this.mode === 'mysql') {
+      const cached = this._getHotCache('endpoint_policies');
+      if (cached.hit) return cached.value;
       const [rows] = await this.pool.query(
         `SELECT * FROM endpoint_policies
          ORDER BY FIELD(scope_type, 'GLOBAL', 'UNIT', 'SECTOR', 'MACHINE'), id ASC`
       );
-      return rows.map(normalizeStoredPolicyRow);
+      return this._setHotCache('endpoint_policies', rows.map(normalizeStoredPolicyRow), 60000);
     }
     const order = { GLOBAL: 0, UNIT: 1, SECTOR: 2, MACHINE: 3 };
     return [...this.endpointPolicies]
@@ -5138,13 +5344,16 @@ class RmmRepository {
 
   async listPolicyCategories() {
     if (this.mode === 'mysql') {
+      const cached = this._getHotCache('policy_categories');
+      if (cached.hit) return cached.value;
       const [rows] = await this.pool.query(
         `SELECT * FROM endpoint_policy_categories ORDER BY is_system DESC, label ASC`
       );
-      if (rows.length === 0) {
-        return getDefaultPolicyCategories().map(normalizeStoredCategoryRow);
-      }
-      return rows.map(normalizeStoredCategoryRow);
+      const result =
+        rows.length === 0
+          ? getDefaultPolicyCategories().map(normalizeStoredCategoryRow)
+          : rows.map(normalizeStoredCategoryRow);
+      return this._setHotCache('policy_categories', result, 60000);
     }
     return [...(this.policyCategories || getDefaultPolicyCategories())]
       .sort((a, b) => Number(b.is_system || 0) - Number(a.is_system || 0) || String(a.label).localeCompare(String(b.label)))
@@ -5181,6 +5390,7 @@ class RmmRepository {
          VALUES (?, ?, ?, ?, 0, ?)`,
         [data.key, data.label, data.description, JSON.stringify(data.domains), cleanUserId]
       );
+      this._invalidateHotCache('policy_categories');
       return this.findPolicyCategoryByKey(data.key);
     }
 
@@ -5219,6 +5429,7 @@ class RmmRepository {
           WHERE category_key = ?`,
         [data.label, data.description, JSON.stringify(data.domains), cleanUserId, existing.key]
       );
+      this._invalidateHotCache('policy_categories');
       return this.findPolicyCategoryByKey(existing.key);
     }
 
@@ -5276,6 +5487,7 @@ class RmmRepository {
 
     if (this.mode === 'mysql') {
       await this.pool.execute('DELETE FROM endpoint_policy_categories WHERE category_key = ?', [existing.key]);
+      this._invalidateHotCache('policy_categories');
     } else {
       this.policyCategories = this.policyCategories.filter(
         (c) => String(c.key || c.category_key).toUpperCase() !== existing.key
@@ -5336,6 +5548,7 @@ class RmmRepository {
           cleanUserId,
         ]
       );
+      this._invalidateHotCache('endpoint_policies');
       return this.findEndpointPolicyById(result.insertId);
     }
 
@@ -5396,6 +5609,7 @@ class RmmRepository {
           id,
         ]
       );
+      this._invalidateHotCache('endpoint_policies');
       return this.findEndpointPolicyById(id);
     }
 
@@ -5419,6 +5633,7 @@ class RmmRepository {
 
     if (this.mode === 'mysql') {
       await this.pool.execute('DELETE FROM endpoint_policies WHERE id = ?', [id]);
+      this._invalidateHotCache('endpoint_policies');
     } else {
       this.endpointPolicies = this.endpointPolicies.filter((p) => Number(p.id) !== id);
     }
@@ -5522,6 +5737,15 @@ class RmmRepository {
     };
     this.machinePolicyStatuses.set(id, record);
     return record;
+  }
+
+  async getEffectivePolicyHashForMachine(machine) {
+    if (!machine) return null;
+    const [allPolicies, categories] = await Promise.all([
+      this.listEndpointPolicies(),
+      this.listPolicyCategories(),
+    ]);
+    return resolveEffectivePolicyForMachine(machine, allPolicies, categories)?.policy_hash || null;
   }
 
   async getEffectivePolicyForMachine(machineOrId) {
@@ -5658,14 +5882,18 @@ class RmmRepository {
   // CICLO #71 — Acesso Remoto Desassistido RustDesk Self-Hosted (MySQL + Memory)
   // =========================================================================
   async getRemoteAccessConfig() {
-    let row = null;
     if (this.mode === 'mysql') {
+      const cached = this._getHotCache('remote_access_config');
+      if (cached.hit) return cached.value;
       const [rows] = await this.pool.execute('SELECT * FROM remote_access_config WHERE id = 1 LIMIT 1');
-      row = rows[0] || null;
-    } else {
-      row = this.remoteAccessConfig;
+      const norm = normalizeStoredRemoteConfig(rows[0] || null);
+      return this._setHotCache(
+        'remote_access_config',
+        { ...norm, config_hash: computeRemoteConfigHash(norm) },
+        60000
+      );
     }
-    const norm = normalizeStoredRemoteConfig(row);
+    const norm = normalizeStoredRemoteConfig(this.remoteAccessConfig);
     return {
       ...norm,
       config_hash: computeRemoteConfigHash(norm),
@@ -5730,6 +5958,7 @@ class RmmRepository {
           cleanUserId,
         ]
       );
+      this._invalidateHotCache('remote_access_config');
       return this.getRemoteAccessConfig();
     }
 
@@ -5802,6 +6031,11 @@ class RmmRepository {
           data.last_error,
         ]
       );
+      if (hasNewPassword || nextRotateRequested === 0) {
+        this._rotateRequestedMachines?.delete(id);
+      } else {
+        this._rotateRequestedMachines?.add(id);
+      }
       return sanitizeMachineRemoteRecord(await this.getMachineRemoteAccessRaw(id));
     }
 
@@ -5821,6 +6055,16 @@ class RmmRepository {
     return sanitizeMachineRemoteRecord(record);
   }
 
+  async isMachineRemoteRotateRequested(machineId) {
+    const id = Number(machineId);
+    if (!Number.isInteger(id) || id <= 0) return false;
+    if (this.mode === 'mysql') {
+      await this._ensureRotateRequestedSeeded();
+      return this._rotateRequestedMachines.has(id);
+    }
+    return Boolean(Number(this.machineRemoteAccess.get(id)?.rotate_requested || 0));
+  }
+
   async markMachineRemoteRotateRequested(machineId) {
     const id = Number(machineId);
     if (this.mode === 'mysql') {
@@ -5828,6 +6072,7 @@ class RmmRepository {
         `UPDATE machine_remote_access SET rotate_requested = 1, updated_at = NOW() WHERE machine_id = ?`,
         [id]
       );
+      this._rotateRequestedMachines?.add(id);
       return;
     }
     const existing = this.machineRemoteAccess.get(id);
@@ -5864,6 +6109,7 @@ class RmmRepository {
         'SELECT * FROM remote_sessions WHERE session_uuid = ? LIMIT 1',
         [sessionUuid]
       );
+      this._activeRemoteSessionMachines?.add(id);
       return rows[0] || null;
     }
 
@@ -5940,6 +6186,7 @@ class RmmRepository {
         [machineId]
       );
       if (Number(extraRes?.affectedRows || 0) > 0) endedAny = true;
+      this._activeRemoteSessionMachines?.delete(machineId);
     } else {
       for (const s of this.remoteSessions) {
         if (
@@ -6132,12 +6379,19 @@ class RmmRepository {
     const id = Number(machineId);
     if (!Number.isInteger(id) || id <= 0) return null;
     if (this.mode === 'mysql') {
+      await this._ensureActiveRemoteSessionsSeeded();
+      if (this._activeRemoteSessionsSeeded && !this._activeRemoteSessionMachines.has(id)) {
+        return null;
+      }
       const [rows] = await this.pool.execute(
         `SELECT * FROM remote_sessions
           WHERE machine_id = ? AND status = 'ACTIVE'
           ORDER BY started_at DESC, id DESC LIMIT 1`,
         [id]
       );
+      if (!rows[0]) {
+        this._activeRemoteSessionMachines.delete(id);
+      }
       return rows[0] || null;
     }
     return this.remoteSessions.find((s) => Number(s.machine_id) === id && s.status === 'ACTIVE') || null;
@@ -6881,6 +7135,7 @@ class RmmRepository {
           userId ? Number(userId) : null,
         ]
       );
+      this._invalidateUnitProbeBundleCache(uid);
       return this.resolveUnitProbeInfo(uid);
     }
 
@@ -7316,6 +7571,7 @@ class RmmRepository {
 
     // Agenda sondagem imediata na próxima janela da sonda local
     this.pendingImmediateProbeByDevice.set(createdId, Date.now());
+    this._invalidateUnitProbeBundleCache(data.unit_id);
     const raw = await this.findNetworkDeviceByIdRaw(createdId);
     return sanitizeNetworkDevice(raw);
   }
@@ -7381,6 +7637,10 @@ class RmmRepository {
         // Já existe em approved_printers
       }
     }
+    this._invalidateUnitProbeBundleCache(existing.unit_id);
+    if (nextUnitId && Number(nextUnitId) !== Number(existing.unit_id)) {
+      this._invalidateUnitProbeBundleCache(nextUnitId);
+    }
     return sanitizeNetworkDevice(updated);
   }
 
@@ -7394,6 +7654,7 @@ class RmmRepository {
 
     if (this.mode === 'mysql') {
       await this.pool.execute('DELETE FROM network_devices WHERE id = ?', [devId]);
+      this._invalidateUnitProbeBundleCache(existing.unit_id);
     } else {
       this.networkDevices = this.networkDevices.filter((d) => Number(d.id) !== devId);
       this.networkDeviceSnapshots = this.networkDeviceSnapshots.filter((s) => Number(s.device_id) !== devId);
@@ -7415,6 +7676,7 @@ class RmmRepository {
     }
     this.pendingImmediateProbeByDevice.set(devId, Date.now());
     this.probeDispatchLeaseByDevice.delete(devId);
+    this._invalidateUnitProbeBundleCache(existing.unit_id);
     return {
       queued: true,
       device_id: devId,
@@ -7492,21 +7754,60 @@ class RmmRepository {
     };
   }
 
+  async _getUnitProbeBundle(uid) {
+    const unitId = Number(uid);
+    if (this.mode === 'mysql') {
+      const cached = this._unitProbeBundleCache?.get(unitId);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.value;
+      }
+      const [settingRaw, unitMachinesRes, unitDevicesRes] = await Promise.all([
+        this.getUnitProbeSettingRaw(unitId),
+        this.pool.execute(
+          `SELECT id, unit_id, sector_id, hostname, ip_address, health_status, agent_version, is_revoked, last_seen_at
+             FROM machines
+            WHERE unit_id = ? AND is_revoked = 0`,
+          [unitId]
+        ),
+        this.pool
+          .execute(
+            'SELECT * FROM network_devices WHERE unit_id = ? AND is_enabled = 1 ORDER BY last_checked_at ASC',
+            [unitId]
+          )
+          .catch((err) => {
+            if (err?.code === 'ER_NO_SUCH_TABLE') return [[]];
+            throw err;
+          }),
+      ]);
+      const bundle = {
+        settingRaw,
+        unitMachines: unitMachinesRes[0] || [],
+        unitDevices: unitDevicesRes[0] || [],
+      };
+      this._unitProbeBundleCache?.set(unitId, { value: bundle, expiresAt: Date.now() + 15000 });
+      return bundle;
+    }
+    const [settingRaw, unitMachines] = await Promise.all([
+      this.getUnitProbeSettingRaw(unitId),
+      this.listMachines({ unitId }),
+    ]);
+    const unitDevices = this.networkDevices.filter(
+      (d) => Number(d.unit_id) === unitId && Number(d.is_enabled) === 1
+    );
+    return { settingRaw, unitMachines, unitDevices };
+  }
+
   async getDueNetworkProbeJobsForMachine(machine) {
     if (!machine || !machine.unit_id) {
       return { is_elected_probe: false, due_devices: [], discovery_job: null };
     }
     const uid = Number(machine.unit_id);
-    const [settingRaw, unitMachines] = await Promise.all([
-      this.getUnitProbeSettingRaw(uid),
-      this.listMachines({ unitId: uid }),
-    ]);
+    const { settingRaw, unitMachines, unitDevices } = await this._getUnitProbeBundle(uid);
     const resolved = resolveUnitProbeMachine(unitMachines, settingRaw);
     const isUnitDefaultProbe = Boolean(
       resolved.machine && Number(resolved.machine.id) === Number(machine.id)
     );
 
-    const defaultComm = decryptSnmpCommunity(settingRaw?.default_snmp_community_enc) || 'public';
     const pendingDiscovery = this.pendingDiscoveryByUnit.get(uid) || null;
     const discoveryForThisMachine =
       pendingDiscovery &&
@@ -7518,23 +7819,11 @@ class RmmRepository {
       this.pendingDiscoveryByUnit.delete(uid);
     }
 
-    let unitDevices = [];
-    if (this.mode === 'mysql') {
-      try {
-        const [rows] = await this.pool.execute(
-          'SELECT * FROM network_devices WHERE unit_id = ? AND is_enabled = 1 ORDER BY last_checked_at ASC',
-          [uid]
-        );
-        unitDevices = rows;
-      } catch (err) {
-        if (err?.code === 'ER_NO_SUCH_TABLE') unitDevices = [];
-        else throw err;
-      }
-    } else {
-      unitDevices = this.networkDevices.filter(
-        (d) => Number(d.unit_id) === uid && Number(d.is_enabled) === 1
-      );
+    if (!discoveryJob && unitDevices.length === 0) {
+      return { is_elected_probe: isUnitDefaultProbe, due_devices: [], discovery_job: null };
     }
+
+    const defaultComm = decryptSnmpCommunity(settingRaw?.default_snmp_community_enc) || 'public';
 
     const nowMs = Date.now();
     const dueDevices = [];
@@ -7906,6 +8195,9 @@ class RmmRepository {
       }
     }
 
+    if (updatedDevices.length > 0 && probeMachine?.unit_id) {
+      this._invalidateUnitProbeBundleCache(probeMachine.unit_id);
+    }
     return { updatedDevices, openedAlerts, resolvedAlerts, ipChanges };
   }
 
@@ -8708,6 +9000,10 @@ class RmmRepository {
   }
 
   async getEnergySettings() {
+    if (this.mode === 'mysql') {
+      const cached = this._getHotCache('energy_settings');
+      if (cached.hit) return cached.value;
+    }
     let settings = { ...DEFAULT_ENERGY_SETTINGS };
     const unitOverridesMap = new Map();
 
@@ -8740,11 +9036,15 @@ class RmmRepository {
     }
 
     settings.effective_tariff_brl = computeEffectiveTariffBrl(settings, null);
-    return {
+    const result = {
       settings,
       unit_overrides: Object.fromEntries(unitOverridesMap.entries()),
       unit_overrides_map: unitOverridesMap,
     };
+    if (this.mode === 'mysql') {
+      this._setHotCache('energy_settings', result, 60000);
+    }
+    return result;
   }
 
   async updateEnergySettings(payload = {}, actorEmail = 'admin') {
@@ -8803,6 +9103,7 @@ class RmmRepository {
     }
 
     this._energyOverviewCache?.clear();
+    this._invalidateHotCache('energy_settings');
     return this.getEnergySettings();
   }
 
@@ -8859,6 +9160,7 @@ class RmmRepository {
     }
 
     this._energyOverviewCache?.clear();
+    this._invalidateHotCache('energy_settings');
     return next;
   }
 
@@ -8880,10 +9182,12 @@ class RmmRepository {
         : machine.custom_active_watts ?? null;
 
     if (this.mode === 'mysql') {
-      await this.pool.execute(
-        'UPDATE machines SET custom_idle_watts = ?, custom_active_watts = ? WHERE id = ?',
-        [nextIdle, nextActive, mid]
-      );
+      await this.pool.execute('UPDATE machines SET custom_idle_watts = ?, custom_active_watts = ? WHERE id = ?', [
+        nextIdle,
+        nextActive,
+        mid,
+      ]);
+      this._invalidateMachineUuidCache(machine.agent_uuid);
     } else {
       const target = this.machines.find((m) => Number(m.id) === mid);
       if (target) {
@@ -8910,6 +9214,7 @@ class RmmRepository {
 
     if (this.mode === 'mysql') {
       await this.pool.execute('UPDATE machines SET chassis_type = ? WHERE id = ?', [nextChassis, mid]);
+      this._invalidateMachineUuidCache(machine.agent_uuid);
     } else {
       const target = this.machines.find((m) => Number(m.id) === mid);
       if (target) target.chassis_type = nextChassis;
@@ -9883,6 +10188,7 @@ class RmmRepository {
         realHash,
         newId,
       ]);
+      this._invalidateHotCache('power_schedules_enabled');
       const list = await this.listPowerShutdownSchedules();
       return list.find((x) => x.id === newId);
     }
@@ -9975,6 +10281,7 @@ class RmmRepository {
       }
     }
 
+    this._invalidateHotCache('power_schedules_enabled');
     const refreshed = await this.listPowerShutdownSchedules();
     return refreshed.find((x) => x.id === sid);
   }
@@ -9983,6 +10290,7 @@ class RmmRepository {
     const sid = Number(scheduleId);
     if (this.mode === 'mysql') {
       const [res] = await this.pool.execute('DELETE FROM power_shutdown_schedules WHERE id = ?', [sid]);
+      this._invalidateHotCache('power_schedules_enabled');
       return res.affectedRows > 0;
     }
     const prevLen = this.powerShutdownSchedules.length;
@@ -9999,13 +10307,19 @@ class RmmRepository {
 
     let rawSchedules = [];
     if (this.mode === 'mysql') {
-      try {
-        const [rows] = await this.pool.execute(
-          'SELECT * FROM power_shutdown_schedules WHERE is_enabled = 1'
-        );
-        rawSchedules = rows.map(normalizeStoredSchedule);
-      } catch {
-        rawSchedules = [];
+      const cached = this._getHotCache('power_schedules_enabled');
+      if (cached.hit) {
+        rawSchedules = cached.value;
+      } else {
+        try {
+          const [rows] = await this.pool.execute(
+            'SELECT * FROM power_shutdown_schedules WHERE is_enabled = 1'
+          );
+          rawSchedules = rows.map(normalizeStoredSchedule);
+        } catch {
+          rawSchedules = [];
+        }
+        this._setHotCache('power_schedules_enabled', rawSchedules, 60000);
       }
     } else {
       rawSchedules = this.powerShutdownSchedules.filter((s) => Boolean(Number(s.is_enabled ?? 1))).map(normalizeStoredSchedule);

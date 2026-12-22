@@ -51,8 +51,15 @@ async function startServer() {
       for (const task of expiredTasks) {
         socketHub.broadcastToDashboard('task:updated', task);
       }
+    } catch {
+      // Falha silenciosa para não interromper o loop
+    }
+  }, 10000);
+  offlineTimer.unref();
 
-      // Alerta automático para estações inativas há mais de 24h (OFFLINE ou sem uso)
+  // Alerta automático para estações inativas há mais de 24h (a cada 60s para poupar CPU/MySQL)
+  const inactivityTimer = setInterval(async () => {
+    try {
       const inactivityAlerts = await repository.checkInactiveMachinesAndAlert(
         env.inactivityAlertSeconds
       );
@@ -88,8 +95,8 @@ async function startServer() {
     } catch {
       // Falha silenciosa para não interromper o loop
     }
-  }, 10000);
-  offlineTimer.unref();
+  }, 60000);
+  inactivityTimer.unref();
 
   // Worker periódico de acumulação horária real de energia elétrica (Ciclo #73 — a cada 60s)
   const energyTimer = setInterval(async () => {

@@ -3,8 +3,13 @@ services:
     image: mysql:8.0
     container_name: ipojuca-rmm-mysql
     restart: unless-stopped
-    # Permite criacao de triggers WORM (audit_logs append-only) em MySQL 8.0 com binary logging ativo em VPS single-node
-    command: ["--log-bin-trust-function-creators=1"]
+    # Permite criacao de triggers WORM (audit_logs append-only) + tuning leve de RAM para VPS compartilhada
+    command:
+      - "--log-bin-trust-function-creators=1"
+      - "--innodb-buffer-pool-size=192M"
+      - "--max-connections=80"
+      - "--performance-schema=OFF"
+    mem_limit: 512m
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD no arquivo .env}"
       MYSQL_DATABASE: "${DB_NAME:-ipojuca_rmm}"
@@ -38,6 +43,7 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
+      NODE_OPTIONS: "${NODE_OPTIONS:---max-old-space-size=384}"
       TRUST_PROXY: "${TRUST_PROXY:-1}"
       CORS_ORIGIN: "${CORS_ORIGIN:?Defina CORS_ORIGIN no arquivo .env}"
       DB_MODE: mysql
@@ -63,6 +69,7 @@ services:
     volumes:
       - recordings_data:/var/lib/pulso-rmm/recordings
     # Porta 4000 ja ocupada por api-chamados-node -> Usa 4005 externa
+    mem_limit: 512m
     ports:
       - "${BACKEND_PORT:-4005}:4000"
     networks:
@@ -77,6 +84,7 @@ services:
     depends_on:
       - backend
     # Seguindo o padrao da VPS (8082=relatorio-front, 8090=mdm_frontend_prod -> 8095=rmm-frontend)
+    mem_limit: 64m
     ports:
       - "${FRONTEND_PORT:-8095}:80"
     networks:

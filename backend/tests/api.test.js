@@ -6388,3 +6388,129 @@ test('56. Ciclo #102: Tarefa CLEAR_PRINT_QUEUE sem reiniciar Spooler e exclusão
   assert.equal(auditLogsRes.status, 200);
   assert.ok(auditLogsRes.data.logs.some((l) => l.action_type === 'PRINT_QUEUE_ENTRY_DISMISSED'));
 });
+
+test('57. Ciclo #104: Cache de hot-path em /api/agent/pending (invalidação imediata + throttle de presença)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  const agentUuid = 'agt-c104-cache-01';
+  const agentToken = 'tok-c104-cache-secret';
+  const machine = await repository.enrollNewAgentMachine({
+    agentUuid,
+    agentToken,
+    unitId: 1,
+    sectorId: 1,
+    inventory: { hostname: 'PC-CACHE-104', ip_address: '10.200.104.10' },
+  });
+  const agentHdr = {
+    'x-agent-uuid': agentUuid,
+    'x-agent-token': agentToken,
+    'x-agent-version': '2.22.0-native-exe',
+  };
+
+  // 1. Baseline do pending
+  const p1 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p1.status, 200);
+  const initialPolicyHash = p1.data.policy_hash;
+  const initialRemoteHash = p1.data.remote_config_hash;
+  const initialPowerHash = p1.data.power_schedule_hash;
+  assert.equal(p1.data.remote_rotate_requested, false);
+  assert.equal(p1.data.active_remote_recording, null);
+  assert.equal(p1.data.messages.length, 0);
+
+  // 2. Criar política altera policy_hash imediatamente
+  const polRes = await requestJson('POST', '/api/policies', {
+    headers: adminHdr,
+    body: {
+      name: 'Bloqueio Cache Test',
+      scope_type: 'GLOBAL',
+      scope_id: null,
+      is_enabled: true,
+      blocked_domains: ['exemplo-bloqueio.com'],
+    },
+  });
+  assert.ok([200, 201].includes(polRes.status));
+  const p2 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p2.status, 200);
+  assert.notEqual(p2.data.policy_hash, initialPolicyHash);
+
+  // 3. Atualizar config remota altera remote_config_hash imediatamente
+  const cfgRes = await requestJson('PUT', '/api/remote/config', {
+    headers: adminHdr,
+    body: {
+      is_enabled: true,
+      recording_enabled: true,
+      recording_fps: 5,
+      server_host: '31.97.86.253',
+      relay_host: '31.97.86.253',
+      public_key: 'TESTKEY1234567890ABCDEF',
+    },
+  });
+  assert.equal(cfgRes.status, 200);
+  const p3 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p3.status, 200);
+  assert.notEqual(p3.data.remote_config_hash, initialRemoteHash);
+
+  // 4. Registrar status remoto, criar sessão ativa e encerrar com rotação
+  await repository.upsertMachineRemoteStatus(machine.id, {
+    rustdesk_id: '123456789',
+    rustdesk_installed: true,
+    unattended_ready: true,
+  });
+  const sess = await repository.createRemoteSession({
+    machineId: machine.id,
+    userId: adminUser.id,
+    userName: adminUser.name,
+    reason: 'Teste cache sessao',
+  });
+  const p4 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p4.status, 200);
+  assert.equal(p4.data.active_remote_recording?.session_uuid, sess.session_uuid);
+
+  await repository.endRemoteSession(sess.session_uuid, { rotatePassword: true });
+  const p5 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p5.status, 200);
+  assert.equal(p5.data.active_remote_recording, null);
+  assert.equal(p5.data.remote_rotate_requested, true);
+
+  // 5. Agenda de desligamento altera power_schedule_hash imediatamente
+  const schedRes = await requestJson('POST', '/api/power/schedules', {
+    headers: adminHdr,
+    body: {
+      name: 'Desligamento Cache 104',
+      scope_type: 'GLOBAL',
+      shutdown_time: '20:30',
+      days_of_week: '1,2,3,4,5',
+      is_enabled: true,
+    },
+  });
+  assert.ok([200, 201].includes(schedRes.status));
+  const p6 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p6.status, 200);
+  assert.notEqual(p6.data.power_schedule_hash, initialPowerHash);
+
+  // 6. Mensagem do servidor chega imediatamente e não duplica
+  const msgRes = await requestJson('POST', `/api/machines/${machine.id}/messages`, {
+    headers: adminHdr,
+    body: { message: 'Mensagem teste cache 104' },
+  });
+  assert.ok([200, 201].includes(msgRes.status));
+  const p7 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p7.status, 200);
+  assert.equal(p7.data.messages.length, 1);
+  const p8 = await requestJson('GET', '/api/agent/pending', { headers: agentHdr });
+  assert.equal(p8.status, 200);
+  assert.equal(p8.data.messages.length, 0);
+
+  // 7. Throttle de presença: incremento < 60s não gera broadcast; cruzar 180s ou trocar IP gera imediatamente
+  const t1 = await repository.touchAgentPresence(agentUuid, '2.22.0-native-exe', 10, '10.200.104.10', 12, 'user.a', 'User A', machine);
+  assert.ok(t1);
+  const t2 = await repository.touchAgentPresence(agentUuid, '2.22.0-native-exe', 30, '10.200.104.10', 13, 'user.a', 'User A', t1);
+  assert.equal(t2, null);
+  const t3 = await repository.touchAgentPresence(agentUuid, '2.22.0-native-exe', 185, '10.200.104.10', 13, 'user.a', 'User A', t1);
+  assert.ok(t3);
+  const t4 = await repository.touchAgentPresence(agentUuid, '2.22.0-native-exe', 190, '10.200.104.99', 13, 'user.a', 'User A', t3);
+  assert.ok(t4);
+  assert.equal(t4.ip_address, '10.200.104.99');
+});

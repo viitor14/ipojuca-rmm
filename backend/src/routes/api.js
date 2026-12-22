@@ -1945,6 +1945,7 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
       rawCpuPct,
       parsedLoggedUser,
       parsedLoggedUserDisplay,
+      machine
     );
     if (reactivatedMachine) {
       socketHub.broadcastToDashboard("machine:updated", reactivatedMachine);
@@ -2027,8 +2028,7 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
 
   let policyHash = null;
   try {
-    const effPolicy = await repository.getEffectivePolicyForMachine(machine);
-    policyHash = effPolicy?.policy_hash || null;
+    policyHash = await repository.getEffectivePolicyHashForMachine(machine);
   } catch {
     // Nunca interrompe polling se cálculo de política falhar
   }
@@ -2038,13 +2038,13 @@ router.get("/agent/pending", agentPendingLimiter, requireAgentAuth, asyncHandler
   let remoteNotice = null;
   let activeRemoteRecording = null;
   try {
-    const [remoteCfg, machineRemote, activeSession] = await Promise.all([
+    const [remoteCfg, rotateReq, activeSession] = await Promise.all([
       repository.getRemoteAccessConfig(),
-      repository.getMachineRemoteAccessRaw(machine.id),
+      repository.isMachineRemoteRotateRequested(machine.id),
       repository.getActiveRemoteSessionForMachine(machine.id),
     ]);
     remoteConfigHash = remoteCfg?.config_hash || null;
-    remoteRotateRequested = Boolean(Number(machineRemote?.rotate_requested || 0));
+    remoteRotateRequested = Boolean(rotateReq);
     if (pendingRemoteNoticeByAgent.has(agentUuid)) {
       remoteNotice = pendingRemoteNoticeByAgent.get(agentUuid);
       pendingRemoteNoticeByAgent.delete(agentUuid);
