@@ -34,6 +34,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: ipojuca-rmm-backend
+    init: true
     restart: unless-stopped
     depends_on:
       mysql:
@@ -43,7 +44,7 @@ services:
     environment:
       PORT: 4000
       NODE_ENV: production
-      NODE_OPTIONS: "${NODE_OPTIONS:---max-old-space-size=384}"
+      NODE_OPTIONS: "${NODE_OPTIONS:---max-old-space-size=448}"
       TRUST_PROXY: "${TRUST_PROXY:-1}"
       CORS_ORIGIN: "${CORS_ORIGIN:?Defina CORS_ORIGIN no arquivo .env}"
       DB_MODE: mysql
@@ -69,7 +70,7 @@ services:
     volumes:
       - recordings_data:/var/lib/pulso-rmm/recordings
     # Porta 4000 ja ocupada por api-chamados-node -> Usa 4005 externa
-    mem_limit: 512m
+    mem_limit: 640m
     ports:
       - "${BACKEND_PORT:-4005}:4000"
     networks:

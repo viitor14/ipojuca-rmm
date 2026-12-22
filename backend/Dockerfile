@@ -17,8 +17,8 @@ RUN mkdir -p /var/lib/pulso-rmm/recordings && chown -R node:node /var/lib/pulso-
 # Executa como usuario nao-root por seguranca (@security & @devops)
 USER node
 
-# Limita heap V8 para preservar RAM em VPS compartilhada (Ciclo #104)
-ENV NODE_OPTIONS="--max-old-space-size=384"
+# Limita heap V8 para preservar RAM em VPS compartilhada (Ciclo #104.2)
+ENV NODE_OPTIONS="--max-old-space-size=448"
 
 EXPOSE 4000
 

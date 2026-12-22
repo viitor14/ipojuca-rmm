@@ -494,6 +494,7 @@ class RmmRepository {
     this._hotCache = new Map();
     this._machineByUuidCache = new Map();
     this._unitProbeBundleCache = new Map();
+    this._energyOverviewInflight = new Map();
     this._pendingServerMsgAgents = new Set();
     this._pendingServerMsgSeeded = false;
     this._activeRemoteSessionMachines = new Set();
@@ -771,8 +772,8 @@ class RmmRepository {
         database: env.db.database,
         charset: 'utf8mb4',
         waitForConnections: true,
-        connectionLimit: 25,
-        queueLimit: 200,
+        connectionLimit: 35,
+        queueLimit: 0,
         enableKeepAlive: true,
         idleTimeout: 60000,
         connectTimeout: 2500,
@@ -7237,6 +7238,48 @@ class RmmRepository {
     };
   }
 
+  async listNetworkDevicesLight({ unitId = null } = {}) {
+    if (this.mode === 'mysql') {
+      try {
+        const where = [];
+        const params = [];
+        if (unitId) {
+          where.push('nd.unit_id = ?');
+          params.push(Number(unitId));
+        }
+        const [rows] = await this.pool.execute(
+          `SELECT nd.*,
+                  u.name AS unit_name,
+                  u.code AS unit_code,
+                  u.neighborhood AS unit_neighborhood,
+                  s.name AS sector_name
+             FROM network_devices nd
+             JOIN health_units u ON u.id = nd.unit_id
+             LEFT JOIN sectors s ON s.id = nd.sector_id
+             ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`,
+          params
+        );
+        return rows.map(sanitizeNetworkDevice);
+      } catch (err) {
+        if (err?.code === 'ER_NO_SUCH_TABLE') return [];
+        throw err;
+      }
+    }
+    return this.networkDevices
+      .filter((d) => !unitId || Number(d.unit_id) === Number(unitId))
+      .map((d) => {
+        const u = this.units.find((x) => Number(x.id) === Number(d.unit_id));
+        const s = this.sectors.find((x) => Number(x.id) === Number(d.sector_id));
+        return sanitizeNetworkDevice({
+          ...d,
+          unit_name: u?.name || 'Unidade',
+          unit_code: u?.code || '',
+          unit_neighborhood: u?.neighborhood || null,
+          sector_name: s?.name || null,
+        });
+      });
+  }
+
   async listNetworkDevices({ unitId = null, type = null, status = null, search = '' } = {}) {
     let rawRows = [];
     if (this.mode === 'mysql') {
@@ -7356,10 +7399,76 @@ class RmmRepository {
     const unitProbeMap = {};
     const targetUnits = unitId ? units.filter((u) => Number(u.id) === Number(unitId)) : units;
     let activeProbesCount = 0;
-    for (const u of targetUnits) {
-      const probeInfo = await this.resolveUnitProbeInfo(u.id);
-      unitProbeMap[u.id] = probeInfo;
-      if (probeInfo.elected_machine) activeProbesCount += 1;
+    if (this.mode === 'mysql' && targetUnits.length > 0) {
+      const [allProbeSettingsRes, allLightMachinesRes, remoteMap] = await Promise.all([
+        this.pool.query('SELECT * FROM unit_probe_settings').catch((err) => {
+          if (err?.code === 'ER_NO_SUCH_TABLE') return [[]];
+          throw err;
+        }),
+        this.pool.execute(
+          unitId
+            ? `SELECT id, unit_id, hostname, ip_address, health_status, agent_version, is_revoked, last_seen_at FROM machines WHERE is_revoked = 0 AND unit_id = ?`
+            : `SELECT id, unit_id, hostname, ip_address, health_status, agent_version, is_revoked, last_seen_at FROM machines WHERE is_revoked = 0`,
+          unitId ? [Number(unitId)] : []
+        ),
+        this.listMachineRemoteAccessMap(),
+      ]);
+      const probeSettingByUnit = new Map();
+      for (const ps of allProbeSettingsRes[0] || []) {
+        probeSettingByUnit.set(Number(ps.unit_id), ps);
+      }
+      const machinesByUnit = new Map();
+      for (const m of allLightMachinesRes[0] || []) {
+        const key = Number(m.unit_id);
+        if (!machinesByUnit.has(key)) machinesByUnit.set(key, []);
+        machinesByUnit.get(key).push(m);
+      }
+      for (const u of targetUnits) {
+        const uid = Number(u.id);
+        const settingRaw = probeSettingByUnit.get(uid) || null;
+        const unitMachines = machinesByUnit.get(uid) || [];
+        const resolved = resolveUnitProbeMachine(unitMachines, settingRaw);
+        const elected = resolved.machine;
+        const remoteRec = elected ? remoteMap.get(Number(elected.id)) : null;
+        const probeInfo = {
+          unit_id: uid,
+          settings: sanitizeUnitProbeSetting(settingRaw, uid),
+          mode: resolved.mode,
+          failover_active: resolved.failover_active,
+          capable: resolved.capable,
+          online_candidates: resolved.online_candidates,
+          elected_machine: elected
+            ? {
+                id: Number(elected.id),
+                hostname: elected.hostname,
+                ip_address: elected.ip_address,
+                agent_version: elected.agent_version,
+                health_status: elected.health_status,
+                rustdesk_ready: Boolean(
+                  remoteRec &&
+                    Number(remoteRec.unattended_ready) &&
+                    remoteRec.rustdesk_id &&
+                    remoteRec.password_ciphertext
+                ),
+              }
+            : null,
+          candidates: unitMachines.map((m) => ({
+            id: Number(m.id),
+            hostname: m.hostname,
+            ip_address: m.ip_address,
+            agent_version: m.agent_version,
+            health_status: m.health_status,
+          })),
+        };
+        unitProbeMap[u.id] = probeInfo;
+        if (probeInfo.elected_machine) activeProbesCount += 1;
+      }
+    } else {
+      for (const u of targetUnits) {
+        const probeInfo = await this.resolveUnitProbeInfo(u.id);
+        unitProbeMap[u.id] = probeInfo;
+        if (probeInfo.elected_machine) activeProbesCount += 1;
+      }
     }
 
     const summary = {
@@ -9251,8 +9360,18 @@ class RmmRepository {
 
     const { settings, unit_overrides_map: unitMap } = await this.getEnergySettings();
     const [machines, netDevicesRes] = await Promise.all([
-      this.listMachines({}),
-      settings.include_network_devices ? this.listNetworkDevices({}) : Promise.resolve({ devices: [] }),
+      this.mode === 'mysql'
+        ? this.pool
+            .query(
+              `SELECT id, unit_id, sector_id, health_status, is_revoked, idle_seconds,
+                      cpu_usage_pct, cpu_model, model, manufacturer, chassis_type,
+                      battery_present, power_plan, custom_idle_watts, custom_active_watts
+                 FROM machines
+                WHERE is_revoked = 0 AND health_status != 'OFFLINE'`
+            )
+            .then(([rows]) => rows)
+        : this.listMachines({}),
+      settings.include_network_devices ? this.listNetworkDevicesLight({}) : Promise.resolve([]),
     ]);
     const networkDevices = Array.isArray(netDevicesRes) ? netDevicesRes : netDevicesRes?.devices || [];
 
@@ -9323,13 +9442,35 @@ class RmmRepository {
     }
 
     if (this.mode === 'mysql') {
-      for (const r of rowsToUpsert) {
+      const chunkSize = 50;
+      for (let i = 0; i < rowsToUpsert.length; i += chunkSize) {
+        const chunk = rowsToUpsert.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+        const params = [];
+        for (const r of chunk) {
+          params.push(
+            r.asset_type,
+            r.asset_id,
+            r.unit_id,
+            r.sector_id,
+            r.hour_mysql,
+            r.is_after_hours,
+            r.online_minutes,
+            r.idle_minutes,
+            r.watts,
+            r.watts,
+            r.kwh,
+            r.cost_brl,
+            r.after_hours_kwh,
+            r.after_hours_cost_brl
+          );
+        }
         await this.pool.execute(
           `INSERT INTO energy_hourly_rollups (
             asset_type, asset_id, unit_id, sector_id, hour_bucket_utc, is_after_hours,
             samples_count, online_minutes, idle_minutes, watts_sum, watts_peak,
             kwh, cost_brl, after_hours_kwh, after_hours_cost_brl
-          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES ${placeholders}
           ON DUPLICATE KEY UPDATE
             unit_id = VALUES(unit_id),
             sector_id = VALUES(sector_id),
@@ -9344,22 +9485,7 @@ class RmmRepository {
             after_hours_kwh = after_hours_kwh + VALUES(after_hours_kwh),
             after_hours_cost_brl = after_hours_cost_brl + VALUES(after_hours_cost_brl),
             updated_at = NOW()`,
-          [
-            r.asset_type,
-            r.asset_id,
-            r.unit_id,
-            r.sector_id,
-            r.hour_mysql,
-            r.is_after_hours,
-            r.online_minutes,
-            r.idle_minutes,
-            r.watts,
-            r.watts,
-            r.kwh,
-            r.cost_brl,
-            r.after_hours_kwh,
-            r.after_hours_cost_brl,
-          ]
+          params
         );
       }
 
@@ -9468,6 +9594,129 @@ class RmmRepository {
     return out;
   }
 
+  async getEnergyOverviewRollupAggregates(
+    sinceDate,
+    { unitId = null, assetType = null, includeNetworkDevices = true, scope = 'ALL' } = {}
+  ) {
+    const toIsoUtc = (val) => {
+      if (val instanceof Date) return val.toISOString();
+      const s = String(val || '');
+      return new Date(s.replace(' ', 'T') + (s.endsWith('Z') ? '' : 'Z')).toISOString();
+    };
+
+    if (this.mode === 'mysql') {
+      const clauses = ['hour_bucket_utc >= ?'];
+      const params = [toMysqlDatetime(sinceDate)];
+      if (unitId) {
+        clauses.push('unit_id = ?');
+        params.push(Number(unitId));
+      }
+      if (assetType) {
+        clauses.push('asset_type = ?');
+        params.push(assetType);
+      } else if (!includeNetworkDevices && scope === 'ALL') {
+        clauses.push("asset_type != 'NETWORK_DEVICE'");
+      }
+      const whereSql = clauses.join(' AND ');
+      try {
+        const [[assetRows], [seriesRows]] = await Promise.all([
+          this.pool.execute(
+            `SELECT asset_type, asset_id,
+                    SUM(kwh) AS kwh,
+                    SUM(cost_brl) AS cost_brl,
+                    SUM(after_hours_kwh) AS after_hours_kwh,
+                    SUM(after_hours_cost_brl) AS after_hours_cost_brl,
+                    SUM(online_minutes) AS online_minutes,
+                    SUM(idle_minutes) AS idle_minutes,
+                    SUM(CASE WHEN after_hours_kwh > 0 THEN online_minutes ELSE 0 END) AS after_hours_minutes
+               FROM energy_hourly_rollups
+              WHERE ${whereSql}
+              GROUP BY asset_type, asset_id`,
+            params
+          ),
+          this.pool.execute(
+            `SELECT hour_bucket_utc,
+                    SUM(kwh) AS kwh,
+                    SUM(cost_brl) AS cost_brl,
+                    SUM(after_hours_kwh) AS after_hours_kwh
+               FROM energy_hourly_rollups
+              WHERE ${whereSql}
+              GROUP BY hour_bucket_utc
+              ORDER BY hour_bucket_utc ASC`,
+            params
+          ),
+        ]);
+        return {
+          assetRows: (assetRows || []).map((r) => ({
+            asset_type: r.asset_type,
+            asset_id: Number(r.asset_id),
+            kwh: Number(r.kwh || 0),
+            cost_brl: Number(r.cost_brl || 0),
+            after_hours_kwh: Number(r.after_hours_kwh || 0),
+            after_hours_cost_brl: Number(r.after_hours_cost_brl || 0),
+            online_minutes: Number(r.online_minutes || 0),
+            idle_minutes: Number(r.idle_minutes || 0),
+            after_hours_minutes: Number(r.after_hours_minutes || 0),
+          })),
+          seriesRows: (seriesRows || []).map((r) => ({
+            hour_bucket_utc: toIsoUtc(r.hour_bucket_utc),
+            kwh: Number(r.kwh || 0),
+            cost_brl: Number(r.cost_brl || 0),
+            after_hours_kwh: Number(r.after_hours_kwh || 0),
+          })),
+        };
+      } catch {
+        return { assetRows: [], seriesRows: [] };
+      }
+    }
+
+    const rollups = await this.listEnergyRollupsSince(sinceDate, { unitId, assetType });
+    const assetMap = new Map();
+    const seriesMap = new Map();
+    for (const r of rollups) {
+      if (r.asset_type === 'NETWORK_DEVICE' && !includeNetworkDevices && scope === 'ALL') continue;
+      const aKey = `${r.asset_type}:${r.asset_id}`;
+      let a = assetMap.get(aKey);
+      if (!a) {
+        a = {
+          asset_type: r.asset_type,
+          asset_id: Number(r.asset_id),
+          kwh: 0,
+          cost_brl: 0,
+          after_hours_kwh: 0,
+          after_hours_cost_brl: 0,
+          online_minutes: 0,
+          idle_minutes: 0,
+          after_hours_minutes: 0,
+        };
+        assetMap.set(aKey, a);
+      }
+      a.kwh += r.kwh;
+      a.cost_brl += r.cost_brl;
+      a.after_hours_kwh += r.after_hours_kwh;
+      a.after_hours_cost_brl += r.after_hours_cost_brl;
+      a.online_minutes += r.online_minutes;
+      a.idle_minutes += r.idle_minutes;
+      if (r.after_hours_kwh > 0) a.after_hours_minutes += r.online_minutes;
+
+      const sKey = r.hour_bucket_utc;
+      let s = seriesMap.get(sKey);
+      if (!s) {
+        s = { hour_bucket_utc: sKey, kwh: 0, cost_brl: 0, after_hours_kwh: 0 };
+        seriesMap.set(sKey, s);
+      }
+      s.kwh += r.kwh;
+      s.cost_brl += r.cost_brl;
+      s.after_hours_kwh += r.after_hours_kwh;
+    }
+    return {
+      assetRows: Array.from(assetMap.values()),
+      seriesRows: Array.from(seriesMap.values()).sort(
+        (x, y) => new Date(x.hour_bucket_utc) - new Date(y.hour_bucket_utc)
+      ),
+    };
+  }
+
   async getEnergyOverview({ days = 30, unitId = null, assetScope = 'ALL' } = {}) {
     const safeDays = [1, 7, 30].includes(Number(days)) ? Number(days) : 30;
     const scope = ['ALL', 'MACHINES', 'NETWORK'].includes(String(assetScope || 'ALL').toUpperCase())
@@ -9477,25 +9726,46 @@ class RmmRepository {
     const cacheKey = `${safeDays}|${filterUnitId || 'ALL'}|${scope}`;
     if (this.mode === 'mysql' && this._energyOverviewCache) {
       const hit = this._energyOverviewCache.get(cacheKey);
-      if (hit && Date.now() - hit.at < 15000) {
+      if (hit && Date.now() - hit.at < 30000) {
         return hit.data;
       }
+      const inflight = this._energyOverviewInflight?.get(cacheKey);
+      if (inflight) return inflight;
     }
+
+    const computePromise = this._computeEnergyOverview({
+      safeDays,
+      scope,
+      filterUnitId,
+      cacheKey,
+    });
+    if (this.mode === 'mysql' && this._energyOverviewInflight) {
+      this._energyOverviewInflight.set(cacheKey, computePromise);
+    }
+    try {
+      return await computePromise;
+    } finally {
+      this._energyOverviewInflight?.delete(cacheKey);
+    }
+  }
+
+  async _computeEnergyOverview({ safeDays, scope, filterUnitId, cacheKey }) {
     const now = new Date();
     const sinceDate = new Date(now.getTime() - safeDays * 24 * 3600 * 1000);
 
-    const [{ settings, unit_overrides: unitOverridesObj, unit_overrides_map: unitMap }, units, machines, netDevicesRes, rollups] =
-      await Promise.all([
-        this.getEnergySettings(),
-        this.listUnitsWithSummary(),
-        this.listMachines(filterUnitId ? { unitId: filterUnitId } : {}),
-        this.listNetworkDevices(filterUnitId ? { unitId: filterUnitId } : {}),
-        this.listEnergyRollupsSince(sinceDate, {
-          unitId: filterUnitId,
-          assetType: scope === 'MACHINES' ? 'MACHINE' : scope === 'NETWORK' ? 'NETWORK_DEVICE' : null,
-        }),
-      ]);
-    const networkDevices = Array.isArray(netDevicesRes) ? netDevicesRes : netDevicesRes?.devices || [];
+    const { settings, unit_overrides: unitOverridesObj, unit_overrides_map: unitMap } =
+      await this.getEnergySettings();
+    const [units, machines, networkDevices, rollupAgg] = await Promise.all([
+      this.listUnitsWithSummary(),
+      this.listMachines(filterUnitId ? { unitId: filterUnitId } : {}),
+      this.listNetworkDevicesLight(filterUnitId ? { unitId: filterUnitId } : {}),
+      this.getEnergyOverviewRollupAggregates(sinceDate, {
+        unitId: filterUnitId,
+        assetType: scope === 'MACHINES' ? 'MACHINE' : scope === 'NETWORK' ? 'NETWORK_DEVICE' : null,
+        includeNetworkDevices: settings.include_network_devices,
+        scope,
+      }),
+    ]);
 
     const activeMachines =
       scope === 'NETWORK' ? [] : machines.filter((m) => Number(m.is_revoked || 0) !== 1);
@@ -9506,66 +9776,58 @@ class RmmRepository {
 
     const unitLookup = new Map(units.map((u) => [Number(u.id), u]));
 
-    // Indexa rollups por ativo e monta série temporal
+    // Indexa agregados SQL por ativo e monta série temporal com Intl.DateTimeFormat reutilizado (zero freeze!)
     const rollupByAsset = new Map();
+    for (const a of rollupAgg.assetRows) {
+      rollupByAsset.set(`${a.asset_type}:${a.asset_id}`, {
+        kwh: a.kwh,
+        cost_brl: a.cost_brl,
+        after_hours_kwh: a.after_hours_kwh,
+        after_hours_cost_brl: a.after_hours_cost_brl,
+        online_minutes: a.online_minutes,
+        idle_minutes: a.idle_minutes,
+        after_hours_minutes: a.after_hours_minutes,
+      });
+    }
+
     const seriesBuckets = new Map();
     const tz = settings.timezone || 'America/Recife';
+    let hourFmt = null;
+    let dayKeyFmt = null;
+    let dayLblFmt = null;
+    try {
+      hourFmt = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: tz,
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      dayKeyFmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      dayLblFmt = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: tz,
+        day: '2-digit',
+        month: '2-digit',
+      });
+    } catch {
+      hourFmt = null;
+      dayKeyFmt = null;
+      dayLblFmt = null;
+    }
 
-    for (const r of rollups) {
-      if (r.asset_type === 'NETWORK_DEVICE' && !settings.include_network_devices && scope === 'ALL') {
-        continue;
-      }
-      const key = `${r.asset_type}:${r.asset_id}`;
-      let agg = rollupByAsset.get(key);
-      if (!agg) {
-        agg = {
-          kwh: 0,
-          cost_brl: 0,
-          after_hours_kwh: 0,
-          after_hours_cost_brl: 0,
-          online_minutes: 0,
-          idle_minutes: 0,
-          after_hours_minutes: 0,
-        };
-        rollupByAsset.set(key, agg);
-      }
-      agg.kwh += r.kwh;
-      agg.cost_brl += r.cost_brl;
-      agg.after_hours_kwh += r.after_hours_kwh;
-      agg.after_hours_cost_brl += r.after_hours_cost_brl;
-      agg.online_minutes += r.online_minutes;
-      agg.idle_minutes += r.idle_minutes;
-      if (r.after_hours_kwh > 0) agg.after_hours_minutes += r.online_minutes;
-
-      // Chave de série temporal (hora local p/ 24h ou dia local p/ 7d/30d)
+    for (const r of rollupAgg.seriesRows) {
       const d = new Date(r.hour_bucket_utc);
       let bucketKey;
       let bucketLabel;
-      try {
-        if (safeDays === 1) {
-          bucketKey = r.hour_bucket_utc.slice(0, 13);
-          bucketLabel = new Intl.DateTimeFormat('pt-BR', {
-            timeZone: tz,
-            hour: '2-digit',
-            minute: '2-digit',
-          }).format(d);
-        } else {
-          const parts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: tz,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-          }).format(d);
-          bucketKey = parts;
-          bucketLabel = new Intl.DateTimeFormat('pt-BR', {
-            timeZone: tz,
-            day: '2-digit',
-            month: '2-digit',
-          }).format(d);
-        }
-      } catch {
-        bucketKey = safeDays === 1 ? r.hour_bucket_utc.slice(0, 13) : r.hour_bucket_utc.slice(0, 10);
-        bucketLabel = bucketKey.slice(-5);
+      if (safeDays === 1) {
+        bucketKey = r.hour_bucket_utc.slice(0, 13);
+        bucketLabel = hourFmt ? hourFmt.format(d) : bucketKey.slice(-2) + ':00';
+      } else {
+        bucketKey = dayKeyFmt ? dayKeyFmt.format(d) : r.hour_bucket_utc.slice(0, 10);
+        bucketLabel = dayLblFmt ? dayLblFmt.format(d) : bucketKey.slice(-5);
       }
       let sb = seriesBuckets.get(bucketKey);
       if (!sb) {
@@ -9947,7 +10209,7 @@ class RmmRepository {
         co2_kg: Math.round(periodKwh * settings.co2_kg_per_kwh * 100) / 100,
         high_performance_count: highPerfCount,
         after_hours_active_now_count: afterHoursActiveNow,
-        has_measured_history: rollups.length > 0,
+        has_measured_history: rollupAgg.seriesRows.length > 0,
       },
       installed_capacity: {
         total_assets: activeMachines.length + activeNetDevices.length,
