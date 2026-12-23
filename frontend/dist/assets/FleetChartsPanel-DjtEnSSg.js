@@ -1,4 +1,4 @@
-import{r as N,j as n,h as l}from"./index-CXtGj_o6.js";const M=l.section`
+import{r as N,j as n,h as l}from"./index-3J4qNXwf.js";const M=l.section`
   display: grid;
   grid-template-columns: minmax(290px, 0.92fr) minmax(0, 1.48fr);
   gap: 14px;

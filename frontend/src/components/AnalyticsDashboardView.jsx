@@ -8,6 +8,7 @@ import {
 } from '../utils/machineState';
 import { sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
+import { computeEnergyInsights, formatBrl, formatWattsShort } from '../utils/energyInsights';
 import {
   NO_NEIGHBORHOOD_KEY,
   formatNeighborhoodLabel,
@@ -811,6 +812,74 @@ const EmptyBox = styled.div`
   text-align: center;
 `;
 
+const EnergyStripGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 1080px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 560px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const EnergyMiniCard = styled.div`
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  border: 1px solid rgba(30, 36, 32, 0.07);
+  border-radius: ${({ theme }) => theme.radius.md};
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+
+  .em-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .em-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: ${({ $dot }) => $dot || '#2D6A4F'};
+    flex-shrink: 0;
+  }
+
+  .em-val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    line-height: 1.1;
+  }
+
+  .em-sub {
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+  }
+
+  .em-bar {
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(30, 36, 32, 0.09);
+    overflow: hidden;
+    display: flex;
+    margin: 2px 0 1px;
+  }
+`;
+
 /* =========================== HELPERS =========================== */
 
 const OEM_JUNK_RE =
@@ -1050,6 +1119,7 @@ export function AnalyticsDashboardView({
   onOpenInventoryWithFilter,
   onOpenMachineInMap,
   onOpenMonitoring,
+  onOpenEnergy,
   onRefreshFleet,
 }) {
   const [subTab, setSubTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'INVENTORY' | 'NETWORK'
@@ -1059,6 +1129,42 @@ export function AnalyticsDashboardView({
   const [pagesRankingMode, setPagesRankingMode] = useState('TOTAL'); // 'TODAY' | 'TOTAL'
   const [softwareCatalog, setSoftwareCatalog] = useState([]);
   const [softwareLoading, setSoftwareLoading] = useState(false);
+  const [energyData, setEnergyData] = useState(null);
+  const [energyLoading, setEnergyLoading] = useState(false);
+
+  // Carga sob demanda dos dados de energia na sub-aba Visão geral
+  useEffect(() => {
+    if (subTab !== 'OVERVIEW' || !token) return undefined;
+    let cancelled = false;
+    setEnergyLoading(true);
+    rmmApi
+      .getEnergyOverview(token, {
+        days: 30,
+        unitId: unitFilter !== 'ALL' ? Number(unitFilter) : null,
+        assetScope: 'ALL',
+      })
+      .then((res) => {
+        if (!cancelled) setEnergyData(res || null);
+      })
+      .catch(() => {
+        if (!cancelled) setEnergyData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setEnergyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, token, unitFilter]);
+
+  const energyInsights = useMemo(
+    () =>
+      computeEnergyInsights(energyData, energyData, {
+        neighborhoodFilter,
+        unitFilter,
+      }),
+    [energyData, neighborhoodFilter, unitFilter]
+  );
 
   const neighborhoodOptions = useMemo(() => {
     const map = new Map();
@@ -1343,7 +1449,7 @@ export function AnalyticsDashboardView({
         onClick: () =>
           onOpenInventoryWithFilter?.({
             unitId: d.unit_id,
-            tab: 'NETWORK_DEVICES',
+            tab: d.device_type === 'PRINTER' ? 'PRINTERS' : 'NETWORK_DEVICES',
           }),
       });
     }
@@ -1499,7 +1605,7 @@ export function AnalyticsDashboardView({
       else if (d.device_type === 'UPS') counts.UPS += 1;
     }
     return [
-      { key: 'PRINTER', label: 'Impressoras', count: counts.PRINTER, color: '#1B4332', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
+      { key: 'PRINTER', label: 'Impressoras', count: counts.PRINTER, color: '#1B4332', onClick: () => openInv({ tab: 'PRINTERS' }) },
       { key: 'SWITCH', label: 'Switches / Roteadores', count: counts.SWITCH, color: '#2D6A4F', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
       { key: 'AP', label: 'Access Points', count: counts.AP, color: '#52B788', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
       { key: 'UPS', label: 'Nobreaks', count: counts.UPS, color: '#0F766E', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
@@ -1524,10 +1630,10 @@ export function AnalyticsDashboardView({
       }
     }
     return [
-      { key: 'HIGH', label: 'Acima de 50%', count: high, color: '#2D6A4F', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
-      { key: 'MID', label: 'De 15% a 50%', count: mid, color: '#D97706', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
-      { key: 'LOW', label: 'Abaixo de 15%', count: low, color: '#C81E1E', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
-      { key: 'UNK', label: 'OK / Sem % numérico', count: unknown, color: '#94A3B8', onClick: () => openInv({ tab: 'NETWORK_DEVICES' }) },
+      { key: 'HIGH', label: 'Acima de 50%', count: high, color: '#2D6A4F', onClick: () => openInv({ tab: 'PRINTERS' }) },
+      { key: 'MID', label: 'De 15% a 50%', count: mid, color: '#D97706', onClick: () => openInv({ tab: 'PRINTERS' }) },
+      { key: 'LOW', label: 'Abaixo de 15%', count: low, color: '#C81E1E', onClick: () => openInv({ tab: 'PRINTERS' }) },
+      { key: 'UNK', label: 'OK / Sem % numérico', count: unknown, color: '#94A3B8', onClick: () => openInv({ tab: 'PRINTERS' }) },
     ];
   }, [scopedNetDevices, unitFilter]);
 
@@ -1563,7 +1669,7 @@ export function AnalyticsDashboardView({
         label: r.name,
         value: r.value,
         color: '#2D6A4F',
-        onClick: () => openInv({ unitId: r.uid, tab: 'NETWORK_DEVICES' }),
+        onClick: () => openInv({ unitId: r.uid, tab: 'PRINTERS' }),
       }));
   }, [scopedNetDevices, pagesRankingMode, unitNameById]);
 
@@ -1749,7 +1855,7 @@ export function AnalyticsDashboardView({
                   : 'rgba(45, 106, 79, 0.10)'
               }
               $pillColor={overviewStats.lowToner > 0 ? '#B45309' : '#1B4332'}
-              onClick={() => openInv({ tab: 'NETWORK_DEVICES' })}
+              onClick={() => openInv({ tab: 'PRINTERS' })}
             >
               <span className="k-title">Toner crítico</span>
               <span className="k-value">{overviewStats.lowToner.toLocaleString('pt-BR')}</span>
@@ -1758,6 +1864,114 @@ export function AnalyticsDashboardView({
               </span>
             </KpiCard>
           </KpiGrid>
+
+          <SurfaceCard data-dashboard-energy-card="true">
+            <CardHeader>
+              <div className="ch-titles">
+                <h2>Energia elétrica — leitura rápida em reais</h2>
+                <span className="ch-sub">
+                  Quanto os equipamentos ligados estão gastando agora, o custo de ontem e a comparação semanal
+                  {energyInsights?.isScaledEstimate ? ' (estimativa proporcional por localidade)' : ''}
+                </span>
+              </div>
+              <LinkBtn type="button" onClick={() => (onOpenEnergy ? onOpenEnergy() : onOpenMonitoring?.())}>
+                <span>Abrir análise de energia</span>
+                <IconArrowRight size={13} />
+              </LinkBtn>
+            </CardHeader>
+
+            {energyLoading && !energyInsights ? (
+              <EmptyBox>Calculando custos de energia em tempo real...</EmptyBox>
+            ) : !energyInsights ? (
+              <EmptyBox>Dados de energia indisponíveis no momento.</EmptyBox>
+            ) : (
+              <EnergyStripGrid>
+                <EnergyMiniCard $dot="#2D6A4F">
+                  <span className="em-label">
+                    <span className="em-dot" />
+                    Online agora (gastando)
+                  </span>
+                  <span className="em-val">{formatBrl(energyInsights.liveCostPerHourBrl)}/h</span>
+                  <span className="em-sub">
+                    {energyInsights.onlineAssets} ativos ligados · {formatWattsShort(energyInsights.liveWatts)} agora
+                  </span>
+                </EnergyMiniCard>
+
+                <EnergyMiniCard $dot="#D97706">
+                  <span className="em-label">
+                    <span className="em-dot" />
+                    Gasto de ontem
+                  </span>
+                  <span className="em-val">
+                    {energyInsights.yesterday.hasData
+                      ? formatBrl(energyInsights.yesterday.totalBrl)
+                      : 'Sem registro'}
+                  </span>
+                  {energyInsights.yesterday.hasData && (
+                    <div className="em-bar" aria-hidden="true">
+                      <div
+                        style={{
+                          width: `${energyInsights.yesterday.totalKwh > 0 ? (energyInsights.yesterday.workKwh / energyInsights.yesterday.totalKwh) * 100 : 100}%`,
+                          background: '#2D6A4F',
+                        }}
+                      />
+                      <div
+                        style={{
+                          width: `${energyInsights.yesterday.totalKwh > 0 ? (energyInsights.yesterday.afterHoursKwh / energyInsights.yesterday.totalKwh) * 100 : 0}%`,
+                          background: '#D97706',
+                        }}
+                      />
+                    </div>
+                  )}
+                  <span className="em-sub">
+                    {energyInsights.yesterday.hasData
+                      ? `Expediente ${formatBrl(energyInsights.yesterday.workBrl)} · Fora ${formatBrl(energyInsights.yesterday.afterHoursBrl)}`
+                      : 'Aguardando fechamento do ciclo diário'}
+                  </span>
+                </EnergyMiniCard>
+
+                <EnergyMiniCard $dot="#0F766E">
+                  <span className="em-label">
+                    <span className="em-dot" />
+                    Últimos 7 dias
+                  </span>
+                  <span className="em-val">{formatBrl(energyInsights.thisWeek7d.totalBrl)}</span>
+                  <span className="em-sub">
+                    {energyInsights.lastWeek7d.hasData ? (
+                      <>
+                        Semana anterior: <strong>{formatBrl(energyInsights.lastWeek7d.totalBrl)}</strong>
+                        {energyInsights.weekDeltaPct !== null && (
+                          <span
+                            style={{
+                              marginLeft: 6,
+                              fontWeight: 700,
+                              color: energyInsights.weekDeltaPct <= 0 ? '#2D6A4F' : '#B45309',
+                            }}
+                          >
+                            ({energyInsights.weekDeltaPct > 0 ? `+${energyInsights.weekDeltaPct}%` : `${energyInsights.weekDeltaPct}%`})
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      `Projeção mensal: ~${formatBrl(energyInsights.projectedMonthCostBrl)}`
+                    )}
+                  </span>
+                </EnergyMiniCard>
+
+                <EnergyMiniCard $dot="#64748B">
+                  <span className="em-label">
+                    <span className="em-dot" />
+                    Desligados agora (Off)
+                  </span>
+                  <span className="em-val">{energyInsights.offlineAssets} ativos</span>
+                  <span className="em-sub">
+                    Economizando ~{formatBrl(energyInsights.offlineSavedPerHourBrl)}/h · Gasto deles (30d):{' '}
+                    <strong>{formatBrl(energyInsights.offlineHistoricalCostBrl)}</strong>
+                  </span>
+                </EnergyMiniCard>
+              </EnergyStripGrid>
+            )}
+          </SurfaceCard>
 
           <MidGrid>
             <SurfaceCard>
@@ -1852,7 +2066,7 @@ export function AnalyticsDashboardView({
                 <MiniCategoryTile
                   type="button"
                   $footColor={overviewStats.printersOff > 0 ? '#C81E1E' : '#2D6A4F'}
-                  onClick={() => openInv({ tab: 'NETWORK_DEVICES' })}
+                  onClick={() => openInv({ tab: 'PRINTERS' })}
                 >
                   <span className="mc-head">
                     <IconPrinter size={13} />

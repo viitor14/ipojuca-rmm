@@ -3,6 +3,12 @@ import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { sortByLabel } from '../utils/sortOptions';
 import { rmmApi } from '../services/api';
+import { computeEnergyInsights, formatWattsShort } from '../utils/energyInsights';
+import {
+  NO_NEIGHBORHOOD_KEY,
+  formatNeighborhoodLabel,
+  getUnitNeighborhoodKey,
+} from './UnitNeighborhoodPicker';
 import {
   IconPower,
   IconRefresh,
@@ -582,11 +588,14 @@ export function EnergyMonitoringView({
 }) {
   const [viewMode, setViewMode] = useState('REAL'); // 'REAL' | 'INSTALLED'
   const [days, setDays] = useState(30);
+  const [neighborhoodFilter, setNeighborhoodFilter] = useState('ALL');
   const [unitFilter, setUnitFilter] = useState('ALL');
+  const [rankingGroupBy, setRankingGroupBy] = useState('UNIT'); // 'UNIT' | 'LOCALITY'
   const [assetScope, setAssetScope] = useState('ALL');
   const [consumerSearch, setConsumerSearch] = useState('');
   const [consumerSort, setConsumerSort] = useState('COST'); // 'COST' | 'WATTS'
   const [data, setData] = useState(null);
+  const [hist30Data, setHist30Data] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -597,12 +606,26 @@ export function EnergyMonitoringView({
     if (!token) return;
     setError('');
     try {
-      const res = await rmmApi.getEnergyOverview(token, {
-        days,
-        unitId: unitFilter !== 'ALL' ? Number(unitFilter) : null,
-        assetScope,
-      });
+      const targetUnitId = unitFilter !== 'ALL' ? Number(unitFilter) : null;
+      const reqs = [
+        rmmApi.getEnergyOverview(token, {
+          days,
+          unitId: targetUnitId,
+          assetScope,
+        }),
+      ];
+      if (days !== 30) {
+        reqs.push(
+          rmmApi.getEnergyOverview(token, {
+            days: 30,
+            unitId: targetUnitId,
+            assetScope,
+          })
+        );
+      }
+      const [res, res30] = await Promise.all(reqs);
       setData(res);
+      setHist30Data(days === 30 ? res : res30 || null);
     } catch (err) {
       setError(err.message || 'Falha ao carregar telemetria de energia.');
     } finally {
@@ -614,10 +637,53 @@ export function EnergyMonitoringView({
     loadEnergy();
   }, [loadEnergy, energySyncNonce]);
 
+  const neighborhoodOptions = useMemo(() => {
+    const map = new Map();
+    for (const u of units) {
+      const nk = getUnitNeighborhoodKey(u);
+      if (!map.has(nk)) map.set(nk, formatNeighborhoodLabel(nk));
+    }
+    return [...map.entries()]
+      .sort((a, b) => {
+        if (a[0] === NO_NEIGHBORHOOD_KEY) return 1;
+        if (b[0] === NO_NEIGHBORHOOD_KEY) return -1;
+        return a[1].localeCompare(b[1], 'pt-BR', { sensitivity: 'base' });
+      })
+      .map(([key, label]) => ({ key, label }));
+  }, [units]);
+
+  const unitOptions = useMemo(() => {
+    const pool =
+      neighborhoodFilter === 'ALL'
+        ? units
+        : units.filter((u) => getUnitNeighborhoodKey(u) === neighborhoodFilter);
+    return sortByLabel(pool, (u) => u.name);
+  }, [units, neighborhoodFilter]);
+
+  const insights = useMemo(
+    () =>
+      computeEnergyInsights(days === 30 ? data : hist30Data, data, {
+        neighborhoodFilter,
+        unitFilter,
+      }),
+    [days, data, hist30Data, neighborhoodFilter, unitFilter]
+  );
+
   const real = data?.real_consumption || {};
   const installed = data?.installed_capacity || {};
   const settings = data?.settings || {};
-  const byUnit = data?.by_unit || [];
+  const rawByUnit = data?.by_unit || [];
+  const byUnit = useMemo(() => {
+    if (neighborhoodFilter === 'ALL') return rawByUnit;
+    return rawByUnit.filter(
+      (u) => getUnitNeighborhoodKey({ neighborhood: u.neighborhood }) === neighborhoodFilter
+    );
+  }, [rawByUnit, neighborhoodFilter]);
+  const scopedUnitIds = useMemo(
+    () => new Set(byUnit.map((u) => Number(u.unit_id))),
+    [byUnit]
+  );
+  const byLocality = insights?.byLocality || [];
   const timeSeries = data?.time_series || [];
 
   const activeScheduleLabel = useMemo(() => {
@@ -642,7 +708,9 @@ export function EnergyMonitoringView({
   }, [byUnit, viewMode]);
 
   const filteredConsumers = useMemo(() => {
-    const list = [...(data?.top_consumers || [])];
+    const list = [...(data?.top_consumers || [])].filter(
+      (c) => neighborhoodFilter === 'ALL' || scopedUnitIds.has(Number(c.unit_id))
+    );
     const q = consumerSearch.trim().toLowerCase();
     const matched = q
       ? list.filter((c) =>
@@ -665,7 +733,7 @@ export function EnergyMonitoringView({
         ? b.live_watts - a.live_watts || b.period_cost_brl - a.period_cost_brl
         : b.period_cost_brl - a.period_cost_brl || b.live_watts - a.live_watts
     );
-  }, [data, consumerSearch, consumerSort, viewMode]);
+  }, [data, consumerSearch, consumerSort, viewMode, neighborhoodFilter, scopedUnitIds]);
 
   const handleExportCsv = () => {
     if (!data) return;
@@ -766,12 +834,28 @@ export function EnergyMonitoringView({
           )}
 
           <select
+            aria-label="Filtrar consumo por localidade"
+            value={neighborhoodFilter}
+            onChange={(e) => {
+              setNeighborhoodFilter(e.target.value);
+              setUnitFilter('ALL');
+            }}
+          >
+            <option value="ALL">Todas as localidades ({neighborhoodOptions.length})</option>
+            {neighborhoodOptions.map((n) => (
+              <option key={n.key} value={n.key}>
+                {n.label}
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label="Filtrar consumo por unidade"
             value={unitFilter}
             onChange={(e) => setUnitFilter(e.target.value)}
           >
-            <option value="ALL">Todas as unidades ({units.length})</option>
-            {sortByLabel(units, (u) => u.name).map((u) => (
+            <option value="ALL">Todas as unidades ({unitOptions.length})</option>
+            {unitOptions.map((u) => (
               <option key={u.id} value={String(u.id)}>
                 {fixTextEncoding(u.name)}
               </option>
@@ -829,54 +913,204 @@ export function EnergyMonitoringView({
         </Card>
       ) : (
         <>
+          {/* RESUMO EXECUTIVO IMEDIATO EM REAIS (Online agora, Ontem, Semana passada e Off) */}
+          {viewMode === 'REAL' && insights && (
+            <div
+              data-energy-quick-summary="true"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(30, 36, 32, 0.09)',
+                  borderLeft: '3px solid #2D6A4F',
+                  borderRadius: 12,
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
+                  Gastando agora (Online)
+                </span>
+                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
+                  {fmtBrl(insights.liveCostPerHourBrl)}/hora
+                </span>
+                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
+                  <strong>{insights.onlineAssets}</strong> ativos ligados · {formatWattsShort(insights.liveWatts)} agora
+                </span>
+              </div>
+
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(30, 36, 32, 0.09)',
+                  borderLeft: '3px solid #D97706',
+                  borderRadius: 12,
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
+                  Ontem (dentro vs fora do expediente)
+                </span>
+                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
+                  {insights.yesterday.hasData ? fmtBrl(insights.yesterday.totalBrl) : 'Sem registro'}
+                </span>
+                {insights.yesterday.hasData && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      height: 6,
+                      borderRadius: 999,
+                      background: 'rgba(30,36,32,0.08)',
+                      overflow: 'hidden',
+                      display: 'flex',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${insights.yesterday.totalKwh > 0 ? (insights.yesterday.workKwh / insights.yesterday.totalKwh) * 100 : 100}%`,
+                        background: '#2D6A4F',
+                      }}
+                    />
+                    <div
+                      style={{
+                        width: `${insights.yesterday.totalKwh > 0 ? (insights.yesterday.afterHoursKwh / insights.yesterday.totalKwh) * 100 : 0}%`,
+                        background: '#D97706',
+                      }}
+                    />
+                  </div>
+                )}
+                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
+                  {insights.yesterday.hasData ? (
+                    <>
+                      Expediente: <strong>{fmtBrl(insights.yesterday.workBrl)}</strong> · Fora:{' '}
+                      <strong style={{ color: '#B45309' }}>{fmtBrl(insights.yesterday.afterHoursBrl)}</strong>
+                    </>
+                  ) : (
+                    'Aguardando fechamento diário desta seleção'
+                  )}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(30, 36, 32, 0.09)',
+                  borderLeft: '3px solid #0F766E',
+                  borderRadius: 12,
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
+                  Últimos 7 dias vs semana passada
+                </span>
+                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
+                  {fmtBrl(insights.thisWeek7d.totalBrl)}
+                </span>
+                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
+                  {insights.lastWeek7d.hasData ? (
+                    <>
+                      Semana passada: <strong>{fmtBrl(insights.lastWeek7d.totalBrl)}</strong>
+                      {insights.weekDeltaPct !== null && (
+                        <strong
+                          style={{
+                            marginLeft: 6,
+                            color: insights.weekDeltaPct <= 0 ? '#2D6A4F' : '#B45309',
+                          }}
+                        >
+                          ({insights.weekDeltaPct > 0 ? `+${insights.weekDeltaPct}%` : `${insights.weekDeltaPct}%`})
+                        </strong>
+                      )}
+                    </>
+                  ) : (
+                    'Sem 14 dias completos de histórico ainda'
+                  )}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(30, 36, 32, 0.09)',
+                  borderLeft: '3px solid #64748B',
+                  borderRadius: 12,
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
+                  Equipamentos desligados (Off)
+                </span>
+                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
+                  {fmtBrl(insights.offlineHistoricalCostBrl)}
+                </span>
+                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
+                  Gasto deles em {days === 1 ? '24h' : `${days}d`} · <strong>{insights.offlineAssets}</strong> off agora (poupam ~{fmtBrl(insights.offlineSavedPerHourBrl)}/h)
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* FAIXA DE KPIs ADAPTADA AO MODO SELECIONADO */}
           {viewMode === 'REAL' ? (
             <KpiBand data-energy-kpis="REAL">
               <KpiCell $dot="#2D6A4F">
                 <span className="k-label">
-                  <span className="k-dot" /> Potência agora
+                  <span className="k-dot" /> Total no período ({days === 1 ? '24h' : `${days}d`})
                 </span>
-                <span className="k-val">{fmtWatts(real.live_watts)}</span>
+                <span className="k-val">{fmtBrl(insights ? insights.periodCostBrl : real.period_cost_brl)}</span>
                 <span className="k-sub">
-                  {real.online_assets_count || 0} ativo(s) ligado(s) · PCs {fmtWatts(real.live_machines_watts)} · Rede {fmtWatts(real.live_network_watts)}
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#1D4ED8">
-                <span className="k-label">
-                  <span className="k-dot" /> Consumo real ({days === 1 ? '24h' : `${days}d`})
-                </span>
-                <span className="k-val">{fmtNum(real.period_kwh, 2)} kWh</span>
-                <span className="k-sub">
-                  Projeção mensal: ~{fmtNum(real.projected_month_kwh, 1)} kWh/mês
+                  {fmtNum(insights ? insights.periodKwh : real.period_kwh, 2)} kWh · Projeção ~{fmtBrl(insights ? insights.projectedMonthCostBrl : real.projected_month_cost_brl)}/mês
                 </span>
               </KpiCell>
               <KpiCell $dot="#1F7A54">
                 <span className="k-label">
-                  <span className="k-dot" /> Custo estimado ({days === 1 ? '24h' : `${days}d`})
+                  <span className="k-dot" /> Dentro do expediente
                 </span>
-                <span className="k-val">{fmtBrl(real.period_cost_brl)}</span>
+                <span className="k-val">{fmtBrl(insights ? insights.workCostBrl : Math.max(0, Number(real.period_cost_brl || 0) - Number(real.after_hours_cost_brl || 0)))}</span>
                 <span className="k-sub">
-                  {settings.city_name || 'Ipojuca - PE'} · {fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh
+                  {fmtNum(insights ? insights.workKwh : Math.max(0, Number(real.period_kwh || 0) - Number(real.after_hours_kwh || 0)), 2)} kWh · {activeScheduleLabel}
                 </span>
               </KpiCell>
               <KpiCell $dot="#D97706">
                 <span className="k-label">
                   <span className="k-dot" /> Fora do expediente
                 </span>
-                <span className="k-val">{fmtBrl(real.after_hours_cost_brl)}</span>
+                <span className="k-val">{fmtBrl(insights ? insights.afterHoursCostBrl : real.after_hours_cost_brl)}</span>
                 <span className="k-sub">
-                  {fmtNum(real.after_hours_kwh, 2)} kWh ({fmtNum(real.after_hours_pct, 1)}% do consumo)
+                  {fmtNum(insights ? insights.afterHoursKwh : real.after_hours_kwh, 2)} kWh ({fmtNum(insights ? insights.afterHoursPct : real.after_hours_pct, 1)}% do consumo)
+                </span>
+              </KpiCell>
+              <KpiCell $dot="#1D4ED8">
+                <span className="k-label">
+                  <span className="k-dot" /> Potência online agora
+                </span>
+                <span className="k-val">{fmtWatts(insights ? insights.liveWatts : real.live_watts)}</span>
+                <span className="k-sub">
+                  {insights ? `${insights.onlineMachines}/${insights.totalMachines} PCs · ${insights.onlineNet}/${insights.totalNet} rede` : `${real.online_assets_count || 0} ativo(s) ligado(s)`}
                 </span>
               </KpiCell>
               <KpiCell $dot="#475569">
                 <span className="k-label">
-                  <span className="k-dot" /> CO₂ & Eficiência
+                  <span className="k-dot" /> Tarifa & CO₂
                 </span>
-                <span className="k-val">{fmtNum(real.co2_kg, 2)} kg</span>
+                <span className="k-val">{fmtNum((insights ? insights.periodKwh : Number(real.period_kwh || 0)) * Number(settings.co2_kg_per_kwh || 0.0385), 2)} kg</span>
                 <span className="k-sub">
-                  {real.high_performance_count > 0
-                    ? `${real.high_performance_count} PC(s) em Alto Desempenho`
-                    : 'Planos de energia monitorados'}
+                  {settings.city_name || 'Ipojuca - PE'} · {fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh
                 </span>
               </KpiCell>
             </KpiBand>
@@ -1059,17 +1293,101 @@ export function EnergyMonitoringView({
               <CardHead>
                 <div>
                   <h3>
-                    {viewMode === 'REAL'
-                      ? 'Unidades que mais consomem (real)'
-                      : 'Distribuição por unidade (hora / dia / mês)'}
+                    {rankingGroupBy === 'LOCALITY'
+                      ? 'Consumo por localidade (bairro)'
+                      : viewMode === 'REAL'
+                        ? 'Unidades que mais consomem (real)'
+                        : 'Distribuição por unidade (hora / dia / mês)'}
                   </h3>
                   <span className="sub">
-                    Tarifa base: {fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh ({settings.city_name || 'Ipojuca - PE'})
+                    Clique em um item para filtrar · Tarifa: {fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh
                   </span>
                 </div>
+                <PeriodPills>
+                  <button
+                    type="button"
+                    className={rankingGroupBy === 'UNIT' ? 'active' : ''}
+                    onClick={() => setRankingGroupBy('UNIT')}
+                  >
+                    Unidades
+                  </button>
+                  <button
+                    type="button"
+                    className={rankingGroupBy === 'LOCALITY' ? 'active' : ''}
+                    onClick={() => setRankingGroupBy('LOCALITY')}
+                  >
+                    Localidades
+                  </button>
+                </PeriodPills>
               </CardHead>
               <CardBody>
-                {sortedUnits.length === 0 ? (
+                {rankingGroupBy === 'LOCALITY' ? (
+                  byLocality.length === 0 ? (
+                    <span style={{ fontSize: '0.78rem', color: '#64748B' }}>Nenhuma localidade encontrada.</span>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+                      {(() => {
+                        const maxLoc = Math.max(
+                          0.01,
+                          ...byLocality.map((l) =>
+                            viewMode === 'INSTALLED'
+                              ? l.installedMonthBrl
+                              : l.periodCostBrl || l.liveWatts
+                          )
+                        );
+                        return byLocality.slice(0, 8).map((loc) => {
+                          const val =
+                            viewMode === 'INSTALLED'
+                              ? loc.installedMonthBrl
+                              : loc.periodCostBrl > 0
+                                ? loc.periodCostBrl
+                                : loc.liveWatts;
+                          const pctTotal = Math.max(3, Math.round((val / maxLoc) * 100));
+                          const afterRatio =
+                            viewMode === 'REAL' && loc.periodKwh > 0
+                              ? loc.afterHoursKwh / loc.periodKwh
+                              : 0;
+                          const workW = Math.max(0, pctTotal * (1 - afterRatio));
+                          const afterW = Math.max(0, pctTotal * afterRatio);
+                          return (
+                            <UnitBarRow
+                              key={loc.key}
+                              onClick={() => {
+                                setNeighborhoodFilter(
+                                  neighborhoodFilter === loc.key ? 'ALL' : loc.key
+                                );
+                                setUnitFilter('ALL');
+                              }}
+                              style={{ cursor: 'pointer' }}
+                              title={`Clique para filtrar pela localidade ${loc.label}`}
+                            >
+                              <div className="top">
+                                <span className="u-name">{loc.label}</span>
+                                <span className="u-val">
+                                  {viewMode === 'INSTALLED'
+                                    ? `${fmtBrl(loc.installedMonthBrl)}/mês`
+                                    : `${fmtBrl(loc.periodCostBrl)} · ${fmtBrl(loc.liveCostPerHourBrl)}/h`}
+                                </span>
+                              </div>
+                              <div className="track">
+                                <div className="fill-work" style={{ width: `${workW}%` }} />
+                                {afterW > 0.5 && <div className="fill-after" style={{ width: `${afterW}%` }} />}
+                              </div>
+                              <div className="meta">
+                                <span>
+                                  {loc.unitsCount} unidade(s) · {loc.onlineAssets}/{loc.totalAssets} ligados ({formatWattsShort(loc.liveWatts)})
+                                </span>
+                                <span>
+                                  Fora exp.: {fmtBrl(loc.afterHoursCostBrl)}
+                                </span>
+                              </div>
+                            </UnitBarRow>
+                          );
+                        });
+                      })()}
+                    </div>
+                  )
+                ) : sortedUnits.length === 0 ? (
                   <span style={{ fontSize: '0.78rem', color: '#64748B' }}>Nenhuma unidade encontrada.</span>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
@@ -1086,8 +1404,20 @@ export function EnergyMonitoringView({
                       const workW = Math.max(0, pctTotal * (1 - afterRatio));
                       const afterW = Math.max(0, pctTotal * afterRatio);
                       const champ = viewMode === 'INSTALLED' ? u.top_installed_consumer : u.top_consumer;
+                      const liveBrlHour =
+                        (Number(u.live_watts || 0) / 1000) *
+                        Number(u.effective_tariff_brl || settings.effective_tariff_brl || 1.125);
                       return (
-                        <UnitBarRow key={u.unit_id}>
+                        <UnitBarRow
+                          key={u.unit_id}
+                          onClick={() =>
+                            setUnitFilter((prev) =>
+                              String(prev) === String(u.unit_id) ? 'ALL' : String(u.unit_id)
+                            )
+                          }
+                          style={{ cursor: 'pointer' }}
+                          title={`Clique para filtrar por ${fixTextEncoding(u.unit_name)}`}
+                        >
                           <div className="top">
                             <span className="u-name">
                               {fixTextEncoding(u.unit_name)}
@@ -1101,8 +1431,8 @@ export function EnergyMonitoringView({
                               {viewMode === 'INSTALLED'
                                 ? `${fmtNum(u.installed_month_kwh, 1)} kWh/mês`
                                 : u.period_cost_brl > 0
-                                ? `${fmtBrl(u.period_cost_brl)} (${fmtNum(u.period_kwh, 2)} kWh)`
-                                : `${fmtWatts(u.live_watts)} agora`}
+                                ? `${fmtBrl(u.period_cost_brl)} · ${fmtBrl(liveBrlHour)}/h`
+                                : `${fmtBrl(liveBrlHour)}/h (${fmtWatts(u.live_watts)})`}
                             </span>
                           </div>
                           <div className="track">

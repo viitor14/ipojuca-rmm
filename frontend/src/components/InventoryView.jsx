@@ -1451,6 +1451,103 @@ function formatOfflineAgo(machine) {
   return `Sem comunicação há ${days} ${days === 1 ? 'dia' : 'dias'}`;
 }
 
+function parseIpv4Number(ip) {
+  const clean = String(ip || '').trim();
+  const match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return null;
+  const parts = [match[1], match[2], match[3], match[4]].map(Number);
+  if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return ((parts[0] * 256 + parts[1]) * 256 + parts[2]) * 256 + parts[3];
+}
+
+function getLastSeenTimestamp(m) {
+  if (!m?.last_seen_at) return null;
+  const ts = Date.parse(m.last_seen_at);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+function getMachineStatusSortScore(m) {
+  const st = m?.health_status;
+  if (st === 'CRITICAL') {
+    const peak = Math.max(
+      Number(m?.cpu_usage_pct || 0),
+      Number(m?.ram_usage_pct || 0),
+      Number(m?.disk_usage_pct || 0)
+    );
+    return { rank: 4, detail: peak };
+  }
+  if (st === 'WARNING') {
+    const peak = Math.max(
+      Number(m?.cpu_usage_pct || 0),
+      Number(m?.ram_usage_pct || 0),
+      Number(m?.disk_usage_pct || 0)
+    );
+    return { rank: 3, detail: peak };
+  }
+  if (st === 'OFFLINE') {
+    const offSec = deriveMachineOperationalState(m).offlineSeconds;
+    return { rank: 2, detail: offSec === null ? Number.MAX_SAFE_INTEGER : offSec };
+  }
+  const peak = Math.max(
+    Number(m?.cpu_usage_pct || 0),
+    Number(m?.ram_usage_pct || 0),
+    Number(m?.disk_usage_pct || 0)
+  );
+  return { rank: 1, detail: peak };
+}
+
+const SortHeaderBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textMuted};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease;
+
+  &:hover {
+    color: ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : theme.colors.textPrimary};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+`;
+
+function SortArrows({ active, dir }) {
+  const upColor = active && dir === 'asc' ? '#2D6A4F' : 'currentColor';
+  const downColor = active && dir === 'desc' ? '#2D6A4F' : 'currentColor';
+  return (
+    <svg width="9" height="12" viewBox="0 0 9 12" aria-hidden="true">
+      <path
+        d="M4.5 1L8 4.8H1L4.5 1Z"
+        fill={upColor}
+        opacity={active && dir === 'asc' ? 1 : 0.28}
+      />
+      <path
+        d="M4.5 11L1 7.2H8L4.5 11Z"
+        fill={downColor}
+        opacity={active && dir === 'desc' ? 1 : 0.28}
+      />
+    </svg>
+  );
+}
+
 function getAlertHighlights(machine) {
   const result = { cpu: false, ram: false, disk: false, extraLabel: null };
   const status = machine?.health_status;
@@ -1571,6 +1668,8 @@ export function InventoryView({
   latestDiscoveryEvent = null,
   currentUser,
   latestAgentVersion = '2.10.0-native-exe',
+  inspectedMachineId = null,
+  onInspectMachine = null,
   onOpenMachineInMap,
   onOpenUnitInMap,
   onUpdateLocation,
@@ -1589,6 +1688,7 @@ export function InventoryView({
   const [diskTypeFilter, setDiskTypeFilter] = useState('ALL');
   const [osFilter, setOsFilter] = useState('ALL');
   const [versionFilter, setVersionFilter] = useState('ALL');
+  const [machineSort, setMachineSort] = useState({ key: 'hostname', dir: 'asc' });
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(() => {
     try {
@@ -1662,6 +1762,14 @@ export function InventoryView({
   const isAdmin = currentUser?.role === 'ADMIN_N2';
   const isDemo = currentUser?.role === 'DEMO';
   const canMove = isAdmin || currentUser?.role === 'TECH_N1';
+  const printersCount = useMemo(
+    () => networkDevices.filter((d) => d.device_type === 'PRINTER').length,
+    [networkDevices]
+  );
+  const nonPrinterNetworkCount = useMemo(
+    () => networkDevices.filter((d) => d.device_type !== 'PRINTER').length,
+    [networkDevices]
+  );
 
   const loadChanges = async () => {
     if (!token) return;
@@ -2102,26 +2210,84 @@ export function InventoryView({
     [activeMachines]
   );
 
+  const toggleMachineSort = (key, defaultDir = 'asc') => {
+    setMachineSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: defaultDir }
+    );
+  };
+
   const filteredMachines = useMemo(() => {
     const matchesVersion = (m) => {
       if (versionFilter === 'OUTDATED') return isAgentOutdated(m.agent_version, latestAgentVersion);
       if (versionFilter === 'CURRENT') return !isAgentOutdated(m.agent_version, latestAgentVersion);
       return true;
     };
-    if (statusFilter === 'REVOKED') {
-      return revokedMachines.filter((m) => matchesBaseContextFilters(m) && matchesVersion(m));
-    }
-    return contextFilteredMachines.filter((m) => {
-      if (!matchesVersion(m)) return false;
-      if (statusFilter === 'ONLINE') return m.health_status !== 'OFFLINE';
-      if (statusFilter === 'ATTENTION') {
-        return m.health_status === 'WARNING' || m.health_status === 'CRITICAL';
+    const base =
+      statusFilter === 'REVOKED'
+        ? revokedMachines.filter((m) => matchesBaseContextFilters(m) && matchesVersion(m))
+        : contextFilteredMachines.filter((m) => {
+            if (!matchesVersion(m)) return false;
+            if (statusFilter === 'ONLINE') return m.health_status !== 'OFFLINE';
+            if (statusFilter === 'ATTENTION') {
+              return m.health_status === 'WARNING' || m.health_status === 'CRITICAL';
+            }
+            if (statusFilter === 'OFFLINE_24H') {
+              return deriveMachineOperationalState(m).isOffline24h;
+            }
+            if (statusFilter !== 'ALL') return m.health_status === statusFilter;
+            return true;
+          });
+
+    const mult = machineSort.dir === 'asc' ? 1 : -1;
+    return [...base].sort((a, b) => {
+      switch (machineSort.key) {
+        case 'unit':
+          return (
+            (comparePtBr(a.unit_name || '', b.unit_name || '') ||
+              comparePtBr(a.sector_name || '', b.sector_name || '') ||
+              comparePtBr(a.hostname || '', b.hostname || '')) *
+            mult
+          );
+        case 'status': {
+          const sa = getMachineStatusSortScore(a);
+          const sb = getMachineStatusSortScore(b);
+          if (sa.rank !== sb.rank) return (sa.rank - sb.rank) * mult;
+          if (sa.detail !== sb.detail) return (sa.detail - sb.detail) * mult;
+          return comparePtBr(a.hostname || '', b.hostname || '');
+        }
+        case 'ip': {
+          const ia = parseIpv4Number(a.ip_address);
+          const ib = parseIpv4Number(b.ip_address);
+          if (ia === null && ib === null) return comparePtBr(a.hostname || '', b.hostname || '');
+          if (ia === null) return 1;
+          if (ib === null) return -1;
+          if (ia !== ib) return (ia - ib) * mult;
+          return comparePtBr(a.hostname || '', b.hostname || '');
+        }
+        case 'hardware': {
+          const ra = resolveNominalRamGb(a) || 0;
+          const rb = resolveNominalRamGb(b) || 0;
+          if (ra !== rb) return (ra - rb) * mult;
+          const da = Number(a.disk_total_gb || 0);
+          const db = Number(b.disk_total_gb || 0);
+          if (da !== db) return (da - db) * mult;
+          return comparePtBr(a.hostname || '', b.hostname || '');
+        }
+        case 'last_seen': {
+          const ta = getLastSeenTimestamp(a);
+          const tb = getLastSeenTimestamp(b);
+          if (ta === null && tb === null) return comparePtBr(a.hostname || '', b.hostname || '');
+          if (ta === null) return 1;
+          if (tb === null) return -1;
+          if (ta !== tb) return (ta - tb) * mult;
+          return comparePtBr(a.hostname || '', b.hostname || '');
+        }
+        case 'hostname':
+        default:
+          return comparePtBr(a.hostname || '', b.hostname || '') * mult;
       }
-      if (statusFilter === 'OFFLINE_24H') {
-        return deriveMachineOperationalState(m).isOffline24h;
-      }
-      if (statusFilter !== 'ALL') return m.health_status === statusFilter;
-      return true;
     });
   }, [
     contextFilteredMachines,
@@ -2138,6 +2304,7 @@ export function InventoryView({
     versionFilter,
     search,
     latestAgentVersion,
+    machineSort,
   ]);
 
   const filteredChanges = useMemo(() => {
@@ -2573,7 +2740,7 @@ export function InventoryView({
                 <IconPrinter size={14} />
                 <span>Relatório de Impressões (PDF)</span>
               </ActionBtn>
-              {activeTab !== 'NETWORK_DEVICES' && (
+              {activeTab !== 'NETWORK_DEVICES' && activeTab !== 'PRINTERS' && (
                 <ActionBtn
                   type="button"
                   $primary
@@ -2616,7 +2783,7 @@ export function InventoryView({
         </div>
       </PageHeader>
 
-      {/* SUB-ABAS: COMPUTADORES, SOFTWARES, ATIVOS DE REDE E ALTERAÇÕES DE HARDWARE */}
+      {/* SUB-ABAS: COMPUTADORES, IMPRESSORAS, ATIVOS DE REDE, SOFTWARES E ALTERAÇÕES */}
       <TabBar>
         <div className="tabs-left">
           <TabBtn
@@ -2630,12 +2797,12 @@ export function InventoryView({
           </TabBtn>
           <TabBtn
             type="button"
-            data-inventory-tab="SOFTWARE"
-            $active={activeTab === 'SOFTWARE'}
-            onClick={() => setActiveTab('SOFTWARE')}
+            data-inventory-tab="PRINTERS"
+            $active={activeTab === 'PRINTERS'}
+            onClick={() => setActiveTab('PRINTERS')}
           >
-            <span>Softwares</span>
-            <span className="t-badge">{softwareSummary.distinct_titles}</span>
+            <span>Impressoras</span>
+            <span className="t-badge">{printersCount}</span>
           </TabBtn>
           <TabBtn
             type="button"
@@ -2644,7 +2811,16 @@ export function InventoryView({
             onClick={() => setActiveTab('NETWORK_DEVICES')}
           >
             <span>Ativos de Rede</span>
-            <span className="t-badge">{networkDevices.length}</span>
+            <span className="t-badge">{nonPrinterNetworkCount}</span>
+          </TabBtn>
+          <TabBtn
+            type="button"
+            data-inventory-tab="SOFTWARE"
+            $active={activeTab === 'SOFTWARE'}
+            onClick={() => setActiveTab('SOFTWARE')}
+          >
+            <span>Softwares</span>
+            <span className="t-badge">{softwareSummary.distinct_titles}</span>
           </TabBtn>
           <TabBtn
             type="button"
@@ -2658,8 +2834,25 @@ export function InventoryView({
         </div>
       </TabBar>
 
-      {activeTab === 'NETWORK_DEVICES' ? (
+      {activeTab === 'PRINTERS' ? (
         <NetworkDevicesView
+          key="printers"
+          scope="PRINTERS"
+          token={token}
+          units={units}
+          currentUser={currentUser}
+          networkSyncNonce={networkSyncNonce}
+          latestDiscoveryEvent={latestDiscoveryEvent}
+          onOpenUnitInMap={onOpenUnitInMap}
+          onOpenMachineInMap={(machineId) => {
+            const m = allMachines.find((x) => Number(x.id) === Number(machineId));
+            if (m && onOpenMachineInMap) onOpenMachineInMap(m);
+          }}
+        />
+      ) : activeTab === 'NETWORK_DEVICES' ? (
+        <NetworkDevicesView
+          key="network"
+          scope="NETWORK"
           token={token}
           units={units}
           currentUser={currentUser}
@@ -3867,12 +4060,120 @@ export function InventoryView({
                 <StyledTable>
                   <thead>
                     <tr>
-                      <th>Estação</th>
-                      <th>Unidade / Setor</th>
-                      <th>Status & Recursos</th>
-                      <th>IPv4 / MAC</th>
-                      <th>Hardware</th>
-                      <th>Agente</th>
+                      <th
+                        aria-sort={
+                          machineSort.key === 'hostname'
+                            ? machineSort.dir === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        }
+                      >
+                        <SortHeaderBtn
+                          type="button"
+                          $active={machineSort.key === 'hostname'}
+                          onClick={() => toggleMachineSort('hostname', 'asc')}
+                          title="Ordenar por nome da estação (A–Z / Z–A)"
+                        >
+                          <span>Estação</span>
+                          <SortArrows active={machineSort.key === 'hostname'} dir={machineSort.dir} />
+                        </SortHeaderBtn>
+                      </th>
+                      <th
+                        aria-sort={
+                          machineSort.key === 'unit'
+                            ? machineSort.dir === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        }
+                      >
+                        <SortHeaderBtn
+                          type="button"
+                          $active={machineSort.key === 'unit'}
+                          onClick={() => toggleMachineSort('unit', 'asc')}
+                          title="Ordenar por unidade e setor"
+                        >
+                          <span>Unidade / Setor</span>
+                          <SortArrows active={machineSort.key === 'unit'} dir={machineSort.dir} />
+                        </SortHeaderBtn>
+                      </th>
+                      <th
+                        aria-sort={
+                          machineSort.key === 'status'
+                            ? machineSort.dir === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        }
+                      >
+                        <SortHeaderBtn
+                          type="button"
+                          $active={machineSort.key === 'status'}
+                          onClick={() => toggleMachineSort('status', 'desc')}
+                          title="Ordenar por gravidade e tempo offline"
+                        >
+                          <span>Status & Recursos</span>
+                          <SortArrows active={machineSort.key === 'status'} dir={machineSort.dir} />
+                        </SortHeaderBtn>
+                      </th>
+                      <th
+                        aria-sort={
+                          machineSort.key === 'ip'
+                            ? machineSort.dir === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        }
+                      >
+                        <SortHeaderBtn
+                          type="button"
+                          $active={machineSort.key === 'ip'}
+                          onClick={() => toggleMachineSort('ip', 'asc')}
+                          title="Ordenar numericamente por endereço IPv4"
+                        >
+                          <span>IPv4 / MAC</span>
+                          <SortArrows active={machineSort.key === 'ip'} dir={machineSort.dir} />
+                        </SortHeaderBtn>
+                      </th>
+                      <th
+                        aria-sort={
+                          machineSort.key === 'hardware'
+                            ? machineSort.dir === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        }
+                      >
+                        <SortHeaderBtn
+                          type="button"
+                          $active={machineSort.key === 'hardware'}
+                          onClick={() => toggleMachineSort('hardware', 'desc')}
+                          title="Ordenar por memória RAM e capacidade de disco"
+                        >
+                          <span>Hardware</span>
+                          <SortArrows active={machineSort.key === 'hardware'} dir={machineSort.dir} />
+                        </SortHeaderBtn>
+                      </th>
+                      <th
+                        aria-sort={
+                          machineSort.key === 'last_seen'
+                            ? machineSort.dir === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        }
+                      >
+                        <SortHeaderBtn
+                          type="button"
+                          $active={machineSort.key === 'last_seen'}
+                          onClick={() => toggleMachineSort('last_seen', 'asc')}
+                          title="Ordenar por última comunicação (mais tempo offline primeiro)"
+                        >
+                          <span>Agente / Sinal</span>
+                          <SortArrows active={machineSort.key === 'last_seen'} dir={machineSort.dir} />
+                        </SortHeaderBtn>
+                      </th>
                       <th>Ações</th>
                     </tr>
                   </thead>
@@ -3885,18 +4186,36 @@ export function InventoryView({
                       const chassisKey = resolveMachineChassis(m);
                       const chassisLabel = formatChassisLabel(chassisKey);
                       const ipCopyId = `ip-${m.id}`;
+                      const isInspected = Number(inspectedMachineId) === Number(m.id);
+                      const handleRowInspect = () => {
+                        if (revoked) return;
+                        if (onInspectMachine) onInspectMachine(m);
+                        else onOpenMachineInMap?.(m);
+                      };
                       return (
-                        <tr key={m.id}>
+                        <tr
+                          key={m.id}
+                          data-inventory-machine-row={m.id}
+                          onClick={handleRowInspect}
+                          style={{
+                            cursor: revoked ? 'default' : 'pointer',
+                            background: isInspected ? 'rgba(45, 106, 79, 0.08)' : undefined,
+                            boxShadow: isInspected ? 'inset 3px 0 0 #2D6A4F' : undefined,
+                          }}
+                        >
                           <td>
                             <button
                               type="button"
                               className="host-btn"
-                              onClick={() => !revoked && onOpenMachineInMap?.(m)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRowInspect();
+                              }}
                               style={revoked ? { cursor: 'default' } : undefined}
                               title={
                                 revoked
                                   ? 'Estação revogada (clique em Reativar para voltar ao Mapa 3D)'
-                                  : 'Abrir esta estação no mapa'
+                                  : 'Abrir detalhes desta estação no painel lateral'
                               }
                             >
                               <span>{m.hostname}</span>
@@ -4009,7 +4328,10 @@ export function InventoryView({
                           <td>
                             <CopyChip
                               type="button"
-                              onClick={() => handleCopy(ipCopyId, m.ip_address)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCopy(ipCopyId, m.ip_address);
+                              }}
                               title="Copiar endereço IPv4"
                             >
                               <span>{m.ip_address || '—'}</span>
@@ -4082,7 +4404,10 @@ export function InventoryView({
                                     <MiniActionBtn
                                       type="button"
                                       $accent
-                                      onClick={() => onOpenMachineInMap?.(m)}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenMachineInMap?.(m);
+                                      }}
                                       title="Focar estação no mapa"
                                     >
                                       <IconMapPin size={12} />

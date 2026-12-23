@@ -1142,6 +1142,38 @@ const FloatingOverlayBackdrop = styled.div`
   }
 `;
 
+const InventoryMobileBackdrop = styled.div`
+  display: none;
+
+  @media (max-width: 1023px) {
+    display: block;
+    position: fixed;
+    inset: 52px 0 0 0;
+    background: rgba(15, 23, 42, 0.24);
+    z-index: 55;
+  }
+`;
+
+const InventoryDrawerHost = styled.div`
+  position: fixed;
+  top: 60px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 56;
+  display: flex;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+    box-shadow: -10px 0 32px rgba(15, 23, 42, 0.14);
+  }
+
+  @media (max-width: 639px) {
+    inset: 52px 0 0 0;
+    z-index: 65;
+  }
+`;
+
 const DrawerReopenChip = styled.button`
   pointer-events: auto;
   display: inline-flex;
@@ -2245,7 +2277,7 @@ function DashboardApp() {
   const [units, setUnits] = useState([]);
   const [selectedUnitId, setSelectedUnitId] = useState(1);
   const [allMachines, setAllMachines] = useState([]);
-  const [activeModule, setActiveModule] = useState('MAP');
+  const [activeModule, setActiveModule] = useState('ANALYTICS');
   const [agentInfo, setAgentInfo] = useState(null);
   const [latestAuditEvent, setLatestAuditEvent] = useState(null);
   const [inboxTargetRequest, setInboxTargetRequest] = useState(null);
@@ -2306,7 +2338,12 @@ function DashboardApp() {
   const [softwareSyncNonce, setSoftwareSyncNonce] = useState(0);
   const [hardwareSyncNonce, setHardwareSyncNonce] = useState(0);
   const [inventoryInitialTab, setInventoryInitialTab] = useState(null);
+  const [monitoringInitialTab, setMonitoringInitialTab] = useState(null);
   const [inventoryFilterRequest, setInventoryFilterRequest] = useState(null);
+  const [inventoryInspectId, setInventoryInspectId] = useState(null);
+  const [inventoryDiagnostics, setInventoryDiagnostics] = useState(null);
+  const [inventoryChatMessages, setInventoryChatMessages] = useState([]);
+  const invDiagReqIdRef = useRef(0);
   const [hardwareChangeToast, setHardwareChangeToast] = useState(null);
   const [hardwareChangesSnapshot, setHardwareChangesSnapshot] = useState({ latestId: 0, ids: [] });
   const [healthThresholds, setHealthThresholds] = useState(null);
@@ -2443,7 +2480,7 @@ function DashboardApp() {
     setSocketConnected(false);
     setUnits([]);
     setAllMachines([]);
-    setActiveModule('MAP');
+    setActiveModule('ANALYTICS');
     setDiagnostics(null);
     setChatMessages([]);
     setAlerts([]);
@@ -2465,6 +2502,7 @@ function DashboardApp() {
     const res = await rmmApi.login(email, password);
     saveSessionToken(res.token);
     setSessionNotice('');
+    setActiveModule('ANALYTICS');
     setAuth({ token: res.token, user: res.user, checking: false });
     return res;
   }, []);
@@ -3412,6 +3450,95 @@ function DashboardApp() {
     setCameraMode('ISO');
   }, []);
 
+  const inspectedInventoryMachine = useMemo(
+    () =>
+      inventoryInspectId
+        ? allMachines.find((m) => Number(m.id) === Number(inventoryInspectId)) || null
+        : null,
+    [allMachines, inventoryInspectId]
+  );
+
+  // Limpa inspetor flutuante ao sair da aba Inventário
+  useEffect(() => {
+    if (activeModule !== 'INVENTORY') {
+      setInventoryInspectId(null);
+      setInventoryDiagnostics(null);
+      setInventoryChatMessages([]);
+    }
+  }, [activeModule]);
+
+  // Carrega diagnósticos e chat em 0ms no painel lateral do Inventário
+  const refreshInventoryInspector = useCallback(
+    async (machineId) => {
+      if (!auth.token || !machineId || Number(machineId) !== Number(inventoryInspectId)) return;
+      const reqId = ++invDiagReqIdRef.current;
+      try {
+        const [diagRes, msgRes] = await Promise.all([
+          rmmApi.getMachineDiagnostics(auth.token, Number(machineId)),
+          rmmApi.getMachineMessages(auth.token, Number(machineId)).catch(() => ({ messages: [] })),
+        ]);
+        if (invDiagReqIdRef.current !== reqId) return;
+        setInventoryDiagnostics(diagRes);
+        setInventoryChatMessages(msgRes.messages || []);
+      } catch {
+        /* mantém estado atual */
+      }
+    },
+    [auth.token, inventoryInspectId]
+  );
+
+  useEffect(() => {
+    if (!auth.token || !inventoryInspectId || activeModule !== 'INVENTORY') {
+      return;
+    }
+    const targetId = Number(inventoryInspectId);
+    const liveMachine = allMachines.find((m) => Number(m.id) === targetId) || null;
+    if (!liveMachine) return;
+
+    setInventoryDiagnostics((prev) => {
+      if (prev?.machine && Number(prev.machine.id) === targetId) return prev;
+      setInventoryChatMessages([]);
+      return {
+        machine: liveMachine,
+        telemetry: [],
+        alerts: [],
+        tasks: [],
+      };
+    });
+
+    const reqId = ++invDiagReqIdRef.current;
+    Promise.all([
+      rmmApi.getMachineDiagnostics(auth.token, targetId),
+      rmmApi.getMachineMessages(auth.token, targetId).catch(() => ({ messages: [] })),
+    ])
+      .then(([diagRes, msgRes]) => {
+        if (invDiagReqIdRef.current !== reqId) return;
+        setInventoryDiagnostics(diagRes);
+        setInventoryChatMessages(msgRes.messages || []);
+      })
+      .catch(() => {});
+  }, [auth.token, inventoryInspectId, activeModule]);
+
+  // Sincronização em tempo real do cabeçalho/métricas no inspetor do Inventário
+  useEffect(() => {
+    if (!inspectedInventoryMachine) return;
+    setInventoryDiagnostics((prev) => {
+      if (!prev?.machine || Number(prev.machine.id) !== Number(inspectedInventoryMachine.id)) {
+        return prev;
+      }
+      return {
+        ...prev,
+        machine: { ...prev.machine, ...inspectedInventoryMachine },
+      };
+    });
+  }, [inspectedInventoryMachine]);
+
+  useEffect(() => {
+    if (activeModule === 'INVENTORY' && inventoryInspectId) {
+      refreshInventoryInspector(inventoryInspectId);
+    }
+  }, [remoteSyncNonce, policySyncNonce, energySyncNonce, softwareSyncNonce]);
+
   const isMapFocusMode = activeModule === 'MAP' && Boolean(selectedMachine) && drawerOpen;
 
   const handleExitFocusMode = useCallback(() => {
@@ -3445,6 +3572,12 @@ function DashboardApp() {
           setQuickSearchOpen(false);
         } else if (userMenuOpen) {
           setUserMenuOpen(false);
+        } else if (activeModule === 'INVENTORY' && inventoryInspectId) {
+          const tag = (document.activeElement?.tagName || '').toUpperCase();
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+            e.preventDefault();
+            setInventoryInspectId(null);
+          }
         } else if (
           isMapFocusMode &&
           cameraModeRef.current !== 'FIRST_PERSON' &&
@@ -3460,7 +3593,16 @@ function DashboardApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [auth.token, quickSearchOpen, userMenuOpen, isMapFocusMode, managerModal?.isOpen, handleExitFocusMode]);
+  }, [
+    auth.token,
+    quickSearchOpen,
+    userMenuOpen,
+    activeModule,
+    inventoryInspectId,
+    isMapFocusMode,
+    managerModal?.isOpen,
+    handleExitFocusMode,
+  ]);
 
   useEffect(() => {
     if (!quickSearchOpen) return;
@@ -3791,22 +3933,22 @@ function DashboardApp() {
           <ModuleNav aria-label="Módulos do Pulso RMM">
             <ModuleTabBtn
               type="button"
-              $active={activeModule === 'NETWORK'}
-              aria-current={activeModule === 'NETWORK' ? 'page' : undefined}
-              onClick={() => setActiveModule('NETWORK')}
-            >
-              <IconActivity size={13} />
-              <span>Rede</span>
-            </ModuleTabBtn>
-            <ModuleTabBtn
-              type="button"
               $active={activeModule === 'ANALYTICS'}
               aria-current={activeModule === 'ANALYTICS' ? 'page' : undefined}
               onClick={() => setActiveModule('ANALYTICS')}
               data-testid="nav-analytics-tab"
             >
               <IconPieChart size={13} />
-              <span>Gráficos</span>
+              <span>Dashboard</span>
+            </ModuleTabBtn>
+            <ModuleTabBtn
+              type="button"
+              $active={activeModule === 'NETWORK'}
+              aria-current={activeModule === 'NETWORK' ? 'page' : undefined}
+              onClick={() => setActiveModule('NETWORK')}
+            >
+              <IconActivity size={13} />
+              <span>Rede</span>
             </ModuleTabBtn>
             <ModuleTabBtn
               type="button"
@@ -5140,6 +5282,10 @@ function DashboardApp() {
                   onOpenInventoryWithFilter={handleOpenInventoryFromOverview}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onOpenMonitoring={() => setActiveModule('MONITORING')}
+                  onOpenEnergy={() => {
+                    setMonitoringInitialTab('ENERGY');
+                    setActiveModule('MONITORING');
+                  }}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
               )}
@@ -5182,6 +5328,10 @@ function DashboardApp() {
                   latestDiscoveryEvent={latestDiscoveryEvent}
                   currentUser={auth.user}
                   latestAgentVersion={agentInfo?.latest_version || '2.18.0-native-exe'}
+                  inspectedMachineId={inventoryInspectId}
+                  onInspectMachine={(m) => {
+                    if (m?.id) setInventoryInspectId(Number(m.id));
+                  }}
                   onOpenMachineInMap={handleOpenMachineInMap}
                   onOpenUnitInMap={(unitId, netDevId) => {
                     const u = units.find((x) => Number(x.id) === Number(unitId));
@@ -5194,6 +5344,103 @@ function DashboardApp() {
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
               )}
+              {activeModule === 'INVENTORY' && inventoryInspectId && inventoryDiagnostics && (
+                <>
+                  <InventoryMobileBackdrop
+                    onClick={() => setInventoryInspectId(null)}
+                    aria-hidden="true"
+                  />
+                  <InventoryDrawerHost data-inventory-inspector-host="true">
+                    <DiagnosticDrawer
+                      token={auth.token}
+                      diagnostics={inventoryDiagnostics}
+                      units={units}
+                      chatMessages={inventoryChatMessages}
+                      taskCatalog={taskCatalog}
+                      currentUser={auth.user || { name: 'Operador', role: 'VIEWER' }}
+                      policySyncNonce={policySyncNonce}
+                      remoteSyncNonce={remoteSyncNonce}
+                      energySyncNonce={energySyncNonce}
+                      softwareSyncNonce={softwareSyncNonce}
+                      healthThresholds={healthThresholds}
+                      onManageMachinePolicies={(targetMachine) => {
+                        setSettingsInitialSection('POLICIES');
+                        setPolicyTargetMachine(targetMachine || null);
+                        setActiveModule('SETTINGS');
+                      }}
+                      onOpenRemoteSettings={() => {
+                        setSettingsInitialSection('REMOTE');
+                        setActiveModule('SETTINGS');
+                      }}
+                      onOpenMachineAudit={
+                        auth.user?.role === 'ADMIN_N2'
+                          ? (targetMachine) => {
+                              if (!targetMachine?.id) return;
+                              setAuditTargetRequest({
+                                machineId: Number(targetMachine.id),
+                                hostname: targetMachine.hostname || '',
+                                ipAddress: targetMachine.ip_address || '',
+                                unitName: targetMachine.unit_name || '',
+                                sectorName: targetMachine.sector_name || '',
+                                nonce: Date.now(),
+                              });
+                              setActiveModule('MONITORING');
+                            }
+                          : null
+                      }
+                      onDispatchTask={async (machineId, taskCode) => {
+                        const res = await handleDispatchTask(machineId, taskCode);
+                        refreshInventoryInspector(machineId);
+                        return res;
+                      }}
+                      onLoadPrinters={handleLoadPrinters}
+                      onRefreshTelemetryNow={
+                        auth.user?.role === 'DEMO'
+                          ? null
+                          : async (machineId) => {
+                              const res = await handleRefreshTelemetryNow(machineId);
+                              refreshInventoryInspector(machineId);
+                              return res;
+                            }
+                      }
+                      onUpdateMachineAgent={async (machineId) => {
+                        const res = await handleUpdateMachineAgent(machineId);
+                        refreshInventoryInspector(machineId);
+                        return res;
+                      }}
+                      onSendMessage={async (machineId, text) => {
+                        const res = await handleSendMessage(machineId, text);
+                        refreshInventoryInspector(machineId);
+                        return res;
+                      }}
+                      onAckMessages={async (machineId) => {
+                        await handleAckMachineMessages(machineId);
+                        setInventoryDiagnostics((prev) =>
+                          prev?.machine && Number(prev.machine.id) === Number(machineId)
+                            ? { ...prev, machine: { ...prev.machine, pending_messages_count: 0 } }
+                            : prev
+                        );
+                      }}
+                      onUpdateLocation={async (machineId, payload) => {
+                        const res = await handleUpdateLocation(machineId, payload);
+                        refreshInventoryInspector(machineId);
+                        return res;
+                      }}
+                      onDeleteMachine={async (machineId) => {
+                        const res = await handleDeleteMachine(machineId);
+                        setInventoryInspectId(null);
+                        return res;
+                      }}
+                      onFocusCamera={() => {
+                        if (inspectedInventoryMachine) {
+                          handleOpenMachineInMap(inspectedInventoryMachine);
+                        }
+                      }}
+                      onClose={() => setInventoryInspectId(null)}
+                    />
+                  </InventoryDrawerHost>
+                </>
+              )}
               {activeModule === 'MONITORING' && (
                 <MonitoringAuditView
                   token={auth.token}
@@ -5205,6 +5452,8 @@ function DashboardApp() {
                   latestAuditEvent={latestAuditEvent}
                   auditTargetRequest={auditTargetRequest}
                   onConsumeAuditTarget={() => setAuditTargetRequest(null)}
+                  initialTab={monitoringInitialTab}
+                  onConsumeInitialTab={() => setMonitoringInitialTab(null)}
                   energySyncNonce={energySyncNonce}
                   unseenAlertsCount={globalOpenAlertsCount}
                   onMarkAlertsSeen={handleMarkAlertsSeen}
@@ -5253,14 +5502,14 @@ function DashboardApp() {
         <MobileBottomNav aria-label="Navegação rápida móvel" data-mobile-bottom-nav="true">
           <MobileBottomBtn
             type="button"
-            $active={activeModule === 'NETWORK'}
+            $active={activeModule === 'ANALYTICS'}
             onClick={() => {
               setMobileMenuOpen(false);
-              setActiveModule('NETWORK');
+              setActiveModule('ANALYTICS');
             }}
           >
-            <IconActivity size={18} />
-            <span>Rede</span>
+            <IconPieChart size={18} />
+            <span>Dashboard</span>
           </MobileBottomBtn>
           <MobileBottomBtn
             type="button"
@@ -5302,7 +5551,7 @@ function DashboardApp() {
           <MobileBottomBtn
             type="button"
             $active={
-              activeModule === 'ANALYTICS' ||
+              activeModule === 'NETWORK' ||
               activeModule === 'MONITORING' ||
               activeModule === 'SETTINGS' ||
               mobileMenuOpen
@@ -5364,6 +5613,19 @@ function DashboardApp() {
                 <span className="m-nav-section-label">Módulos</span>
                 <MobileNavItemBtn
                   type="button"
+                  $active={activeModule === 'ANALYTICS'}
+                  onClick={() => {
+                    setActiveModule('ANALYTICS');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconPieChart size={17} />
+                    <span>Dashboard</span>
+                  </span>
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
                   $active={activeModule === 'NETWORK'}
                   onClick={() => {
                     setActiveModule('NETWORK');
@@ -5373,19 +5635,6 @@ function DashboardApp() {
                   <span className="item-left">
                     <IconActivity size={17} />
                     <span>Rede (NOC)</span>
-                  </span>
-                </MobileNavItemBtn>
-                <MobileNavItemBtn
-                  type="button"
-                  $active={activeModule === 'ANALYTICS'}
-                  onClick={() => {
-                    setActiveModule('ANALYTICS');
-                    setMobileMenuOpen(false);
-                  }}
-                >
-                  <span className="item-left">
-                    <IconPieChart size={17} />
-                    <span>Gráficos</span>
                   </span>
                 </MobileNavItemBtn>
                 <MobileNavItemBtn

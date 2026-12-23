@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import styled, { keyframes } from 'styled-components';
 import { rmmApi } from '../services/api';
-import { sortByLabel } from '../utils/sortOptions';
+import { comparePtBr, sortByLabel } from '../utils/sortOptions';
 import {
   DEVICE_TYPE_META,
   DEVICE_STATUS_META,
@@ -477,6 +477,74 @@ const InlineBanner = styled.div`
   border: 1px solid ${({ $err }) => ($err ? 'rgba(200,30,30,0.24)' : 'rgba(31,122,84,0.24)')};
 `;
 
+const SortHeaderBtn = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: ${({ $active }) => ($active ? '#2D6A4F' : 'inherit')};
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover {
+    color: ${({ $active }) => ($active ? '#1B4332' : '#1E2420')};
+  }
+
+  &:focus-visible {
+    outline: 2px solid #2d6a4f;
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+`;
+
+function SortArrows({ active, dir }) {
+  const upColor = active && dir === 'asc' ? '#2D6A4F' : 'currentColor';
+  const downColor = active && dir === 'desc' ? '#2D6A4F' : 'currentColor';
+  return (
+    <svg width="9" height="12" viewBox="0 0 9 12" aria-hidden="true">
+      <path
+        d="M4.5 1L8 4.8H1L4.5 1Z"
+        fill={upColor}
+        opacity={active && dir === 'asc' ? 1 : 0.28}
+      />
+      <path
+        d="M4.5 11L1 7.2H8L4.5 11Z"
+        fill={downColor}
+        opacity={active && dir === 'desc' ? 1 : 0.28}
+      />
+    </svg>
+  );
+}
+
+function parseIpv4Number(ip) {
+  const clean = String(ip || '').trim();
+  const match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return null;
+  const parts = [match[1], match[2], match[3], match[4]].map(Number);
+  if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return ((parts[0] * 256 + parts[1]) * 256 + parts[2]) * 256 + parts[3];
+}
+
+function getDeviceStatusRank(d) {
+  if (d?.maintenance_mode) return 0;
+  const st = d?.health_status;
+  if (st === 'OFFLINE') return 4;
+  if (st === 'CRITICAL') return 3;
+  if (st === 'WARNING') return 2;
+  if (st === 'ONLINE' || st === 'NORMAL') return 1;
+  return 0;
+}
+
 const DEFAULT_FORM = {
   unit_id: '',
   sector_id: '',
@@ -501,11 +569,14 @@ export function NetworkDevicesView({
   token,
   units = [],
   currentUser,
+  scope = 'ALL', // 'ALL' | 'PRINTERS' | 'NETWORK'
   networkSyncNonce = 0,
   latestDiscoveryEvent = null,
   onOpenUnitInMap,
   onOpenMachineInMap,
 }) {
+  const isPrintersOnly = scope === 'PRINTERS';
+  const isNetworkOnly = scope === 'NETWORK';
   const [devices, setDevices] = useState([]);
   const [summary, setSummary] = useState(null);
   const [unitProbes, setUnitProbes] = useState({});
@@ -514,6 +585,7 @@ export function NetworkDevicesView({
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sortState, setSortState] = useState({ key: 'name', dir: 'asc' });
   const [selectedDeviceId, setSelectedDeviceId] = useState(null);
   const [banner, setBanner] = useState(null);
 
@@ -588,9 +660,68 @@ export function NetworkDevicesView({
     return sortByLabel(u?.sectors || [], (s) => s.name);
   }, [sortedUnits, form.unit_id]);
 
+  useEffect(() => {
+    setTypeFilter('ALL');
+    setSelectedDeviceId(null);
+  }, [scope]);
+
+  const scopedDevices = useMemo(() => {
+    if (isPrintersOnly) return devices.filter((d) => d.device_type === 'PRINTER');
+    if (isNetworkOnly) return devices.filter((d) => d.device_type !== 'PRINTER');
+    return devices;
+  }, [devices, isPrintersOnly, isNetworkOnly]);
+
+  const scopedStats = useMemo(() => {
+    let online = 0;
+    let warning = 0;
+    let critical = 0;
+    let offline = 0;
+    let lowTonerCount = 0;
+    const byType = {
+      PRINTER: 0,
+      SWITCH: 0,
+      ROUTER: 0,
+      ACCESS_POINT: 0,
+      UPS: 0,
+      OTHER: 0,
+    };
+    for (const d of scopedDevices) {
+      const tk = byType[d.device_type] !== undefined ? d.device_type : 'OTHER';
+      byType[tk] += 1;
+      if (d.device_type === 'PRINTER') {
+        const pct = d.metrics?.min_toner_pct;
+        if (pct !== null && pct !== undefined && Number(pct) <= Number(d.toner_warn_pct ?? 15)) {
+          lowTonerCount += 1;
+        }
+      }
+      if (d.maintenance_mode) continue;
+      if (d.health_status === 'ONLINE' || d.health_status === 'NORMAL') online += 1;
+      else if (d.health_status === 'WARNING') warning += 1;
+      else if (d.health_status === 'CRITICAL') critical += 1;
+      else if (d.health_status === 'OFFLINE') offline += 1;
+    }
+    return {
+      total: scopedDevices.length,
+      online,
+      warning,
+      critical,
+      offline,
+      lowTonerCount,
+      byType,
+    };
+  }, [scopedDevices]);
+
+  const toggleSort = (key, defaultDir = 'asc') => {
+    setSortState((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: defaultDir }
+    );
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return devices.filter((d) => {
+    const base = scopedDevices.filter((d) => {
       if (unitFilter !== 'ALL' && Number(d.unit_id) !== Number(unitFilter)) return false;
       if (typeFilter !== 'ALL' && d.device_type !== typeFilter) return false;
       if (statusFilter !== 'ALL') {
@@ -612,7 +743,75 @@ export function NetworkDevicesView({
         String(d.sector_name || '').toLowerCase().includes(q)
       );
     });
-  }, [devices, search, unitFilter, typeFilter, statusFilter]);
+
+    const mult = sortState.dir === 'asc' ? 1 : -1;
+    return [...base].sort((a, b) => {
+      switch (sortState.key) {
+        case 'unit':
+          return (
+            (comparePtBr(a.unit_name || '', b.unit_name || '') ||
+              comparePtBr(a.sector_name || '', b.sector_name || '') ||
+              comparePtBr(a.name || '', b.name || '')) *
+            mult
+          );
+        case 'ip': {
+          const ia = parseIpv4Number(a.ip_address);
+          const ib = parseIpv4Number(b.ip_address);
+          if (ia === null && ib === null) {
+            return comparePtBr(a.ip_address || a.hostname || '', b.ip_address || b.hostname || '') * mult;
+          }
+          if (ia === null) return 1;
+          if (ib === null) return -1;
+          if (ia !== ib) return (ia - ib) * mult;
+          return comparePtBr(a.name || '', b.name || '');
+        }
+        case 'metric': {
+          if (a.device_type === 'PRINTER' && b.device_type === 'PRINTER') {
+            const ta = a.metrics?.min_toner_pct;
+            const tb = b.metrics?.min_toner_pct;
+            const na = ta !== null && ta !== undefined && Number.isFinite(Number(ta)) ? Number(ta) : null;
+            const nb = tb !== null && tb !== undefined && Number.isFinite(Number(tb)) ? Number(tb) : null;
+            if (na === null && nb === null) return comparePtBr(a.name || '', b.name || '');
+            if (na === null) return 1;
+            if (nb === null) return -1;
+            if (na !== nb) return (na - nb) * mult;
+          }
+          const pa = a.metrics?.ports_up;
+          const pb = b.metrics?.ports_up;
+          const va = pa !== null && pa !== undefined && Number.isFinite(Number(pa)) ? Number(pa) : null;
+          const vb = pb !== null && pb !== undefined && Number.isFinite(Number(pb)) ? Number(pb) : null;
+          if (va === null && vb === null) return comparePtBr(a.name || '', b.name || '');
+          if (va === null) return 1;
+          if (vb === null) return -1;
+          return (va - vb) * mult;
+        }
+        case 'latency': {
+          const la = a.last_latency_ms ?? a.metrics?.latency_ms;
+          const lb = b.last_latency_ms ?? b.metrics?.latency_ms;
+          const va = la !== null && la !== undefined && Number.isFinite(Number(la)) ? Number(la) : null;
+          const vb = lb !== null && lb !== undefined && Number.isFinite(Number(lb)) ? Number(lb) : null;
+          if (va === null && vb === null) return comparePtBr(a.name || '', b.name || '');
+          if (va === null) return 1;
+          if (vb === null) return -1;
+          return (va - vb) * mult;
+        }
+        case 'status': {
+          const ra = getDeviceStatusRank(a);
+          const rb = getDeviceStatusRank(b);
+          if (ra !== rb) return (ra - rb) * mult;
+          const ta = a.last_seen_at ? Date.parse(a.last_seen_at) : null;
+          const tb = b.last_seen_at ? Date.parse(b.last_seen_at) : null;
+          if (ta !== null && tb !== null && ta !== tb) {
+            return (tb - ta) * mult;
+          }
+          return comparePtBr(a.name || '', b.name || '');
+        }
+        case 'name':
+        default:
+          return comparePtBr(a.name || a.ip_address || '', b.name || b.ip_address || '') * mult;
+      }
+    });
+  }, [scopedDevices, search, unitFilter, typeFilter, statusFilter, sortState]);
 
   const openCreateModal = (prefill = null) => {
     const defaultUnitId =
@@ -625,7 +824,7 @@ export function NetworkDevicesView({
       unit_id: String(defaultUnitId),
       sector_id: '',
       name: prefill?.name || '',
-      device_type: prefill?.device_type || 'PRINTER',
+      device_type: prefill?.device_type || (isNetworkOnly ? 'SWITCH' : 'PRINTER'),
       ip_address: prefill?.ip_address || '',
       hostname: prefill?.hostname || '',
       vendor: prefill?.vendor || '',
@@ -925,12 +1124,39 @@ export function NetworkDevicesView({
       <KpiBand>
         <KpiCell $dot="#1E2420">
           <span className="k-label">
-            <span className="k-dot" /> Ativos monitorados
+            <span className="k-dot" />{' '}
+            {isPrintersOnly
+              ? 'Impressoras monitoradas'
+              : isNetworkOnly
+                ? 'Ativos de rede'
+                : 'Ativos monitorados'}
           </span>
           {loading && !summary ? (
             <>
               <span className="k-val"><SkeletonBar $w="48px" $h="26px" /></span>
               <span className="k-sub"><SkeletonBar $w="126px" $h="11px" /></span>
+            </>
+          ) : isPrintersOnly ? (
+            <>
+              <span className="k-val">{scopedStats.total}</span>
+              <span className="k-sub">
+                {scopedStats.lowTonerCount > 0
+                  ? `${scopedStats.lowTonerCount} com toner baixo`
+                  : 'Todas com suprimento OK'}
+              </span>
+            </>
+          ) : isNetworkOnly ? (
+            <>
+              <span className="k-val">{scopedStats.total}</span>
+              <span className="k-sub">
+                {scopedStats.byType.SWITCH +
+                  scopedStats.byType.ROUTER +
+                  scopedStats.byType.ACCESS_POINT}{' '}
+                rede · {scopedStats.byType.UPS} nobreak
+                {scopedStats.byType.OTHER > 0
+                  ? ` · ${scopedStats.byType.OTHER} outro(s)`
+                  : ''}
+              </span>
             </>
           ) : (
             <>
@@ -959,14 +1185,16 @@ export function NetworkDevicesView({
             </>
           ) : (
             <>
-              <span className="k-val">{summary?.online ?? 0}</span>
+              <span className="k-val">
+                {scope === 'ALL' ? (summary?.online ?? scopedStats.online) : scopedStats.online}
+              </span>
               <span className="k-sub">Operacionais na LAN</span>
             </>
           )}
         </KpiCell>
         <KpiCell $dot="#D97706">
           <span className="k-label">
-            <span className="k-dot" /> Alertas / Toner
+            <span className="k-dot" /> {isNetworkOnly ? 'Alertas ativos' : 'Alertas / Toner'}
           </span>
           {loading && !summary ? (
             <>
@@ -976,10 +1204,13 @@ export function NetworkDevicesView({
           ) : (
             <>
               <span className="k-val">
-                {summary?.open_alerts ?? (summary?.warning ?? 0) + (summary?.critical ?? 0)}
+                {scope === 'ALL'
+                  ? (summary?.open_alerts ?? scopedStats.warning + scopedStats.critical)
+                  : scopedStats.warning + scopedStats.critical}
               </span>
               <span className="k-sub">
-                {(summary?.warning ?? 0) + (summary?.critical ?? 0)} ativo(s) em atenção/crítico
+                {scopedStats.warning + scopedStats.critical}{' '}
+                {isPrintersOnly ? 'impressora(s)' : 'ativo(s)'} em atenção/crítico
               </span>
             </>
           )}
@@ -995,7 +1226,9 @@ export function NetworkDevicesView({
             </>
           ) : (
             <>
-              <span className="k-val">{summary?.offline ?? 0}</span>
+              <span className="k-val">
+                {scope === 'ALL' ? (summary?.offline ?? scopedStats.offline) : scopedStats.offline}
+              </span>
               <span className="k-sub">Após 2 falhas consecutivas</span>
             </>
           )}
@@ -1028,8 +1261,16 @@ export function NetworkDevicesView({
             </span>
             <input
               type="text"
-              aria-label="Buscar ativo de rede por nome, IP, hostname, modelo ou unidade"
-              placeholder="Buscar nome, IP, hostname, MAC, modelo ou setor..."
+              aria-label={
+                isPrintersOnly
+                  ? 'Buscar impressora por nome, IP, hostname, modelo ou unidade'
+                  : 'Buscar ativo de rede por nome, IP, hostname, modelo ou unidade'
+              }
+              placeholder={
+                isPrintersOnly
+                  ? 'Buscar impressora por nome, IP, modelo, MAC ou setor...'
+                  : 'Buscar nome, IP, hostname, MAC, modelo ou setor...'
+              }
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -1048,18 +1289,23 @@ export function NetworkDevicesView({
             ))}
           </select>
 
-          <select
-            aria-label="Filtrar por tipo de equipamento"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-          >
-            <option value="ALL">Todos os tipos</option>
-            {sortByLabel(Object.entries(DEVICE_TYPE_META), ([, meta]) => meta.label).map(([k, meta]) => (
-              <option key={k} value={k}>
-                {meta.label}
-              </option>
-            ))}
-          </select>
+          {!isPrintersOnly && (
+            <select
+              aria-label="Filtrar por tipo de equipamento"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+            >
+              <option value="ALL">Todos os tipos</option>
+              {sortByLabel(
+                Object.entries(DEVICE_TYPE_META).filter(([k]) => !isNetworkOnly || k !== 'PRINTER'),
+                ([, meta]) => meta.label
+              ).map(([k, meta]) => (
+                <option key={k} value={k}>
+                  {meta.label}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             aria-label="Filtrar por status"
@@ -1090,7 +1336,7 @@ export function NetworkDevicesView({
           )}
           {canOperate && (
             <ActionBtn type="button" $primary onClick={() => openCreateModal()} data-netdev-action="create">
-              <IconPlus size={14} /> Cadastrar ativo
+              <IconPlus size={14} /> {isPrintersOnly ? 'Cadastrar impressora' : 'Cadastrar ativo'}
             </ActionBtn>
           )}
         </div>
@@ -1101,12 +1347,120 @@ export function NetworkDevicesView({
           <StyledTable aria-busy="true" aria-label="Carregando ativos de rede">
             <thead>
               <tr>
-                <th>Equipamento</th>
-                <th>Unidade & Setor</th>
-                <th>Endereço (IP / Hostname)</th>
-                <th>Saúde & Métricas</th>
-                <th>Latência / Sonda</th>
-                <th>Status</th>
+                <th
+                  aria-sort={
+                    sortState.key === 'name'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'name'}
+                    onClick={() => toggleSort('name', 'asc')}
+                    title="Ordenar por nome do equipamento"
+                  >
+                    <span>Equipamento</span>
+                    <SortArrows active={sortState.key === 'name'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'unit'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'unit'}
+                    onClick={() => toggleSort('unit', 'asc')}
+                    title="Ordenar por unidade e setor"
+                  >
+                    <span>Unidade & Setor</span>
+                    <SortArrows active={sortState.key === 'unit'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'ip'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'ip'}
+                    onClick={() => toggleSort('ip', 'asc')}
+                    title="Ordenar numericamente por endereço IPv4"
+                  >
+                    <span>Endereço (IP / Hostname)</span>
+                    <SortArrows active={sortState.key === 'ip'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'metric'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'metric'}
+                    onClick={() => toggleSort('metric', 'asc')}
+                    title={isPrintersOnly ? 'Ordenar por nível de toner (menor primeiro)' : 'Ordenar por portas UP'}
+                  >
+                    <span>Saúde & Métricas</span>
+                    <SortArrows active={sortState.key === 'metric'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'latency'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'latency'}
+                    onClick={() => toggleSort('latency', 'desc')}
+                    title="Ordenar por latência"
+                  >
+                    <span>Latência / Sonda</span>
+                    <SortArrows active={sortState.key === 'latency'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'status'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'status'}
+                    onClick={() => toggleSort('status', 'desc')}
+                    title="Ordenar por status e tempo offline"
+                  >
+                    <span>Status</span>
+                    <SortArrows active={sortState.key === 'status'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
                 <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
             </thead>
@@ -1126,11 +1480,15 @@ export function NetworkDevicesView({
           </StyledTable>
         ) : filtered.length === 0 ? (
           <EmptyBox>
-            <h3>Nenhum ativo de rede cadastrado neste filtro</h3>
+            <h3>
+              {isPrintersOnly
+                ? 'Nenhuma impressora encontrada neste filtro'
+                : 'Nenhum ativo de rede cadastrado neste filtro'}
+            </h3>
             <p>
-              Use <strong>Descobrir na LAN</strong> para varrer automaticamente impressoras, switches,
-              roteadores e nobreaks através de qualquer estação com PulsoRMMService na unidade — ou
-              cadastre pelo Hostname/Hostport (ideal para DHCP) ou IP privado.
+              {isPrintersOnly
+                ? 'Use Descobrir na LAN para encontrar impressoras SNMP/IPP na rede da unidade ou cadastre manualmente pelo IP ou hostname.'
+                : 'Use Descobrir na LAN para varrer automaticamente switches, roteadores, access points e nobreaks através de qualquer estação com PulsoRMMService na unidade — ou cadastre pelo hostname ou IP privado.'}
             </p>
             {canOperate && (
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
@@ -1138,7 +1496,7 @@ export function NetworkDevicesView({
                   <IconWifi size={14} /> Descobrir na LAN
                 </ActionBtn>
                 <ActionBtn type="button" $primary onClick={() => openCreateModal()}>
-                  <IconPlus size={14} /> Cadastrar ativo
+                  <IconPlus size={14} /> {isPrintersOnly ? 'Cadastrar impressora' : 'Cadastrar ativo'}
                 </ActionBtn>
               </div>
             )}
@@ -1147,12 +1505,120 @@ export function NetworkDevicesView({
           <StyledTable>
             <thead>
               <tr>
-                <th>Equipamento</th>
-                <th>Unidade & Setor</th>
-                <th>Endereço (IP / Hostname)</th>
-                <th>Saúde & Métricas</th>
-                <th>Latência / Sonda</th>
-                <th>Status</th>
+                <th
+                  aria-sort={
+                    sortState.key === 'name'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'name'}
+                    onClick={() => toggleSort('name', 'asc')}
+                    title="Ordenar por nome do equipamento"
+                  >
+                    <span>Equipamento</span>
+                    <SortArrows active={sortState.key === 'name'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'unit'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'unit'}
+                    onClick={() => toggleSort('unit', 'asc')}
+                    title="Ordenar por unidade e setor"
+                  >
+                    <span>Unidade & Setor</span>
+                    <SortArrows active={sortState.key === 'unit'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'ip'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'ip'}
+                    onClick={() => toggleSort('ip', 'asc')}
+                    title="Ordenar numericamente por endereço IPv4"
+                  >
+                    <span>Endereço (IP / Hostname)</span>
+                    <SortArrows active={sortState.key === 'ip'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'metric'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'metric'}
+                    onClick={() => toggleSort('metric', 'asc')}
+                    title={isPrintersOnly ? 'Ordenar por nível de toner (menor primeiro)' : 'Ordenar por portas UP'}
+                  >
+                    <span>Saúde & Métricas</span>
+                    <SortArrows active={sortState.key === 'metric'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'latency'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'latency'}
+                    onClick={() => toggleSort('latency', 'desc')}
+                    title="Ordenar por latência"
+                  >
+                    <span>Latência / Sonda</span>
+                    <SortArrows active={sortState.key === 'latency'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
+                <th
+                  aria-sort={
+                    sortState.key === 'status'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <SortHeaderBtn
+                    type="button"
+                    $active={sortState.key === 'status'}
+                    onClick={() => toggleSort('status', 'desc')}
+                    title="Ordenar por status e tempo offline"
+                  >
+                    <span>Status</span>
+                    <SortArrows active={sortState.key === 'status'} dir={sortState.dir} />
+                  </SortHeaderBtn>
+                </th>
                 <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
             </thead>

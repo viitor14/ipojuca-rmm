@@ -1335,6 +1335,8 @@ export function MonitoringAuditView({
   latestAuditEvent = null,
   auditTargetRequest = null,
   onConsumeAuditTarget = null,
+  initialTab = null,
+  onConsumeInitialTab = null,
   energySyncNonce = 0,
   unseenAlertsCount = 0,
   onMarkAlertsSeen,
@@ -1369,6 +1371,20 @@ export function MonitoringAuditView({
       /* armazenamento indisponível */
     }
   }, [alertsViewMode]);
+
+  useEffect(() => {
+    if (!initialTab) return;
+    if (initialTab === 'REPORTS' && isDemo) {
+      onConsumeInitialTab?.();
+      return;
+    }
+    if (initialTab === 'AUDIT' && !isAdmin) {
+      onConsumeInitialTab?.();
+      return;
+    }
+    setActiveTab(initialTab);
+    onConsumeInitialTab?.();
+  }, [initialTab, isDemo, isAdmin, onConsumeInitialTab]);
 
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditTotal, setAuditTotal] = useState(0);
