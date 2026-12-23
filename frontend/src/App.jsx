@@ -43,6 +43,7 @@ import {
   IconMenu,
   IconClose,
   IconMonitor,
+  IconPieChart,
 } from './components/Icons';
 import {
   OPERATIONAL_FILTERS,
@@ -75,6 +76,11 @@ const SettingsView = lazyWithRetry(() =>
 const NetworkOverviewView = lazyWithRetry(() =>
   import('./components/NetworkOverviewView').then((m) => ({
     default: m.NetworkOverviewView,
+  }))
+);
+const AnalyticsDashboardView = lazyWithRetry(() =>
+  import('./components/AnalyticsDashboardView').then((m) => ({
+    default: m.AnalyticsDashboardView,
   }))
 );
 const MessagesInboxView = lazyWithRetry(() => import('./components/MessagesInboxView'));
@@ -3317,11 +3323,27 @@ function DashboardApp() {
     setActiveModule('MAP');
   }
 
-  function handleOpenInventoryFromOverview({ unit, status = 'ALL', tab = 'EQUIPMENT' } = {}) {
+  function handleOpenInventoryFromOverview({
+    unit,
+    unitId,
+    status = 'ALL',
+    tab = 'EQUIPMENT',
+    ram = 'ALL',
+    diskType = 'ALL',
+    os = 'ALL',
+    chassis = 'ALL',
+    search = '',
+  } = {}) {
+    const resolvedUnitId = unit?.id ? String(unit.id) : unitId ? String(unitId) : 'ALL';
     setInventoryFilterRequest({
-      unitId: unit?.id ? String(unit.id) : 'ALL',
+      unitId: resolvedUnitId,
       status: status || 'ALL',
       tab: tab || 'EQUIPMENT',
+      ram: ram || 'ALL',
+      diskType: diskType || 'ALL',
+      os: os || 'ALL',
+      chassis: chassis || 'ALL',
+      search: search || '',
       nonce: Date.now(),
     });
     setActiveModule('INVENTORY');
@@ -3775,6 +3797,16 @@ function DashboardApp() {
             >
               <IconActivity size={13} />
               <span>Rede</span>
+            </ModuleTabBtn>
+            <ModuleTabBtn
+              type="button"
+              $active={activeModule === 'ANALYTICS'}
+              aria-current={activeModule === 'ANALYTICS' ? 'page' : undefined}
+              onClick={() => setActiveModule('ANALYTICS')}
+              data-testid="nav-analytics-tab"
+            >
+              <IconPieChart size={13} />
+              <span>Gráficos</span>
             </ModuleTabBtn>
             <ModuleTabBtn
               type="button"
@@ -5095,6 +5127,22 @@ function DashboardApp() {
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
               )}
+              {activeModule === 'ANALYTICS' && (
+                <AnalyticsDashboardView
+                  token={auth.token}
+                  units={units}
+                  allMachines={activeMachines}
+                  networkDevices={networkDevices}
+                  alerts={alerts}
+                  networkAlerts={networkAlerts}
+                  nowTimestamp={nowTimestamp}
+                  socketConnected={socketConnected}
+                  onOpenInventoryWithFilter={handleOpenInventoryFromOverview}
+                  onOpenMachineInMap={handleOpenMachineInMap}
+                  onOpenMonitoring={() => setActiveModule('MONITORING')}
+                  onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
+                />
+              )}
               {activeModule === 'MESSAGES' && (
                 <MessagesInboxView
                   token={auth.token}
@@ -5253,7 +5301,12 @@ function DashboardApp() {
           </MobileBottomBtn>
           <MobileBottomBtn
             type="button"
-            $active={activeModule === 'MONITORING' || activeModule === 'SETTINGS' || mobileMenuOpen}
+            $active={
+              activeModule === 'ANALYTICS' ||
+              activeModule === 'MONITORING' ||
+              activeModule === 'SETTINGS' ||
+              mobileMenuOpen
+            }
             onClick={() => setMobileMenuOpen((prev) => !prev)}
           >
             <IconMenu size={18} />
@@ -5320,6 +5373,19 @@ function DashboardApp() {
                   <span className="item-left">
                     <IconActivity size={17} />
                     <span>Rede (NOC)</span>
+                  </span>
+                </MobileNavItemBtn>
+                <MobileNavItemBtn
+                  type="button"
+                  $active={activeModule === 'ANALYTICS'}
+                  onClick={() => {
+                    setActiveModule('ANALYTICS');
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span className="item-left">
+                    <IconPieChart size={17} />
+                    <span>Gráficos</span>
                   </span>
                 </MobileNavItemBtn>
                 <MobileNavItemBtn

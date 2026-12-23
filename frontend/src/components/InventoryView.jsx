@@ -1699,16 +1699,19 @@ export function InventoryView({
   useEffect(() => {
     if (!filterRequest?.nonce) return;
     setActiveTab(filterRequest.tab || 'EQUIPMENT');
-    setSearch('');
+    setSearch(filterRequest.search || '');
     setNeighborhoodFilter('ALL');
     setUnitFilter(filterRequest.unitId ? String(filterRequest.unitId) : 'ALL');
     setSectorFilter('ALL');
     setStatusFilter(filterRequest.status || 'ALL');
-    setChassisFilter('ALL');
-    setRamFilter('ALL');
-    setDiskTypeFilter('ALL');
-    setOsFilter('ALL');
+    setChassisFilter(filterRequest.chassis || 'ALL');
+    setRamFilter(filterRequest.ram || 'ALL');
+    setDiskTypeFilter(filterRequest.diskType || 'ALL');
+    setOsFilter(filterRequest.os || 'ALL');
     setVersionFilter('ALL');
+    if (filterRequest.ram || filterRequest.diskType || filterRequest.os || filterRequest.chassis) {
+      setAdvancedFiltersOpen(true);
+    }
     onConsumeFilterRequest?.();
   }, [filterRequest, onConsumeFilterRequest]);
 
