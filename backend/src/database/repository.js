@@ -138,6 +138,49 @@ function toMysqlDatetime(value) {
   return d.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+// Ciclo #105: formatadores hoisted para fuso America/Recife (zero overhead por chamada)
+const PRINTER_TZ_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Recife',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const PRINTER_TZ_HOUR_FMT = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Recife',
+  hour: '2-digit',
+  hour12: false,
+});
+const PRINTER_TZ_DAY_LBL_FMT = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Recife',
+  day: '2-digit',
+  month: '2-digit',
+});
+const MAX_SNMP_COUNTER_DELTA = 50000;
+
+function toBrazilDateKey(value = Date.now()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return PRINTER_TZ_DATE_FMT.format(d);
+}
+
+function toBrazilHourKey(value = Date.now()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '00';
+  const raw = PRINTER_TZ_HOUR_FMT.format(d).replace(/\D/g, '').slice(0, 2);
+  return raw === '24' ? '00' : raw.padStart(2, '0');
+}
+
+function toBrazilDayLabel(value = Date.now()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return PRINTER_TZ_DAY_LBL_FMT.format(d);
+}
+
+function getBrazilTodayStartDate(now = new Date()) {
+  const key = toBrazilDateKey(now);
+  return key ? new Date(`${key}T00:00:00-03:00`) : new Date(now);
+}
+
 function createDomainError(message, statusCode = 400) {
   const err = new Error(message);
   err.statusCode = statusCode;
@@ -503,6 +546,7 @@ class RmmRepository {
     this._rotateRequestedSeeded = false;
     this._activeInactivityAlertMachines = new Set();
     this._activeInactivityAlertsSeeded = false;
+    this._printerLastCounterCache = new Map();
   }
 
   _getHotCache(key) {
@@ -692,6 +736,8 @@ class RmmRepository {
     this.nextNetworkDeviceId = 1;
     this.networkDeviceSnapshots = [];
     this.nextNetworkSnapshotId = 1;
+    this.networkPrinterDailyCounters = new Map();
+    this._printerLastCounterCache = new Map();
     this.networkDeviceAlerts = [];
     this.nextNetworkAlertId = 1;
     this.networkDiscoveredDevices = [];
@@ -1139,6 +1185,20 @@ class RmmRepository {
       `ALTER TABLE power_shutdown_schedules ADD COLUMN one_time_date DATE NULL DEFAULT NULL AFTER days_of_week`,
       // Ciclo #96: contador SNMP de paginas em network_device_snapshots
       `ALTER TABLE network_device_snapshots ADD COLUMN page_count BIGINT UNSIGNED NULL DEFAULT NULL AFTER battery_pct`,
+      // Ciclo #105: historico diario persistente de contadores SNMP de impressoras (retencao 365 dias)
+      `CREATE TABLE IF NOT EXISTS network_printer_daily_counters (
+        device_id INT NOT NULL,
+        unit_id INT NOT NULL,
+        count_date DATE NOT NULL,
+        first_page_count BIGINT UNSIGNED NOT NULL,
+        last_page_count BIGINT UNSIGNED NOT NULL,
+        pages_delta INT UNSIGNED NOT NULL DEFAULT 0,
+        samples_count INT UNSIGNED NOT NULL DEFAULT 1,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (device_id, count_date),
+        INDEX idx_npdc_unit_date (unit_id, count_date),
+        INDEX idx_npdc_date (count_date)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ];
     for (const ddl of identityMigrations) {
       try {
@@ -7376,22 +7436,33 @@ class RmmRepository {
       alertCountByDevice.set(did, (alertCountByDevice.get(did) || 0) + 1);
     }
 
+    const printerIds = devices
+      .filter((d) => d.device_type === 'PRINTER')
+      .map((d) => Number(d.id))
+      .filter((id) => id > 0);
+    const snmpTodayMap =
+      printerIds.length > 0 ? await this.getPrintersSnmpTodayMap(printerIds) : new Map();
+
     const enriched = await Promise.all(
       devices.map(async (d) => {
         let queueCount = 0;
-        let pagesToday = 0;
+        let auditedPagesToday = 0;
+        let snmpPagesToday = 0;
         if (d.device_type === 'PRINTER') {
           try {
             const pSum = await this.getPrinterQuickStats(d);
             queueCount = pSum.queue_count;
-            pagesToday = pSum.pages_today;
+            auditedPagesToday = Number(pSum.pages_today || 0);
           } catch {}
+          snmpPagesToday = Number(snmpTodayMap.get(Number(d.id)) || 0);
         }
         return {
           ...d,
           open_alerts_count: alertCountByDevice.get(d.id) || 0,
           queue_count: queueCount,
-          pages_today: pagesToday,
+          pages_today: Math.max(auditedPagesToday, snmpPagesToday),
+          audited_pages_today: auditedPagesToday,
+          snmp_pages_today: snmpPagesToday,
         };
       })
     );
@@ -7760,14 +7831,24 @@ class RmmRepository {
 
     this.pendingImmediateProbeByDevice.delete(devId);
     this.probeDispatchLeaseByDevice.delete(devId);
+    this._printerLastCounterCache?.delete(devId);
 
     if (this.mode === 'mysql') {
       await this.pool.execute('DELETE FROM network_devices WHERE id = ?', [devId]);
+      await this.pool
+        .execute('DELETE FROM network_printer_daily_counters WHERE device_id = ?', [devId])
+        .catch(() => {});
       this._invalidateUnitProbeBundleCache(existing.unit_id);
     } else {
       this.networkDevices = this.networkDevices.filter((d) => Number(d.id) !== devId);
       this.networkDeviceSnapshots = this.networkDeviceSnapshots.filter((s) => Number(s.device_id) !== devId);
       this.networkDeviceAlerts = this.networkDeviceAlerts.filter((a) => Number(a.device_id) !== devId);
+      if (this.networkPrinterDailyCounters) {
+        const prefix = `${devId}:`;
+        for (const k of this.networkPrinterDailyCounters.keys()) {
+          if (k.startsWith(prefix)) this.networkPrinterDailyCounters.delete(k);
+        }
+      }
     }
     return sanitizeNetworkDevice(existing);
   }
@@ -8268,6 +8349,20 @@ class RmmRepository {
         });
         if (this.networkDeviceSnapshots.length > 2000) {
           this.networkDeviceSnapshots.splice(0, this.networkDeviceSnapshots.length - 1500);
+        }
+      }
+
+      // Ciclo #105: persiste contador diário SNMP para monitoramento autônomo com 1 sonda
+      if (rawDev.device_type === 'PRINTER' && Number(evalRes.metrics?.page_count || 0) > 0) {
+        try {
+          await this.upsertPrinterDailyCounter(
+            devId,
+            Number(rawDev.unit_id),
+            Number(evalRes.metrics.page_count),
+            new Date(nowIso)
+          );
+        } catch {
+          // Falha no rollup diário não interrompe a sondagem da impressora
         }
       }
 
@@ -8922,8 +9017,9 @@ class RmmRepository {
     const ip = String(device.ip_address || '').trim();
     const host = String(device.hostname || device.sys_name || '').trim();
     const uniqueHost = host && (await this.isHostnameUniqueInUnit(uid, devId, host)) ? host : '';
-    const cutoffMs = Date.now() - safeDays * 86400 * 1000;
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toBrazilDateKey(new Date());
+    const cutoffMs =
+      safeDays === 1 ? getBrazilTodayStartDate(new Date()).getTime() : Date.now() - safeDays * 86400 * 1000;
     const queueCutoffMs = Date.now() - 5 * 60 * 1000;
 
     let periodJobs = [];
@@ -9003,7 +9099,7 @@ class RmmRepository {
     for (const j of periodJobs) {
       const pCount = Number(j.pages || 0);
       const isErr = String(j.status || '').toUpperCase() === 'ERROR';
-      const pDate = new Date(j.printed_at).toISOString().slice(0, 10);
+      const pDate = toBrazilDateKey(j.printed_at);
 
       if (isErr) {
         errorsPeriod += 1;
@@ -9052,28 +9148,35 @@ class RmmRepository {
       .sort((a, b) => b.pages_total - a.pages_total || b.jobs_count - a.jobs_count)
       .slice(0, 20);
 
-    const snmpDeltaMap = await this.getPrinterSnmpPageDeltas({
-      deviceIds: [devId],
-      sinceDate: new Date(cutoffMs),
-      untilDate: new Date(),
+    const snmpDetail = await this.getPrinterSnmpActivityDetail({
+      deviceId: devId,
+      days: safeDays,
     });
-    const snmpDelta = snmpDeltaMap.get(devId) || { delta_pages: 0, samples: 0 };
+    const auditedPagesToday = pagesToday;
+    const snmpPagesToday = Number(snmpDetail.snmp_pages_today || 0);
+    const snmpPagesPeriod = Number(snmpDetail.snmp_pages_period || 0);
+    const unattributedPagesPeriod = Math.max(0, snmpPagesPeriod - pagesPeriod);
 
     return {
       days: safeDays,
       totals: {
         jobs_today: jobsToday,
-        pages_today: pagesToday,
+        pages_today: Math.max(auditedPagesToday, snmpPagesToday),
+        audited_pages_today: auditedPagesToday,
+        snmp_pages_today: snmpPagesToday,
         jobs_period: jobsPeriod,
         pages_period: pagesPeriod,
-        snmp_pages_period: Number(snmpDelta.delta_pages || 0),
-        snmp_samples: Number(snmpDelta.samples || 0),
+        snmp_pages_period: snmpPagesPeriod,
+        unattributed_pages_period: unattributedPagesPeriod,
+        snmp_samples: Number(snmpDetail.samples || 0),
         errors_period: errorsPeriod,
         unique_users: byUser.length,
       },
       by_user: byUser,
       recent_jobs: periodJobs.slice(0, 25),
       live_queue: liveQueue,
+      snmp_series: snmpDetail.snmp_series || [],
+      snmp_bursts: snmpDetail.snmp_bursts || [],
       ipp_queued_count:
         device.metrics?.queued_jobs_count !== undefined && device.metrics?.queued_jobs_count !== null
           ? Number(device.metrics.queued_jobs_count)
@@ -11222,10 +11325,12 @@ class RmmRepository {
 
     const startMs = sinceDate ? new Date(sinceDate).getTime() : 0;
     const endMs = untilDate ? new Date(untilDate).getTime() : Date.now();
+    const startDateKey = startMs > 0 ? toBrazilDateKey(startMs) : '2000-01-01';
+    const endDateKey = toBrazilDateKey(endMs) || toBrazilDateKey(Date.now());
 
     if (this.mode === 'mysql') {
+      const placeholders = ids.map(() => '?').join(', ');
       try {
-        const placeholders = ids.map(() => '?').join(', ');
         const [rows] = await this.pool.execute(
           `SELECT device_id,
                   MIN(page_count) AS min_pages,
@@ -11243,15 +11348,57 @@ class RmmRepository {
         for (const r of rows) {
           const minP = Number(r.min_pages || 0);
           const maxP = Number(r.max_pages || 0);
+          const rawDelta = Math.max(0, maxP - minP);
           out.set(Number(r.device_id), {
             min_pages: minP,
             max_pages: maxP,
-            delta_pages: Math.max(0, maxP - minP),
+            delta_pages: rawDelta <= MAX_SNMP_COUNTER_DELTA ? rawDelta : 0,
             samples: Number(r.samples || 0),
           });
         }
       } catch {
         // Fallback gracioso caso migration 28 ainda não aplicada no banco em uso
+      }
+
+      try {
+        const [dailyRows] = await this.pool.execute(
+          `SELECT device_id,
+                  MIN(first_page_count) AS min_pages,
+                  MAX(last_page_count) AS max_pages,
+                  COALESCE(SUM(pages_delta), 0) AS sum_delta,
+                  COALESCE(SUM(samples_count), 0) AS samples
+             FROM network_printer_daily_counters
+            WHERE device_id IN (${placeholders})
+              AND count_date >= ?
+              AND count_date <= ?
+         GROUP BY device_id`,
+          [...ids, startDateKey, endDateKey]
+        );
+        for (const r of dailyRows) {
+          const devId = Number(r.device_id);
+          const dailyDelta = Math.max(0, Number(r.sum_delta || 0));
+          const dailySamples = Number(r.samples || 0);
+          const dMin = Number(r.min_pages || 0);
+          const dMax = Number(r.max_pages || 0);
+          const prev = out.get(devId);
+          if (!prev) {
+            out.set(devId, {
+              min_pages: dMin,
+              max_pages: dMax,
+              delta_pages: dailyDelta,
+              samples: dailySamples,
+            });
+          } else {
+            out.set(devId, {
+              min_pages: prev.min_pages > 0 && dMin > 0 ? Math.min(prev.min_pages, dMin) : (prev.min_pages || dMin),
+              max_pages: Math.max(prev.max_pages || 0, dMax),
+              delta_pages: Math.max(prev.delta_pages || 0, dailyDelta),
+              samples: Math.max(prev.samples || 0, dailySamples),
+            });
+          }
+        }
+      } catch {
+        // Fallback gracioso caso migration Ciclo #105 ainda não aplicada
       }
       return out;
     }
@@ -11276,12 +11423,473 @@ class RmmRepository {
       }
     }
     for (const [devId, acc] of grouped.entries()) {
+      const rawDelta = Math.max(0, acc.max_pages - acc.min_pages);
       out.set(devId, {
         ...acc,
-        delta_pages: Math.max(0, acc.max_pages - acc.min_pages),
+        delta_pages: rawDelta <= MAX_SNMP_COUNTER_DELTA ? rawDelta : 0,
       });
     }
+
+    if (this.networkPrinterDailyCounters) {
+      const dailyAgg = new Map();
+      for (const row of this.networkPrinterDailyCounters.values()) {
+        const devId = Number(row.device_id);
+        if (!idSet.has(devId)) continue;
+        if (row.count_date < startDateKey || row.count_date > endDateKey) continue;
+        let acc = dailyAgg.get(devId);
+        if (!acc) {
+          acc = {
+            min_pages: Number(row.first_page_count || 0),
+            max_pages: Number(row.last_page_count || 0),
+            delta_pages: Number(row.pages_delta || 0),
+            samples: Number(row.samples_count || 0),
+          };
+          dailyAgg.set(devId, acc);
+        } else {
+          if (row.first_page_count < acc.min_pages) acc.min_pages = Number(row.first_page_count);
+          if (row.last_page_count > acc.max_pages) acc.max_pages = Number(row.last_page_count);
+          acc.delta_pages += Number(row.pages_delta || 0);
+          acc.samples += Number(row.samples_count || 0);
+        }
+      }
+      for (const [devId, dAcc] of dailyAgg.entries()) {
+        const prev = out.get(devId);
+        if (!prev) {
+          out.set(devId, dAcc);
+        } else {
+          out.set(devId, {
+            min_pages: prev.min_pages > 0 && dAcc.min_pages > 0 ? Math.min(prev.min_pages, dAcc.min_pages) : (prev.min_pages || dAcc.min_pages),
+            max_pages: Math.max(prev.max_pages || 0, dAcc.max_pages),
+            delta_pages: Math.max(prev.delta_pages || 0, dAcc.delta_pages),
+            samples: Math.max(prev.samples || 0, dAcc.samples),
+          });
+        }
+      }
+    }
     return out;
+  }
+
+  async upsertPrinterDailyCounter(deviceId, unitId, pageCount, recordedAt = new Date()) {
+    const devId = Number(deviceId);
+    const uid = Number(unitId);
+    const pc = Number(pageCount);
+    if (!devId || !Number.isFinite(pc) || pc <= 0) return;
+
+    const ts = recordedAt instanceof Date ? recordedAt : new Date(recordedAt);
+    const safeTs = Number.isNaN(ts.getTime()) ? new Date() : ts;
+    const dateKey = toBrazilDateKey(safeTs);
+    if (!dateKey) return;
+
+    if (!this._printerLastCounterCache) this._printerLastCounterCache = new Map();
+    const cached = this._printerLastCounterCache.get(devId);
+    let prevLast = null;
+    if (cached && cached.count_date < dateKey && Number(cached.last_page_count) > 0) {
+      prevLast = Number(cached.last_page_count);
+    }
+
+    if (this.mode === 'mysql') {
+      if (prevLast === null) {
+        try {
+          const [prevRows] = await this.pool.execute(
+            `SELECT last_page_count
+               FROM network_printer_daily_counters
+              WHERE device_id = ? AND count_date < ?
+              ORDER BY count_date DESC
+              LIMIT 1`,
+            [devId, dateKey]
+          );
+          if (prevRows.length > 0 && Number(prevRows[0].last_page_count) > 0) {
+            prevLast = Number(prevRows[0].last_page_count);
+          }
+        } catch (err) {
+          if (err?.code === 'ER_NO_SUCH_TABLE') return;
+        }
+      }
+
+      let initialFirst = pc;
+      let initialDelta = 0;
+      if (prevLast !== null && pc >= prevLast && pc - prevLast <= MAX_SNMP_COUNTER_DELTA) {
+        initialFirst = prevLast;
+        initialDelta = pc - prevLast;
+      }
+
+      try {
+        await this.pool.execute(
+          `INSERT INTO network_printer_daily_counters
+             (device_id, unit_id, count_date, first_page_count, last_page_count, pages_delta, samples_count)
+           VALUES (?, ?, ?, ?, ?, ?, 1)
+           ON DUPLICATE KEY UPDATE
+             unit_id = VALUES(unit_id),
+             first_page_count = LEAST(first_page_count, VALUES(last_page_count)),
+             last_page_count = GREATEST(last_page_count, VALUES(last_page_count)),
+             pages_delta = CASE
+               WHEN GREATEST(last_page_count, VALUES(last_page_count)) - LEAST(first_page_count, VALUES(last_page_count)) <= ?
+               THEN GREATEST(last_page_count, VALUES(last_page_count)) - LEAST(first_page_count, VALUES(last_page_count))
+               ELSE pages_delta
+             END,
+             samples_count = samples_count + 1`,
+          [devId, uid, dateKey, initialFirst, pc, initialDelta, MAX_SNMP_COUNTER_DELTA]
+        );
+        if (!cached || cached.count_date !== dateKey || pc >= cached.last_page_count) {
+          this._printerLastCounterCache.set(devId, { count_date: dateKey, last_page_count: pc });
+        }
+        // Retenção de 365 dias executada esporadicamente (1%)
+        if (Math.random() < 0.01) {
+          this.pool
+            .execute(
+              'DELETE FROM network_printer_daily_counters WHERE count_date < (CURDATE() - INTERVAL 365 DAY)'
+            )
+            .catch(() => {});
+        }
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+      return;
+    }
+
+    if (!this.networkPrinterDailyCounters) this.networkPrinterDailyCounters = new Map();
+    if (prevLast === null) {
+      let latestDate = '';
+      for (const row of this.networkPrinterDailyCounters.values()) {
+        if (Number(row.device_id) !== devId) continue;
+        if (row.count_date < dateKey && row.count_date > latestDate && Number(row.last_page_count) > 0) {
+          latestDate = row.count_date;
+          prevLast = Number(row.last_page_count);
+        }
+      }
+    }
+
+    const key = `${devId}:${dateKey}`;
+    const existing = this.networkPrinterDailyCounters.get(key);
+    if (!existing) {
+      const canUsePrev = prevLast !== null && pc >= prevLast && pc - prevLast <= MAX_SNMP_COUNTER_DELTA;
+      const firstCount = canUsePrev ? prevLast : pc;
+      const pagesDelta = canUsePrev ? pc - prevLast : 0;
+      this.networkPrinterDailyCounters.set(key, {
+        device_id: devId,
+        unit_id: uid,
+        count_date: dateKey,
+        first_page_count: firstCount,
+        last_page_count: pc,
+        pages_delta: pagesDelta,
+        samples_count: 1,
+        updated_at: safeTs.toISOString(),
+      });
+    } else {
+      const nextFirst = Math.min(existing.first_page_count, pc);
+      const nextLast = Math.max(existing.last_page_count, pc);
+      const rawDelta = nextLast - nextFirst;
+      existing.unit_id = uid;
+      existing.first_page_count = nextFirst;
+      existing.last_page_count = nextLast;
+      if (rawDelta >= 0 && rawDelta <= MAX_SNMP_COUNTER_DELTA) {
+        existing.pages_delta = rawDelta;
+      }
+      existing.samples_count += 1;
+      existing.updated_at = safeTs.toISOString();
+    }
+    if (!cached || cached.count_date !== dateKey || pc >= cached.last_page_count) {
+      this._printerLastCounterCache.set(devId, { count_date: dateKey, last_page_count: pc });
+    }
+  }
+
+  async getPrintersSnmpTodayMap(deviceIds = []) {
+    const out = new Map();
+    const ids = Array.from(new Set((deviceIds || []).map((x) => Number(x)).filter((x) => x > 0)));
+    if (ids.length === 0) return out;
+
+    const now = new Date();
+    const todayKey = toBrazilDateKey(now);
+    const todayStart = getBrazilTodayStartDate(now);
+
+    if (this.mode === 'mysql') {
+      const placeholders = ids.map(() => '?').join(', ');
+      try {
+        const [dailyRows] = await this.pool.execute(
+          `SELECT device_id, pages_delta
+             FROM network_printer_daily_counters
+            WHERE device_id IN (${placeholders})
+              AND count_date = ?`,
+          [...ids, todayKey]
+        );
+        for (const r of dailyRows) {
+          const d = Math.max(0, Number(r.pages_delta || 0));
+          out.set(Number(r.device_id), d);
+        }
+      } catch {
+        // Fallback gracioso caso tabela ainda não exista
+      }
+      try {
+        const [snapRows] = await this.pool.execute(
+          `SELECT device_id, MIN(page_count) AS min_p, MAX(page_count) AS max_p
+             FROM network_device_snapshots
+            WHERE device_id IN (${placeholders})
+              AND page_count IS NOT NULL
+              AND page_count > 0
+              AND recorded_at >= ?
+         GROUP BY device_id`,
+          [...ids, toMysqlDatetime(todayStart)]
+        );
+        for (const r of snapRows) {
+          const devId = Number(r.device_id);
+          const rawDelta = Math.max(0, Number(r.max_p || 0) - Number(r.min_p || 0));
+          const safeDelta = rawDelta <= MAX_SNMP_COUNTER_DELTA ? rawDelta : 0;
+          out.set(devId, Math.max(out.get(devId) || 0, safeDelta));
+        }
+      } catch {
+        // Fallback gracioso
+      }
+      return out;
+    }
+
+    const idSet = new Set(ids);
+    if (this.networkPrinterDailyCounters) {
+      for (const devId of ids) {
+        const row = this.networkPrinterDailyCounters.get(`${devId}:${todayKey}`);
+        if (row) out.set(devId, Math.max(0, Number(row.pages_delta || 0)));
+      }
+    }
+    const todayStartMs = todayStart.getTime();
+    const minMax = new Map();
+    for (const s of this.networkDeviceSnapshots || []) {
+      const devId = Number(s.device_id);
+      if (!idSet.has(devId)) continue;
+      const pc = s.page_count !== undefined && s.page_count !== null ? Number(s.page_count) : null;
+      if (!pc || pc <= 0) continue;
+      const ts = new Date(s.recorded_at || 0).getTime();
+      if (ts < todayStartMs) continue;
+      const cur = minMax.get(devId);
+      if (!cur) minMax.set(devId, { min: pc, max: pc });
+      else {
+        if (pc < cur.min) cur.min = pc;
+        if (pc > cur.max) cur.max = pc;
+      }
+    }
+    for (const [devId, mm] of minMax.entries()) {
+      const rawDelta = Math.max(0, mm.max - mm.min);
+      const safeDelta = rawDelta <= MAX_SNMP_COUNTER_DELTA ? rawDelta : 0;
+      out.set(devId, Math.max(out.get(devId) || 0, safeDelta));
+    }
+    return out;
+  }
+
+  async getPrinterSnmpActivityDetail({ deviceId, days = 1 } = {}) {
+    const devId = Number(deviceId);
+    const safeDays = Math.min(365, Math.max(1, Number(days) || 1));
+    if (!devId) {
+      return { snmp_pages_today: 0, snmp_pages_period: 0, samples: 0, snmp_series: [], snmp_bursts: [] };
+    }
+
+    const now = new Date();
+    const todayKey = toBrazilDateKey(now);
+    const todayStart = getBrazilTodayStartDate(now);
+    const periodStart =
+      safeDays === 1
+        ? todayStart
+        : new Date(todayStart.getTime() - (safeDays - 1) * 86400 * 1000);
+    const periodStartKey = toBrazilDateKey(periodStart);
+    const periodStartMs = periodStart.getTime();
+
+    let periodSnaps = [];
+    let baselineCount = null;
+    const dailyRows = [];
+
+    if (this.mode === 'mysql') {
+      try {
+        const [sRows] = await this.pool.execute(
+          `SELECT page_count, recorded_at
+             FROM network_device_snapshots
+            WHERE device_id = ?
+              AND page_count IS NOT NULL
+              AND page_count > 0
+              AND recorded_at >= ?
+            ORDER BY recorded_at ASC
+            LIMIT 4000`,
+          [devId, toMysqlDatetime(periodStart)]
+        );
+        periodSnaps = sRows;
+      } catch {
+        periodSnaps = [];
+      }
+
+      try {
+        const [bRows] = await this.pool.execute(
+          `SELECT page_count
+             FROM network_device_snapshots
+            WHERE device_id = ?
+              AND page_count IS NOT NULL
+              AND page_count > 0
+              AND recorded_at < ?
+            ORDER BY recorded_at DESC
+            LIMIT 1`,
+          [devId, toMysqlDatetime(periodStart)]
+        );
+        if (bRows.length > 0 && Number(bRows[0].page_count) > 0) {
+          baselineCount = Number(bRows[0].page_count);
+        }
+      } catch {}
+
+      try {
+        const [dRows] = await this.pool.execute(
+          `SELECT count_date, first_page_count, last_page_count, pages_delta, samples_count
+             FROM network_printer_daily_counters
+            WHERE device_id = ?
+              AND count_date >= ?
+              AND count_date <= ?
+            ORDER BY count_date ASC`,
+          [devId, periodStartKey, todayKey]
+        );
+        for (const r of dRows) {
+          const dk =
+            r.count_date instanceof Date
+              ? r.count_date.toISOString().slice(0, 10)
+              : String(r.count_date || '').slice(0, 10);
+          dailyRows.push({
+            count_date: dk,
+            first_page_count: Number(r.first_page_count || 0),
+            last_page_count: Number(r.last_page_count || 0),
+            pages_delta: Math.max(0, Number(r.pages_delta || 0)),
+            samples_count: Number(r.samples_count || 0),
+          });
+        }
+        if (baselineCount === null) {
+          const [prevDRows] = await this.pool.execute(
+            `SELECT last_page_count
+               FROM network_printer_daily_counters
+              WHERE device_id = ? AND count_date < ?
+              ORDER BY count_date DESC
+              LIMIT 1`,
+            [devId, periodStartKey]
+          );
+          if (prevDRows.length > 0 && Number(prevDRows[0].last_page_count) > 0) {
+            baselineCount = Number(prevDRows[0].last_page_count);
+          }
+        }
+      } catch {}
+    } else {
+      const allDevSnaps = (this.networkDeviceSnapshots || [])
+        .filter((s) => Number(s.device_id) === devId && Number(s.page_count || 0) > 0)
+        .sort((a, b) => new Date(a.recorded_at || 0).getTime() - new Date(b.recorded_at || 0).getTime());
+
+      for (const s of allDevSnaps) {
+        const ts = new Date(s.recorded_at || 0).getTime();
+        if (ts < periodStartMs) {
+          baselineCount = Number(s.page_count);
+        } else {
+          periodSnaps.push(s);
+        }
+      }
+
+      if (this.networkPrinterDailyCounters) {
+        let latestPrevDate = '';
+        for (const row of this.networkPrinterDailyCounters.values()) {
+          if (Number(row.device_id) !== devId) continue;
+          if (row.count_date < periodStartKey && row.count_date > latestPrevDate) {
+            latestPrevDate = row.count_date;
+            if (baselineCount === null && Number(row.last_page_count) > 0) {
+              baselineCount = Number(row.last_page_count);
+            }
+          } else if (row.count_date >= periodStartKey && row.count_date <= todayKey) {
+            dailyRows.push({
+              count_date: row.count_date,
+              first_page_count: Number(row.first_page_count || 0),
+              last_page_count: Number(row.last_page_count || 0),
+              pages_delta: Math.max(0, Number(row.pages_delta || 0)),
+              samples_count: Number(row.samples_count || 0),
+            });
+          }
+        }
+        dailyRows.sort((a, b) => a.count_date.localeCompare(b.count_date));
+      }
+    }
+
+    const bursts = [];
+    const hourMap = new Map();
+    const dayMap = new Map();
+    let prevCount = baselineCount;
+    let todayFromSnaps = 0;
+    let periodFromSnaps = 0;
+
+    for (const s of periodSnaps) {
+      const pc = Number(s.page_count || 0);
+      if (pc <= 0) continue;
+      if (prevCount === null) {
+        prevCount = pc;
+        continue;
+      }
+      if (pc > prevCount) {
+        const delta = pc - prevCount;
+        if (delta <= MAX_SNMP_COUNTER_DELTA) {
+          const atIso =
+            s.recorded_at instanceof Date ? s.recorded_at.toISOString() : String(s.recorded_at || '');
+          bursts.push({
+            at: atIso,
+            delta_pages: delta,
+            from_count: prevCount,
+            to_count: pc,
+          });
+          const dKey = toBrazilDateKey(s.recorded_at);
+          const hKey = toBrazilHourKey(s.recorded_at);
+          if (dKey === todayKey) todayFromSnaps += delta;
+          periodFromSnaps += delta;
+          hourMap.set(hKey, (hourMap.get(hKey) || 0) + delta);
+          dayMap.set(dKey, (dayMap.get(dKey) || 0) + delta);
+        }
+        prevCount = pc;
+      } else if (pc < prevCount) {
+        // Contador resetado na impressora (ex: troca de placa/reset de fábrica)
+        prevCount = pc;
+      }
+    }
+
+    let todayDailyDelta = 0;
+    let periodDailyDelta = 0;
+    for (const dr of dailyRows) {
+      periodDailyDelta += dr.pages_delta;
+      if (dr.count_date === todayKey) todayDailyDelta = Math.max(todayDailyDelta, dr.pages_delta);
+      if (safeDays > 1) {
+        dayMap.set(dr.count_date, Math.max(dayMap.get(dr.count_date) || 0, dr.pages_delta));
+      }
+    }
+
+    let snmpSeries = [];
+    if (safeDays === 1) {
+      if (hourMap.size > 0) {
+        const hours = [...hourMap.keys()].map((h) => Number(h)).sort((a, b) => a - b);
+        const minH = hours[0];
+        const maxH = hours[hours.length - 1];
+        const span = [];
+        for (let h = minH; h <= maxH; h += 1) {
+          const key = String(h).padStart(2, '0');
+          span.push({ key, label: `${key}h`, pages: hourMap.get(key) || 0 });
+        }
+        snmpSeries = span.slice(-18);
+      }
+    } else {
+      const seriesDays = Math.min(safeDays, 30);
+      const startSeries = new Date(todayStart.getTime() - (seriesDays - 1) * 86400 * 1000);
+      for (let i = 0; i < seriesDays; i += 1) {
+        const d = new Date(startSeries.getTime() + i * 86400 * 1000);
+        const dk = toBrazilDateKey(d);
+        snmpSeries.push({
+          key: dk,
+          label: toBrazilDayLabel(d),
+          pages: dayMap.get(dk) || 0,
+        });
+      }
+    }
+
+    const snmpPagesToday = Math.max(todayFromSnaps, todayDailyDelta);
+    const snmpPagesPeriod =
+      safeDays === 1 ? snmpPagesToday : Math.max(periodFromSnaps, periodDailyDelta);
+
+    return {
+      snmp_pages_today: snmpPagesToday,
+      snmp_pages_period: snmpPagesPeriod,
+      samples: periodSnaps.length,
+      snmp_series: snmpSeries,
+      snmp_bursts: bursts.reverse().slice(0, 25),
+    };
   }
 
   // ===========================================================================

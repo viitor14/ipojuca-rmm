@@ -627,6 +627,133 @@ const MiniKpiGrid = styled.div`
   }
 `;
 
+const SnmpTag = styled.span`
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(45, 106, 79, 0.12);
+  color: #2D6A4F;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+`;
+
+const SnmpMiniChart = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: #F4F5F2;
+
+  .chart-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.69rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+
+    span.meta {
+      font-weight: 600;
+      font-size: 0.65rem;
+      color: #2D6A4F;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 46px;
+    padding-top: 4px;
+  }
+
+  .bar-col {
+    flex: 1;
+    min-width: 6px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+  }
+
+  .bar-fill {
+    width: 100%;
+    max-width: 16px;
+    border-radius: 2px 2px 0 0;
+    background: #2D6A4F;
+    min-height: 2px;
+    transition: height 180ms ease;
+
+    &.zero {
+      background: rgba(100, 116, 139, 0.18);
+      min-height: 2px;
+    }
+  }
+
+  .axis {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.6rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    font-variant-numeric: tabular-nums;
+  }
+`;
+
+const SnmpBurstList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  .burst-title {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    margin-bottom: 2px;
+  }
+
+  .burst-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.7rem;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    font-variant-numeric: tabular-nums;
+
+    &:last-child {
+      border-bottom: none;
+    }
+  }
+
+  .burst-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .burst-delta {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-weight: 700;
+    color: #2D6A4F;
+  }
+
+  .burst-range {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.66rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+`;
+
 const CompactTable = styled.table`
   width: 100%;
   border-collapse: collapse;
@@ -1290,11 +1417,11 @@ export function NetworkDeviceDrawer({
                     )}
                   </SectionCard>
 
-                  {/* AUDITORIA DE IMPRESSÕES: QUANTAS E POR QUEM */}
+                  {/* AUDITORIA DE IMPRESSÕES: QUANTAS, QUANDO (SNMP) E POR QUEM */}
                   <SectionCard data-printer-audit="true" aria-busy={auditLoading}>
                     <div className="sec-head">
                       <span className="sec-title">
-                        <IconActivity size={14} /> Impressões auditadas (por quem)
+                        <IconActivity size={14} /> Impressões & Registro SNMP
                       </span>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         {auditLoading && (
@@ -1328,7 +1455,13 @@ export function NetworkDeviceDrawer({
                     <AuditBodyFade $loading={auditLoading}>
                       <MiniKpiGrid>
                         <div className="mk">
-                          <span className="mk-lbl">Págs hoje</span>
+                          <span className="mk-lbl">
+                            Págs hoje
+                            {Number(printAudit?.totals?.audited_pages_today || 0) === 0 &&
+                              Number(printAudit?.totals?.snmp_pages_today || 0) > 0 && (
+                                <SnmpTag title="Contado automaticamente pela sonda SNMP">SNMP</SnmpTag>
+                              )}
+                          </span>
                           <span className="mk-val">{printAudit?.totals?.pages_today ?? 0}</span>
                         </div>
                         <div className="mk">
@@ -1358,6 +1491,83 @@ export function NetworkDeviceDrawer({
                         </div>
                       </MiniKpiGrid>
 
+                      {(() => {
+                        const snmpSeries = Array.isArray(printAudit?.snmp_series)
+                          ? printAudit.snmp_series
+                          : [];
+                        const snmpBursts = Array.isArray(printAudit?.snmp_bursts)
+                          ? printAudit.snmp_bursts
+                          : [];
+                        const maxBar = Math.max(
+                          1,
+                          ...snmpSeries.map((pt) => Number(pt.pages || 0))
+                        );
+                        if (snmpSeries.length === 0 && snmpBursts.length === 0) return null;
+                        return (
+                          <SnmpMiniChart>
+                            <div className="chart-head">
+                              <span>Atividade via Sonda (SNMP)</span>
+                              <span className="meta">
+                                {Number(printAudit?.totals?.snmp_pages_period || 0).toLocaleString('pt-BR')} págs ({auditDays === 1 ? 'hoje' : `${auditDays}d`})
+                              </span>
+                            </div>
+                            {snmpSeries.length > 0 && (
+                              <>
+                                <div className="bars">
+                                  {snmpSeries.map((pt) => {
+                                    const p = Number(pt.pages || 0);
+                                    const pct = p > 0 ? Math.max(10, Math.round((p / maxBar) * 100)) : 0;
+                                    return (
+                                      <div
+                                        key={pt.key}
+                                        className="bar-col"
+                                        title={`${pt.label}: ${p} página${p === 1 ? '' : 's'}`}
+                                      >
+                                        <div
+                                          className={p > 0 ? 'bar-fill' : 'bar-fill zero'}
+                                          style={{ height: p > 0 ? `${pct}%` : '2px' }}
+                                        />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                                <div className="axis">
+                                  <span>{snmpSeries[0]?.label}</span>
+                                  {snmpSeries.length > 2 && (
+                                    <span>{snmpSeries[Math.floor(snmpSeries.length / 2)]?.label}</span>
+                                  )}
+                                  <span>{snmpSeries[snmpSeries.length - 1]?.label}</span>
+                                </div>
+                              </>
+                            )}
+                            {snmpBursts.length > 0 && (
+                              <SnmpBurstList style={{ marginTop: 4 }}>
+                                <span className="burst-title">Últimos registros do contador</span>
+                                {snmpBursts.slice(0, 10).map((b, idx) => (
+                                  <div key={`${b.at}-${idx}`} className="burst-row">
+                                    <span className="burst-left">
+                                      <span>
+                                        {new Date(b.at).toLocaleString('pt-BR', {
+                                          day: '2-digit',
+                                          month: '2-digit',
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        })}
+                                      </span>
+                                      <span className="burst-delta">+{b.delta_pages} pág</span>
+                                    </span>
+                                    <span className="burst-range">
+                                      {Number(b.from_count || 0).toLocaleString('pt-BR')} →{' '}
+                                      {Number(b.to_count || 0).toLocaleString('pt-BR')}
+                                    </span>
+                                  </div>
+                                ))}
+                              </SnmpBurstList>
+                            )}
+                          </SnmpMiniChart>
+                        );
+                      })()}
+
                     {printAudit?.by_user && printAudit.by_user.length > 0 ? (
                       <>
                         <CompactTable>
@@ -1382,6 +1592,12 @@ export function NetworkDeviceDrawer({
                             ))}
                           </tbody>
                         </CompactTable>
+
+                        {Number(printAudit?.totals?.unattributed_pages_period || 0) > 0 && (
+                          <span className="sec-sub" style={{ color: '#2D6A4F', fontWeight: 600 }}>
+                            +{Number(printAudit.totals.unattributed_pages_period).toLocaleString('pt-BR')} página(s) sem agente/cópias (SNMP)
+                          </span>
+                        )}
 
                         {printAudit.recent_jobs && printAudit.recent_jobs.length > 0 && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
@@ -1420,6 +1636,10 @@ export function NetworkDeviceDrawer({
                           </div>
                         )}
                       </>
+                    ) : Number(printAudit?.totals?.snmp_pages_period || 0) > 0 ? (
+                      <span className="sec-sub">
+                        Monitoramento autônomo ativo via sonda SNMP (volume, horários e histórico diário sem precisar de agente nas estações do setor). O protocolo SNMP não informa o nome do usuário por LGPD; para identificar quem imprimiu, instale o PulsoRMMService v2.20.0+ nas estações.
+                      </span>
                     ) : (
                       <span className="sec-sub">
                         Nenhuma impressão auditada neste período ainda. Assim que as estações com PulsoRMMService v2.20.0+ imprimirem nesta impressora, a contagem por usuário aparecerá aqui automaticamente (LGPD: títulos de documentos não são coletados).

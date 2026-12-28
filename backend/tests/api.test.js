@@ -6514,3 +6514,98 @@ test('57. Ciclo #104: Cache de hot-path em /api/agent/pending (invalidação ime
   assert.ok(t4);
   assert.equal(t4.ip_address, '10.200.104.99');
 });
+
+test('58. Ciclo #105: Monitoramento autônomo de impressoras SNMP com 1 sonda (Págs hoje, histórico diário, série e bursts)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // Registra 1 único PC sonda na rede 10.200.33.x (sem agente nos PCs do setor financeiro)
+  const hbProbe = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c105-probe',
+      agent_token: 'tok-c105-probe',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'DESKTOP-PROBE-105', ip_address: '10.200.33.210', serial_number: 'SN-C105-1' },
+      metrics: { cpu_usage_pct: 8, ram_usage_pct: 25, disk_usage_pct: 40, temperature_c: 38 },
+    },
+  });
+  assert.equal(hbProbe.status, 200);
+  const probeHdr = { 'X-Agent-Uuid': 'agt-c105-probe', 'X-Agent-Token': 'tok-c105-probe' };
+
+  // Cadastra impressora SNMP do setor financeiro sem nenhum PC com agente imprimindo nela
+  const prtCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'iR1643i II FIN C105',
+      device_type: 'PRINTER',
+      ip_address: '10.200.33.194',
+      snmp_enabled: true,
+    },
+  });
+  assert.equal(prtCreate.status, 201);
+  const devId = prtCreate.data.device.id;
+
+  // Envia 3 sondagens SNMP com evolução do contador: 10000 -> 10018 (+18) -> 10045 (+27)
+  for (const pageCount of [10000, 10018, 10045]) {
+    const rep = await requestJson('POST', '/api/agent/network-probe-report', {
+      headers: probeHdr,
+      body: {
+        reports: [
+          {
+            device_id: devId,
+            reachable: true,
+            latency_ms: 2,
+            metrics: { snmp_ok: true, page_count: pageCount, toners: [{ name: 'Black', level_pct: 70 }] },
+          },
+        ],
+      },
+    });
+    assert.equal(rep.status, 200);
+  }
+
+  // 1. Listagem exibe pages_today=45 vindo do SNMP (audited=0)
+  const listRes = await requestJson('GET', '/api/network/devices?unit_id=1', { headers: adminHdr });
+  assert.equal(listRes.status, 200);
+  const listedPrinter = (listRes.data.devices || []).find((d) => Number(d.id) === Number(devId));
+  assert.ok(listedPrinter);
+  assert.equal(listedPrinter.pages_today, 45);
+  assert.equal(listedPrinter.snmp_pages_today, 45);
+  assert.equal(listedPrinter.audited_pages_today, 0);
+
+  // 2. Auditoria 1d (Hoje) traz KPIs, série horária somando 45 e 2 bursts (27 e 18)
+  const audit1d = await requestJson('GET', `/api/network/devices/${devId}/print-audit?days=1`, {
+    headers: adminHdr,
+  });
+  assert.equal(audit1d.status, 200);
+  const pa1 = audit1d.data.print_audit;
+  assert.equal(pa1.totals.pages_today, 45);
+  assert.equal(pa1.totals.snmp_pages_today, 45);
+  assert.equal(pa1.totals.snmp_pages_period, 45);
+  assert.equal(pa1.totals.unattributed_pages_period, 45);
+  assert.equal(pa1.totals.audited_pages_today, 0);
+  assert.equal(pa1.snmp_bursts.length, 2);
+  assert.equal(pa1.snmp_bursts[0].delta_pages, 27);
+  assert.equal(pa1.snmp_bursts[0].from_count, 10018);
+  assert.equal(pa1.snmp_bursts[0].to_count, 10045);
+  assert.equal(pa1.snmp_bursts[1].delta_pages, 18);
+  assert.equal(pa1.snmp_bursts[1].from_count, 10000);
+  assert.equal(pa1.snmp_bursts[1].to_count, 10018);
+  const seriesSum1d = pa1.snmp_series.reduce((acc, pt) => acc + Number(pt.pages || 0), 0);
+  assert.equal(seriesSum1d, 45);
+
+  // 3. Auditoria 30d mantém histórico diário persistido com a barra de hoje = 45
+  const audit30d = await requestJson('GET', `/api/network/devices/${devId}/print-audit?days=30`, {
+    headers: adminHdr,
+  });
+  assert.equal(audit30d.status, 200);
+  const pa30 = audit30d.data.print_audit;
+  assert.equal(pa30.totals.snmp_pages_period, 45);
+  assert.ok(pa30.snmp_series.length === 30);
+  assert.equal(pa30.snmp_series[pa30.snmp_series.length - 1].pages, 45);
+});

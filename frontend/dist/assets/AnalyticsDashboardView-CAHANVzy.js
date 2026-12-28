@@ -1,4 +1,4 @@
-import{r as u,A as _e,X as Ae,a4 as rt,Y as Ie,B as it,f as v,d as Te,a as De,$ as nt,j as t,H as lt,av as de,ae as Le,a0 as ct,o as he,h as m}from"./index-3J4qNXwf.js";import{c as dt,a as A,f as ut}from"./energyInsights-52-dYCLv.js";const mt=m.div`
+import{r as u,A as _e,X as Ae,a4 as rt,Y as Ie,B as it,f as v,d as Te,a as De,$ as nt,j as t,H as lt,av as de,ae as Le,a0 as ct,o as he,h as m}from"./index-6__O_1jn.js";import{c as dt,a as A,f as ut}from"./energyInsights-D-kbLJOe.js";const mt=m.div`
   max-width: 1380px;
   margin: 0 auto;
   padding: 24px 28px 52px;

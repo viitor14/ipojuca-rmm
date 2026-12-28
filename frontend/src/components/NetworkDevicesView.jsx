@@ -1047,11 +1047,21 @@ export function NetworkDevicesView({
             {d.queue_count} na fila
           </span>
         ) : null;
+      const pagesTodayTitle =
+        Number(d.audited_pages_today || 0) === 0 && Number(d.snmp_pages_today || 0) > 0
+          ? `${d.snmp_pages_today} página(s) registradas hoje via sonda SNMP (sem agente nas estações do setor)`
+          : Number(d.snmp_pages_today || 0) > Number(d.audited_pages_today || 0)
+          ? `${d.snmp_pages_today} via SNMP (${d.audited_pages_today} auditada(s) por usuário)`
+          : undefined;
       const pagesLine = (
         <div style={{ fontSize: '0.69rem', color: '#64748B', marginTop: 2 }}>
           {m.page_count ? `${Number(m.page_count).toLocaleString('pt-BR')} págs` : ''}
           {m.page_count && Number(d.pages_today || 0) > 0 ? ' · ' : ''}
-          {Number(d.pages_today || 0) > 0 ? `${d.pages_today} hoje` : ''}
+          {Number(d.pages_today || 0) > 0 ? (
+            <span title={pagesTodayTitle}>{d.pages_today} hoje</span>
+          ) : (
+            ''
+          )}
           {queueBadge}
         </div>
       );
