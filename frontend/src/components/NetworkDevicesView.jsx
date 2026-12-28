@@ -559,9 +559,14 @@ const DEFAULT_FORM = {
   snmp_enabled: true,
   snmp_version: '2c',
   snmp_community: 'public',
-  poll_interval_sec: 60,
+  poll_interval_sec: 300,
   toner_warn_pct: 15,
   toner_crit_pct: 5,
+  is_color_printer_mode: 'AUTO',
+  cost_per_page_mono: '',
+  cost_per_page_color: '',
+  monthly_franchise_pages: '',
+  monthly_fixed_cost: '',
   sync_approved_printer: true,
 };
 
@@ -817,6 +822,7 @@ export function NetworkDevicesView({
     const defaultUnitId =
       prefill?.unit_id ||
       (unitFilter !== 'ALL' ? Number(unitFilter) : units[0]?.id || '');
+    const targetType = prefill?.device_type || (isNetworkOnly ? 'SWITCH' : 'PRINTER');
     setEditingDevice(null);
     setFormErr('');
     setForm({
@@ -824,7 +830,8 @@ export function NetworkDevicesView({
       unit_id: String(defaultUnitId),
       sector_id: '',
       name: prefill?.name || '',
-      device_type: prefill?.device_type || (isNetworkOnly ? 'SWITCH' : 'PRINTER'),
+      device_type: targetType,
+      poll_interval_sec: targetType === 'PRINTER' ? 300 : 60,
       ip_address: prefill?.ip_address || '',
       hostname: prefill?.hostname || '',
       vendor: prefill?.vendor || '',
@@ -855,6 +862,23 @@ export function NetworkDevicesView({
       poll_interval_sec: Number(dev.poll_interval_sec || 60),
       toner_warn_pct: Number(dev.toner_warn_pct ?? 15),
       toner_crit_pct: Number(dev.toner_crit_pct ?? 5),
+      is_color_printer_mode: dev.is_color_printer_mode || 'AUTO',
+      cost_per_page_mono:
+        dev.cost_per_page_mono !== null && dev.cost_per_page_mono !== undefined
+          ? String(dev.cost_per_page_mono)
+          : '',
+      cost_per_page_color:
+        dev.cost_per_page_color !== null && dev.cost_per_page_color !== undefined
+          ? String(dev.cost_per_page_color)
+          : '',
+      monthly_franchise_pages:
+        dev.monthly_franchise_pages !== null && dev.monthly_franchise_pages !== undefined
+          ? String(dev.monthly_franchise_pages)
+          : '',
+      monthly_fixed_cost:
+        dev.monthly_fixed_cost !== null && dev.monthly_fixed_cost !== undefined
+          ? String(dev.monthly_fixed_cost)
+          : '',
       sync_approved_printer: Boolean(dev.sync_approved_printer),
     });
     setEditorOpen(true);
@@ -884,11 +908,37 @@ export function NetworkDevicesView({
         check_mode: form.check_mode,
         snmp_enabled: form.snmp_enabled,
         snmp_version: form.snmp_version,
-        poll_interval_sec: Number(form.poll_interval_sec || 60),
+        poll_interval_sec: Number(
+          form.poll_interval_sec || (form.device_type === 'PRINTER' ? 300 : 60)
+        ),
         toner_warn_pct: Number(form.toner_warn_pct || 15),
         toner_crit_pct: Number(form.toner_crit_pct || 5),
         sync_approved_printer: form.sync_approved_printer,
       };
+      if (form.device_type === 'PRINTER') {
+        payload.is_color_printer =
+          form.is_color_printer_mode === 'COLOR'
+            ? 1
+            : form.is_color_printer_mode === 'MONO'
+            ? 0
+            : null;
+        payload.cost_per_page_mono =
+          String(form.cost_per_page_mono ?? '').trim() === ''
+            ? null
+            : Number(String(form.cost_per_page_mono).replace(',', '.'));
+        payload.cost_per_page_color =
+          String(form.cost_per_page_color ?? '').trim() === ''
+            ? null
+            : Number(String(form.cost_per_page_color).replace(',', '.'));
+        payload.monthly_franchise_pages =
+          String(form.monthly_franchise_pages ?? '').trim() === ''
+            ? null
+            : Number(form.monthly_franchise_pages);
+        payload.monthly_fixed_cost =
+          String(form.monthly_fixed_cost ?? '').trim() === ''
+            ? null
+            : Number(String(form.monthly_fixed_cost).replace(',', '.'));
+      }
       if (form.snmp_community.trim()) {
         payload.snmp_community = form.snmp_community.trim();
       }
@@ -1062,6 +1112,23 @@ export function NetworkDevicesView({
           ) : (
             ''
           )}
+          {d.is_color_printer && (
+            <span
+              title="Impressora colorida (CMYK)"
+              style={{
+                display: 'inline-block',
+                marginLeft: 5,
+                padding: '0 4px',
+                borderRadius: 3,
+                background: 'rgba(37, 99, 235, 0.1)',
+                color: '#1D4ED8',
+                fontSize: '0.59rem',
+                fontWeight: 700,
+              }}
+            >
+              Color
+            </span>
+          )}
           {queueBadge}
         </div>
       );
@@ -1073,6 +1140,10 @@ export function NetworkDevicesView({
             : pct <= Number(d.toner_warn_pct ?? 15)
             ? '#D97706'
             : '#1F7A54';
+        const daysLeft =
+          d.toner_days_remaining !== null && d.toner_days_remaining !== undefined
+            ? Number(d.toner_days_remaining)
+            : null;
         return (
           <div>
             <MiniTonerBar $color={col}>
@@ -1080,6 +1151,20 @@ export function NetworkDevicesView({
                 <div className="fill" style={{ width: `${pct}%` }} />
               </div>
               <span className="txt">{pct}%</span>
+              {daysLeft !== null && daysLeft > 0 && (
+                <span
+                  title={`Estimativa de autonomia com base no consumo médio diário (~${daysLeft} dia(s))`}
+                  style={{
+                    fontSize: '0.64rem',
+                    fontWeight: 700,
+                    color: daysLeft <= 3 ? '#C81E1E' : daysLeft <= 7 ? '#B45309' : '#64748B',
+                    fontVariantNumeric: 'tabular-nums',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  · ~{daysLeft}d
+                </span>
+              )}
             </MiniTonerBar>
             {pagesLine}
           </div>
@@ -1802,7 +1887,17 @@ export function NetworkDevicesView({
                     Tipo de equipamento *
                     <select
                       value={form.device_type}
-                      onChange={(e) => setForm({ ...form, device_type: e.target.value })}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        const curPoll = Number(form.poll_interval_sec);
+                        const nextPoll =
+                          !editingDevice && (curPoll === 60 || curPoll === 300 || !curPoll)
+                            ? nextType === 'PRINTER'
+                              ? 300
+                              : 60
+                            : form.poll_interval_sec;
+                        setForm({ ...form, device_type: nextType, poll_interval_sec: nextPoll });
+                      }}
                     >
                       {sortByLabel(Object.entries(DEVICE_TYPE_META), ([, meta]) => meta.label).map(([k, meta]) => (
                         <option key={k} value={k}>
@@ -1939,6 +2034,64 @@ export function NetworkDevicesView({
                           max={80}
                           value={form.toner_crit_pct}
                           onChange={(e) => setForm({ ...form, toner_crit_pct: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Tipo de Impressora (Cor)
+                        <select
+                          value={form.is_color_printer_mode || 'AUTO'}
+                          onChange={(e) => setForm({ ...form, is_color_printer_mode: e.target.value })}
+                        >
+                          <option value="AUTO">Automático (detecta CMYK)</option>
+                          <option value="MONO">Monocromática (P&amp;B)</option>
+                          <option value="COLOR">Colorida (P&amp;B + Cor)</option>
+                        </select>
+                      </label>
+                      <label>
+                        Franquia Mensal (págs, opcional)
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000000}
+                          placeholder="Ex: 5000"
+                          value={form.monthly_franchise_pages}
+                          onChange={(e) => setForm({ ...form, monthly_franchise_pages: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Custo por Página P&amp;B (R$, opcional)
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min={0}
+                          max={50}
+                          placeholder="Ex: 0.08"
+                          value={form.cost_per_page_mono}
+                          onChange={(e) => setForm({ ...form, cost_per_page_mono: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Custo por Página Colorida (R$, opcional)
+                        <input
+                          type="number"
+                          step="0.0001"
+                          min={0}
+                          max={100}
+                          placeholder="Ex: 0.45"
+                          value={form.cost_per_page_color}
+                          onChange={(e) => setForm({ ...form, cost_per_page_color: e.target.value })}
+                        />
+                      </label>
+                      <label className="full">
+                        Custo Fixo Mensal / Locação (R$, opcional)
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          max={100000}
+                          placeholder="Ex: 350.00"
+                          value={form.monthly_fixed_cost}
+                          onChange={(e) => setForm({ ...form, monthly_fixed_cost: e.target.value })}
                         />
                       </label>
                       <label className="full check-line">

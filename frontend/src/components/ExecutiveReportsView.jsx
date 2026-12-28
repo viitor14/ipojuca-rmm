@@ -581,18 +581,31 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
       </section>`
     : '';
 
+  const hasPrintCost = Boolean(printing.has_cost_configured);
+  const fmtBrlVal = (v) =>
+    v !== null && v !== undefined
+      ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+      : '—';
+
   const printerRows = (printing.by_printer || [])
     .slice(0, 15)
     .map(
-      (p) => `<tr>
-        <td><strong>${escHtml(fixTextEncoding(p.name))}</strong></td>
-        <td>${escHtml(fixTextEncoding(p.unit_name))}</td>
-        <td>${escHtml(p.address)}</td>
-        <td class="num">${p.min_toner_pct !== null && p.min_toner_pct !== undefined ? `${p.min_toner_pct}%` : '—'}</td>
-        <td class="num">${p.jobs_count}</td>
-        <td class="num">${Number(p.pages_total || 0).toLocaleString('pt-BR')}</td>
-        <td class="num"><strong>${Number(p.snmp_pages_period || 0).toLocaleString('pt-BR')}</strong></td>
-      </tr>`
+      (p) => {
+        const snmpText =
+          Number(p.snmp_color_pages_period || 0) > 0
+            ? `${Number(p.snmp_pages_period || 0).toLocaleString('pt-BR')} <small style="color:#64748B">(P&amp;B ${Number(p.snmp_mono_pages_period || 0).toLocaleString('pt-BR')} / Cor ${Number(p.snmp_color_pages_period || 0).toLocaleString('pt-BR')})</small>`
+            : Number(p.snmp_pages_period || 0).toLocaleString('pt-BR');
+        return `<tr>
+          <td><strong>${escHtml(fixTextEncoding(p.name))}</strong>${p.is_color_printer ? ' <small style="color:#1D4ED8">[Cor]</small>' : ''}</td>
+          <td>${escHtml(fixTextEncoding(p.unit_name))}</td>
+          <td>${escHtml(p.address)}</td>
+          <td class="num">${p.min_toner_pct !== null && p.min_toner_pct !== undefined ? `${p.min_toner_pct}%` : '—'}</td>
+          <td class="num">${p.jobs_count}</td>
+          <td class="num">${Number(p.pages_total || 0).toLocaleString('pt-BR')}</td>
+          <td class="num"><strong>${snmpText}</strong></td>
+          ${hasPrintCost ? `<td class="num">${p.cost_configured ? escHtml(fmtBrlVal(p.estimated_cost_brl)) : '—'}</td>` : ''}
+        </tr>`;
+      }
     )
     .join('');
 
@@ -615,12 +628,14 @@ function buildInstitutionalPdfHtml(report, selectedSections) {
           <div class="kpi"><span>Auditado (Agentes)</span><strong>${Number(printing.total_pages || 0).toLocaleString('pt-BR')}</strong></div>
           <div class="kpi"><span>Real Impressoras (SNMP)</span><strong>${Number(printing.total_snmp_pages || 0).toLocaleString('pt-BR')}</strong></div>
           <div class="kpi"><span>Trabalhos Impressos</span><strong>${Number(printing.total_jobs || 0).toLocaleString('pt-BR')}</strong></div>
-          <div class="kpi"><span>Usuários Auditados / Falhas</span><strong>${printing.unique_users || 0} / ${printing.total_errors || 0}</strong></div>
+          ${hasPrintCost
+            ? `<div class="kpi"><span>Custo Estimado</span><strong>${escHtml(fmtBrlVal(printing.total_estimated_cost_brl))}</strong></div>`
+            : `<div class="kpi"><span>Usuários Auditados / Falhas</span><strong>${printing.unique_users || 0} / ${printing.total_errors || 0}</strong></div>`}
         </div>
         <h3>Por Impressora</h3>
         <table>
-          <thead><tr><th>Impressora</th><th>Unidade</th><th>Endereço</th><th class="num">Toner Mín.</th><th class="num">Trabalhos</th><th class="num">Agentes</th><th class="num">Período (SNMP)</th></tr></thead>
-          <tbody>${printerRows || '<tr><td colspan="7">Sem impressões auditadas no período.</td></tr>'}</tbody>
+          <thead><tr><th>Impressora</th><th>Unidade</th><th>Endereço</th><th class="num">Toner Mín.</th><th class="num">Trabalhos</th><th class="num">Agentes</th><th class="num">Período (SNMP)</th>${hasPrintCost ? '<th class="num">Custo (R$)</th>' : ''}</tr></thead>
+          <tbody>${printerRows || `<tr><td colspan="${hasPrintCost ? 8 : 7}">Sem impressões auditadas no período.</td></tr>`}</tbody>
         </table>
         <h3>Por Usuário</h3>
         <table>
@@ -1190,8 +1205,13 @@ export function ExecutiveReportsView({ token, units = [] }) {
               <SectionBody>
                 <DualGrid>
                   <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: 6, color: '#475569' }}>
-                      Ranking por Impressora ({(printing.by_printer || []).length})
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, marginBottom: 6, color: '#475569', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>Ranking por Impressora ({(printing.by_printer || []).length})</span>
+                      {printing.has_cost_configured && (
+                        <span style={{ color: '#2D6A4F', fontVariantNumeric: 'tabular-nums' }}>
+                          Total estimado: {Number(printing.total_estimated_cost_brl || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                        </span>
+                      )}
                     </div>
                     <TableScroller>
                       <DataTable>
@@ -1202,19 +1222,27 @@ export function ExecutiveReportsView({ token, units = [] }) {
                             <th className="num">Toner</th>
                             <th className="num">Agentes</th>
                             <th className="num">Real (SNMP)</th>
+                            {printing.has_cost_configured && <th className="num">Custo (R$)</th>}
                           </tr>
                         </thead>
                         <tbody>
                           {(printing.by_printer || []).length === 0 ? (
                             <tr>
-                              <td colSpan={5} style={{ textAlign: 'center', color: '#64748B', padding: 14 }}>
+                              <td colSpan={printing.has_cost_configured ? 6 : 5} style={{ textAlign: 'center', color: '#64748B', padding: 14 }}>
                                 Sem impressões registradas no período.
                               </td>
                             </tr>
                           ) : (
                             printing.by_printer.slice(0, 10).map((p, i) => (
                               <tr key={`${p.device_id || p.name}-${i}`}>
-                                <td style={{ fontWeight: 700 }}>{fixTextEncoding(p.name)}</td>
+                                <td style={{ fontWeight: 700 }}>
+                                  {fixTextEncoding(p.name)}
+                                  {p.is_color_printer && (
+                                    <span style={{ marginLeft: 5, fontSize: '0.6rem', color: '#1D4ED8', fontWeight: 700 }}>
+                                      Cor
+                                    </span>
+                                  )}
+                                </td>
                                 <td style={{ color: '#64748B' }}>{fixTextEncoding(p.unit_name)}</td>
                                 <td className="num">
                                   {p.min_toner_pct !== null && p.min_toner_pct !== undefined
@@ -1226,7 +1254,19 @@ export function ExecutiveReportsView({ token, units = [] }) {
                                 </td>
                                 <td className="num" style={{ fontWeight: 700 }}>
                                   {Number(p.snmp_pages_period || 0).toLocaleString('pt-BR')}
+                                  {Number(p.snmp_color_pages_period || 0) > 0 && (
+                                    <div style={{ fontSize: '0.62rem', fontWeight: 500, color: '#64748B' }}>
+                                      P&amp;B {Number(p.snmp_mono_pages_period || 0).toLocaleString('pt-BR')} · Cor {Number(p.snmp_color_pages_period || 0).toLocaleString('pt-BR')}
+                                    </div>
+                                  )}
                                 </td>
+                                {printing.has_cost_configured && (
+                                  <td className="num" style={{ fontWeight: 700, color: '#2D6A4F' }}>
+                                    {p.cost_configured
+                                      ? Number(p.estimated_cost_brl || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                                      : '—'}
+                                  </td>
+                                )}
                               </tr>
                             ))
                           )}

@@ -754,6 +754,56 @@ const SnmpBurstList = styled.div`
   }
 `;
 
+const CostEstimateCard = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(45, 106, 79, 0.22);
+  background: #F4F5F2;
+  font-variant-numeric: tabular-nums;
+
+  .ce-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .ce-title {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .ce-total {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: #2D6A4F;
+  }
+
+  .ce-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+
+    strong {
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+
+    .warn {
+      color: #B45309;
+      font-weight: 700;
+    }
+  }
+`;
+
 const CompactTable = styled.table`
   width: 100%;
   border-collapse: collapse;
@@ -1287,6 +1337,21 @@ export function NetworkDeviceDrawer({
                         <IconPrinter size={14} /> Tinta / Toner & Status de Hardware
                       </span>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        {device.is_color_printer && (
+                          <span
+                            title="Impressora colorida (CMYK)"
+                            style={{
+                              fontSize: '0.62rem',
+                              fontWeight: 700,
+                              padding: '2px 6px',
+                              borderRadius: 999,
+                              background: 'rgba(37, 99, 235, 0.1)',
+                              color: '#1D4ED8',
+                            }}
+                          >
+                            Colorida
+                          </span>
+                        )}
                         {metrics.printer_status && (
                           <span
                             style={{
@@ -1325,6 +1390,13 @@ export function NetworkDeviceDrawer({
                           t.color && t.color.startsWith('#')
                             ? t.color
                             : TONER_COLORS[t.color] || TONER_COLORS.black;
+                        const forecastList = Array.isArray(printAudit?.toner_forecast?.by_toner)
+                          ? printAudit.toner_forecast.by_toner
+                          : [];
+                        const fMatch =
+                          forecastList.find(
+                            (f) => String(f.name || '').toLowerCase() === String(t.name || '').toLowerCase()
+                          ) || forecastList.find((f) => f.color && f.color === t.color);
                         return (
                           <TonerRow
                             key={`${t.name}-${idx}`}
@@ -1334,8 +1406,26 @@ export function NetworkDeviceDrawer({
                           >
                             <div className="t-top">
                               <span className="t-name">{t.name}</span>
-                              <span className="t-pct">
+                              <span className="t-pct" style={{ fontVariantNumeric: 'tabular-nums' }}>
                                 {pct !== null ? `${pct}%` : t.supply_status || 'OK'}
+                                {fMatch?.days_remaining ? (
+                                  <span
+                                    title={`Autonomia estimada (${fMatch.daily_drop_pct}%/dia em ${fMatch.sample_days}d)`}
+                                    style={{
+                                      marginLeft: 6,
+                                      fontSize: '0.66rem',
+                                      fontWeight: 700,
+                                      color:
+                                        fMatch.days_remaining <= 3
+                                          ? '#C81E1E'
+                                          : fMatch.days_remaining <= 7
+                                          ? '#B45309'
+                                          : '#64748B',
+                                    }}
+                                  >
+                                    · ~{fMatch.days_remaining} dias
+                                  </span>
+                                ) : null}
                               </span>
                             </div>
                             <div className="t-bar">
@@ -1491,6 +1581,47 @@ export function NetworkDeviceDrawer({
                         </div>
                       </MiniKpiGrid>
 
+                      {printAudit?.cost_estimate?.configured && (() => {
+                        const ce = printAudit.cost_estimate;
+                        const fmtBrl = (v) =>
+                          Number(v || 0).toLocaleString('pt-BR', {
+                            style: 'currency',
+                            currency: 'BRL',
+                          });
+                        return (
+                          <CostEstimateCard>
+                            <div className="ce-head">
+                              <span className="ce-title">
+                                Custo Estimado &amp; Franquia ({auditDays === 1 ? '1d' : `${auditDays}d`})
+                              </span>
+                              <span className="ce-total">{fmtBrl(ce.total_cost_brl)}</span>
+                            </div>
+                            <div className="ce-meta">
+                              {ce.fixed_cost_brl > 0 && (
+                                <span>Fixo: <strong>{fmtBrl(ce.fixed_cost_brl)}</strong></span>
+                              )}
+                              <span>Variável: <strong>{fmtBrl(ce.variable_cost_brl)}</strong></span>
+                              {ce.period_franchise_pages > 0 && (
+                                <span>
+                                  Franquia: <strong>{Number(ce.total_pages || 0).toLocaleString('pt-BR')}/{Number(ce.period_franchise_pages).toLocaleString('pt-BR')} págs</strong>
+                                  {ce.excess_pages > 0 && (
+                                    <span className="warn">
+                                      {' '}({Number(ce.excess_pages).toLocaleString('pt-BR')} exced.)
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                              {ce.color_pages > 0 && (
+                                <span>
+                                  P&amp;B: <strong>{Number(ce.mono_pages || 0).toLocaleString('pt-BR')}</strong> · Cor:{' '}
+                                  <strong>{Number(ce.color_pages || 0).toLocaleString('pt-BR')}</strong>
+                                </span>
+                              )}
+                            </div>
+                          </CostEstimateCard>
+                        );
+                      })()}
+
                       {(() => {
                         const snmpSeries = Array.isArray(printAudit?.snmp_series)
                           ? printAudit.snmp_series
@@ -1509,6 +1640,14 @@ export function NetworkDeviceDrawer({
                               <span>Atividade via Sonda (SNMP)</span>
                               <span className="meta">
                                 {Number(printAudit?.totals?.snmp_pages_period || 0).toLocaleString('pt-BR')} págs ({auditDays === 1 ? 'hoje' : `${auditDays}d`})
+                                {(Number(printAudit?.totals?.snmp_pages_color_period || 0) > 0 ||
+                                  (device.is_color_printer &&
+                                    Number(printAudit?.totals?.snmp_pages_mono_period || 0) > 0)) && (
+                                  <>
+                                    {' · '}P&amp;B {Number(printAudit?.totals?.snmp_pages_mono_period || 0).toLocaleString('pt-BR')}
+                                    {' · '}Cor {Number(printAudit?.totals?.snmp_pages_color_period || 0).toLocaleString('pt-BR')}
+                                  </>
+                                )}
                               </span>
                             </div>
                             {snmpSeries.length > 0 && (

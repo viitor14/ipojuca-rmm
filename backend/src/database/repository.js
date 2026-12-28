@@ -51,6 +51,8 @@ const {
   sanitizePrintJobEntry,
   sanitizePrintQueueEntry,
   parseJsonSafe,
+  computeTonerForecast,
+  computePrintingCostEstimate,
 } = require('../services/networkMonitoring');
 const {
   DEFAULT_ENERGY_SETTINGS,
@@ -1199,12 +1201,43 @@ class RmmRepository {
         INDEX idx_npdc_unit_date (unit_id, count_date),
         INDEX idx_npdc_date (count_date)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      // Ciclo #106: inteligencia de toner, custos/franquia (R$) e suporte a impressoras coloridas (P&B vs. Cor)
+      `ALTER TABLE network_devices ADD COLUMN is_color_printer TINYINT(1) NULL DEFAULT NULL AFTER toner_crit_pct`,
+      `ALTER TABLE network_devices ADD COLUMN cost_per_page_mono DECIMAL(10,4) NULL DEFAULT NULL AFTER is_color_printer`,
+      `ALTER TABLE network_devices ADD COLUMN cost_per_page_color DECIMAL(10,4) NULL DEFAULT NULL AFTER cost_per_page_mono`,
+      `ALTER TABLE network_devices ADD COLUMN monthly_franchise_pages INT UNSIGNED NULL DEFAULT NULL AFTER cost_per_page_color`,
+      `ALTER TABLE network_devices ADD COLUMN monthly_fixed_cost DECIMAL(12,2) NULL DEFAULT NULL AFTER monthly_franchise_pages`,
+      `ALTER TABLE network_device_snapshots ADD COLUMN page_count_mono BIGINT UNSIGNED NULL DEFAULT NULL AFTER page_count`,
+      `ALTER TABLE network_device_snapshots ADD COLUMN page_count_color BIGINT UNSIGNED NULL DEFAULT NULL AFTER page_count_mono`,
+      `ALTER TABLE network_device_snapshots ADD COLUMN toners_json TEXT NULL DEFAULT NULL AFTER page_count_color`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN first_mono_count BIGINT UNSIGNED NULL DEFAULT NULL AFTER pages_delta`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN last_mono_count BIGINT UNSIGNED NULL DEFAULT NULL AFTER first_mono_count`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN pages_mono_delta INT UNSIGNED NOT NULL DEFAULT 0 AFTER last_mono_count`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN first_color_count BIGINT UNSIGNED NULL DEFAULT NULL AFTER pages_mono_delta`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN last_color_count BIGINT UNSIGNED NULL DEFAULT NULL AFTER first_color_count`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN pages_color_delta INT UNSIGNED NOT NULL DEFAULT 0 AFTER last_color_count`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN last_min_toner_pct TINYINT UNSIGNED NULL DEFAULT NULL AFTER pages_color_delta`,
+      `ALTER TABLE network_printer_daily_counters ADD COLUMN last_toners_json TEXT NULL DEFAULT NULL AFTER last_min_toner_pct`,
     ];
+    let migratedPrinterPollDefault = false;
     for (const ddl of identityMigrations) {
       try {
         await this.pool.query(ddl);
+        if (ddl.includes('ADD COLUMN is_color_printer')) {
+          migratedPrinterPollDefault = true;
+        }
       } catch {
         // Coluna/indice ja existe
+      }
+    }
+    // Ciclo #106: ajusta uma única vez impressoras existentes de 60s para 300s (5 min) sem sobrescrever edições futuras
+    if (migratedPrinterPollDefault) {
+      try {
+        await this.pool.query(
+          "UPDATE network_devices SET poll_interval_sec = 300 WHERE device_type = 'PRINTER' AND poll_interval_sec = 60"
+        );
+      } catch {
+        // Ignora caso tabela ainda não exista
       }
     }
     // Auto-seed nao destrutivo das 6 categorias padrao de sites (Ciclo #70.2)
@@ -7436,18 +7469,24 @@ class RmmRepository {
       alertCountByDevice.set(did, (alertCountByDevice.get(did) || 0) + 1);
     }
 
-    const printerIds = devices
-      .filter((d) => d.device_type === 'PRINTER')
+    const printerDevices = devices.filter((d) => d.device_type === 'PRINTER');
+    const printerIds = printerDevices
       .map((d) => Number(d.id))
       .filter((id) => id > 0);
-    const snmpTodayMap =
-      printerIds.length > 0 ? await this.getPrintersSnmpTodayMap(printerIds) : new Map();
+    const [snmpTodayMap, tonerForecastMap] =
+      printerIds.length > 0
+        ? await Promise.all([
+            this.getPrintersSnmpTodayMap(printerIds),
+            this.getPrintersTonerForecastMap(printerDevices),
+          ])
+        : [new Map(), new Map()];
 
     const enriched = await Promise.all(
       devices.map(async (d) => {
         let queueCount = 0;
         let auditedPagesToday = 0;
         let snmpPagesToday = 0;
+        let tonerDaysRemaining = null;
         if (d.device_type === 'PRINTER') {
           try {
             const pSum = await this.getPrinterQuickStats(d);
@@ -7455,6 +7494,7 @@ class RmmRepository {
             auditedPagesToday = Number(pSum.pages_today || 0);
           } catch {}
           snmpPagesToday = Number(snmpTodayMap.get(Number(d.id)) || 0);
+          tonerDaysRemaining = tonerForecastMap.get(Number(d.id))?.min_days_remaining ?? null;
         }
         return {
           ...d,
@@ -7463,6 +7503,7 @@ class RmmRepository {
           pages_today: Math.max(auditedPagesToday, snmpPagesToday),
           audited_pages_today: auditedPagesToday,
           snmp_pages_today: snmpPagesToday,
+          toner_days_remaining: tonerDaysRemaining,
         };
       })
     );
@@ -7676,41 +7717,89 @@ class RmmRepository {
 
     let createdId = null;
     if (this.mode === 'mysql') {
-      const [res] = await this.pool.execute(
-        `INSERT INTO network_devices
-           (unit_id, sector_id, name, device_type, ip_address, hostname, mac_address, vendor, model, serial_number,
-            management_url, notes, check_mode, tcp_ports_json, snmp_enabled, snmp_version, snmp_port,
-            snmp_community_enc, poll_interval_sec, toner_warn_pct, toner_crit_pct, maintenance_mode,
-            is_enabled, sync_approved_printer)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          data.unit_id,
-          data.sector_id ?? null,
-          data.name,
-          data.device_type,
-          data.ip_address ?? null,
-          data.hostname ?? null,
-          data.mac_address ?? null,
-          data.vendor ?? null,
-          data.model ?? null,
-          data.serial_number ?? null,
-          data.management_url || null,
-          data.notes ?? null,
-          data.check_mode,
-          JSON.stringify(data.tcp_ports_json || []),
-          data.snmp_enabled,
-          data.snmp_version,
-          data.snmp_port,
-          data.snmp_community_enc || null,
-          data.poll_interval_sec,
-          data.toner_warn_pct,
-          data.toner_crit_pct,
-          data.maintenance_mode,
-          data.is_enabled,
-          data.sync_approved_printer,
-        ]
-      );
-      createdId = Number(res.insertId);
+      try {
+        const [res] = await this.pool.execute(
+          `INSERT INTO network_devices
+             (unit_id, sector_id, name, device_type, ip_address, hostname, mac_address, vendor, model, serial_number,
+              management_url, notes, check_mode, tcp_ports_json, snmp_enabled, snmp_version, snmp_port,
+              snmp_community_enc, poll_interval_sec, toner_warn_pct, toner_crit_pct, is_color_printer,
+              cost_per_page_mono, cost_per_page_color, monthly_franchise_pages, monthly_fixed_cost,
+              maintenance_mode, is_enabled, sync_approved_printer)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            data.unit_id,
+            data.sector_id ?? null,
+            data.name,
+            data.device_type,
+            data.ip_address ?? null,
+            data.hostname ?? null,
+            data.mac_address ?? null,
+            data.vendor ?? null,
+            data.model ?? null,
+            data.serial_number ?? null,
+            data.management_url || null,
+            data.notes ?? null,
+            data.check_mode,
+            JSON.stringify(data.tcp_ports_json || []),
+            data.snmp_enabled,
+            data.snmp_version,
+            data.snmp_port,
+            data.snmp_community_enc || null,
+            data.poll_interval_sec,
+            data.toner_warn_pct,
+            data.toner_crit_pct,
+            data.is_color_printer ?? null,
+            data.cost_per_page_mono ?? null,
+            data.cost_per_page_color ?? null,
+            data.monthly_franchise_pages ?? null,
+            data.monthly_fixed_cost ?? null,
+            data.maintenance_mode,
+            data.is_enabled,
+            data.sync_approved_printer,
+          ]
+        );
+        createdId = Number(res.insertId);
+      } catch (err) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR') {
+          const [res] = await this.pool.execute(
+            `INSERT INTO network_devices
+               (unit_id, sector_id, name, device_type, ip_address, hostname, mac_address, vendor, model, serial_number,
+                management_url, notes, check_mode, tcp_ports_json, snmp_enabled, snmp_version, snmp_port,
+                snmp_community_enc, poll_interval_sec, toner_warn_pct, toner_crit_pct, maintenance_mode,
+                is_enabled, sync_approved_printer)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              data.unit_id,
+              data.sector_id ?? null,
+              data.name,
+              data.device_type,
+              data.ip_address ?? null,
+              data.hostname ?? null,
+              data.mac_address ?? null,
+              data.vendor ?? null,
+              data.model ?? null,
+              data.serial_number ?? null,
+              data.management_url || null,
+              data.notes ?? null,
+              data.check_mode,
+              JSON.stringify(data.tcp_ports_json || []),
+              data.snmp_enabled,
+              data.snmp_version,
+              data.snmp_port,
+              data.snmp_community_enc || null,
+              data.poll_interval_sec,
+              data.toner_warn_pct,
+              data.toner_crit_pct,
+              data.maintenance_mode,
+              data.is_enabled,
+              data.sync_approved_printer,
+            ]
+          );
+          createdId = Number(res.insertId);
+        } else {
+          throw err;
+        }
+      }
     } else {
       createdId = this.nextNetworkDeviceId++;
       const nowIso = new Date().toISOString();
@@ -8028,7 +8117,11 @@ class RmmRepository {
       const leaseUntil = this.probeDispatchLeaseByDevice.get(devId) || 0;
       if (!isImmediate && leaseUntil > nowMs) continue;
 
-      const intervalMs = Math.max(30, Number(dev.poll_interval_sec || 60)) * 1000;
+      const intervalMs =
+        Math.max(
+          30,
+          Number(dev.poll_interval_sec || (dev.device_type === 'PRINTER' ? 300 : 60))
+        ) * 1000;
       const lastCheckedMs = dev.last_checked_at ? new Date(dev.last_checked_at).getTime() : 0;
       const isDue = isImmediate || !lastCheckedMs || nowMs - lastCheckedMs >= intervalMs;
       if (!isDue) continue;
@@ -8280,23 +8373,68 @@ class RmmRepository {
           ]
         );
 
-        await this.pool.execute(
-          `INSERT INTO network_device_snapshots
-             (device_id, health_status, latency_ms, min_toner_pct, ports_up, ports_total, battery_pct, page_count)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            devId,
-            evalRes.health_status,
-            evalRes.latency_ms,
-            evalRes.metrics.min_toner_pct,
-            evalRes.metrics.ports_up,
-            evalRes.metrics.ports_total,
-            evalRes.metrics.battery_pct,
-            evalRes.metrics.page_count !== undefined && evalRes.metrics.page_count !== null
-              ? Number(evalRes.metrics.page_count)
-              : null,
-          ]
-        );
+        const leanToners =
+          rawDev.device_type === 'PRINTER' && Array.isArray(evalRes.metrics.toners) && evalRes.metrics.toners.length > 0
+            ? JSON.stringify(
+                evalRes.metrics.toners
+                  .filter((t) => t && t.name)
+                  .slice(0, 8)
+                  .map((t) => ({ name: t.name, color: t.color || 'black', level_pct: t.level_pct ?? null }))
+              )
+            : null;
+        const pageCountVal =
+          evalRes.metrics.page_count !== undefined && evalRes.metrics.page_count !== null
+            ? Number(evalRes.metrics.page_count)
+            : null;
+        const pageCountMonoVal =
+          evalRes.metrics.page_count_mono !== undefined && evalRes.metrics.page_count_mono !== null
+            ? Number(evalRes.metrics.page_count_mono)
+            : null;
+        const pageCountColorVal =
+          evalRes.metrics.page_count_color !== undefined && evalRes.metrics.page_count_color !== null
+            ? Number(evalRes.metrics.page_count_color)
+            : null;
+
+        try {
+          await this.pool.execute(
+            `INSERT INTO network_device_snapshots
+               (device_id, health_status, latency_ms, min_toner_pct, ports_up, ports_total, battery_pct, page_count, page_count_mono, page_count_color, toners_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              devId,
+              evalRes.health_status,
+              evalRes.latency_ms,
+              evalRes.metrics.min_toner_pct,
+              evalRes.metrics.ports_up,
+              evalRes.metrics.ports_total,
+              evalRes.metrics.battery_pct,
+              pageCountVal,
+              pageCountMonoVal,
+              pageCountColorVal,
+              leanToners,
+            ]
+          );
+        } catch (snapErr) {
+          if (snapErr?.code === 'ER_BAD_FIELD_ERROR') {
+            await this.pool.execute(
+              `INSERT INTO network_device_snapshots
+                 (device_id, health_status, latency_ms, min_toner_pct, ports_up, ports_total, battery_pct, page_count)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                devId,
+                evalRes.health_status,
+                evalRes.latency_ms,
+                evalRes.metrics.min_toner_pct,
+                evalRes.metrics.ports_up,
+                evalRes.metrics.ports_total,
+                evalRes.metrics.battery_pct,
+                pageCountVal,
+              ]
+            );
+          } else {
+            throw snapErr;
+          }
+        }
 
         // Retenção enxuta (7 dias) executada esporadicamente sem sobrecarregar escrita
         if (Math.random() < 0.05) {
@@ -8345,6 +8483,21 @@ class RmmRepository {
             evalRes.metrics.page_count !== undefined && evalRes.metrics.page_count !== null
               ? Number(evalRes.metrics.page_count)
               : null,
+          page_count_mono:
+            evalRes.metrics.page_count_mono !== undefined && evalRes.metrics.page_count_mono !== null
+              ? Number(evalRes.metrics.page_count_mono)
+              : null,
+          page_count_color:
+            evalRes.metrics.page_count_color !== undefined && evalRes.metrics.page_count_color !== null
+              ? Number(evalRes.metrics.page_count_color)
+              : null,
+          toners_json:
+            rawDev.device_type === 'PRINTER' && Array.isArray(evalRes.metrics.toners) && evalRes.metrics.toners.length > 0
+              ? evalRes.metrics.toners
+                  .filter((t) => t && t.name)
+                  .slice(0, 8)
+                  .map((t) => ({ name: t.name, color: t.color || 'black', level_pct: t.level_pct ?? null }))
+              : null,
           recorded_at: nowIso,
         });
         if (this.networkDeviceSnapshots.length > 2000) {
@@ -8352,13 +8505,25 @@ class RmmRepository {
         }
       }
 
-      // Ciclo #105: persiste contador diário SNMP para monitoramento autônomo com 1 sonda
-      if (rawDev.device_type === 'PRINTER' && Number(evalRes.metrics?.page_count || 0) > 0) {
+      // Ciclo #105/#106: persiste contador diário SNMP (total, P&B, cor) e snapshot de toner para previsão
+      if (
+        rawDev.device_type === 'PRINTER' &&
+        (Number(evalRes.metrics?.page_count || 0) > 0 ||
+          Number(evalRes.metrics?.page_count_mono || 0) > 0 ||
+          Number(evalRes.metrics?.page_count_color || 0) > 0 ||
+          (evalRes.metrics?.min_toner_pct !== null && evalRes.metrics?.min_toner_pct !== undefined))
+      ) {
         try {
           await this.upsertPrinterDailyCounter(
             devId,
             Number(rawDev.unit_id),
-            Number(evalRes.metrics.page_count),
+            {
+              pageCount: evalRes.metrics.page_count,
+              pageCountMono: evalRes.metrics.page_count_mono,
+              pageCountColor: evalRes.metrics.page_count_color,
+              minTonerPct: evalRes.metrics.min_toner_pct,
+              toners: evalRes.metrics.toners,
+            },
             new Date(nowIso)
           );
         } catch {
@@ -8385,6 +8550,8 @@ class RmmRepository {
       if (!evalRes.reachable && evalRes.consecutive_failures === 1) {
         activeTypes.add('OFFLINE');
       }
+      // Ciclo #106: preserva alertas de troca prematura de toner até revisão/resolução explícita pelo gestor
+      activeTypes.add('TONER_PREMATURE_SWAP');
 
       for (const alertDef of evalRes.alertsToOpen) {
         const upRes = await this.upsertOpenNetworkAlert(freshDev, alertDef);
@@ -9148,14 +9315,27 @@ class RmmRepository {
       .sort((a, b) => b.pages_total - a.pages_total || b.jobs_count - a.jobs_count)
       .slice(0, 20);
 
-    const snmpDetail = await this.getPrinterSnmpActivityDetail({
-      deviceId: devId,
-      days: safeDays,
-    });
+    const [snmpDetail, forecastMap] = await Promise.all([
+      this.getPrinterSnmpActivityDetail({
+        deviceId: devId,
+        days: safeDays,
+      }),
+      this.getPrintersTonerForecastMap([device]),
+    ]);
     const auditedPagesToday = pagesToday;
     const snmpPagesToday = Number(snmpDetail.snmp_pages_today || 0);
     const snmpPagesPeriod = Number(snmpDetail.snmp_pages_period || 0);
+    const snmpMonoPeriod = Number(snmpDetail.snmp_pages_mono_period || 0);
+    const snmpColorPeriod = Number(snmpDetail.snmp_pages_color_period || 0);
     const unattributedPagesPeriod = Math.max(0, snmpPagesPeriod - pagesPeriod);
+    const tonerForecast = forecastMap.get(devId) || { min_days_remaining: null, by_toner: [] };
+    const costEstimate = computePrintingCostEstimate({
+      device,
+      pagesPeriod: Math.max(snmpPagesPeriod, pagesPeriod),
+      pagesMono: snmpMonoPeriod,
+      pagesColor: snmpColorPeriod,
+      periodDays: safeDays,
+    });
 
     return {
       days: safeDays,
@@ -9164,14 +9344,20 @@ class RmmRepository {
         pages_today: Math.max(auditedPagesToday, snmpPagesToday),
         audited_pages_today: auditedPagesToday,
         snmp_pages_today: snmpPagesToday,
+        snmp_pages_mono_today: Number(snmpDetail.snmp_pages_mono_today || 0),
+        snmp_pages_color_today: Number(snmpDetail.snmp_pages_color_today || 0),
         jobs_period: jobsPeriod,
         pages_period: pagesPeriod,
         snmp_pages_period: snmpPagesPeriod,
+        snmp_pages_mono_period: snmpMonoPeriod,
+        snmp_pages_color_period: snmpColorPeriod,
         unattributed_pages_period: unattributedPagesPeriod,
         snmp_samples: Number(snmpDetail.samples || 0),
         errors_period: errorsPeriod,
         unique_users: byUser.length,
       },
+      toner_forecast: tonerForecast,
+      cost_estimate: costEstimate,
       by_user: byUser,
       recent_jobs: periodJobs.slice(0, 25),
       live_queue: liveQueue,
@@ -10942,13 +11128,26 @@ class RmmRepository {
     const printByPrinter = new Map();
     const printByUser = new Map();
 
-    // Inicializa todas as impressoras cadastradas e acumula delta real SNMP por unidade
+    // Inicializa todas as impressoras cadastradas e acumula delta real SNMP (total, P&B e Cor) por unidade
     let totalSnmpPages = 0;
+    let totalSnmpMonoPages = 0;
+    let totalSnmpColorPages = 0;
     for (const p of printers) {
       const uid = Number(p.unit_id);
-      const snmpDelta = snmpDeltaMap.get(Number(p.id)) || { delta_pages: 0, samples: 0, min_pages: null, max_pages: null };
+      const snmpDelta = snmpDeltaMap.get(Number(p.id)) || {
+        delta_pages: 0,
+        delta_mono_pages: 0,
+        delta_color_pages: 0,
+        samples: 0,
+        min_pages: null,
+        max_pages: null,
+      };
       const snmpPeriodPages = Number(snmpDelta.delta_pages || 0);
+      const snmpMonoPages = Number(snmpDelta.delta_mono_pages || 0);
+      const snmpColorPages = Number(snmpDelta.delta_color_pages || 0);
       totalSnmpPages += snmpPeriodPages;
+      totalSnmpMonoPages += snmpMonoPages;
+      totalSnmpColorPages += snmpColorPages;
       const puInit = printByUnit.get(uid) || {
         unit_id: uid,
         unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`,
@@ -10967,13 +11166,19 @@ class RmmRepository {
         unit_name: p.unit_name || unitLookup.get(uid)?.name || '—',
         address: p.ip_address || p.hostname || '—',
         model: [p.vendor, p.model].filter(Boolean).join(' ') || '—',
+        is_color_printer: Boolean(p.is_color_printer),
         min_toner_pct: p.metrics?.min_toner_pct ?? null,
         lifetime_pages: p.metrics?.page_count ?? null,
         snmp_pages_period: snmpPeriodPages,
+        snmp_mono_pages_period: snmpMonoPages,
+        snmp_color_pages_period: snmpColorPages,
         snmp_samples: Number(snmpDelta.samples || 0),
         jobs_count: 0,
         pages_total: 0,
         errors_count: 0,
+        cost_configured: false,
+        estimated_cost_brl: null,
+        excess_pages: 0,
       });
     }
 
@@ -11059,6 +11264,30 @@ class RmmRepository {
       }
       if (j.machine_hostname) ue.machines.add(j.machine_hostname);
     }
+
+    // Ciclo #106: consolida custo estimado em R$ e excedente de franquia por impressora
+    let totalEstimatedPrintCostBrl = 0;
+    let hasPrintCostConfigured = false;
+    for (const entry of printByPrinter.values()) {
+      if (!entry.device_id) continue;
+      const dev = printerById.get(Number(entry.device_id));
+      if (!dev) continue;
+      const est = computePrintingCostEstimate({
+        device: dev,
+        pagesPeriod: Math.max(Number(entry.snmp_pages_period || 0), Number(entry.pages_total || 0)),
+        pagesMono: Number(entry.snmp_mono_pages_period || 0),
+        pagesColor: Number(entry.snmp_color_pages_period || 0),
+        periodDays: period.days,
+      });
+      if (est.configured) {
+        hasPrintCostConfigured = true;
+        entry.cost_configured = true;
+        entry.estimated_cost_brl = est.total_cost_brl;
+        entry.excess_pages = est.excess_pages;
+        totalEstimatedPrintCostBrl += Number(est.total_cost_brl || 0);
+      }
+    }
+    totalEstimatedPrintCostBrl = Math.round(totalEstimatedPrintCostBrl * 100) / 100;
 
     // --- SEÇÃO 4: INVENTÁRIO CRÍTICO & PRODUTIVIDADE TI ---
     let remoteSessionsCount = 0;
@@ -11283,6 +11512,10 @@ class RmmRepository {
       printing: {
         total_pages: totalPrintedPages,
         total_snmp_pages: totalSnmpPages,
+        total_snmp_mono_pages: totalSnmpMonoPages,
+        total_snmp_color_pages: totalSnmpColorPages,
+        has_cost_configured: hasPrintCostConfigured,
+        total_estimated_cost_brl: hasPrintCostConfigured ? totalEstimatedPrintCostBrl : null,
         total_jobs: totalPrintJobs,
         total_errors: totalPrintErrors,
         unique_users: printByUser.size,
@@ -11327,6 +11560,10 @@ class RmmRepository {
     const endMs = untilDate ? new Date(untilDate).getTime() : Date.now();
     const startDateKey = startMs > 0 ? toBrazilDateKey(startMs) : '2000-01-01';
     const endDateKey = toBrazilDateKey(endMs) || toBrazilDateKey(Date.now());
+    const safeDelta = (minV, maxV) => {
+      const d = Math.max(0, Number(maxV || 0) - Number(minV || 0));
+      return d <= MAX_SNMP_COUNTER_DELTA ? d : 0;
+    };
 
     if (this.mode === 'mysql') {
       const placeholders = ids.map(() => '?').join(', ');
@@ -11335,29 +11572,56 @@ class RmmRepository {
           `SELECT device_id,
                   MIN(page_count) AS min_pages,
                   MAX(page_count) AS max_pages,
+                  MIN(page_count_mono) AS min_mono,
+                  MAX(page_count_mono) AS max_mono,
+                  MIN(page_count_color) AS min_color,
+                  MAX(page_count_color) AS max_color,
                   COUNT(*) AS samples
              FROM network_device_snapshots
             WHERE device_id IN (${placeholders})
-              AND page_count IS NOT NULL
-              AND page_count > 0
+              AND (page_count > 0 OR page_count_mono > 0 OR page_count_color > 0)
               AND recorded_at >= ?
               AND recorded_at <= ?
          GROUP BY device_id`,
           [...ids, toMysqlDatetime(new Date(startMs)), toMysqlDatetime(new Date(endMs))]
         );
         for (const r of rows) {
-          const minP = Number(r.min_pages || 0);
-          const maxP = Number(r.max_pages || 0);
-          const rawDelta = Math.max(0, maxP - minP);
           out.set(Number(r.device_id), {
-            min_pages: minP,
-            max_pages: maxP,
-            delta_pages: rawDelta <= MAX_SNMP_COUNTER_DELTA ? rawDelta : 0,
+            min_pages: Number(r.min_pages || 0),
+            max_pages: Number(r.max_pages || 0),
+            delta_pages: safeDelta(r.min_pages, r.max_pages),
+            delta_mono_pages: safeDelta(r.min_mono, r.max_mono),
+            delta_color_pages: safeDelta(r.min_color, r.max_color),
             samples: Number(r.samples || 0),
           });
         }
       } catch {
-        // Fallback gracioso caso migration 28 ainda não aplicada no banco em uso
+        try {
+          const [rows] = await this.pool.execute(
+            `SELECT device_id,
+                    MIN(page_count) AS min_pages,
+                    MAX(page_count) AS max_pages,
+                    COUNT(*) AS samples
+               FROM network_device_snapshots
+              WHERE device_id IN (${placeholders})
+                AND page_count IS NOT NULL
+                AND page_count > 0
+                AND recorded_at >= ?
+                AND recorded_at <= ?
+           GROUP BY device_id`,
+            [...ids, toMysqlDatetime(new Date(startMs)), toMysqlDatetime(new Date(endMs))]
+          );
+          for (const r of rows) {
+            out.set(Number(r.device_id), {
+              min_pages: Number(r.min_pages || 0),
+              max_pages: Number(r.max_pages || 0),
+              delta_pages: safeDelta(r.min_pages, r.max_pages),
+              delta_mono_pages: 0,
+              delta_color_pages: 0,
+              samples: Number(r.samples || 0),
+            });
+          }
+        } catch {}
       }
 
       try {
@@ -11366,6 +11630,8 @@ class RmmRepository {
                   MIN(first_page_count) AS min_pages,
                   MAX(last_page_count) AS max_pages,
                   COALESCE(SUM(pages_delta), 0) AS sum_delta,
+                  COALESCE(SUM(pages_mono_delta), 0) AS sum_mono_delta,
+                  COALESCE(SUM(pages_color_delta), 0) AS sum_color_delta,
                   COALESCE(SUM(samples_count), 0) AS samples
              FROM network_printer_daily_counters
             WHERE device_id IN (${placeholders})
@@ -11377,6 +11643,8 @@ class RmmRepository {
         for (const r of dailyRows) {
           const devId = Number(r.device_id);
           const dailyDelta = Math.max(0, Number(r.sum_delta || 0));
+          const dailyMono = Math.max(0, Number(r.sum_mono_delta || 0));
+          const dailyColor = Math.max(0, Number(r.sum_color_delta || 0));
           const dailySamples = Number(r.samples || 0);
           const dMin = Number(r.min_pages || 0);
           const dMax = Number(r.max_pages || 0);
@@ -11386,6 +11654,8 @@ class RmmRepository {
               min_pages: dMin,
               max_pages: dMax,
               delta_pages: dailyDelta,
+              delta_mono_pages: dailyMono,
+              delta_color_pages: dailyColor,
               samples: dailySamples,
             });
           } else {
@@ -11393,12 +11663,14 @@ class RmmRepository {
               min_pages: prev.min_pages > 0 && dMin > 0 ? Math.min(prev.min_pages, dMin) : (prev.min_pages || dMin),
               max_pages: Math.max(prev.max_pages || 0, dMax),
               delta_pages: Math.max(prev.delta_pages || 0, dailyDelta),
+              delta_mono_pages: Math.max(prev.delta_mono_pages || 0, dailyMono),
+              delta_color_pages: Math.max(prev.delta_color_pages || 0, dailyColor),
               samples: Math.max(prev.samples || 0, dailySamples),
             });
           }
         }
       } catch {
-        // Fallback gracioso caso migration Ciclo #105 ainda não aplicada
+        // Fallback gracioso caso colunas Ciclo #106 ainda não aplicadas
       }
       return out;
     }
@@ -11409,24 +11681,47 @@ class RmmRepository {
       const devId = Number(s.device_id);
       if (!idSet.has(devId)) continue;
       const pc = s.page_count !== undefined && s.page_count !== null ? Number(s.page_count) : null;
-      if (!pc || pc <= 0) continue;
+      const pm = s.page_count_mono !== undefined && s.page_count_mono !== null ? Number(s.page_count_mono) : null;
+      const pcol = s.page_count_color !== undefined && s.page_count_color !== null ? Number(s.page_count_color) : null;
+      if ((!pc || pc <= 0) && (!pm || pm <= 0) && (!pcol || pcol <= 0)) continue;
       const ts = new Date(s.recorded_at || 0).getTime();
       if (ts < startMs || ts > endMs) continue;
       let acc = grouped.get(devId);
       if (!acc) {
-        acc = { min_pages: pc, max_pages: pc, samples: 1 };
+        acc = {
+          min_pages: pc || 0,
+          max_pages: pc || 0,
+          min_mono: pm !== null && pm > 0 ? pm : null,
+          max_mono: pm !== null && pm > 0 ? pm : null,
+          min_color: pcol !== null && pcol >= 0 ? pcol : null,
+          max_color: pcol !== null && pcol >= 0 ? pcol : null,
+          samples: 1,
+        };
         grouped.set(devId, acc);
       } else {
-        if (pc < acc.min_pages) acc.min_pages = pc;
-        if (pc > acc.max_pages) acc.max_pages = pc;
+        if (pc && pc > 0) {
+          if (!acc.min_pages || pc < acc.min_pages) acc.min_pages = pc;
+          if (pc > acc.max_pages) acc.max_pages = pc;
+        }
+        if (pm !== null && pm > 0) {
+          acc.min_mono = acc.min_mono === null ? pm : Math.min(acc.min_mono, pm);
+          acc.max_mono = acc.max_mono === null ? pm : Math.max(acc.max_mono, pm);
+        }
+        if (pcol !== null && pcol >= 0) {
+          acc.min_color = acc.min_color === null ? pcol : Math.min(acc.min_color, pcol);
+          acc.max_color = acc.max_color === null ? pcol : Math.max(acc.max_color, pcol);
+        }
         acc.samples += 1;
       }
     }
     for (const [devId, acc] of grouped.entries()) {
-      const rawDelta = Math.max(0, acc.max_pages - acc.min_pages);
       out.set(devId, {
-        ...acc,
-        delta_pages: rawDelta <= MAX_SNMP_COUNTER_DELTA ? rawDelta : 0,
+        min_pages: acc.min_pages,
+        max_pages: acc.max_pages,
+        delta_pages: safeDelta(acc.min_pages, acc.max_pages),
+        delta_mono_pages: acc.min_mono !== null ? safeDelta(acc.min_mono, acc.max_mono) : 0,
+        delta_color_pages: acc.min_color !== null ? safeDelta(acc.min_color, acc.max_color) : 0,
+        samples: acc.samples,
       });
     }
 
@@ -11442,13 +11737,19 @@ class RmmRepository {
             min_pages: Number(row.first_page_count || 0),
             max_pages: Number(row.last_page_count || 0),
             delta_pages: Number(row.pages_delta || 0),
+            delta_mono_pages: Number(row.pages_mono_delta || 0),
+            delta_color_pages: Number(row.pages_color_delta || 0),
             samples: Number(row.samples_count || 0),
           };
           dailyAgg.set(devId, acc);
         } else {
-          if (row.first_page_count < acc.min_pages) acc.min_pages = Number(row.first_page_count);
+          if (row.first_page_count > 0 && (!acc.min_pages || row.first_page_count < acc.min_pages)) {
+            acc.min_pages = Number(row.first_page_count);
+          }
           if (row.last_page_count > acc.max_pages) acc.max_pages = Number(row.last_page_count);
           acc.delta_pages += Number(row.pages_delta || 0);
+          acc.delta_mono_pages += Number(row.pages_mono_delta || 0);
+          acc.delta_color_pages += Number(row.pages_color_delta || 0);
           acc.samples += Number(row.samples_count || 0);
         }
       }
@@ -11461,6 +11762,8 @@ class RmmRepository {
             min_pages: prev.min_pages > 0 && dAcc.min_pages > 0 ? Math.min(prev.min_pages, dAcc.min_pages) : (prev.min_pages || dAcc.min_pages),
             max_pages: Math.max(prev.max_pages || 0, dAcc.max_pages),
             delta_pages: Math.max(prev.delta_pages || 0, dAcc.delta_pages),
+            delta_mono_pages: Math.max(prev.delta_mono_pages || 0, dAcc.delta_mono_pages),
+            delta_color_pages: Math.max(prev.delta_color_pages || 0, dAcc.delta_color_pages),
             samples: Math.max(prev.samples || 0, dAcc.samples),
           });
         }
@@ -11469,11 +11772,32 @@ class RmmRepository {
     return out;
   }
 
-  async upsertPrinterDailyCounter(deviceId, unitId, pageCount, recordedAt = new Date()) {
+  async upsertPrinterDailyCounter(deviceId, unitId, counterInput, recordedAt = new Date()) {
     const devId = Number(deviceId);
     const uid = Number(unitId);
-    const pc = Number(pageCount);
-    if (!devId || !Number.isFinite(pc) || pc <= 0) return;
+    if (!devId) return;
+
+    const opts =
+      typeof counterInput === 'object' && counterInput !== null
+        ? counterInput
+        : { pageCount: counterInput };
+    const pc = Number(opts.pageCount || 0) > 0 && Number.isFinite(Number(opts.pageCount)) ? Number(opts.pageCount) : 0;
+    const pm = opts.pageCountMono !== undefined && opts.pageCountMono !== null && Number.isFinite(Number(opts.pageCountMono)) && Number(opts.pageCountMono) >= 0 ? Number(opts.pageCountMono) : null;
+    const pcol = opts.pageCountColor !== undefined && opts.pageCountColor !== null && Number.isFinite(Number(opts.pageCountColor)) && Number(opts.pageCountColor) >= 0 ? Number(opts.pageCountColor) : null;
+    const minTonerPct =
+      opts.minTonerPct !== undefined && opts.minTonerPct !== null && Number.isFinite(Number(opts.minTonerPct))
+        ? Math.max(0, Math.min(100, Math.round(Number(opts.minTonerPct))))
+        : null;
+    const leanTonersArr =
+      Array.isArray(opts.toners) && opts.toners.length > 0
+        ? opts.toners
+            .filter((t) => t && t.name)
+            .slice(0, 8)
+            .map((t) => ({ name: t.name, color: t.color || 'black', level_pct: t.level_pct ?? null }))
+        : null;
+    const leanTonersJson = leanTonersArr ? JSON.stringify(leanTonersArr) : null;
+
+    if (pc <= 0 && pm === null && pcol === null && minTonerPct === null) return;
 
     const ts = recordedAt instanceof Date ? recordedAt : new Date(recordedAt);
     const safeTs = Number.isNaN(ts.getTime()) ? new Date() : ts;
@@ -11483,55 +11807,107 @@ class RmmRepository {
     if (!this._printerLastCounterCache) this._printerLastCounterCache = new Map();
     const cached = this._printerLastCounterCache.get(devId);
     let prevLast = null;
-    if (cached && cached.count_date < dateKey && Number(cached.last_page_count) > 0) {
-      prevLast = Number(cached.last_page_count);
+    let prevLastMono = null;
+    let prevLastColor = null;
+    if (cached && cached.count_date < dateKey) {
+      if (Number(cached.last_page_count) > 0) prevLast = Number(cached.last_page_count);
+      if (cached.last_mono_count !== null && cached.last_mono_count !== undefined) prevLastMono = Number(cached.last_mono_count);
+      if (cached.last_color_count !== null && cached.last_color_count !== undefined) prevLastColor = Number(cached.last_color_count);
     }
 
     if (this.mode === 'mysql') {
       if (prevLast === null) {
         try {
           const [prevRows] = await this.pool.execute(
-            `SELECT last_page_count
+            `SELECT last_page_count, last_mono_count, last_color_count
                FROM network_printer_daily_counters
               WHERE device_id = ? AND count_date < ?
               ORDER BY count_date DESC
               LIMIT 1`,
             [devId, dateKey]
           );
-          if (prevRows.length > 0 && Number(prevRows[0].last_page_count) > 0) {
-            prevLast = Number(prevRows[0].last_page_count);
+          if (prevRows.length > 0) {
+            if (Number(prevRows[0].last_page_count) > 0) prevLast = Number(prevRows[0].last_page_count);
+            if (prevRows[0].last_mono_count !== null && prevRows[0].last_mono_count !== undefined) prevLastMono = Number(prevRows[0].last_mono_count);
+            if (prevRows[0].last_color_count !== null && prevRows[0].last_color_count !== undefined) prevLastColor = Number(prevRows[0].last_color_count);
           }
         } catch (err) {
           if (err?.code === 'ER_NO_SUCH_TABLE') return;
         }
       }
 
-      let initialFirst = pc;
-      let initialDelta = 0;
-      if (prevLast !== null && pc >= prevLast && pc - prevLast <= MAX_SNMP_COUNTER_DELTA) {
-        initialFirst = prevLast;
-        initialDelta = pc - prevLast;
-      }
+      const initPair = (curVal, prevVal) => {
+        if (curVal === null) return [null, null, 0];
+        if (prevVal !== null && curVal >= prevVal && curVal - prevVal <= MAX_SNMP_COUNTER_DELTA) {
+          return [prevVal, curVal, curVal - prevVal];
+        }
+        return [curVal, curVal, 0];
+      };
+      const [initialFirst, initialLast, initialDelta] = initPair(pc > 0 ? pc : 0, prevLast);
+      const [initFirstMono, initLastMono, initDeltaMono] = initPair(pm, prevLastMono);
+      const [initFirstColor, initLastColor, initDeltaColor] = initPair(pcol, prevLastColor);
 
       try {
         await this.pool.execute(
           `INSERT INTO network_printer_daily_counters
-             (device_id, unit_id, count_date, first_page_count, last_page_count, pages_delta, samples_count)
-           VALUES (?, ?, ?, ?, ?, ?, 1)
+             (device_id, unit_id, count_date, first_page_count, last_page_count, pages_delta,
+              first_mono_count, last_mono_count, pages_mono_delta,
+              first_color_count, last_color_count, pages_color_delta,
+              last_min_toner_pct, last_toners_json, samples_count)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
            ON DUPLICATE KEY UPDATE
              unit_id = VALUES(unit_id),
-             first_page_count = LEAST(first_page_count, VALUES(last_page_count)),
+             first_page_count = CASE WHEN VALUES(last_page_count) > 0 THEN IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count))) ELSE first_page_count END,
              last_page_count = GREATEST(last_page_count, VALUES(last_page_count)),
              pages_delta = CASE
-               WHEN GREATEST(last_page_count, VALUES(last_page_count)) - LEAST(first_page_count, VALUES(last_page_count)) <= ?
-               THEN GREATEST(last_page_count, VALUES(last_page_count)) - LEAST(first_page_count, VALUES(last_page_count))
+               WHEN GREATEST(last_page_count, VALUES(last_page_count)) - IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count))) BETWEEN 0 AND ?
+               THEN GREATEST(last_page_count, VALUES(last_page_count)) - IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count)))
                ELSE pages_delta
              END,
+             first_mono_count = COALESCE(first_mono_count, VALUES(first_mono_count)),
+             last_mono_count = CASE WHEN VALUES(last_mono_count) IS NOT NULL THEN GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count)) ELSE last_mono_count END,
+             pages_mono_delta = CASE
+               WHEN VALUES(last_mono_count) IS NOT NULL AND (GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count)) - COALESCE(first_mono_count, VALUES(first_mono_count))) BETWEEN 0 AND ?
+               THEN GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count)) - COALESCE(first_mono_count, VALUES(first_mono_count))
+               ELSE pages_mono_delta
+             END,
+             first_color_count = COALESCE(first_color_count, VALUES(first_color_count)),
+             last_color_count = CASE WHEN VALUES(last_color_count) IS NOT NULL THEN GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count)) ELSE last_color_count END,
+             pages_color_delta = CASE
+               WHEN VALUES(last_color_count) IS NOT NULL AND (GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count)) - COALESCE(first_color_count, VALUES(first_color_count))) BETWEEN 0 AND ?
+               THEN GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count)) - COALESCE(first_color_count, VALUES(first_color_count))
+               ELSE pages_color_delta
+             END,
+             last_min_toner_pct = COALESCE(VALUES(last_min_toner_pct), last_min_toner_pct),
+             last_toners_json = COALESCE(VALUES(last_toners_json), last_toners_json),
              samples_count = samples_count + 1`,
-          [devId, uid, dateKey, initialFirst, pc, initialDelta, MAX_SNMP_COUNTER_DELTA]
+          [
+            devId,
+            uid,
+            dateKey,
+            initialFirst ?? 0,
+            initialLast ?? 0,
+            initialDelta,
+            initFirstMono,
+            initLastMono,
+            initDeltaMono,
+            initFirstColor,
+            initLastColor,
+            initDeltaColor,
+            minTonerPct,
+            leanTonersJson,
+            MAX_SNMP_COUNTER_DELTA,
+            MAX_SNMP_COUNTER_DELTA,
+            MAX_SNMP_COUNTER_DELTA,
+          ]
         );
-        if (!cached || cached.count_date !== dateKey || pc >= cached.last_page_count) {
-          this._printerLastCounterCache.set(devId, { count_date: dateKey, last_page_count: pc });
+        if (!cached || cached.count_date !== dateKey || pc >= (cached.last_page_count || 0)) {
+          this._printerLastCounterCache.set(devId, {
+            count_date: dateKey,
+            last_page_count: pc || cached?.last_page_count || 0,
+            last_mono_count: pm ?? cached?.last_mono_count ?? null,
+            last_color_count: pcol ?? cached?.last_color_count ?? null,
+          });
         }
         // Retenção de 365 dias executada esporadicamente (1%)
         if (Math.random() < 0.01) {
@@ -11542,7 +11918,26 @@ class RmmRepository {
             .catch(() => {});
         }
       } catch (err) {
-        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+        if (err?.code === 'ER_BAD_FIELD_ERROR' && pc > 0) {
+          await this.pool.execute(
+            `INSERT INTO network_printer_daily_counters
+               (device_id, unit_id, count_date, first_page_count, last_page_count, pages_delta, samples_count)
+             VALUES (?, ?, ?, ?, ?, ?, 1)
+             ON DUPLICATE KEY UPDATE
+               unit_id = VALUES(unit_id),
+               first_page_count = LEAST(first_page_count, VALUES(last_page_count)),
+               last_page_count = GREATEST(last_page_count, VALUES(last_page_count)),
+               pages_delta = CASE
+                 WHEN GREATEST(last_page_count, VALUES(last_page_count)) - LEAST(first_page_count, VALUES(last_page_count)) <= ?
+                 THEN GREATEST(last_page_count, VALUES(last_page_count)) - LEAST(first_page_count, VALUES(last_page_count))
+                 ELSE pages_delta
+               END,
+               samples_count = samples_count + 1`,
+            [devId, uid, dateKey, initialFirst ?? pc, pc, initialDelta, MAX_SNMP_COUNTER_DELTA]
+          );
+        } else if (err?.code !== 'ER_NO_SUCH_TABLE' && err?.code !== 'ER_BAD_FIELD_ERROR') {
+          throw err;
+        }
       }
       return;
     }
@@ -11552,45 +11947,208 @@ class RmmRepository {
       let latestDate = '';
       for (const row of this.networkPrinterDailyCounters.values()) {
         if (Number(row.device_id) !== devId) continue;
-        if (row.count_date < dateKey && row.count_date > latestDate && Number(row.last_page_count) > 0) {
+        if (row.count_date < dateKey && row.count_date > latestDate) {
           latestDate = row.count_date;
-          prevLast = Number(row.last_page_count);
+          if (Number(row.last_page_count) > 0) prevLast = Number(row.last_page_count);
+          if (row.last_mono_count !== null && row.last_mono_count !== undefined) prevLastMono = Number(row.last_mono_count);
+          if (row.last_color_count !== null && row.last_color_count !== undefined) prevLastColor = Number(row.last_color_count);
         }
       }
     }
 
+    const initPairMem = (curVal, prevVal) => {
+      if (curVal === null) return [null, null, 0];
+      if (prevVal !== null && curVal >= prevVal && curVal - prevVal <= MAX_SNMP_COUNTER_DELTA) {
+        return [prevVal, curVal, curVal - prevVal];
+      }
+      return [curVal, curVal, 0];
+    };
+
     const key = `${devId}:${dateKey}`;
     const existing = this.networkPrinterDailyCounters.get(key);
     if (!existing) {
-      const canUsePrev = prevLast !== null && pc >= prevLast && pc - prevLast <= MAX_SNMP_COUNTER_DELTA;
-      const firstCount = canUsePrev ? prevLast : pc;
-      const pagesDelta = canUsePrev ? pc - prevLast : 0;
+      const [firstCount, lastCount, pagesDelta] = initPairMem(pc > 0 ? pc : 0, prevLast);
+      const [firstMono, lastMono, deltaMono] = initPairMem(pm, prevLastMono);
+      const [firstColor, lastColor, deltaColor] = initPairMem(pcol, prevLastColor);
       this.networkPrinterDailyCounters.set(key, {
         device_id: devId,
         unit_id: uid,
         count_date: dateKey,
-        first_page_count: firstCount,
-        last_page_count: pc,
+        first_page_count: firstCount ?? 0,
+        last_page_count: lastCount ?? 0,
         pages_delta: pagesDelta,
+        first_mono_count: firstMono,
+        last_mono_count: lastMono,
+        pages_mono_delta: deltaMono,
+        first_color_count: firstColor,
+        last_color_count: lastColor,
+        pages_color_delta: deltaColor,
+        last_min_toner_pct: minTonerPct,
+        last_toners_json: leanTonersArr,
         samples_count: 1,
         updated_at: safeTs.toISOString(),
       });
     } else {
-      const nextFirst = Math.min(existing.first_page_count, pc);
-      const nextLast = Math.max(existing.last_page_count, pc);
-      const rawDelta = nextLast - nextFirst;
       existing.unit_id = uid;
-      existing.first_page_count = nextFirst;
-      existing.last_page_count = nextLast;
-      if (rawDelta >= 0 && rawDelta <= MAX_SNMP_COUNTER_DELTA) {
-        existing.pages_delta = rawDelta;
+      if (pc > 0) {
+        const nextFirst = existing.first_page_count > 0 ? Math.min(existing.first_page_count, pc) : pc;
+        const nextLast = Math.max(existing.last_page_count, pc);
+        const rawDelta = nextLast - nextFirst;
+        existing.first_page_count = nextFirst;
+        existing.last_page_count = nextLast;
+        if (rawDelta >= 0 && rawDelta <= MAX_SNMP_COUNTER_DELTA) existing.pages_delta = rawDelta;
       }
+      if (pm !== null) {
+        const nextFm = existing.first_mono_count !== null && existing.first_mono_count !== undefined ? Math.min(existing.first_mono_count, pm) : pm;
+        const nextLm = existing.last_mono_count !== null && existing.last_mono_count !== undefined ? Math.max(existing.last_mono_count, pm) : pm;
+        existing.first_mono_count = nextFm;
+        existing.last_mono_count = nextLm;
+        const dm = nextLm - nextFm;
+        if (dm >= 0 && dm <= MAX_SNMP_COUNTER_DELTA) existing.pages_mono_delta = dm;
+      }
+      if (pcol !== null) {
+        const nextFc = existing.first_color_count !== null && existing.first_color_count !== undefined ? Math.min(existing.first_color_count, pcol) : pcol;
+        const nextLc = existing.last_color_count !== null && existing.last_color_count !== undefined ? Math.max(existing.last_color_count, pcol) : pcol;
+        existing.first_color_count = nextFc;
+        existing.last_color_count = nextLc;
+        const dc = nextLc - nextFc;
+        if (dc >= 0 && dc <= MAX_SNMP_COUNTER_DELTA) existing.pages_color_delta = dc;
+      }
+      if (minTonerPct !== null) existing.last_min_toner_pct = minTonerPct;
+      if (leanTonersArr) existing.last_toners_json = leanTonersArr;
       existing.samples_count += 1;
       existing.updated_at = safeTs.toISOString();
     }
-    if (!cached || cached.count_date !== dateKey || pc >= cached.last_page_count) {
-      this._printerLastCounterCache.set(devId, { count_date: dateKey, last_page_count: pc });
+    if (!cached || cached.count_date !== dateKey || pc >= (cached.last_page_count || 0)) {
+      this._printerLastCounterCache.set(devId, {
+        count_date: dateKey,
+        last_page_count: pc || cached?.last_page_count || 0,
+        last_mono_count: pm ?? cached?.last_mono_count ?? null,
+        last_color_count: pcol ?? cached?.last_color_count ?? null,
+      });
     }
+  }
+
+  async getPrintersTonerForecastMap(devices = []) {
+    const out = new Map();
+    const printers = (Array.isArray(devices) ? devices : []).filter(
+      (d) => d && d.device_type === 'PRINTER' && Number(d.id) > 0
+    );
+    if (printers.length === 0) return out;
+    const ids = Array.from(new Set(printers.map((d) => Number(d.id))));
+    const sinceDate = new Date(Date.now() - 30 * 86400 * 1000);
+    const sinceDateKey = toBrazilDateKey(sinceDate);
+    const snapSince = new Date(Date.now() - 7 * 86400 * 1000);
+    const samplesByDev = new Map();
+    const pushSample = (devId, sample) => {
+      let arr = samplesByDev.get(devId);
+      if (!arr) {
+        arr = [];
+        samplesByDev.set(devId, arr);
+      }
+      arr.push(sample);
+    };
+
+    if (this.mode === 'mysql') {
+      const placeholders = ids.map(() => '?').join(', ');
+      try {
+        const [dRows] = await this.pool.execute(
+          `SELECT device_id, count_date, last_min_toner_pct, last_toners_json
+             FROM network_printer_daily_counters
+            WHERE device_id IN (${placeholders})
+              AND count_date >= ?
+              AND (last_min_toner_pct IS NOT NULL OR last_toners_json IS NOT NULL)
+            ORDER BY count_date ASC`,
+          [...ids, sinceDateKey]
+        );
+        for (const r of dRows) {
+          const dk =
+            r.count_date instanceof Date
+              ? r.count_date.toISOString().slice(0, 10)
+              : String(r.count_date || '').slice(0, 10);
+          pushSample(Number(r.device_id), {
+            at: `${dk}T12:00:00-03:00`,
+            min_toner_pct: r.last_min_toner_pct !== null ? Number(r.last_min_toner_pct) : null,
+            toners: r.last_toners_json ? parseJsonSafe(r.last_toners_json, null) : null,
+          });
+        }
+      } catch {}
+
+      try {
+        const [sRows] = await this.pool.execute(
+          `SELECT device_id, recorded_at, min_toner_pct, toners_json
+             FROM network_device_snapshots
+            WHERE device_id IN (${placeholders})
+              AND recorded_at >= ?
+              AND (min_toner_pct IS NOT NULL OR toners_json IS NOT NULL)
+            ORDER BY recorded_at ASC
+            LIMIT 2500`,
+          [...ids, toMysqlDatetime(snapSince)]
+        );
+        for (const r of sRows) {
+          pushSample(Number(r.device_id), {
+            at: r.recorded_at,
+            min_toner_pct: r.min_toner_pct !== null ? Number(r.min_toner_pct) : null,
+            toners: r.toners_json ? parseJsonSafe(r.toners_json, null) : null,
+          });
+        }
+      } catch {
+        try {
+          const [sRows] = await this.pool.execute(
+            `SELECT device_id, recorded_at, min_toner_pct
+               FROM network_device_snapshots
+              WHERE device_id IN (${placeholders})
+                AND recorded_at >= ?
+                AND min_toner_pct IS NOT NULL
+              ORDER BY recorded_at ASC
+              LIMIT 2500`,
+            [...ids, toMysqlDatetime(snapSince)]
+          );
+          for (const r of sRows) {
+            pushSample(Number(r.device_id), {
+              at: r.recorded_at,
+              min_toner_pct: r.min_toner_pct !== null ? Number(r.min_toner_pct) : null,
+              toners: null,
+            });
+          }
+        } catch {}
+      }
+    } else {
+      const idSet = new Set(ids);
+      if (this.networkPrinterDailyCounters) {
+        for (const r of this.networkPrinterDailyCounters.values()) {
+          const devId = Number(r.device_id);
+          if (!idSet.has(devId) || r.count_date < sinceDateKey) continue;
+          if (r.last_min_toner_pct === null && !r.last_toners_json) continue;
+          pushSample(devId, {
+            at: `${r.count_date}T12:00:00-03:00`,
+            min_toner_pct: r.last_min_toner_pct !== null ? Number(r.last_min_toner_pct) : null,
+            toners: Array.isArray(r.last_toners_json) ? r.last_toners_json : null,
+          });
+        }
+      }
+      const snapSinceMs = snapSince.getTime();
+      for (const s of this.networkDeviceSnapshots || []) {
+        const devId = Number(s.device_id);
+        if (!idSet.has(devId)) continue;
+        const ts = new Date(s.recorded_at || 0).getTime();
+        if (ts < snapSinceMs) continue;
+        if (s.min_toner_pct === null && !s.toners_json) continue;
+        pushSample(devId, {
+          at: s.recorded_at,
+          min_toner_pct: s.min_toner_pct !== null && s.min_toner_pct !== undefined ? Number(s.min_toner_pct) : null,
+          toners: Array.isArray(s.toners_json) ? s.toners_json : null,
+        });
+      }
+    }
+
+    for (const d of printers) {
+      const devId = Number(d.id);
+      const list = samplesByDev.get(devId) || [];
+      const curToners = Array.isArray(d.metrics?.toners) ? d.metrics.toners : [];
+      out.set(devId, computeTonerForecast(list, curToners));
+    }
+    return out;
   }
 
   async getPrintersSnmpTodayMap(deviceIds = []) {
@@ -11883,9 +12441,34 @@ class RmmRepository {
     const snmpPagesPeriod =
       safeDays === 1 ? snmpPagesToday : Math.max(periodFromSnaps, periodDailyDelta);
 
+    // Ciclo #106: deltas P&B vs. Cor (hoje e período) usando o mesmo utilitário consolidado
+    const [monoColorTodayMap, monoColorPeriodMap] = await Promise.all([
+      this.getPrinterSnmpPageDeltas({
+        deviceIds: [devId],
+        sinceDate: todayStart,
+        untilDate: now,
+      }),
+      safeDays === 1
+        ? Promise.resolve(null)
+        : this.getPrinterSnmpPageDeltas({
+            deviceIds: [devId],
+            sinceDate: periodStart,
+            untilDate: now,
+          }),
+    ]);
+    const mcToday = monoColorTodayMap.get(devId) || { delta_mono_pages: 0, delta_color_pages: 0 };
+    const mcPeriod =
+      safeDays === 1
+        ? mcToday
+        : monoColorPeriodMap?.get(devId) || { delta_mono_pages: 0, delta_color_pages: 0 };
+
     return {
       snmp_pages_today: snmpPagesToday,
       snmp_pages_period: snmpPagesPeriod,
+      snmp_pages_mono_today: Number(mcToday.delta_mono_pages || 0),
+      snmp_pages_color_today: Number(mcToday.delta_color_pages || 0),
+      snmp_pages_mono_period: Number(mcPeriod.delta_mono_pages || 0),
+      snmp_pages_color_period: Number(mcPeriod.delta_color_pages || 0),
       samples: periodSnaps.length,
       snmp_series: snmpSeries,
       snmp_bursts: bursts.reverse().slice(0, 25),

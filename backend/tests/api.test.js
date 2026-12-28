@@ -6609,3 +6609,267 @@ test('58. Ciclo #105: Monitoramento autônomo de impressoras SNMP com 1 sonda (P
   assert.ok(pa30.snmp_series.length === 30);
   assert.equal(pa30.snmp_series[pa30.snmp_series.length - 1].pages, 45);
 });
+
+test('59. Ciclo #106: Previsão de toner, troca prematura, custo/franquia em R$ e impressoras coloridas (P&B vs. Cor)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // 1. Registra sonda na LAN
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c106-probe',
+      agent_token: 'tok-c106-probe',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'DESKTOP-PROBE-106', ip_address: '10.200.33.210', serial_number: 'SN-C106-1' },
+      metrics: { cpu_usage_pct: 5, ram_usage_pct: 20, disk_usage_pct: 30, temperature_c: 36 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const probeHdr = { 'X-Agent-Uuid': 'agt-c106-probe', 'X-Agent-Token': 'tok-c106-probe' };
+
+  // 2. Impressora colorida com tarifas/franquia + Impressora P&B sem tarifas
+  const colorCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'HP Color M479 C106',
+      device_type: 'PRINTER',
+      ip_address: '10.200.33.201',
+      snmp_enabled: true,
+      cost_per_page_mono: 0.10,
+      cost_per_page_color: 0.50,
+      monthly_franchise_pages: 100,
+      monthly_fixed_cost: 120.0,
+    },
+  });
+  assert.equal(colorCreate.status, 201);
+  assert.equal(colorCreate.data.device.poll_interval_sec, 300);
+  const colorId = colorCreate.data.device.id;
+
+  const monoCreate = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'Canon Mono C106',
+      device_type: 'PRINTER',
+      ip_address: '10.200.33.202',
+      snmp_enabled: true,
+    },
+  });
+  assert.equal(monoCreate.status, 201);
+  const monoId = monoCreate.data.device.id;
+
+  // 3. Sondagem colorida com CMYK + contadores separados: 5000->5150 (120 mono, 30 cor)
+  const sendProbe = async (reports) =>
+    requestJson('POST', '/api/agent/network-probe-report', {
+      headers: probeHdr,
+      body: { reports },
+    });
+
+  await sendProbe([
+    {
+      device_id: colorId,
+      reachable: true,
+      latency_ms: 3,
+      metrics: {
+        snmp_ok: true,
+        page_count: 5000,
+        page_count_mono: 4000,
+        page_count_color: 1000,
+        toners: [
+          { name: 'Black', color: 'black', level_pct: 60 },
+          { name: 'Cyan', color: 'cyan', level_pct: 80 },
+          { name: 'Magenta', color: 'magenta', level_pct: 75 },
+          { name: 'Yellow', color: 'yellow', level_pct: 70 },
+        ],
+      },
+    },
+    {
+      device_id: monoId,
+      reachable: true,
+      latency_ms: 2,
+      metrics: {
+        snmp_ok: true,
+        page_count: 9000,
+        toners: [{ name: 'Black', color: 'black', level_pct: 8 }],
+      },
+    },
+  ]);
+
+  // Injeta histórico sintético de 10 dias no snapshot da impressora colorida (Black 80% -> 40% em 10d => ~10 dias restantes)
+  const nowMs = Date.now();
+  repository.networkDeviceSnapshots.push({
+    id: repository.nextNetworkSnapshotId++,
+    device_id: colorId,
+    health_status: 'ONLINE',
+    latency_ms: 3,
+    min_toner_pct: 80,
+    toners_json: [{ name: 'Black', color: 'black', level_pct: 80 }],
+    recorded_at: new Date(nowMs - 10 * 86400 * 1000).toISOString(),
+  });
+  repository.networkPrinterDailyCounters.set(`${colorId}:hist10d`, {
+    device_id: colorId,
+    unit_id: 1,
+    count_date: new Date(nowMs - 10 * 86400 * 1000).toISOString().slice(0, 10),
+    first_page_count: 0,
+    last_page_count: 0,
+    pages_delta: 0,
+    first_mono_count: null,
+    last_mono_count: null,
+    pages_mono_delta: 0,
+    first_color_count: null,
+    last_color_count: null,
+    pages_color_delta: 0,
+    last_min_toner_pct: 80,
+    last_toners_json: [{ name: 'Black', color: 'black', level_pct: 80 }],
+    samples_count: 1,
+    updated_at: new Date(nowMs - 10 * 86400 * 1000).toISOString(),
+  });
+
+  // 4. Segunda sondagem:
+  // - colorId: mono 4120 (+120), color 1030 (+30), Black cai 60->40 (sem troca prematura)
+  // - monoId: troca normal 8% -> 100% (NÃO pode disparar TONER_PREMATURE_SWAP)
+  await sendProbe([
+    {
+      device_id: colorId,
+      reachable: true,
+      latency_ms: 3,
+      metrics: {
+        snmp_ok: true,
+        page_count: 5150,
+        page_count_mono: 4120,
+        page_count_color: 1030,
+        toners: [
+          { name: 'Black', color: 'black', level_pct: 40 },
+          { name: 'Cyan', color: 'cyan', level_pct: 78 },
+          { name: 'Magenta', color: 'magenta', level_pct: 74 },
+          { name: 'Yellow', color: 'yellow', level_pct: 69 },
+        ],
+      },
+    },
+    {
+      device_id: monoId,
+      reachable: true,
+      latency_ms: 2,
+      metrics: {
+        snmp_ok: true,
+        page_count: 9020,
+        toners: [{ name: 'Black', color: 'black', level_pct: 100 }],
+      },
+    },
+  ]);
+
+  assert.equal(
+    repository.networkDeviceAlerts.some(
+      (a) => Number(a.device_id) === Number(monoId) && a.alert_type === 'TONER_PREMATURE_SWAP' && a.status === 'OPEN'
+    ),
+    false,
+    'Troca normal 8%->100% não deve gerar alerta de troca prematura'
+  );
+
+  // 5. Terceira sondagem: troca prematura em colorId (Black 40% -> 100%)
+  await sendProbe([
+    {
+      device_id: colorId,
+      reachable: true,
+      latency_ms: 3,
+      metrics: {
+        snmp_ok: true,
+        page_count: 5150,
+        page_count_mono: 4120,
+        page_count_color: 1030,
+        toners: [
+          { name: 'Black', color: 'black', level_pct: 100 },
+          { name: 'Cyan', color: 'cyan', level_pct: 78 },
+          { name: 'Magenta', color: 'magenta', level_pct: 74 },
+          { name: 'Yellow', color: 'yellow', level_pct: 69 },
+        ],
+      },
+    },
+  ]);
+
+  // 6. Quarta sondagem (100% -> 100%): alerta TONER_PREMATURE_SWAP deve PERMANECER OPEN
+  await sendProbe([
+    {
+      device_id: colorId,
+      reachable: true,
+      latency_ms: 3,
+      metrics: {
+        snmp_ok: true,
+        page_count: 5150,
+        page_count_mono: 4120,
+        page_count_color: 1030,
+        toners: [
+          { name: 'Black', color: 'black', level_pct: 100 },
+          { name: 'Cyan', color: 'cyan', level_pct: 78 },
+          { name: 'Magenta', color: 'magenta', level_pct: 74 },
+          { name: 'Yellow', color: 'yellow', level_pct: 69 },
+        ],
+      },
+    },
+  ]);
+  assert.equal(
+    repository.networkDeviceAlerts.some(
+      (a) => Number(a.device_id) === Number(colorId) && a.alert_type === 'TONER_PREMATURE_SWAP' && a.status === 'OPEN'
+    ),
+    true,
+    'Troca prematura 40%->100% deve abrir e manter alerta OPEN até revisão do gestor'
+  );
+
+  // 7. Valida auditoria 30d: P&B=120, Cor=30, franquia=100 => excesso mono=20 (R$2,00) + cor=30 (R$15,00) + fixo R$120 = R$137,00
+  const colorAudit = await requestJson('GET', `/api/network/devices/${colorId}/print-audit?days=30`, {
+    headers: adminHdr,
+  });
+  assert.equal(colorAudit.status, 200);
+  const paColor = colorAudit.data.print_audit;
+  assert.equal(paColor.totals.snmp_pages_period, 150);
+  assert.equal(paColor.totals.snmp_pages_mono_period, 120);
+  assert.equal(paColor.totals.snmp_pages_color_period, 30);
+  assert.equal(paColor.cost_estimate.configured, true);
+  assert.equal(paColor.cost_estimate.excess_pages, 50);
+  assert.equal(paColor.cost_estimate.fixed_cost_brl, 120);
+  assert.equal(paColor.cost_estimate.variable_cost_brl, 17);
+  assert.equal(paColor.cost_estimate.total_cost_brl, 137);
+
+  // Impressora sem tarifa não deve exibir bloco de custo
+  const monoAudit = await requestJson('GET', `/api/network/devices/${monoId}/print-audit?days=30`, {
+    headers: adminHdr,
+  });
+  assert.equal(monoAudit.status, 200);
+  assert.equal(monoAudit.data.print_audit.totals.snmp_pages_period, 20);
+  assert.equal(monoAudit.data.print_audit.cost_estimate.configured, false);
+
+  // 8. Valida detecção automática de impressora colorida + previsão de toner no helper e no relatório executivo
+  const listRes = await requestJson('GET', '/api/network/devices?unit_id=1', { headers: adminHdr });
+  assert.equal(listRes.status, 200);
+  const listedColor = listRes.data.devices.find((d) => Number(d.id) === Number(colorId));
+  const listedMono = listRes.data.devices.find((d) => Number(d.id) === Number(monoId));
+  assert.equal(listedColor.is_color_printer, true);
+  assert.equal(listedMono.is_color_printer, false);
+
+  // Valida computeTonerForecast diretamente (80% -> 40% em 10d => ~10 dias)
+  const { computeTonerForecast } = require('../src/services/networkMonitoring');
+  const fc = computeTonerForecast(
+    [
+      { at: new Date(nowMs - 10 * 86400 * 1000).toISOString(), min_toner_pct: 80, toners: [{ name: 'Black', color: 'black', level_pct: 80 }] },
+      { at: new Date(nowMs).toISOString(), min_toner_pct: 40, toners: [{ name: 'Black', color: 'black', level_pct: 40 }] },
+    ],
+    [{ name: 'Black', color: 'black', level_pct: 40 }]
+  );
+  assert.equal(fc.min_days_remaining, 10);
+
+  const execRes = await requestJson('GET', '/api/reports/executive?preset=30D&unit_id=1', {
+    headers: adminHdr,
+  });
+  assert.equal(execRes.status, 200);
+  assert.equal(execRes.data.printing.has_cost_configured, true);
+  assert.equal(execRes.data.printing.total_estimated_cost_brl, 137);
+  assert.equal(execRes.data.printing.total_snmp_mono_pages, 120);
+  assert.equal(execRes.data.printing.total_snmp_color_pages, 30);
+});

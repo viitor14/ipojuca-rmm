@@ -11783,6 +11783,8 @@ namespace IpojucaRMM
             List<Dictionary<string, object>> toners = new List<Dictionary<string, object>>();
             List<string> printerErrors = new List<string>();
             long? pageCount = null;
+            long? pageCountMono = null;
+            long? pageCountColor = null;
             string printerStatus = null;
             List<Dictionary<string, object>> switchPorts = new List<Dictionary<string, object>>();
             int? portsTotal = null;
@@ -11793,6 +11795,7 @@ namespace IpojucaRMM
             int? inputVoltage = null;
             int? outputLoadPct = null;
 
+            int effectiveSnmpVersion = snmpVersion;
             bool shouldSnmp = snmpEnabled && checkMode != "PING_ONLY" && checkMode != "PING_TCP" && (icmpOk || openPorts.Count > 0);
             if (shouldSnmp)
             {
@@ -11802,7 +11805,6 @@ namespace IpojucaRMM
                     "1.3.6.1.2.1.1.3.0", // sysUpTime
                     "1.3.6.1.2.1.1.5.0"  // sysName
                 };
-                int effectiveSnmpVersion = snmpVersion;
                 Dictionary<string, SnmpVarBind> sysMap = SnmpV2Client.Get(ip, snmpPort, community, effectiveSnmpVersion, sysOids, 1400);
                 if (sysMap.Count == 0 && effectiveSnmpVersion == 1)
                 {
@@ -12053,6 +12055,111 @@ namespace IpojucaRMM
                 catch { }
             }
 
+            // 4.2 Ciclo #106: contadores separados P&B vs. Colorido para impressoras coloridas (retrocompatível)
+            if (deviceType == "PRINTER" && snmpOk)
+            {
+                try
+                {
+                    bool hasColorToner = false;
+                    foreach (Dictionary<string, object> tItem in toners)
+                    {
+                        object cObj;
+                        if (tItem.TryGetValue("color", out cObj) && cObj != null)
+                        {
+                            string cStr = cObj.ToString().ToLowerInvariant();
+                            if (cStr == "cyan" || cStr == "magenta" || cStr == "yellow") { hasColorToner = true; break; }
+                        }
+                    }
+                    string idBlob = ((sysDescr ?? "") + " " + (detectedModel ?? "")).ToLowerInvariant();
+                    bool hasColorHint = hasColorToner ||
+                        idBlob.Contains("color") || idBlob.Contains("cmyk") || idBlob.Contains("clx") ||
+                        idBlob.Contains("clp") || idBlob.Contains("ecotank") || idBlob.Contains("workforce") ||
+                        idBlob.Contains("bizhub c") || idBlob.Contains("im c") || idBlob.Contains("mp c") ||
+                        idBlob.Contains("ir-adv c") || idBlob.Contains("irc") || idBlob.Contains("c1333") ||
+                        idBlob.Contains("m45") || idBlob.Contains("m55") || idBlob.Contains("m47") ||
+                        idBlob.Contains("ecosys p5") || idBlob.Contains("ecosys m5") ||
+                        idBlob.Contains("hl-l3") || idBlob.Contains("mfc-l3") || idBlob.Contains("mfc-l8");
+
+                    if (hasColorHint)
+                    {
+                        string[] colorOids = new string[]
+                        {
+                            // Canon iR-ADV / iRC / MF Color
+                            "1.3.6.1.4.1.1602.1.11.1.3.1.4.108", // Total B&W
+                            "1.3.6.1.4.1.1602.1.11.1.3.1.4.109", // Total Color
+                            // HP Color LaserJet Enterprise/Pro
+                            "1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0", // Mono impressions
+                            "1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.7.0", // Color impressions
+                            // Ricoh Aficio / MP C / IM C
+                            "1.3.6.1.4.1.367.3.2.1.2.19.5.1.9.10", // Mono
+                            "1.3.6.1.4.1.367.3.2.1.2.19.5.1.9.11", // Color
+                            // Brother Color HL/MFC
+                            "1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.10.2.0", // Mono
+                            "1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.10.3.0"  // Color
+                        };
+                        Dictionary<string, SnmpVarBind> cMap = SnmpV2Client.Get(ip, snmpPort, community, effectiveSnmpVersion, colorOids, 1000);
+                        SnmpVarBind cvb;
+                        string[][] pairs = new string[][]
+                        {
+                            new string[] { "1.3.6.1.4.1.1602.1.11.1.3.1.4.108", "1.3.6.1.4.1.1602.1.11.1.3.1.4.109" },
+                            new string[] { "1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.6.0", "1.3.6.1.4.1.11.2.3.9.4.2.1.4.1.2.7.0" },
+                            new string[] { "1.3.6.1.4.1.367.3.2.1.2.19.5.1.9.10", "1.3.6.1.4.1.367.3.2.1.2.19.5.1.9.11" },
+                            new string[] { "1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.10.2.0", "1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.10.3.0" }
+                        };
+                        foreach (string[] pair in pairs)
+                        {
+                            long? mVal = (cMap.TryGetValue(pair[0], out cvb) && cvb.IntValue.HasValue && cvb.IntValue.Value >= 0) ? cvb.IntValue : null;
+                            long? cVal = (cMap.TryGetValue(pair[1], out cvb) && cvb.IntValue.HasValue && cvb.IntValue.Value >= 0) ? cvb.IntValue : null;
+                            if (cVal.HasValue || mVal.HasValue)
+                            {
+                                if (mVal.HasValue && !pageCountMono.HasValue) pageCountMono = mVal;
+                                if (cVal.HasValue && !pageCountColor.HasValue) pageCountColor = cVal;
+                                if (pageCountMono.HasValue && pageCountColor.HasValue) break;
+                            }
+                        }
+
+                        if (!pageCountColor.HasValue && !pageCountMono.HasValue)
+                        {
+                            string[] extraOids = new string[]
+                            {
+                                // Kyocera ECOSYS/TASKalfa
+                                "1.3.6.1.4.1.1347.43.10.1.1.12.1.1", // Mono
+                                "1.3.6.1.4.1.1347.43.10.1.1.12.1.2", // Color
+                                // Lexmark / Xerox / Samsung fallback
+                                "1.3.6.1.4.1.641.2.1.5.2.0",
+                                "1.3.6.1.4.1.641.2.1.5.3.0",
+                                "1.3.6.1.4.1.236.11.5.11.55.1.1.2.0",
+                                "1.3.6.1.4.1.236.11.5.11.55.1.1.3.0"
+                            };
+                            Dictionary<string, SnmpVarBind> eMap = SnmpV2Client.Get(ip, snmpPort, community, effectiveSnmpVersion, extraOids, 1000);
+                            string[][] ePairs = new string[][]
+                            {
+                                new string[] { "1.3.6.1.4.1.1347.43.10.1.1.12.1.1", "1.3.6.1.4.1.1347.43.10.1.1.12.1.2" },
+                                new string[] { "1.3.6.1.4.1.641.2.1.5.2.0", "1.3.6.1.4.1.641.2.1.5.3.0" },
+                                new string[] { "1.3.6.1.4.1.236.11.5.11.55.1.1.2.0", "1.3.6.1.4.1.236.11.5.11.55.1.1.3.0" }
+                            };
+                            foreach (string[] pair in ePairs)
+                            {
+                                long? mVal = (eMap.TryGetValue(pair[0], out cvb) && cvb.IntValue.HasValue && cvb.IntValue.Value >= 0) ? cvb.IntValue : null;
+                                long? cVal = (eMap.TryGetValue(pair[1], out cvb) && cvb.IntValue.HasValue && cvb.IntValue.Value >= 0) ? cvb.IntValue : null;
+                                if (cVal.HasValue || mVal.HasValue)
+                                {
+                                    if (mVal.HasValue && !pageCountMono.HasValue) pageCountMono = mVal;
+                                    if (cVal.HasValue && !pageCountColor.HasValue) pageCountColor = cVal;
+                                    if (pageCountMono.HasValue && pageCountColor.HasValue) break;
+                                }
+                            }
+                        }
+
+                        if (pageCountColor.HasValue && pageCount.HasValue && pageCount.Value >= pageCountColor.Value && !pageCountMono.HasValue)
+                        {
+                            pageCountMono = pageCount.Value - pageCountColor.Value;
+                        }
+                    }
+                }
+                catch { }
+            }
+
             // 4.5 Fallback HTTP Title para equipamentos sem SNMP (roteadores TP-Link/Intelbras, switches, impressoras)
             string httpTitle = null;
             string httpServer = null;
@@ -12077,6 +12184,8 @@ namespace IpojucaRMM
                 { "open_ports", openPorts },
                 { "toners", toners },
                 { "page_count", pageCount },
+                { "page_count_mono", pageCountMono },
+                { "page_count_color", pageCountColor },
                 { "queued_jobs_count", queuedJobsCount },
                 { "printer_status", printerStatus },
                 { "printer_errors", printerErrors },

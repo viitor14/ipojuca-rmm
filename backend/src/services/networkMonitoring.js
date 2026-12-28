@@ -331,7 +331,8 @@ function validateDevicePayload(input = {}, { partial = false, existing = null } 
   }
 
   if (!partial || input.poll_interval_sec !== undefined) {
-    const sec = Number(input.poll_interval_sec ?? 60);
+    const defaultPoll = (out.device_type || existing?.device_type) === 'PRINTER' ? 300 : 60;
+    const sec = Number(input.poll_interval_sec ?? defaultPoll);
     if (!Number.isInteger(sec) || sec < 30 || sec > 3600) {
       throw createNetworkError('Intervalo de sondagem deve ficar entre 30 e 3600 segundos.', 400);
     }
@@ -365,6 +366,72 @@ function validateDevicePayload(input = {}, { partial = false, existing = null } 
   }
   if (!partial || input.sync_approved_printer !== undefined) {
     out.sync_approved_printer = input.sync_approved_printer ? 1 : 0;
+  }
+
+  // Ciclo #106: opções de impressora colorida, custos (R$) e franquia mensal
+  if (!partial || input.is_color_printer !== undefined) {
+    const raw = input.is_color_printer;
+    if (raw === undefined || raw === null || raw === '' || String(raw).trim().toUpperCase() === 'AUTO') {
+      out.is_color_printer = null;
+    } else if (raw === true || raw === 1 || raw === '1' || String(raw).trim().toUpperCase() === 'COLOR') {
+      out.is_color_printer = 1;
+    } else if (raw === false || raw === 0 || raw === '0' || String(raw).trim().toUpperCase() === 'MONO') {
+      out.is_color_printer = 0;
+    } else {
+      throw createNetworkError('Modo de cor da impressora inválido (use AUTO, MONO ou COLOR).', 400);
+    }
+  }
+
+  if (!partial || input.cost_per_page_mono !== undefined) {
+    const raw = input.cost_per_page_mono;
+    if (raw === undefined || raw === null || raw === '') {
+      out.cost_per_page_mono = null;
+    } else {
+      const n = Number(String(raw).replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0 || n > 50) {
+        throw createNetworkError('Custo por página P&B deve ficar entre R$ 0,00 e R$ 50,00.', 400);
+      }
+      out.cost_per_page_mono = Math.round(n * 10000) / 10000;
+    }
+  }
+
+  if (!partial || input.cost_per_page_color !== undefined) {
+    const raw = input.cost_per_page_color;
+    if (raw === undefined || raw === null || raw === '') {
+      out.cost_per_page_color = null;
+    } else {
+      const n = Number(String(raw).replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0 || n > 100) {
+        throw createNetworkError('Custo por página colorida deve ficar entre R$ 0,00 e R$ 100,00.', 400);
+      }
+      out.cost_per_page_color = Math.round(n * 10000) / 10000;
+    }
+  }
+
+  if (!partial || input.monthly_franchise_pages !== undefined) {
+    const raw = input.monthly_franchise_pages;
+    if (raw === undefined || raw === null || raw === '') {
+      out.monthly_franchise_pages = null;
+    } else {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 10000000) {
+        throw createNetworkError('Franquia mensal deve ser um número inteiro entre 0 e 10.000.000 páginas.', 400);
+      }
+      out.monthly_franchise_pages = n;
+    }
+  }
+
+  if (!partial || input.monthly_fixed_cost !== undefined) {
+    const raw = input.monthly_fixed_cost;
+    if (raw === undefined || raw === null || raw === '') {
+      out.monthly_fixed_cost = null;
+    } else {
+      const n = Number(String(raw).replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0 || n > 100000) {
+        throw createNetworkError('Custo fixo mensal deve ficar entre R$ 0,00 e R$ 100.000,00.', 400);
+      }
+      out.monthly_fixed_cost = Math.round(n * 100) / 100;
+    }
   }
 
   return out;
@@ -559,6 +626,17 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
     m.page_count !== undefined && m.page_count !== null && Number.isFinite(Number(m.page_count))
       ? Math.max(0, Math.round(Number(m.page_count)))
       : null;
+  const pageCountMono =
+    m.page_count_mono !== undefined && m.page_count_mono !== null && Number.isFinite(Number(m.page_count_mono))
+      ? Math.max(0, Math.round(Number(m.page_count_mono)))
+      : null;
+  const pageCountColor =
+    m.page_count_color !== undefined && m.page_count_color !== null && Number.isFinite(Number(m.page_count_color))
+      ? Math.max(0, Math.round(Number(m.page_count_color)))
+      : null;
+  const detectedColorPrinter =
+    toners.some((t) => ['cyan', 'magenta', 'yellow'].includes(t.color)) ||
+    (pageCountColor !== null && pageCountColor > 0);
 
   const batteryPct =
     m.battery_pct !== undefined && m.battery_pct !== null && Number.isFinite(Number(m.battery_pct))
@@ -593,6 +671,9 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
     toners,
     min_toner_pct: minTonerPct,
     page_count: pageCount,
+    page_count_mono: pageCountMono,
+    page_count_color: pageCountColor,
+    detected_color_printer: detectedColorPrinter,
     queued_jobs_count: queuedJobsCount,
     printer_status: m.printer_status ? String(m.printer_status).trim().slice(0, 48) : null,
     printer_errors: printerErrors,
@@ -790,6 +871,35 @@ function evaluateNetworkDeviceProbe(device, report = {}, options = {}) {
           });
         }
       }
+
+      // Ciclo #106: detecção automática de possível troca prematura de toner (subiu >= +35 p.p. partindo de >= 25%)
+      const prevMetrics = parseJsonSafe(device.metrics_json, {});
+      const prevToners = Array.isArray(prevMetrics?.toners) ? prevMetrics.toners : [];
+      if (!inMaintenance && metrics.toners.length > 0 && prevToners.length > 0) {
+        for (const t of metrics.toners) {
+          if (t.level_pct === null || t.level_pct === undefined) continue;
+          const tNameLow = String(t.name || '').trim().toLowerCase();
+          let prev = prevToners.find(
+            (p) => String(p?.name || '').trim().toLowerCase() === tNameLow
+          );
+          if (!prev && t.color) {
+            const sameColorPrev = prevToners.filter((p) => p?.color === t.color);
+            if (sameColorPrev.length === 1) prev = sameColorPrev[0];
+          }
+          const prevPct =
+            prev && prev.level_pct !== null && prev.level_pct !== undefined
+              ? Number(prev.level_pct)
+              : null;
+          if (prevPct !== null && Number.isFinite(prevPct) && prevPct >= 25 && t.level_pct - prevPct >= 35) {
+            if (healthStatus === 'ONLINE') healthStatus = 'WARNING';
+            alertsToOpen.push({
+              alert_type: 'TONER_PREMATURE_SWAP',
+              severity: 'WARNING',
+              message: `Possível troca prematura de toner em ${device.name}: ${t.name} subiu de ${prevPct}% para ${t.level_pct}% (restavam ${prevPct}%).`,
+            });
+          }
+        }
+      }
     }
 
     // 2. Nobreak (UPS): queda de energia ou bateria baixa
@@ -860,6 +970,20 @@ function evaluateNetworkDeviceProbe(device, report = {}, options = {}) {
 function sanitizeNetworkDevice(row) {
   if (!row) return null;
   const { snmp_community_enc, ...safe } = row;
+  const parsedMetrics = parseJsonSafe(safe.metrics_json, {});
+  const rawColorFlag = safe.is_color_printer;
+  const isColorMode =
+    rawColorFlag === null || rawColorFlag === undefined
+      ? 'AUTO'
+      : Number(rawColorFlag)
+      ? 'COLOR'
+      : 'MONO';
+  const isColorResolved =
+    isColorMode === 'AUTO'
+      ? Boolean(parsedMetrics?.detected_color_printer)
+      : isColorMode === 'COLOR';
+  const toOptNum = (v) =>
+    v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
   return {
     ...safe,
     id: Number(safe.id),
@@ -867,9 +991,20 @@ function sanitizeNetworkDevice(row) {
     sector_id: safe.sector_id ? Number(safe.sector_id) : null,
     snmp_enabled: Number(safe.snmp_enabled ?? 1) ? 1 : 0,
     snmp_port: Number(safe.snmp_port ?? 161),
-    poll_interval_sec: Number(safe.poll_interval_sec ?? 60),
+    poll_interval_sec: Number(
+      safe.poll_interval_sec ?? (safe.device_type === 'PRINTER' ? 300 : 60)
+    ),
     toner_warn_pct: Number(safe.toner_warn_pct ?? 15),
     toner_crit_pct: Number(safe.toner_crit_pct ?? 5),
+    is_color_printer_mode: isColorMode,
+    is_color_printer: isColorResolved,
+    cost_per_page_mono: toOptNum(safe.cost_per_page_mono),
+    cost_per_page_color: toOptNum(safe.cost_per_page_color),
+    monthly_franchise_pages:
+      safe.monthly_franchise_pages !== null && safe.monthly_franchise_pages !== undefined && safe.monthly_franchise_pages !== ''
+        ? Math.max(0, Math.round(Number(safe.monthly_franchise_pages)))
+        : null,
+    monthly_fixed_cost: toOptNum(safe.monthly_fixed_cost),
     maintenance_mode: Number(safe.maintenance_mode ?? 0) ? 1 : 0,
     is_enabled: Number(safe.is_enabled ?? 1) ? 1 : 0,
     sync_approved_printer: Number(safe.sync_approved_printer ?? 0) ? 1 : 0,
@@ -885,7 +1020,7 @@ function sanitizeNetworkDevice(row) {
         : null,
     last_probe_machine_id: safe.last_probe_machine_id ? Number(safe.last_probe_machine_id) : null,
     tcp_ports: parseJsonSafe(safe.tcp_ports_json, DEFAULT_PORTS_BY_TYPE[safe.device_type] || []),
-    metrics: parseJsonSafe(safe.metrics_json, {}),
+    metrics: parsedMetrics,
     has_snmp_community: Boolean(snmp_community_enc),
   };
 }
@@ -932,6 +1067,197 @@ function sanitizeDiscoveredDevice(entry) {
   };
 }
 
+function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+/**
+ * Ciclo #106 (Módulo A): estima dias restantes por suprimento com base na taxa média de queda diária.
+ * @param {Array<{at: string|Date, min_toner_pct?: number|null, toners?: Array}>} samples em ordem cronológica
+ * @param {Array<{name: string, color?: string, level_pct: number|null}>} currentToners
+ */
+function computeTonerForecast(samples = [], currentToners = []) {
+  const safeCurrent = Array.isArray(currentToners) ? currentToners : [];
+  const safeSamples = Array.isArray(samples) ? samples : [];
+  if (safeSamples.length < 2 || safeCurrent.length === 0) {
+    return { min_days_remaining: null, by_toner: [] };
+  }
+
+  const singleNumericCurrent =
+    safeCurrent.filter((t) => t?.level_pct !== null && t?.level_pct !== undefined).length === 1;
+  const byToner = [];
+
+  for (const t of safeCurrent) {
+    const curPct =
+      t?.level_pct !== null && t?.level_pct !== undefined && Number.isFinite(Number(t.level_pct))
+        ? Number(t.level_pct)
+        : null;
+    if (curPct === null || curPct <= 0) continue;
+
+    const tNameLow = String(t.name || '').trim().toLowerCase();
+    const series = [];
+
+    for (const s of safeSamples) {
+      const tsMs = new Date(s?.at || 0).getTime();
+      if (!Number.isFinite(tsMs) || tsMs <= 0) continue;
+      let val = null;
+      const sToners = Array.isArray(s?.toners) ? s.toners : null;
+      if (sToners && sToners.length > 0) {
+        let match = sToners.find(
+          (x) => String(x?.name || '').trim().toLowerCase() === tNameLow
+        );
+        if (!match && t.color) {
+          const sameColor = sToners.filter((x) => x?.color === t.color);
+          if (sameColor.length === 1) match = sameColor[0];
+        }
+        if (match && match.level_pct !== null && match.level_pct !== undefined) {
+          val = Number(match.level_pct);
+        }
+      } else if (
+        singleNumericCurrent &&
+        s?.min_toner_pct !== null &&
+        s?.min_toner_pct !== undefined
+      ) {
+        val = Number(s.min_toner_pct);
+      }
+      if (val !== null && Number.isFinite(val) && val >= 0 && val <= 100) {
+        series.push({ tsMs, pct: val });
+      }
+    }
+
+    if (series.length < 2) continue;
+    series.sort((a, b) => a.tsMs - b.tsMs);
+
+    // Isola janela após a última recarga/troca (salto >= +20 p.p.)
+    let startIdx = 0;
+    for (let i = 1; i < series.length; i += 1) {
+      if (series[i].pct - series[i - 1].pct >= 20) {
+        startIdx = i;
+      }
+    }
+    const window = series.slice(startIdx);
+    if (window.length < 2) continue;
+
+    const first = window[0];
+    const last = window[window.length - 1];
+    const spanDays = (last.tsMs - first.tsMs) / 86400000;
+    const dropPct = first.pct - last.pct;
+    if (spanDays < 1 || dropPct < 2) continue;
+
+    const rawDailyDrop = dropPct / spanDays;
+    if (rawDailyDrop <= 0.01) continue;
+
+    const daysRemaining = Math.max(1, Math.min(365, Math.round(curPct / rawDailyDrop)));
+    byToner.push({
+      name: String(t.name || 'Toner'),
+      color: t.color || 'black',
+      level_pct: curPct,
+      daily_drop_pct: Math.round(rawDailyDrop * 100) / 100,
+      days_remaining: daysRemaining,
+      sample_days: Math.round(spanDays * 10) / 10,
+    });
+  }
+
+  const minDays =
+    byToner.length > 0 ? Math.min(...byToner.map((x) => x.days_remaining)) : null;
+
+  return {
+    min_days_remaining: minDays,
+    by_toner: byToner,
+  };
+}
+
+/**
+ * Ciclo #106 (Módulo B): calcula custo estimado de impressão e conferência de franquia em R$.
+ */
+function computePrintingCostEstimate({
+  device = null,
+  pagesPeriod = 0,
+  pagesMono = null,
+  pagesColor = null,
+  periodDays = 30,
+} = {}) {
+  const toOpt = (v) =>
+    v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
+  const costMono = toOpt(device?.cost_per_page_mono);
+  const costColor = toOpt(device?.cost_per_page_color);
+  const franchise =
+    device?.monthly_franchise_pages !== null &&
+    device?.monthly_franchise_pages !== undefined &&
+    device?.monthly_franchise_pages !== '' &&
+    Number.isFinite(Number(device.monthly_franchise_pages))
+      ? Math.max(0, Math.round(Number(device.monthly_franchise_pages)))
+      : null;
+  const fixed = toOpt(device?.monthly_fixed_cost);
+
+  if (costMono === null && costColor === null && franchise === null && fixed === null) {
+    return { configured: false, total_cost_brl: null };
+  }
+
+  const totalInput = Math.max(0, Number(pagesPeriod || 0));
+  const rawMono = Math.max(0, Number(pagesMono || 0));
+  const rawColor = Math.max(0, Number(pagesColor || 0));
+  let monoPages = 0;
+  let colorPages = 0;
+  if (rawMono + rawColor > 0) {
+    colorPages = rawColor;
+    monoPages = rawMono + Math.max(0, totalInput - (rawMono + rawColor));
+  } else {
+    monoPages = totalInput;
+    colorPages = 0;
+  }
+  const totalPages = monoPages + colorPages;
+  const safeDays = Math.max(1, Number(periodDays || 30));
+  const isFullMonth = safeDays >= 28 && safeDays <= 31;
+
+  const effectiveFranchise =
+    franchise && franchise > 0
+      ? isFullMonth
+        ? franchise
+        : Math.max(0, Math.round((franchise * safeDays) / 30))
+      : 0;
+  const effectiveFixed =
+    fixed && fixed > 0
+      ? isFullMonth
+        ? round2(fixed)
+        : round2((fixed * safeDays) / 30)
+      : 0;
+
+  let excessPages = 0;
+  let variableCost = 0;
+  const unitMono = costMono ?? 0;
+  const unitColor = costColor ?? costMono ?? 0;
+
+  if (effectiveFranchise > 0) {
+    const excessMono = Math.max(0, monoPages - effectiveFranchise);
+    const remFranchise = Math.max(0, effectiveFranchise - monoPages);
+    const excessColor = Math.max(0, colorPages - remFranchise);
+    excessPages = excessMono + excessColor;
+    variableCost = excessMono * unitMono + excessColor * unitColor;
+  } else {
+    variableCost = monoPages * unitMono + colorPages * unitColor;
+  }
+
+  const fixedRounded = round2(effectiveFixed);
+  const variableRounded = round2(variableCost);
+
+  return {
+    configured: true,
+    mono_pages: monoPages,
+    color_pages: colorPages,
+    total_pages: totalPages,
+    period_franchise_pages: effectiveFranchise,
+    excess_pages: excessPages,
+    fixed_cost_brl: fixedRounded,
+    variable_cost_brl: variableRounded,
+    total_cost_brl: round2(fixedRounded + variableRounded),
+    cost_per_page_mono: costMono,
+    cost_per_page_color: costColor,
+    monthly_franchise_pages: franchise,
+    monthly_fixed_cost: fixed,
+  };
+}
+
 module.exports = {
   DEVICE_TYPES,
   CHECK_MODES,
@@ -957,4 +1283,6 @@ module.exports = {
   sanitizePrintJobEntry,
   sanitizePrintQueueEntry,
   parseJsonSafe,
+  computeTonerForecast,
+  computePrintingCostEstimate,
 };
