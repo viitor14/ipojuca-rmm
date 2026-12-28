@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { rmmApi } from '../services/api';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { fixTextEncoding, theme } from '../styles/theme';
 import {
   MESSAGE_ACCENT,
@@ -1900,13 +1901,10 @@ export default function MessagesInboxView({
   const handleCopyIp = async () => {
     const ip = selectedConversation?.ip_address;
     if (!ip) return;
-    try {
-      await navigator.clipboard.writeText(ip);
-      setCopiedIp(true);
-      setTimeout(() => setCopiedIp(false), 1600);
-    } catch {
-      // ignore
-    }
+    const ok = await copyTextToClipboard(ip);
+    if (!ok) return;
+    setCopiedIp(true);
+    setTimeout(() => setCopiedIp(false), 1600);
   };
 
   const applyQuickReply = (text) => {

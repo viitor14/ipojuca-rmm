@@ -1240,6 +1240,19 @@ class RmmRepository {
         // Ignora caso tabela ainda não exista
       }
     }
+    // Ciclo #106.3: desvincula jobs antigos cujo printer_ip explícito contradiz o ip_address da impressora vinculada
+    try {
+      await this.pool.query(
+        `UPDATE network_print_jobs j
+         JOIN network_devices d ON d.id = j.device_id
+            SET j.device_id = NULL
+          WHERE j.printer_ip IS NOT NULL AND j.printer_ip <> ''
+            AND d.ip_address IS NOT NULL AND d.ip_address <> ''
+            AND j.printer_ip <> d.ip_address`
+      );
+    } catch {
+      // Ignora caso tabela ainda não exista
+    }
     // Auto-seed nao destrutivo das 6 categorias padrao de sites (Ciclo #70.2)
     try {
       for (const cat of getDefaultPolicyCategories()) {
@@ -4777,10 +4790,23 @@ class RmmRepository {
 
   async findUnitById(unitId) {
     const id = Number(unitId);
+    if (!Number.isFinite(id) || id <= 0) return null;
     if (this.mode === 'mysql') {
       const cached = this._getHotCache('units_map');
       if (cached.hit) {
-        return cached.value.get(id) || null;
+        if (cached.value.has(id)) {
+          return cached.value.get(id);
+        }
+        // Defesa contra cache-miss negativo (ex: INSERT recém-concluído ou processo paralelo)
+        const [rows] = await this.pool.execute(
+          'SELECT * FROM health_units WHERE id = ? AND is_active = 1 LIMIT 1',
+          [id]
+        );
+        if (rows[0]) {
+          cached.value.set(id, rows[0]);
+          return rows[0];
+        }
+        return null;
       }
       const [allRows] = await this.pool.query('SELECT * FROM health_units WHERE is_active = 1');
       const map = new Map();
@@ -4869,6 +4895,8 @@ class RmmRepository {
         [finalCode, cleanName, cleanType, cleanNeighborhood, cleanAddress]
       );
       createdUnitId = Number(result.insertId);
+      // Invalida hot-cache imediatamente antes de criar setores padrão (evita 404 falso em findUnitById)
+      this._invalidateHotCache('units_map');
     } else {
       createdUnitId =
         this.units.reduce((maxId, u) => Math.max(maxId, Number(u.id || 0)), 0) + 1;
@@ -8994,11 +9022,15 @@ class RmmRepository {
       if (ipAddr) {
         const byIp = unitDevices.find((d) => d.ip_address === ipAddr);
         if (byIp) return Number(byIp.id);
+        // Ciclo #106.3: IP explícito que não bate com nenhuma impressora da unidade não pode cair em match por nome
+        return null;
       }
       const targetMacHex = normMacHex(prnMac);
       if (targetMacHex.length === 12) {
         const byMac = unitDevices.find((d) => normMacHex(d.mac_address) === targetMacHex);
         if (byMac) return Number(byMac.id);
+        // Ciclo #106.3: MAC explícito divergente nunca deve colidir por nome com outro equipamento
+        return null;
       }
       if (prnHost) {
         const hostMatches = unitDevices.filter(
@@ -9014,7 +9046,21 @@ class RmmRepository {
         const exactNameMatches = printersOnly.filter(
           (d) => normPrinterTokens(d.name) === targetName
         );
-        if (exactNameMatches.length === 1) return Number(exactNameMatches[0].id);
+        if (exactNameMatches.length === 1) {
+          const cand = exactNameMatches[0];
+          // Ciclo #106.3: evita atribuir nome genérico do modelo (ex.: "iR1643i II") quando há outras impressoras do mesmo modelo na unidade
+          const isAmbiguousGenericModelName = printersOnly.some((other) => {
+            if (Number(other.id) === Number(cand.id)) return false;
+            const otherModel = normPrinterTokens(other.model);
+            const otherName = normPrinterTokens(other.name);
+            return (
+              (otherModel.length >= 5 && (otherModel === targetName || otherModel.includes(targetName))) ||
+              (otherName.length >= 5 && otherName.startsWith(`${targetName} `))
+            );
+          });
+          if (!isAmbiguousGenericModelName) return Number(cand.id);
+          return null;
+        }
         const nameMatches = printersOnly.filter((d) => {
           const candName = normPrinterTokens(d.name);
           const candModel = normPrinterTokens(d.model);

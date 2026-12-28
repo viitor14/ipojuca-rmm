@@ -2177,6 +2177,7 @@ router.post(
     if (!unit_id || !sector_id) {
       return res.status(400).json({ error: "unit_id e sector_id são obrigatórios." });
     }
+    const before = await repository.findMachineById(machineId);
     const updated = await repository.updateMachineLocation(machineId, {
       unitId: Number(unit_id),
       sectorId: Number(sector_id),
@@ -2184,6 +2185,24 @@ router.post(
     if (!updated) {
       return res.status(404).json({ error: "Máquina ou setor não encontrado." });
     }
+    const resolveNames = async (rec) => {
+      if (!rec) return { unitName: null, sectorName: null };
+      let unitName = rec.unit_name || null;
+      let sectorName = rec.sector_name || null;
+      if (!unitName && rec.unit_id) {
+        const u = await repository.findUnitById(rec.unit_id).catch(() => null);
+        unitName = u?.name || null;
+      }
+      if (!sectorName && rec.sector_id) {
+        const s = await repository.findSectorById(rec.sector_id).catch(() => null);
+        sectorName = s?.name || null;
+      }
+      return { unitName, sectorName };
+    };
+    const [fromNames, toNames] = await Promise.all([
+      resolveNames(before),
+      resolveNames(updated),
+    ]);
     await repository.recordAuditLog({
       userId: req.user.id,
       machineId: updated.id,
@@ -2191,8 +2210,14 @@ router.post(
       ipAddress: req.ip,
       details: {
         hostname: updated.hostname,
+        from_unit_id: before?.unit_id ?? null,
+        from_unit_name: fromNames.unitName,
+        from_sector_id: before?.sector_id ?? null,
+        from_sector_name: fromNames.sectorName,
         unit_id: updated.unit_id,
+        unit_name: toNames.unitName,
         sector_id: updated.sector_id,
+        sector_name: toNames.sectorName,
       },
     });
     const safeUpdated = sanitizeMachine(updated);

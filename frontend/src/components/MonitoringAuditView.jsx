@@ -424,6 +424,18 @@ const METRIC_LABELS = {
   SPOOLER_DOWN: 'Spooler parado',
   PRINTER_TONER: 'Toner / Suprimento',
   PRINTER_ERROR: 'Erro de impressora',
+  TONER_LOW: 'Toner baixo',
+  TONER_CRITICAL: 'Toner crítico',
+  TONER_PREMATURE_SWAP: 'Troca prematura de toner',
+  UPS_ON_BATTERY: 'Nobreak em bateria',
+  UPS_BATTERY_LOW: 'Bateria baixa (nobreak)',
+  PORTS_DOWN: 'Portas desconectadas',
+  HIGH_LATENCY: 'Latência elevada',
+  PACKET_LOSS: 'Perda de pacotes',
+  IP_CHANGED: 'Alteração de IP',
+  HARDWARE_RAM: 'Alteração de RAM',
+  HARDWARE_DISK: 'Alteração de disco',
+  HARDWARE_IP: 'Alteração de IP',
   NETWORK_DEVICE: 'Ativo de rede',
   HARDWARE_CHANGE: 'Alteração de hardware',
   TELEMETRY: 'Telemetria',
@@ -1072,6 +1084,14 @@ const ACTION_LABELS = {
   PRINT_QUEUE_ENTRY_DISMISSED: 'Erro de fila de impressão excluído',
 };
 
+function formatActionLabel(actionType) {
+  const code = String(actionType || '').trim();
+  if (!code) return 'Evento';
+  if (ACTION_LABELS[code]) return ACTION_LABELS[code];
+  const readable = code.toLowerCase().replace(/_/g, ' ');
+  return readable.charAt(0).toUpperCase() + readable.slice(1);
+}
+
 function sanitizeCsvCell(value) {
   let str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
   if (/^[=+\-@\t\r]/.test(str)) {
@@ -1182,7 +1202,79 @@ function classifyAuditAction(actionType = '') {
   return { category: 'INFRA', color: '#475569', bg: 'rgba(100, 116, 139, 0.11)' };
 }
 
-function summarizeAuditDetails(raw, actionType = '') {
+const AUDIT_HIDDEN_KEYS = new Set([
+  'hostname',
+  'machine_hostname',
+  'machine_ip',
+  'ip_address',
+  'agentUuid',
+  'agent_uuid',
+  'machine_id',
+  'unit_id',
+  'sector_id',
+  'device_id',
+  'user_id',
+  'operator_name',
+  'task_id',
+  'session_uuid',
+  'task_code',
+]);
+
+const AUDIT_KEY_LABELS = {
+  reason: 'Motivo',
+  status: 'Status',
+  name: 'Nome',
+  code: 'Sigla',
+  email: 'E-mail',
+  role: 'Perfil',
+  version: 'Versão',
+  agent_version: 'Versão',
+  ip: 'IP',
+  old_ip: 'IP anterior',
+  new_ip: 'Novo IP',
+  unit_name: 'Unidade',
+  sector_name: 'Setor',
+  printer_name: 'Impressora',
+  user_name: 'Usuário',
+  pages: 'Páginas',
+  count: 'Quantidade',
+  format: 'Formato',
+  preset: 'Período',
+  shutdown_time: 'Horário',
+  path: 'Ação',
+};
+
+function formatAgentPathLabel(rawPath) {
+  const p = String(rawPath || '').toLowerCase();
+  if (!p) return '';
+  if (p.includes('/pending')) return 'verificação de tarefas';
+  if (p.includes('/heartbeat')) return 'envio de status';
+  if (p.includes('network-probe')) return 'sondagem de rede';
+  if (p.includes('print-audit')) return 'auditoria de impressão';
+  if (p.includes('remote-status')) return 'status do acesso remoto';
+  if (p.includes('software')) return 'inventário de programas';
+  return p.replace(/^\/api/, '').replace(/^\/+/, '');
+}
+
+function formatRolePt(role) {
+  const r = String(role || '').toUpperCase();
+  if (r === 'ADMIN_N2') return 'Administrador';
+  if (r === 'TECH_N1') return 'Técnico';
+  if (r === 'VIEWER') return 'Visualizador';
+  if (r === 'DEMO') return 'Demonstração';
+  return role || '';
+}
+
+function formatTaskStatusPt(status) {
+  const s = String(status || '').toUpperCase();
+  if (s === 'COMPLETED' || s === 'OK' || s === 'SUCCESS') return 'Concluída';
+  if (s === 'FAILED' || s === 'ERROR') return 'Falhou';
+  if (s === 'PENDING' || s === 'QUEUED') return 'Pendente';
+  if (s === 'RUNNING' || s === 'IN_PROGRESS') return 'Em execução';
+  return status || 'OK';
+}
+
+function summarizeAuditDetails(raw, actionType = '', locationLookup = null) {
   if (!raw) return '—';
   let obj = raw;
   if (typeof raw === 'string') {
@@ -1195,6 +1287,195 @@ function summarizeAuditDetails(raw, actionType = '') {
   if (typeof obj !== 'object' || obj === null) return String(obj);
 
   const act = String(actionType || '').toUpperCase();
+
+  // --- Autenticação e agentes ---
+  if (act === 'AGENT_AUTH_FAILED') {
+    const actionLabel = formatAgentPathLabel(obj.path);
+    return actionLabel
+      ? `Token do agente inválido ou revogado durante ${actionLabel}`
+      : 'Token do agente inválido ou revogado';
+  }
+  if (act === 'AGENT_AUTO_ENROLLED') {
+    const parts = ['Estação registrada automaticamente'];
+    if (obj.agent_version) parts.push(`Agente v${obj.agent_version}`);
+    if (obj.unit_name || obj.sector_name) {
+      parts.push([obj.unit_name, obj.sector_name].filter(Boolean).join(' · '));
+    }
+    return parts.join(' · ');
+  }
+  if (act === 'AGENT_REBOUND') {
+    return obj.reason
+      ? `Identidade de hardware atualizada automaticamente (${obj.reason})`
+      : 'Identidade de hardware atualizada automaticamente';
+  }
+  if (act === 'AGENT_REVOKED' || act === 'MACHINE_REMOVED_TO_REVOKED') {
+    return obj.reason ? `Movida para Revogados · Motivo: ${obj.reason}` : 'Agente movido para Revogados';
+  }
+  if (act === 'AGENT_UNREVOKED') {
+    return obj.reason ? `Agente reativado · Motivo: ${obj.reason}` : 'Agente reativado pelo administrador';
+  }
+  if (act === 'MACHINE_DELETED') {
+    return obj.reason ? `Estação excluída · Motivo: ${obj.reason}` : 'Estação removida definitivamente';
+  }
+  if (act === 'MACHINE_RELOCATED') {
+    const fromUnit =
+      obj.from_unit_name ||
+      locationLookup?.unitNameById?.get(Number(obj.from_unit_id)) ||
+      '';
+    const fromSector =
+      obj.from_sector_name ||
+      locationLookup?.sectorNameById?.get(Number(obj.from_sector_id)) ||
+      '';
+    const toUnit =
+      obj.unit_name ||
+      obj.to_unit_name ||
+      locationLookup?.unitNameById?.get(Number(obj.unit_id)) ||
+      '';
+    const toSector =
+      obj.sector_name ||
+      obj.to_sector_name ||
+      locationLookup?.sectorNameById?.get(Number(obj.sector_id)) ||
+      '';
+    const hasFrom = Boolean(fromUnit || fromSector);
+    const hasTo = Boolean(toUnit || toSector);
+    if (hasFrom && hasTo) {
+      const sameUnit =
+        (fromUnit && toUnit && fromUnit === toUnit) ||
+        (!fromUnit && !toUnit) ||
+        (obj.from_unit_id && obj.unit_id && Number(obj.from_unit_id) === Number(obj.unit_id));
+      if (sameUnit) {
+        const originLabel = fromSector || fromUnit;
+        const destLabel = toSector || toUnit;
+        const unitSuffix = toUnit && fromSector && toSector ? ` (${toUnit})` : '';
+        return `${originLabel} → ${destLabel}${unitSuffix}`;
+      }
+      const fromFull = [fromUnit, fromSector].filter(Boolean).join(' · ');
+      const toFull = [toUnit, toSector].filter(Boolean).join(' · ');
+      return `${fromFull} → ${toFull}`;
+    }
+    if (hasTo) {
+      return `Movida para ${[toSector, toUnit].filter(Boolean).join(' · ')}`;
+    }
+    return 'Posição atualizada na planta';
+  }
+
+  // --- Mensagens / Chat ---
+  if (act === 'AGENT_MESSAGE_SENT') {
+    return obj.preview ? `Mensagem enviada: “${String(obj.preview).slice(0, 90)}”` : 'Mensagem enviada ao usuário da estação';
+  }
+  if (act === 'AGENT_MESSAGE_RECEIVED') {
+    return obj.preview ? `Resposta recebida: “${String(obj.preview).slice(0, 90)}”` : 'Nova mensagem recebida da estação';
+  }
+  if (act === 'AGENT_MESSAGES_ACKNOWLEDGED') {
+    return 'Conversa marcada como atendida';
+  }
+
+  // --- Usuários e sessão ---
+  if (act === 'LOGIN_SUCCESS') {
+    return obj.email ? `Acesso realizado por ${obj.email}` : 'Acesso realizado com sucesso';
+  }
+  if (act === 'LOGIN_FAILED') {
+    return obj.email ? `Tentativa de login recusada para ${obj.email}` : 'Credenciais inválidas informadas';
+  }
+  if (act === 'LOGOUT') {
+    return 'Sessão encerrada pelo usuário';
+  }
+  if (act === 'USER_CREATED' || act === 'USER_UPDATED' || act === 'USER_DELETED') {
+    const parts = [];
+    if (obj.name || obj.target_name) parts.push(obj.name || obj.target_name);
+    if (obj.email || obj.target_email) parts.push(obj.email || obj.target_email);
+    if (obj.role || obj.new_role) parts.push(`Perfil: ${formatRolePt(obj.role || obj.new_role)}`);
+    return parts.join(' · ') || 'Operação de usuário registrada';
+  }
+  if (act === 'PASSWORD_CHANGED') {
+    return obj.email ? `Senha atualizada (${obj.email})` : 'Senha da conta atualizada';
+  }
+
+  // --- Unidades e setores ---
+  if (act === 'UNIT_CREATED' || act === 'UNIT_UPDATED' || act === 'UNIT_DELETED') {
+    const parts = [];
+    if (obj.name) parts.push(obj.name);
+    if (obj.code) parts.push(`Sigla ${obj.code}`);
+    if (obj.sectors_count !== undefined) parts.push(`${obj.sectors_count} setor(es)`);
+    if (obj.relocated_machines_count > 0) parts.push(`${obj.relocated_machines_count} estação(ões) realocada(s)`);
+    return parts.join(' · ') || 'Unidade atualizada';
+  }
+  if (act === 'SECTOR_CREATED' || act === 'SECTOR_UPDATED' || act === 'SECTOR_DELETED') {
+    const parts = [];
+    if (obj.name) parts.push(obj.name);
+    if (obj.code) parts.push(`Sigla ${obj.code}`);
+    if (obj.unit_name) parts.push(obj.unit_name);
+    return parts.join(' · ') || 'Setor atualizado';
+  }
+
+  // --- Rede e impressoras ---
+  if (act === 'NETWORK_DEVICE_IP_CHANGED') {
+    const name = obj.name ? `${obj.name} · ` : '';
+    return `${name}IP atualizado de ${obj.old_ip || '—'} para ${obj.new_ip || '—'}`;
+  }
+  if (
+    act === 'NETWORK_DEVICE_CREATED' ||
+    act === 'NETWORK_DEVICE_UPDATED' ||
+    act === 'NETWORK_DEVICE_DELETED' ||
+    act === 'NETWORK_DEVICE_PROBE_NOW'
+  ) {
+    const parts = [];
+    if (obj.name) parts.push(obj.name);
+    if (obj.ip_address || obj.ip) parts.push(obj.ip_address || obj.ip);
+    if (obj.unit_name) parts.push(obj.unit_name);
+    return parts.join(' · ') || 'Operação em ativo de rede';
+  }
+  if (act === 'NETWORK_ALERT_ACKNOWLEDGED') {
+    return obj.name ? `Alerta reconhecido em ${obj.name}` : 'Alerta de ativo reconhecido';
+  }
+  if (act === 'NETWORK_DISCOVERY_REQUESTED') {
+    return obj.unit_name ? `Varredura iniciada na unidade ${obj.unit_name}` : 'Varredura de rede iniciada';
+  }
+  if (act === 'NETWORK_DISCOVERY_COMPLETED') {
+    const count = obj.found_count ?? obj.devices_found ?? obj.count;
+    return count !== undefined ? `${count} equipamento(s) encontrado(s) na rede` : 'Varredura concluída';
+  }
+  if (act === 'PRINT_QUEUE_ENTRY_DISMISSED') {
+    return [obj.printer_name, obj.user_name ? `usuário ${obj.user_name}` : '']
+      .filter(Boolean)
+      .join(' · ') || 'Erro removido da fila de impressão';
+  }
+
+  // --- Energia e desligamento ---
+  if (act === 'POWER_SCHEDULE_CREATED' || act === 'POWER_SCHEDULE_UPDATED' || act === 'POWER_SCHEDULE_DELETED') {
+    const parts = [];
+    if (obj.name) parts.push(obj.name);
+    if (obj.shutdown_time) parts.push(`às ${obj.shutdown_time}`);
+    return parts.join(' · ') || 'Agenda de desligamento atualizada';
+  }
+  if (act === 'AGENT_POWER_USER_DEFERRED') {
+    return obj.defer_minutes ? `Adiado por ${obj.defer_minutes} min pelo usuário` : 'Desligamento adiado pelo usuário';
+  }
+  if (act === 'AGENT_POWER_SCHEDULED_SHUTDOWN') {
+    return obj.schedule_name ? `Executado pela agenda “${obj.schedule_name}”` : 'Desligamento automático executado';
+  }
+  if (act === 'ENERGY_SETTINGS_UPDATED') {
+    return obj.tariff_brl !== undefined ? `Tarifa definida em R$ ${Number(obj.tariff_brl).toFixed(4)}/kWh` : 'Parâmetros de tarifa atualizados';
+  }
+  if (act === 'UNIT_ENERGY_SETTINGS_UPDATED') {
+    return obj.is_24h ? 'Regime alterado para 24h' : 'Horário de expediente atualizado';
+  }
+  if (act === 'MACHINE_ENERGY_CALIBRATED') {
+    return obj.watts ? `Potência ajustada para ${obj.watts} W` : 'Consumo estimado calibrado';
+  }
+
+  // --- Políticas / Relatórios ---
+  if (act.startsWith('ENDPOINT_POLICY_') || act.startsWith('ENDPOINT_CATEGORY_')) {
+    return obj.name || obj.label || 'Regra atualizada';
+  }
+  if (act === 'EXECUTIVE_REPORT_EXPORTED') {
+    const parts = ['Relatório executivo'];
+    if (obj.format) parts.push(String(obj.format).toUpperCase());
+    if (obj.preset) parts.push(`Período ${obj.preset}`);
+    return parts.join(' · ');
+  }
+
+  // --- Acesso remoto e forense ---
   if (act === 'REMOTE_SESSION_STARTED') {
     const parts = [];
     if (obj.rustdesk_id) parts.push(`RustDesk ID ${obj.rustdesk_id}`);
@@ -1310,17 +1591,28 @@ function summarizeAuditDetails(raw, actionType = '') {
     }`;
   }
   if (obj.task_title && obj.output_summary) {
-    return `${obj.task_title} (${obj.status || 'OK'}): ${String(obj.output_summary).slice(0, 160)}`;
+    return `${obj.task_title} (${formatTaskStatusPt(obj.status)}): ${String(obj.output_summary).slice(0, 140)}`;
   }
-  if (obj.task_title && obj.task_code) {
-    return `${obj.task_title} (${obj.task_code}) · ${obj.task_id || ''}`.replace(/\s*·\s*$/, '');
+  if (obj.task_title) {
+    return `${obj.task_title}${obj.status ? ` (${formatTaskStatusPt(obj.status)})` : ''}`;
   }
+
+  // Fallback limpo: remove chaves internas redundantes e traduz rótulos
   const entries = Object.entries(obj)
-    .filter(([, v]) => v !== null && v !== undefined && v !== '')
-    .slice(0, 5)
+    .filter(([k, v]) => !AUDIT_HIDDEN_KEYS.has(k) && v !== null && v !== undefined && v !== '')
+    .slice(0, 3)
     .map(([k, v]) => {
-      const val = typeof v === 'object' ? JSON.stringify(v) : String(v);
-      return `${k}: ${val}`;
+      const label =
+        AUDIT_KEY_LABELS[k] ||
+        k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+      let val;
+      if (typeof v === 'boolean') val = v ? 'Sim' : 'Não';
+      else if (k === 'path') val = formatAgentPathLabel(v);
+      else if (k === 'role') val = formatRolePt(v);
+      else if (k === 'status') val = formatTaskStatusPt(v);
+      else if (typeof v === 'object') val = JSON.stringify(v);
+      else val = String(v);
+      return `${label}: ${val}`;
     });
   return entries.length > 0 ? entries.join(' · ') : '—';
 }
@@ -1633,6 +1925,22 @@ export function MonitoringAuditView({
     return map;
   }, [allMachines]);
 
+  const locationLookup = useMemo(() => {
+    const unitNameById = new Map();
+    const sectorNameById = new Map();
+    for (const u of units || []) {
+      if (u?.id && u?.name) {
+        unitNameById.set(Number(u.id), u.name);
+      }
+      for (const s of u?.sectors || []) {
+        if (s?.id && s?.name) {
+          sectorNameById.set(Number(s.id), s.name);
+        }
+      }
+    }
+    return { unitNameById, sectorNameById };
+  }, [units]);
+
   const auditSeenKey = currentUser?.id
     ? `rmm.lastSeenAuditId.${currentUser.id}`
     : 'rmm.lastSeenAuditId.anon';
@@ -1896,7 +2204,7 @@ export function MonitoringAuditView({
         latestAuditEvent.machine_hostname,
         lanIp,
         latestAuditEvent.ip_address,
-        summarizeAuditDetails(latestAuditEvent.details_json, latestAuditEvent.action_type),
+        summarizeAuditDetails(latestAuditEvent.details_json, latestAuditEvent.action_type, locationLookup),
         rawDetails,
       ]
         .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
@@ -2137,7 +2445,7 @@ export function MonitoringAuditView({
           l.machine_hostname,
           lanIp,
           l.ip_address,
-          summarizeAuditDetails(l.details_json, l.action_type),
+          summarizeAuditDetails(l.details_json, l.action_type, locationLookup),
           rawDetails,
         ]
           .map((v) => fixTextEncoding(String(v || '')).toLowerCase())
@@ -2243,11 +2551,11 @@ export function MonitoringAuditView({
         const lanIp = resolveAuditMachineLanIp(l, machineIpMap);
         const host = l.machine_hostname || dObj?.hostname || '—';
         const op = fixTextEncoding(l.user_name || l.actor_name || dObj?.operator_name || 'Sistema / Agente');
-        const label = ACTION_LABELS[l.action_type] || l.action_type;
-        const det = fixTextEncoding(summarizeAuditDetails(l.details_json, l.action_type));
+        const label = formatActionLabel(l.action_type);
+        const det = fixTextEncoding(summarizeAuditDetails(l.details_json, l.action_type, locationLookup));
         return `<tr>
           <td class="mono">${esc(formatDateTime(l.created_at))}</td>
-          <td><strong>${esc(label)}</strong><div class="sub">${esc(l.action_type)}</div></td>
+          <td><strong>${esc(label)}</strong></td>
           <td>${esc(op)}${l.user_email ? `<div class="sub">${esc(l.user_email)}</div>` : ''}</td>
           <td class="mono">${esc(host)}${lanIp ? `<div class="sub">LAN ${esc(lanIp)}</div>` : ''}</td>
           <td class="mono">${esc(formatAuditIp(l.ip_address))}</td>
@@ -3214,7 +3522,7 @@ export function MonitoringAuditView({
               <NoiseInfoBar role="status">
                 <span>
                   <strong>{agentAuthFailedCount}</strong> de {auditLogs.length} registros carregados
-                  são falhas de autenticação de agente (<code>AGENT_AUTH_FAILED</code>).
+                  são falhas de autenticação de agente.
                 </span>
                 <div className="nib-actions">
                   <MiniBtn
@@ -3256,7 +3564,7 @@ export function MonitoringAuditView({
                   <tbody>
                     {filteredAuditLogs.map((log) => {
                       const cls = classifyAuditAction(log.action_type);
-                      const friendlyLabel = ACTION_LABELS[log.action_type];
+                      const friendlyLabel = formatActionLabel(log.action_type);
                       const detailsObj = parseDetailsObj(log.details_json);
                       const lanIp = resolveAuditMachineLanIp(log, machineIpMap);
                       const wanIp = formatAuditIp(log.ip_address);
@@ -3267,13 +3575,8 @@ export function MonitoringAuditView({
                           <td className="mono">{formatDateTime(log.created_at)}</td>
                           <td>
                             <Pill $bg={cls.bg} $color={cls.color}>
-                              <span>{friendlyLabel || log.action_type}</span>
+                              <span>{friendlyLabel}</span>
                             </Pill>
-                            {friendlyLabel && (
-                              <div className="sub mono" style={{ fontSize: '0.66rem' }}>
-                                {log.action_type}
-                              </div>
-                            )}
                           </td>
                           <td>
                             <div style={{ fontWeight: 600 }}>
@@ -3354,7 +3657,7 @@ export function MonitoringAuditView({
                               color: '#5B655F',
                             }}
                           >
-                            <div>{fixTextEncoding(summarizeAuditDetails(log.details_json, log.action_type))}</div>
+                            <div>{fixTextEncoding(summarizeAuditDetails(log.details_json, log.action_type, locationLookup))}</div>
                             {isAdmin &&
                               (log.action_type === 'REMOTE_SESSION_STARTED' ||
                                 log.action_type === 'REMOTE_SESSION_ENDED') &&

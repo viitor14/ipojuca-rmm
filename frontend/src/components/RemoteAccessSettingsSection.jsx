@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding } from '../styles/theme';
 import { rmmApi } from '../services/api';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { RemoteRecordingPlayerModal } from './RemoteRecordingPlayerModal';
 import {
   IconTv,
@@ -739,8 +740,9 @@ export function RemoteAccessSettingsSection({
                 <MiniBtn
                   type="button"
                   style={{ background: '#232c27', color: '#e6efe9', borderColor: '#37473e' }}
-                  onClick={() => {
-                    navigator.clipboard?.writeText(vpsCmd).catch(() => {});
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(vpsCmd);
+                    if (!ok) return;
                     setCopiedCmd(true);
                     setTimeout(() => setCopiedCmd(false), 1600);
                   }}

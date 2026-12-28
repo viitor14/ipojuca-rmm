@@ -6873,3 +6873,247 @@ test('59. Ciclo #106: Previsão de toner, troca prematura, custo/franquia em R$ 
   assert.equal(execRes.data.printing.total_snmp_mono_pages, 120);
   assert.equal(execRes.data.printing.total_snmp_color_pages, 30);
 });
+
+test('60. Hotfix Ciclo #106.1: createUnit invalida cache units_map antes dos setores e findUnitById faz fallback em miss (MySQL)', async () => {
+  repository.resetMemoryStore();
+  const prevMode = repository.mode;
+  const prevPool = repository.pool;
+
+  const fakeUnits = [{ id: 1, code: 'UNI-1', name: 'Unidade Antiga', unit_type: 'USF', neighborhood: 'Centro', address: 'Ipojuca', is_active: 1 }];
+  const fakeSectors = [];
+  let nextUnitId = 2;
+  let nextSectorId = 10;
+
+  const fakePool = {
+    async query(sql) {
+      if (/FROM health_units/i.test(sql)) {
+        return [fakeUnits.filter((u) => u.is_active === 1)];
+      }
+      if (/FROM sectors/i.test(sql)) {
+        return [fakeSectors.slice()];
+      }
+      return [[]];
+    },
+    async execute(sql, params = []) {
+      if (/INSERT INTO health_units/i.test(sql)) {
+        const row = {
+          id: nextUnitId++,
+          code: params[0],
+          name: params[1],
+          unit_type: params[2],
+          neighborhood: params[3],
+          address: params[4],
+          is_active: 1,
+        };
+        fakeUnits.push(row);
+        return [{ insertId: row.id }];
+      }
+      if (/SELECT \* FROM health_units WHERE id = \?/i.test(sql)) {
+        const found = fakeUnits.find((u) => u.id === Number(params[0]) && u.is_active === 1);
+        return [found ? [found] : []];
+      }
+      if (/SELECT \* FROM sectors WHERE unit_id = \?/i.test(sql)) {
+        return [fakeSectors.filter((s) => s.unit_id === Number(params[0]))];
+      }
+      if (/INSERT INTO sectors/i.test(sql)) {
+        const row = {
+          id: nextSectorId++,
+          unit_id: Number(params[0]),
+          code: params[1],
+          name: params[2],
+          room_theme: params[3],
+          floor_level: params[4] ?? 1,
+          bounds_x: params[5] ?? 0,
+          bounds_z: params[6] ?? 0,
+          width_3d: params[7] ?? 9,
+          depth_3d: params[8] ?? 5,
+        };
+        fakeSectors.push(row);
+        return [{ insertId: row.id }];
+      }
+      if (/SELECT \* FROM sectors WHERE id = \?/i.test(sql)) {
+        const found = fakeSectors.find((s) => s.id === Number(params[0]));
+        return [found ? [found] : []];
+      }
+      return [[]];
+    },
+  };
+
+  try {
+    repository.mode = 'mysql';
+    repository.pool = fakePool;
+
+    // 1. Aquece o cache units_map contendo apenas a unidade 1
+    const u1 = await repository.findUnitById(1);
+    assert.ok(u1);
+    assert.equal(u1.id, 1);
+
+    // 2. Cria nova unidade com o cache quente — não pode dar 404 nem deixar sem setores!
+    const created = await repository.createUnit({
+      name: 'USF Nova Teste 106',
+      code: 'USF-T106',
+      unitType: 'USF',
+      createDefaultSectors: true,
+    });
+    assert.ok(created);
+    assert.equal(created.id, 2);
+    assert.ok(fakeSectors.filter((s) => s.unit_id === 2).length >= 4, 'Deve criar os 4 setores padrão da planta');
+
+    // 3. Simula unidade 3 inserida externamente enquanto cache units_map ainda contém só 1 e 2
+    fakeUnits.push({ id: 3, code: 'UNI-3', name: 'Unidade Externa', unit_type: 'USF', neighborhood: 'Centro', address: 'Ipojuca', is_active: 1 });
+    const u3 = await repository.findUnitById(3);
+    assert.ok(u3, 'findUnitById deve fazer fallback pontual no MySQL em cache-miss');
+    assert.equal(u3.id, 3);
+  } finally {
+    repository.mode = prevMode;
+    repository.pool = prevPool;
+    repository.resetMemoryStore();
+  }
+
+  // 4. Valida que POST /api/machines/:id/location grava origem -> destino em MACHINE_RELOCATED
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const hbMove = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c106-move',
+      agent_token: 'tok-c106-move',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-MOVE-106', ip_address: '10.200.33.150', serial_number: 'SN-MOVE-106' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 20, disk_usage_pct: 30, temperature_c: 35 },
+    },
+  });
+  assert.equal(hbMove.status, 200);
+  const mId = hbMove.data.machine_id || repository.machines.find((m) => m.hostname === 'PC-MOVE-106')?.id;
+  const srcSector = repository.sectors.find((s) => Number(s.id) === 1);
+  const dstSector = repository.sectors.find((s) => Number(s.unit_id) === 1 && Number(s.id) !== 1);
+  assert.ok(mId && srcSector && dstSector);
+
+  const moveRes = await requestJson('POST', `/api/machines/${mId}/location`, {
+    headers: adminHdr,
+    body: { unit_id: 1, sector_id: dstSector.id },
+  });
+  assert.equal(moveRes.status, 200);
+  const relocLog = repository.auditLogs.find(
+    (l) => l.action_type === 'MACHINE_RELOCATED' && Number(l.machine_id) === Number(mId)
+  );
+  assert.ok(relocLog);
+  const detailsObj =
+    typeof relocLog.details_json === 'string'
+      ? JSON.parse(relocLog.details_json)
+      : relocLog.details_json;
+  assert.equal(detailsObj.from_sector_name, srcSector.name);
+  assert.equal(detailsObj.sector_name, dstSector.name);
+  assert.ok(detailsObj.from_unit_name && detailsObj.unit_name);
+});
+
+test('61. Ciclo #106.3: Bloqueia falsa atribuição por nome genérico "iR1643i II" ou IP/MAC divergente', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c106-3',
+      agent_token: 'tok-c106-3',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-C106-3', ip_address: '10.200.33.210', serial_number: 'SN-C106-3' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 20, disk_usage_pct: 30, temperature_c: 35 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c106-3', 'X-Agent-Token': 'tok-c106-3' };
+
+  const mkPrinter = async (name, ip, mac) => {
+    const res = await requestJson('POST', '/api/network/devices', {
+      headers: adminHdr,
+      body: {
+        unit_id: 1,
+        sector_id: 1,
+        name,
+        device_type: 'PRINTER',
+        ip_address: ip,
+        mac_address: mac,
+        model: 'Canon iR1643i II',
+      },
+    });
+    assert.equal(res.status, 201);
+    return res.data.device.id;
+  };
+
+  const idGabinete = await mkPrinter('iR1643i II', '10.200.33.185', 'DC:C2:C9:5D:5A:2E');
+  await mkPrinter('iR1643i II ADM', '10.200.33.244', 'DC:C2:C9:5C:0B:08');
+  await mkPrinter('iR1643i II FIN', '10.200.33.194', 'DC:C2:C9:5C:0B:09');
+
+  // 1. Jobs ambíguos/divergentes NÃO podem cair na iR1643i II (10.200.33.185)
+  const badRes = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: null,
+          printer_hostname: null,
+          printer_mac: null,
+          printer_name: 'iR1643i II',
+          user_name: 'usuario.errado1',
+          event_record_id: 106301,
+          pages: 7,
+          status: 'COMPLETED',
+        },
+        {
+          printer_ip: '10.200.33.99',
+          printer_hostname: null,
+          printer_mac: null,
+          printer_name: 'iR1643i II',
+          user_name: 'usuario.errado2',
+          event_record_id: 106302,
+          pages: 5,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(badRes.status, 200);
+
+  const auditBefore = await requestJson('GET', `/api/network/devices/${idGabinete}/print-audit?days=1`, {
+    headers: adminHdr,
+  });
+  assert.equal(auditBefore.status, 200);
+  assert.equal(auditBefore.data.print_audit.by_user.length, 0);
+  assert.equal(auditBefore.data.print_audit.totals.pages_period, 0);
+
+  // 2. Job com IP real 10.200.33.185 DEVE aparecer corretamente
+  const okRes = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: '10.200.33.185',
+          printer_hostname: null,
+          printer_mac: 'DC:C2:C9:5D:5A:2E',
+          printer_name: 'iR1643i II',
+          user_name: 'secretario.ok',
+          event_record_id: 106303,
+          pages: 4,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(okRes.status, 200);
+
+  const auditAfter = await requestJson('GET', `/api/network/devices/${idGabinete}/print-audit?days=1`, {
+    headers: adminHdr,
+  });
+  assert.equal(auditAfter.status, 200);
+  assert.equal(auditAfter.data.print_audit.by_user.length, 1);
+  assert.equal(auditAfter.data.print_audit.by_user[0].user_name, 'secretario.ok');
+  assert.equal(auditAfter.data.print_audit.totals.pages_period, 4);
+});

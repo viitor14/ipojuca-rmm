@@ -9,6 +9,7 @@ import {
 } from '../utils/machineState';
 import { buildPrintingReportPdfHtml } from '../utils/printingReportPdf';
 import { comparePtBr, sortByLabel } from '../utils/sortOptions';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { rmmApi } from '../services/api';
 import { NetworkDevicesView } from './NetworkDevicesView';
 import { FleetChartsPanel } from './FleetChartsPanel';
@@ -2369,9 +2370,10 @@ export function InventoryView({
       ? units.find((u) => Number(u.id) === Number(unitFilter))
       : null;
 
-  function handleCopy(key, value) {
+  async function handleCopy(key, value) {
     if (!value) return;
-    navigator.clipboard?.writeText(String(value)).catch(() => {});
+    const ok = await copyTextToClipboard(value);
+    if (!ok) return;
     setCopiedKey(key);
     setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1400);
   }

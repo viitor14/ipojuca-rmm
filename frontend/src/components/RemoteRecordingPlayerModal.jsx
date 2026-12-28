@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { rmmApi } from '../services/api';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { fixTextEncoding } from '../styles/theme';
 import {
   IconPlay,
@@ -1235,8 +1236,9 @@ export function RemoteRecordingPlayerModal({ token, sessionUuid, onClose }) {
                       alignItems: 'center',
                     }}
                     title="Copiar hash SHA-256 completo"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(recording.sha256_hash).catch(() => {});
+                    onClick={async () => {
+                      const ok = await copyTextToClipboard(recording.sha256_hash);
+                      if (!ok) return;
                       setCopiedHash(true);
                       setTimeout(() => setCopiedHash(false), 1600);
                     }}

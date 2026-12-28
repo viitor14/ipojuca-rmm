@@ -3,6 +3,7 @@ import styled, { keyframes } from "styled-components";
 import { RISK_LABELS, fixTextEncoding, isAgentOutdated, theme } from "../styles/theme";
 import { CHASSIS_OPTIONS, formatChassisLabel, resolveMachineChassis, resolveNominalRamGb } from "../utils/machineState";
 import { sortByLabel } from "../utils/sortOptions";
+import { copyTextToClipboard } from "../utils/clipboard";
 import { rmmApi } from "../services/api";
 import {
   IconCrosshair,
@@ -2942,12 +2943,11 @@ export function DiagnosticDrawer({
     }
   }, [latestTask?.task_id, latestTask?.status, latestTask?.output_summary]);
 
-  function handleCopyValue(key, rawValue) {
+  async function handleCopyValue(key, rawValue) {
     const text = String(rawValue || "").trim();
     if (!text) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
+    const ok = await copyTextToClipboard(text);
+    if (!ok) return;
     setCopiedKey(key);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1800);
@@ -5491,11 +5491,12 @@ export function DiagnosticDrawer({
                       <ModalBtn
                         type="button"
                         $copied={remoteModal.copiedPass}
-                        onClick={() => {
+                        onClick={async () => {
                           if (remoteModal.connection?.session_password) {
-                            navigator.clipboard
-                              ?.writeText(remoteModal.connection.session_password)
-                              .catch(() => {});
+                            const ok = await copyTextToClipboard(
+                              remoteModal.connection.session_password
+                            );
+                            if (!ok) return;
                             setRemoteModal((p) => ({ ...p, copiedPass: true }));
                             setTimeout(
                               () => setRemoteModal((p) => ({ ...p, copiedPass: false })),

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import styled, { keyframes } from 'styled-components';
 import { rmmApi } from '../services/api';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
   IconClose,
   IconRefresh,
@@ -1040,10 +1041,11 @@ export function NetworkDeviceDrawer({
     ? { label: 'Em manutenção', bg: 'rgba(100, 116, 139, 0.14)', fg: '#334155', dot: '#64748B' }
     : DEVICE_STATUS_META[device?.health_status] || DEVICE_STATUS_META.UNKNOWN;
 
-  const handleCopyIp = () => {
+  const handleCopyIp = async () => {
     const addr = device?.ip_address || device?.hostname;
     if (!addr) return;
-    navigator.clipboard?.writeText(addr).catch(() => {});
+    const ok = await copyTextToClipboard(addr);
+    if (!ok) return;
     setCopiedIp(true);
     setTimeout(() => setCopiedIp(false), 1800);
   };
@@ -1913,7 +1915,7 @@ export function NetworkDeviceDrawer({
                           key={s.id || idx}
                           className="bar"
                           style={{ height: `${hPct}%`, background: color }}
-                          title={`${s.health_status} · ${s.latency_ms !== null ? `${s.latency_ms}ms` : 'sem resposta'}`}
+                          title={`${DEVICE_STATUS_META[s.health_status]?.label || 'Desconhecido'} · ${s.latency_ms !== null ? `${s.latency_ms}ms` : 'sem resposta'}`}
                         />
                       );
                     })}
@@ -1934,7 +1936,24 @@ export function NetworkDeviceDrawer({
                       <div>
                         <div className="a-msg">{a.message}</div>
                         <div className="a-meta">
-                          {a.status} · {a.alert_type}
+                          {({
+                            OPEN: 'Aberto',
+                            RESOLVED: 'Resolvido',
+                            ACKNOWLEDGED: 'Reconhecido',
+                          }[a.status] || a.status)}{' '}
+                          ·{' '}
+                          {({
+                            OFFLINE: 'Equipamento offline',
+                            PRINTER_ERROR: 'Erro físico na impressora',
+                            TONER_LOW: 'Toner baixo',
+                            TONER_CRITICAL: 'Toner crítico',
+                            TONER_PREMATURE_SWAP: 'Troca prematura de toner',
+                            UPS_ON_BATTERY: 'Nobreak em bateria',
+                            UPS_BATTERY_LOW: 'Bateria baixa no nobreak',
+                            PORTS_DOWN: 'Portas desconectadas',
+                            HIGH_LATENCY: 'Latência elevada',
+                            PACKET_LOSS: 'Perda de pacotes',
+                          }[a.alert_type] || String(a.alert_type || 'Alerta').replace(/_/g, ' ').toLowerCase())}
                           {a.acknowledged_by ? ` · Reconhecido por ${a.acknowledged_by}` : ''}
                         </div>
                       </div>

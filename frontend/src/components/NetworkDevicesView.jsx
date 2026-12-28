@@ -526,6 +526,107 @@ function SortArrows({ active, dir }) {
   );
 }
 
+const discSpin = keyframes`
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+`;
+
+const discSweep = keyframes`
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+`;
+
+const discShimmer = keyframes`
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+`;
+
+const ScanRing = styled.span`
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 2px solid ${({ $dark }) => ($dark ? 'rgba(45, 106, 79, 0.22)' : 'rgba(255, 255, 255, 0.35)')};
+  border-top-color: ${({ $dark }) => ($dark ? '#2D6A4F' : '#FFFFFF')};
+  display: inline-block;
+  flex-shrink: 0;
+  animation: ${discSpin} 0.72s linear infinite;
+`;
+
+const DiscoveryScanCard = styled.div`
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid rgba(45, 106, 79, 0.25);
+  background: #F4F5F2;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .scan-track {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: rgba(45, 106, 79, 0.14);
+    overflow: hidden;
+  }
+
+  .scan-bar {
+    width: 38%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, #2D6A4F, transparent);
+    animation: ${discSweep} 1.35s ease-in-out infinite;
+  }
+
+  .scan-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .scan-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #1B4332;
+  }
+
+  .scan-time {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #2D6A4F;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .scan-sub {
+    font-size: 0.72rem;
+    color: #475569;
+    line-height: 1.35;
+  }
+
+  .scan-skeletons {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .skel-row {
+    height: 30px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #E7ECE9 25%, #F0F3F1 50%, #E7ECE9 75%);
+    background-size: 200% 100%;
+    animation: ${discShimmer} 1.4s linear infinite;
+  }
+`;
+
 function parseIpv4Number(ip) {
   const clean = String(ip || '').trim();
   const match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -608,6 +709,8 @@ export function NetworkDevicesView({
   const [discSubnet, setDiscSubnet] = useState('');
   const [discLoading, setDiscLoading] = useState(false);
   const [discRunning, setDiscRunning] = useState(false);
+  const [discElapsedSec, setDiscElapsedSec] = useState(0);
+  const [discActiveProbe, setDiscActiveProbe] = useState(null);
   const [discList, setDiscList] = useState([]);
   const [discProbe, setDiscProbe] = useState(null);
   const [discMsg, setDiscMsg] = useState(null);
@@ -651,12 +754,46 @@ export function NetworkDevicesView({
     if (Number(latestDiscoveryEvent.unit_id) === Number(discUnitId)) {
       setDiscList(latestDiscoveryEvent.discovered || []);
       setDiscRunning(false);
+      setDiscElapsedSec(0);
+      setDiscActiveProbe(null);
       setDiscMsg({
         err: false,
         text: `Varredura concluída pela sonda ${latestDiscoveryEvent.probe_hostname}: ${(latestDiscoveryEvent.discovered || []).length} ativo(s) encontrado(s).`,
       });
     }
   }, [latestDiscoveryEvent, discoveryOpen, discUnitId]);
+
+  useEffect(() => {
+    if (!discRunning || !discoveryOpen) {
+      setDiscElapsedSec(0);
+      return undefined;
+    }
+    const startMs = Date.now();
+    const tick = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startMs) / 1000);
+      setDiscElapsedSec(elapsed);
+      // Fallback silencioso caso o evento em tempo real se perca
+      if ((elapsed === 25 || elapsed === 45) && discUnitId) {
+        rmmApi
+          .getDiscoveredNetworkDevices(token, discUnitId)
+          .then((res) => {
+            if (Array.isArray(res?.discovered)) {
+              setDiscList(res.discovered);
+            }
+          })
+          .catch(() => {});
+      }
+      if (elapsed >= 60) {
+        setDiscRunning(false);
+        setDiscActiveProbe(null);
+        setDiscMsg({
+          err: true,
+          text: 'A varredura está demorando mais que o esperado. Verifique se a sonda está online ou tente novamente.',
+        });
+      }
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [discRunning, discoveryOpen, discUnitId, token]);
 
   const sortedUnits = useMemo(() => sortByLabel(units, (u) => u.name), [units]);
 
@@ -985,6 +1122,8 @@ export function NetworkDevicesView({
     setDiscSubnet('');
     setDiscMsg(null);
     setDiscRunning(false);
+    setDiscElapsedSec(0);
+    setDiscActiveProbe(null);
     setDiscoveryOpen(true);
     if (uid) loadDiscoveredForUnit(uid);
   };
@@ -992,18 +1131,23 @@ export function NetworkDevicesView({
   const handleRunDiscovery = async () => {
     if (!discUnitId) return;
     setDiscRunning(true);
+    setDiscElapsedSec(0);
+    setDiscActiveProbe(null);
     setDiscMsg(null);
     try {
       const res = await rmmApi.triggerUnitNetworkDiscovery(token, discUnitId, {
         subnet_cidr: discSubnet.trim() || null,
         probe_machine_id: discProbeMachineId !== 'AUTO' ? Number(discProbeMachineId) : null,
       });
+      setDiscActiveProbe(res.probe_machine || discProbe?.elected_machine || null);
       setDiscMsg({
         err: false,
         text: `Descoberta enviada para a sonda ${res.probe_machine?.hostname || ''} (${res.probe_machine?.ip_address || 'LAN'}). Aguardando retorno da LAN (cerca de 10–20s)...`,
       });
     } catch (err) {
       setDiscRunning(false);
+      setDiscElapsedSec(0);
+      setDiscActiveProbe(null);
       setDiscMsg({ err: true, text: err.message });
     }
   };
@@ -2208,11 +2352,20 @@ export function NetworkDevicesView({
                 </InlineBanner>
               )}
 
-              {discMsg && <InlineBanner $err={discMsg.err}>{discMsg.text}</InlineBanner>}
+              {!discRunning && discMsg && <InlineBanner $err={discMsg.err}>{discMsg.text}</InlineBanner>}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.76rem', color: '#64748B' }}>
-                  {discLoading ? 'Carregando resultados...' : `${discList.length} equipamento(s) descoberto(s)`}
+                <span style={{ fontSize: '0.76rem', color: '#64748B', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {discLoading && !discRunning ? (
+                    <>
+                      <ScanRing $dark aria-hidden="true" />
+                      Carregando últimos equipamentos descobertos…
+                    </>
+                  ) : discRunning ? (
+                    `Varrendo a rede local… (${discElapsedSec}s)`
+                  ) : (
+                    `${discList.length} equipamento(s) descoberto(s)`
+                  )}
                 </span>
                 <ActionBtn
                   type="button"
@@ -2220,12 +2373,55 @@ export function NetworkDevicesView({
                   disabled={discRunning || !discProbe?.elected_machine}
                   onClick={handleRunDiscovery}
                 >
-                  <IconWifi size={14} /> {discRunning ? 'Varrendo LAN...' : 'Iniciar varredura'}
+                  {discRunning ? (
+                    <>
+                      <ScanRing aria-hidden="true" />
+                      <span>Varrendo LAN… {discElapsedSec}s</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconWifi size={14} /> Iniciar varredura
+                    </>
+                  )}
                 </ActionBtn>
               </div>
 
+              {discRunning && (
+                <DiscoveryScanCard role="status" aria-live="polite">
+                  <div className="scan-track" aria-hidden="true">
+                    <div className="scan-bar" />
+                  </div>
+                  <div className="scan-top">
+                    <span className="scan-title">
+                      <ScanRing $dark aria-hidden="true" />
+                      {discElapsedSec < 4
+                        ? 'Acionando sonda na rede local…'
+                        : discElapsedSec < 13
+                        ? 'Varrendo endereços IP, portas e SNMP…'
+                        : 'Consolidando modelos, fabricantes e endereços MAC…'}
+                    </span>
+                    <span className="scan-time">{discElapsedSec}s</span>
+                  </div>
+                  <div className="scan-sub">
+                    Sonda: <strong>{discActiveProbe?.hostname || discProbe?.elected_machine?.hostname || 'automática'}</strong>
+                    {discActiveProbe?.ip_address || discProbe?.elected_machine?.ip_address
+                      ? ` (${discActiveProbe?.ip_address || discProbe?.elected_machine?.ip_address})`
+                      : ''}
+                    {discSubnet.trim() ? ` · Sub-rede ${discSubnet.trim()}` : ''}
+                    . Costuma levar entre 10 e 25 segundos.
+                  </div>
+                  {discList.length === 0 && (
+                    <div className="scan-skeletons" aria-hidden="true">
+                      <div className="skel-row" />
+                      <div className="skel-row" />
+                      <div className="skel-row" />
+                    </div>
+                  )}
+                </DiscoveryScanCard>
+              )}
+
               {discList.length > 0 && (
-                <TableCard>
+                <TableCard style={{ opacity: discRunning ? 0.52 : 1, transition: 'opacity 180ms ease' }}>
                   <StyledTable>
                     <thead>
                       <tr>

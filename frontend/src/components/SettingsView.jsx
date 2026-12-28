@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
 import { rmmApi } from '../services/api';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { EndpointPoliciesSection } from './EndpointPoliciesSection';
 import { RemoteAccessSettingsSection } from './RemoteAccessSettingsSection';
 import { EnergySettingsSection } from './EnergySettingsSection';
@@ -1484,8 +1485,9 @@ export function SettingsView({
                         {agentInfo?.sha256 && (
                           <MiniBtn
                             type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(agentInfo.sha256).catch(() => {});
+                            onClick={async () => {
+                              const ok = await copyTextToClipboard(agentInfo.sha256);
+                              if (!ok) return;
                               setCopiedSha(true);
                               setTimeout(() => setCopiedSha(false), 1400);
                             }}
