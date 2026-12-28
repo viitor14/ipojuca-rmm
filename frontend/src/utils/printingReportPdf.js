@@ -48,7 +48,7 @@ export function buildPrintingReportPdfHtml(report) {
       const refVal = totalSnmpPages > 0 ? snmpPages : pages;
       const pct = refTotal > 0 ? ((refVal / refTotal) * 100).toFixed(1) : '0.0';
       return `<tr>
-        <td><strong>${escHtml(fixTextEncoding(u.name || '—'))}</strong></td>
+        <td><strong>${escHtml(fixTextEncoding(u.unit_name || u.name || '—'))}</strong></td>
         <td>${escHtml(fixTextEncoding(u.neighborhood || 'Ipojuca'))}</td>
         <td class="num">${Number(u.total_network_devices || 0)}</td>
         <td class="num">${pct}%</td>
@@ -62,7 +62,7 @@ export function buildPrintingReportPdfHtml(report) {
     .map(
       (p) => `<tr>
         <td><strong>${escHtml(fixTextEncoding(p.name || '—'))}</strong></td>
-        <td>${escHtml(fixTextEncoding(p.unit_name || '—'))}</td>
+        <td>${escHtml(fixTextEncoding(p.unit_name || '—'))}${p.sector_name ? `<div style="font-size:8.5px;color:#5C6B61;">${escHtml(fixTextEncoding(p.sector_name))}</div>` : ''}</td>
         <td>${escHtml(p.address || '—')}</td>
         <td class="num">${
           p.min_toner_pct !== null && p.min_toner_pct !== undefined
@@ -157,7 +157,7 @@ export function buildPrintingReportPdfHtml(report) {
   <section class="block">
     <h2>2. Quantidade de Impressões por Impressora (${(printing.by_printer || []).length})</h2>
     <table>
-      <thead><tr><th>Impressora</th><th>Unidade</th><th>Endereço</th><th class="num">Toner Mín.</th><th class="num">Trab.</th><th class="num">Agentes</th><th class="num">Período (SNMP)</th><th class="num">Contador Vida</th></tr></thead>
+      <thead><tr><th>Impressora</th><th>Unidade / Setor</th><th>Endereço</th><th class="num">Toner Mín.</th><th class="num">Trab.</th><th class="num">Agentes</th><th class="num">Período (SNMP)</th><th class="num">Contador Vida</th></tr></thead>
       <tbody>${printerRows || '<tr><td colspan="8">Nenhuma impressão por impressora auditada no período.</td></tr>'}</tbody>
     </table>
   </section>

@@ -624,24 +624,26 @@ export const rmmApi = {
     return request(`/api/energy/network-devices/${deviceId}/calibration`, { method: 'PUT', token, body: payload });
   },
   // Ciclo #74 — Relatórios Executivos & Prestação de Contas
-  getExecutiveReport(token, { preset = '30D', startDate = null, endDate = null, unitId = null, neighborhood = null } = {}) {
+  getExecutiveReport(token, { preset = '30D', startDate = null, endDate = null, unitId = null, sectorId = null, neighborhood = null } = {}) {
     const qs = new URLSearchParams();
     if (preset) qs.set('preset', preset);
     if (startDate) qs.set('start_date', startDate);
     if (endDate) qs.set('end_date', endDate);
     if (unitId && unitId !== 'ALL') qs.set('unit_id', String(unitId));
+    if (sectorId && sectorId !== 'ALL') qs.set('sector_id', String(sectorId));
     if (neighborhood && neighborhood !== 'ALL') qs.set('neighborhood', String(neighborhood));
     return request(`/api/reports/executive?${qs.toString()}`, { token });
   },
   async downloadExecutiveReportXlsx(
     token,
-    { preset = '30D', startDate = null, endDate = null, unitId = null, neighborhood = null, sections = ['SLA', 'ENERGY', 'PRINTING', 'INVENTORY'] } = {}
+    { preset = '30D', startDate = null, endDate = null, unitId = null, sectorId = null, neighborhood = null, sections = ['SLA', 'ENERGY', 'PRINTING', 'INVENTORY'] } = {}
   ) {
     const qs = new URLSearchParams();
     if (preset) qs.set('preset', preset);
     if (startDate) qs.set('start_date', startDate);
     if (endDate) qs.set('end_date', endDate);
     if (unitId && unitId !== 'ALL') qs.set('unit_id', String(unitId));
+    if (sectorId && sectorId !== 'ALL') qs.set('sector_id', String(sectorId));
     if (neighborhood && neighborhood !== 'ALL') qs.set('neighborhood', String(neighborhood));
     if (Array.isArray(sections) && sections.length > 0) qs.set('sections', sections.join(','));
 

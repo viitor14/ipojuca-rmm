@@ -191,10 +191,11 @@ function buildExecutiveReportWorkbook(report, selectedSections = null) {
       name: 'Impressoes por Impressora',
       title: 'SEÇÃO 3A — AUDITORIA DE IMPRESSÕES POR IMPRESSORA (LGPD: SEM TÍTULOS DE DOCUMENTOS)',
       subtitle: `Total no período: ${report.printing.total_pages} páginas em ${report.printing.total_jobs} trabalho(s) · Erros: ${report.printing.total_errors}`,
-      headers: ['Impressora', 'Unidade', 'IP / Hostname', 'Modelo', 'Menor Toner (%)', 'Contador Vitalício', 'Trabalhos', 'Páginas no Período', 'Erros'],
+      headers: ['Impressora', 'Unidade', 'Setor', 'IP / Hostname', 'Modelo', 'Menor Toner (%)', 'Contador Vitalício', 'Trabalhos', 'Páginas no Período', 'Erros'],
       rows: (report.printing.by_printer || []).map((p) => [
         p.name,
         p.unit_name,
+        p.sector_name || '—',
         p.address,
         p.model || '—',
         p.min_toner_pct !== null && p.min_toner_pct !== undefined ? p.min_toner_pct : '—',

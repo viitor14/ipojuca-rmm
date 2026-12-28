@@ -1756,6 +1756,7 @@ export function InventoryView({
     startDate: '',
     endDate: '',
     unitId: 'ALL',
+    sectorId: 'ALL',
     busy: false,
     error: '',
   });
@@ -2187,6 +2188,29 @@ export function InventoryView({
           })();
     return sortByLabel(rawSectors, (s) => `${s.name || ''} ${s.unitName || ''}`);
   }, [unitsInSelectedNeighborhood, unitFilter]);
+
+  const sectorsForPrintModal = useMemo(() => {
+    const baseUnits =
+      neighborhoodFilter !== 'ALL' ? unitsInSelectedNeighborhood : sortedUnits;
+    const rawSectors =
+      printReportModal.unitId === 'ALL'
+        ? baseUnits.flatMap((u) =>
+            (u.sectors || []).map((s) => ({
+              ...s,
+              unitName: fixTextEncoding(u.name),
+            }))
+          )
+        : (() => {
+            const u = baseUnits.find(
+              (item) => Number(item.id) === Number(printReportModal.unitId)
+            );
+            return (u?.sectors || []).map((s) => ({
+              ...s,
+              unitName: fixTextEncoding(u.name),
+            }));
+          })();
+    return sortByLabel(rawSectors, (s) => `${s.name || ''} ${s.unitName || ''}`);
+  }, [neighborhoodFilter, unitsInSelectedNeighborhood, sortedUnits, printReportModal.unitId]);
 
   const { availableRamOptions, hasUnknownRam } = useMemo(() => {
     const pool = statusFilter === 'REVOKED' ? revokedMachines : activeMachines;
@@ -2627,6 +2651,7 @@ export function InventoryView({
       startDate: start.toISOString().slice(0, 10),
       endDate: end.toISOString().slice(0, 10),
       unitId: unitFilter !== 'ALL' ? String(unitFilter) : 'ALL',
+      sectorId: sectorFilter !== 'ALL' ? String(sectorFilter) : 'ALL',
       busy: false,
       error: '',
     });
@@ -2634,7 +2659,7 @@ export function InventoryView({
 
   async function handleGeneratePrintingPdf() {
     if (!token || printReportModal.busy) return;
-    const { preset, startDate, endDate, unitId } = printReportModal;
+    const { preset, startDate, endDate, unitId, sectorId } = printReportModal;
     if (preset === 'CUSTOM' && (!startDate || !endDate || startDate > endDate)) {
       setPrintReportModal((p) => ({
         ...p,
@@ -2668,6 +2693,7 @@ export function InventoryView({
         startDate: preset === 'CUSTOM' ? startDate : null,
         endDate: preset === 'CUSTOM' ? endDate : null,
         unitId: unitId && unitId !== 'ALL' ? unitId : null,
+        sectorId: sectorId && sectorId !== 'ALL' ? sectorId : null,
         neighborhood: (!unitId || unitId === 'ALL') && neighborhoodFilter !== 'ALL' ? neighborhoodFilter : null,
       });
 
@@ -4851,7 +4877,12 @@ export function InventoryView({
                 id="inv-print-unit"
                 value={printReportModal.unitId}
                 onChange={(e) =>
-                  setPrintReportModal((p) => ({ ...p, unitId: e.target.value, error: '' }))
+                  setPrintReportModal((p) => ({
+                    ...p,
+                    unitId: e.target.value,
+                    sectorId: 'ALL',
+                    error: '',
+                  }))
                 }
               >
                 <option value="ALL">
@@ -4862,6 +4893,29 @@ export function InventoryView({
                 {(neighborhoodFilter !== 'ALL' ? unitsInSelectedNeighborhood : sortedUnits).map((u) => (
                   <option key={u.id} value={String(u.id)}>
                     {fixTextEncoding(u.name)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="m-field">
+              <label htmlFor="inv-print-sector">Setor</label>
+              <select
+                id="inv-print-sector"
+                value={printReportModal.sectorId}
+                onChange={(e) =>
+                  setPrintReportModal((p) => ({ ...p, sectorId: e.target.value, error: '' }))
+                }
+              >
+                <option value="ALL">
+                  {printReportModal.unitId === 'ALL'
+                    ? `Todos os setores (${sectorsForPrintModal.length})`
+                    : `Todos os setores da unidade (${sectorsForPrintModal.length})`}
+                </option>
+                {sectorsForPrintModal.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {printReportModal.unitId === 'ALL'
+                      ? `${fixTextEncoding(s.name)} — ${s.unitName}`
+                      : fixTextEncoding(s.name)}
                   </option>
                 ))}
               </select>

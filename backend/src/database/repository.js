@@ -11028,6 +11028,7 @@ class RmmRepository {
     startDate = null,
     endDate = null,
     unitId = null,
+    sectorId = null,
     neighborhood = null,
     generatedBy = 'Pulso RMM',
   } = {}) {
@@ -11035,6 +11036,8 @@ class RmmRepository {
     const startMs = period.start_date.getTime();
     const endMs = period.end_date.getTime();
     const filterUnitId = unitId && unitId !== 'ALL' ? Number(unitId) : null;
+    const filterSectorId =
+      sectorId && sectorId !== 'ALL' && Number(sectorId) > 0 ? Number(sectorId) : null;
     const filterNeighborhood =
       neighborhood && neighborhood !== 'ALL' ? String(neighborhood).trim().toLowerCase() : null;
 
@@ -11052,8 +11055,26 @@ class RmmRepository {
       this.listPowerShutdownEvents({ limit: 200, unitId: filterUnitId, sinceDate: period.start_date }),
     ]);
 
+    let selectedSector = null;
+    if (filterSectorId) {
+      for (const u of units) {
+        const hit = (u.sectors || []).find((s) => Number(s.id) === filterSectorId);
+        if (hit) {
+          selectedSector = { ...hit, unit_id: Number(u.id), unit_name: u.name };
+          break;
+        }
+      }
+    }
+    const effectiveUnitId = filterUnitId || (selectedSector ? Number(selectedSector.unit_id) : null);
+
     const filteredUnits = units.filter((u) => {
-      if (filterUnitId && Number(u.id) !== filterUnitId) return false;
+      if (filterSectorId) {
+        if (!selectedSector) return false;
+        if (filterUnitId && Number(selectedSector.unit_id) !== filterUnitId) return false;
+        if (Number(u.id) !== Number(selectedSector.unit_id)) return false;
+      } else if (effectiveUnitId && Number(u.id) !== effectiveUnitId) {
+        return false;
+      }
       if (filterNeighborhood && String(u.neighborhood || 'Ipojuca').trim().toLowerCase() !== filterNeighborhood) {
         return false;
       }
@@ -11062,11 +11083,25 @@ class RmmRepository {
     const allowedUnitIds = new Set(filteredUnits.map((u) => Number(u.id)));
     const unitLookup = new Map(filteredUnits.map((u) => [Number(u.id), u]));
 
-    const machines = allMachines.filter(
+    const allUnitMachines = allMachines.filter(
       (m) => Number(m.is_revoked || 0) !== 1 && allowedUnitIds.has(Number(m.unit_id))
     );
+    const machineSectorById = new Map(
+      allUnitMachines.map((m) => [Number(m.id), m.sector_id ? Number(m.sector_id) : null])
+    );
+    const machines = allUnitMachines.filter(
+      (m) => !filterSectorId || Number(m.sector_id) === filterSectorId
+    );
     const allNetDevices = Array.isArray(netRes) ? netRes : netRes?.devices || [];
-    const netDevices = allNetDevices.filter((d) => allowedUnitIds.has(Number(d.unit_id)));
+    const allUnitPrinters = allNetDevices.filter(
+      (d) => allowedUnitIds.has(Number(d.unit_id)) && String(d.device_type).toUpperCase() === 'PRINTER'
+    );
+    const allUnitPrinterById = new Map(allUnitPrinters.map((p) => [Number(p.id), p]));
+    const netDevices = allNetDevices.filter(
+      (d) => allowedUnitIds.has(Number(d.unit_id)) && (!filterSectorId || Number(d.sector_id) === filterSectorId)
+    );
+    const allowedMachineIds = new Set(machines.map((m) => Number(m.id)));
+    const allowedNetDeviceIds = new Set(netDevices.map((d) => Number(d.id)));
 
     // --- SEÇÃO 1: SLA & DISPONIBILIDADE ---
     const onlineMachines = machines.filter((m) => String(m.health_status).toUpperCase() !== 'OFFLINE').length;
@@ -11087,11 +11122,13 @@ class RmmRepository {
     const filteredMachineAlerts = alerts.filter((a) => {
       const uid = Number(a.unit_id || machineUnitById.get(Number(a.machine_id)) || 0);
       if (!allowedUnitIds.has(uid)) return false;
+      if (filterSectorId && !allowedMachineIds.has(Number(a.machine_id))) return false;
       const ts = new Date(a.triggered_at || a.created_at || 0).getTime();
       return a.status === 'OPEN' || (ts >= startMs && ts <= endMs);
     });
     const filteredNetAlerts = netAlerts.filter((a) => {
       if (!allowedUnitIds.has(Number(a.unit_id))) return false;
+      if (filterSectorId && !allowedNetDeviceIds.has(Number(a.device_id))) return false;
       const ts = new Date(a.triggered_at || a.created_at || 0).getTime();
       return a.status === 'OPEN' || (ts >= startMs && ts <= endMs);
     });
@@ -11125,7 +11162,11 @@ class RmmRepository {
     // --- SEÇÃO 2: CONSUMO DE ENERGIA ---
     const energyUnits = (energyOverview.by_unit || []).filter((u) => allowedUnitIds.has(Number(u.unit_id)));
     const energyUnitMap = new Map(energyUnits.map((u) => [Number(u.unit_id), u]));
-    const energyTopConsumers = (energyOverview.top_consumers || []).filter((c) => allowedUnitIds.has(Number(c.unit_id)));
+    const energyTopConsumers = (energyOverview.top_consumers || []).filter((c) => {
+      if (!allowedUnitIds.has(Number(c.unit_id))) return false;
+      if (!filterSectorId) return true;
+      return allowedMachineIds.has(Number(c.machine_id)) || Number(c.sector_id) === filterSectorId;
+    });
 
     const energyRealKwh = Math.round(energyUnits.reduce((a, u) => a + Number(u.period_kwh || 0), 0) * 100) / 100;
     const energyRealCost = Math.round(energyUnits.reduce((a, u) => a + Number(u.period_cost_brl || 0), 0) * 100) / 100;
@@ -11210,6 +11251,8 @@ class RmmRepository {
         name: p.name,
         unit_id: uid,
         unit_name: p.unit_name || unitLookup.get(uid)?.name || '—',
+        sector_id: p.sector_id ? Number(p.sector_id) : null,
+        sector_name: p.sector_name || null,
         address: p.ip_address || p.hostname || '—',
         model: [p.vendor, p.model].filter(Boolean).join(' ') || '—',
         is_color_printer: Boolean(p.is_color_printer),
@@ -11234,6 +11277,33 @@ class RmmRepository {
 
     for (const j of printJobs) {
       const uid = Number(j.unit_id);
+
+      // Resolve impressora primeiro contra todas as impressoras da unidade para aplicar filtro de setor corretamente
+      let matchedDev = j.device_id ? allUnitPrinterById.get(Number(j.device_id)) : null;
+      if (!matchedDev && j.printer_ip) {
+        matchedDev = allUnitPrinters.find(
+          (p) => Number(p.unit_id) === uid && p.ip_address && p.ip_address === j.printer_ip
+        );
+      }
+      if (!matchedDev && j.printer_hostname) {
+        const hostCandidates = allUnitPrinters.filter(
+          (p) =>
+            Number(p.unit_id) === uid &&
+            (hostnameMatches(p.hostname, j.printer_hostname) || hostnameMatches(p.sys_name, j.printer_hostname))
+        );
+        if (hostCandidates.length === 1) {
+          matchedDev = hostCandidates[0];
+        }
+      }
+
+      if (filterSectorId) {
+        if (matchedDev && matchedDev.sector_id) {
+          if (Number(matchedDev.sector_id) !== filterSectorId) continue;
+        } else if (machineSectorById.get(Number(j.machine_id)) !== filterSectorId) {
+          continue;
+        }
+      }
+
       const isErr = String(j.status || '').toUpperCase() === 'ERROR';
       const pages = isErr ? 0 : Math.max(1, Number(j.pages || 1)) * Math.max(1, Number(j.copies || 1));
 
@@ -11253,22 +11323,6 @@ class RmmRepository {
       printByUnit.set(uid, pu);
 
       // Por impressora
-      let matchedDev = j.device_id ? printerById.get(Number(j.device_id)) : null;
-      if (!matchedDev && j.printer_ip) {
-        matchedDev = printers.find(
-          (p) => Number(p.unit_id) === uid && p.ip_address && p.ip_address === j.printer_ip
-        );
-      }
-      if (!matchedDev && j.printer_hostname) {
-        const hostCandidates = printers.filter(
-          (p) =>
-            Number(p.unit_id) === uid &&
-            (hostnameMatches(p.hostname, j.printer_hostname) || hostnameMatches(p.sys_name, j.printer_hostname))
-        );
-        if (hostCandidates.length === 1) {
-          matchedDev = hostCandidates[0];
-        }
-      }
       const pKey = matchedDev ? `DEV:${matchedDev.id}` : `RAW:${uid}:${j.printer_ip || j.printer_hostname || j.printer_name || 'Impressora'}`;
       let pe = printByPrinter.get(pKey);
       if (!pe) {
@@ -11277,6 +11331,8 @@ class RmmRepository {
           name: matchedDev?.name || j.printer_name || j.printer_hostname || j.printer_ip || 'Impressora',
           unit_id: uid,
           unit_name: unitLookup.get(uid)?.name || `Unidade #${uid}`,
+          sector_id: matchedDev?.sector_id ? Number(matchedDev.sector_id) : (filterSectorId || null),
+          sector_name: matchedDev?.sector_name || (filterSectorId ? selectedSector?.name || null : null),
           address: j.printer_ip || j.printer_hostname || '—',
           model: '—',
           min_toner_pct: null,
@@ -11342,10 +11398,14 @@ class RmmRepository {
     const supportByUnit = new Map();
 
     if (this.mode === 'mysql') {
+      const sectorClause = filterSectorId ? ' AND m.sector_id = ?' : '';
+      const rangeParams = filterSectorId
+        ? [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date), filterSectorId]
+        : [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)];
       try {
         const [rs] = await this.pool.execute(
-          `SELECT m.unit_id, COUNT(*) AS cnt FROM remote_sessions r JOIN machines m ON m.id = r.machine_id WHERE r.started_at >= ? AND r.started_at <= ? GROUP BY m.unit_id`,
-          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+          `SELECT m.unit_id, COUNT(*) AS cnt FROM remote_sessions r JOIN machines m ON m.id = r.machine_id WHERE r.started_at >= ? AND r.started_at <= ?${sectorClause} GROUP BY m.unit_id`,
+          rangeParams
         );
         for (const r of rs) {
           if (allowedUnitIds.has(Number(r.unit_id))) {
@@ -11357,8 +11417,8 @@ class RmmRepository {
       } catch {}
       try {
         const [rt] = await this.pool.execute(
-          `SELECT m.unit_id, COUNT(*) AS cnt FROM remote_tasks t JOIN machines m ON m.id = t.machine_id WHERE t.issued_at >= ? AND t.issued_at <= ? GROUP BY m.unit_id`,
-          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+          `SELECT m.unit_id, COUNT(*) AS cnt FROM remote_tasks t JOIN machines m ON m.id = t.machine_id WHERE t.issued_at >= ? AND t.issued_at <= ?${sectorClause} GROUP BY m.unit_id`,
+          rangeParams
         );
         for (const r of rt) {
           if (allowedUnitIds.has(Number(r.unit_id))) {
@@ -11370,8 +11430,8 @@ class RmmRepository {
       } catch {}
       try {
         const [cm] = await this.pool.execute(
-          `SELECT m.unit_id, COUNT(*) AS cnt FROM machine_messages mm JOIN machines m ON m.id = mm.machine_id WHERE mm.created_at >= ? AND mm.created_at <= ? GROUP BY m.unit_id`,
-          [toMysqlDatetime(period.start_date), toMysqlDatetime(period.end_date)]
+          `SELECT m.unit_id, COUNT(*) AS cnt FROM machine_messages mm JOIN machines m ON m.id = mm.machine_id WHERE mm.created_at >= ? AND mm.created_at <= ?${sectorClause} GROUP BY m.unit_id`,
+          rangeParams
         );
         for (const r of cm) {
           if (allowedUnitIds.has(Number(r.unit_id))) {
@@ -11385,7 +11445,7 @@ class RmmRepository {
       for (const s of this.remoteSessions || []) {
         const uid = Number(machineUnitById.get(Number(s.machine_id)) || 0);
         const ts = new Date(s.started_at || 0).getTime();
-        if (allowedUnitIds.has(uid) && ts >= startMs && ts <= endMs) {
+        if (allowedUnitIds.has(uid) && (!filterSectorId || allowedMachineIds.has(Number(s.machine_id))) && ts >= startMs && ts <= endMs) {
           remoteSessionsCount += 1;
           supportByUnit.set(uid, (supportByUnit.get(uid) || 0) + 1);
         }
@@ -11393,7 +11453,7 @@ class RmmRepository {
       for (const t of this.remoteTasks || []) {
         const uid = Number(machineUnitById.get(Number(t.machine_id)) || 0);
         const ts = new Date(t.issued_at || 0).getTime();
-        if (allowedUnitIds.has(uid) && ts >= startMs && ts <= endMs) {
+        if (allowedUnitIds.has(uid) && (!filterSectorId || allowedMachineIds.has(Number(t.machine_id))) && ts >= startMs && ts <= endMs) {
           remoteTasksCount += 1;
           supportByUnit.set(uid, (supportByUnit.get(uid) || 0) + 1);
         }
@@ -11401,7 +11461,7 @@ class RmmRepository {
       for (const msg of this.machineMessages || []) {
         const uid = Number(machineUnitById.get(Number(msg.machine_id)) || 0);
         const ts = new Date(msg.created_at || 0).getTime();
-        if (allowedUnitIds.has(uid) && ts >= startMs && ts <= endMs) {
+        if (allowedUnitIds.has(uid) && (!filterSectorId || allowedMachineIds.has(Number(msg.machine_id))) && ts >= startMs && ts <= endMs) {
           chatMessagesCount += 1;
           supportByUnit.set(uid, (supportByUnit.get(uid) || 0) + 1);
         }
@@ -11503,8 +11563,10 @@ class RmmRepository {
       };
     });
 
-    const scopeLabel = filterUnitId
-      ? unitLookup.get(filterUnitId)?.name || `Unidade #${filterUnitId}`
+    const scopeLabel = filterSectorId && selectedSector
+      ? `${unitLookup.get(Number(selectedSector.unit_id))?.name || selectedSector.unit_name} · Setor: ${selectedSector.name}`
+      : effectiveUnitId
+      ? unitLookup.get(effectiveUnitId)?.name || `Unidade #${effectiveUnitId}`
       : filterNeighborhood
       ? `Bairro: ${filteredUnits[0]?.neighborhood || neighborhood}`
       : `Rede completa (${filteredUnits.length} unidade(s))`;
@@ -11520,7 +11582,9 @@ class RmmRepository {
         end_iso: period.end_iso,
       },
       filters: {
-        unit_id: filterUnitId,
+        unit_id: effectiveUnitId,
+        sector_id: filterSectorId,
+        sector_name: selectedSector?.name || null,
         neighborhood: neighborhood || 'ALL',
         scope_label: scopeLabel,
         units_count: filteredUnits.length,

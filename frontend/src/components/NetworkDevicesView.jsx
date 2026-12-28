@@ -389,7 +389,16 @@ const ModalCard = styled.div`
   flex-direction: column;
   overflow: hidden;
 
+  > form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .m-head {
+    flex-shrink: 0;
     padding: 15px 18px;
     border-bottom: 1px solid ${({ theme }) => theme.colors.borderSubtle};
     display: flex;
@@ -406,16 +415,21 @@ const ModalCard = styled.div`
   }
 
   .m-body {
+    flex: 1 1 auto;
+    min-height: 0;
     padding: 16px 18px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
 
   .m-foot {
+    flex-shrink: 0;
     padding: 12px 18px;
     border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    background: ${({ theme }) => theme.colors.bgSurface};
     display: flex;
     justify-content: flex-end;
     gap: 8px;
@@ -644,6 +658,17 @@ function getDeviceStatusRank(d) {
   if (st === 'WARNING') return 2;
   if (st === 'ONLINE' || st === 'NORMAL') return 1;
   return 0;
+}
+
+function formatCleanAgentVersion(version) {
+  return String(version || '').trim().replace(/^v/i, '').split('-')[0];
+}
+
+function isProbeVersionCapable(version) {
+  const clean = formatCleanAgentVersion(version);
+  const parts = clean.split('.').map(Number);
+  if (parts.length < 2 || parts.some((n) => !Number.isFinite(n))) return false;
+  return parts[0] > 2 || (parts[0] === 2 && parts[1] >= 10);
 }
 
 const DEFAULT_FORM = {
@@ -1113,6 +1138,29 @@ export function NetworkDevicesView({
       }
     },
     [token]
+  );
+
+  const selectedDiscProbe = useMemo(() => {
+    if (!discProbe) return null;
+    if (discProbeMachineId !== 'AUTO') {
+      const found = (discProbe.candidates || []).find(
+        (c) => String(c.id) === String(discProbeMachineId)
+      );
+      if (found) return found;
+    }
+    return discProbe.elected_machine || null;
+  }, [discProbe, discProbeMachineId]);
+
+  const isManualDiscProbe = Boolean(
+    discProbeMachineId !== 'AUTO' &&
+      selectedDiscProbe &&
+      String(selectedDiscProbe.id) === String(discProbeMachineId)
+  );
+  const selectedDiscProbeCapable = isManualDiscProbe
+    ? isProbeVersionCapable(selectedDiscProbe.agent_version)
+    : Boolean(discProbe?.capable);
+  const selectedDiscProbeCleanVersion = formatCleanAgentVersion(
+    selectedDiscProbe?.agent_version
   );
 
   const openDiscoveryModal = () => {
@@ -2154,6 +2202,7 @@ export function NetworkDevicesView({
                       min={30}
                       max={3600}
                       value={form.poll_interval_sec}
+                      onWheel={(e) => e.currentTarget.blur()}
                       onChange={(e) => setForm({ ...form, poll_interval_sec: e.target.value })}
                     />
                   </label>
@@ -2167,6 +2216,7 @@ export function NetworkDevicesView({
                           min={2}
                           max={90}
                           value={form.toner_warn_pct}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => setForm({ ...form, toner_warn_pct: e.target.value })}
                         />
                       </label>
@@ -2177,6 +2227,7 @@ export function NetworkDevicesView({
                           min={1}
                           max={80}
                           value={form.toner_crit_pct}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => setForm({ ...form, toner_crit_pct: e.target.value })}
                         />
                       </label>
@@ -2199,6 +2250,7 @@ export function NetworkDevicesView({
                           max={10000000}
                           placeholder="Ex: 5000"
                           value={form.monthly_franchise_pages}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => setForm({ ...form, monthly_franchise_pages: e.target.value })}
                         />
                       </label>
@@ -2211,6 +2263,7 @@ export function NetworkDevicesView({
                           max={50}
                           placeholder="Ex: 0.08"
                           value={form.cost_per_page_mono}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => setForm({ ...form, cost_per_page_mono: e.target.value })}
                         />
                       </label>
@@ -2223,6 +2276,7 @@ export function NetworkDevicesView({
                           max={100}
                           placeholder="Ex: 0.45"
                           value={form.cost_per_page_color}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => setForm({ ...form, cost_per_page_color: e.target.value })}
                         />
                       </label>
@@ -2235,6 +2289,7 @@ export function NetworkDevicesView({
                           max={100000}
                           placeholder="Ex: 350.00"
                           value={form.monthly_fixed_cost}
+                          onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => setForm({ ...form, monthly_fixed_cost: e.target.value })}
                         />
                       </label>
@@ -2334,12 +2389,18 @@ export function NetworkDevicesView({
               </p>
 
               {discProbe && (
-                <InlineBanner $err={!discProbe.elected_machine}>
-                  {discProbe.elected_machine ? (
+                <InlineBanner $err={!selectedDiscProbe}>
+                  {selectedDiscProbe ? (
                     <>
-                      <strong>Sonda Local ativa:</strong> {discProbe.elected_machine.hostname} (
-                      {discProbe.elected_machine.ip_address} · v{discProbe.elected_machine.agent_version})
-                      {!discProbe.capable && (
+                      <strong>
+                        {isManualDiscProbe ? 'Sonda selecionada:' : 'Sonda automática da unidade:'}
+                      </strong>{' '}
+                      {selectedDiscProbe.hostname}
+                      {selectedDiscProbe.ip_address ? ` · ${selectedDiscProbe.ip_address}` : ''}
+                      {selectedDiscProbeCleanVersion
+                        ? ` · Agente v${selectedDiscProbeCleanVersion}`
+                        : ''}
+                      {!selectedDiscProbeCapable && (
                         <span> — aguarde atualização automática para v2.10.0 para varrer a LAN.</span>
                       )}
                     </>
@@ -2370,7 +2431,7 @@ export function NetworkDevicesView({
                 <ActionBtn
                   type="button"
                   $primary
-                  disabled={discRunning || !discProbe?.elected_machine}
+                  disabled={discRunning || !selectedDiscProbe}
                   onClick={handleRunDiscovery}
                 >
                   {discRunning ? (
@@ -2403,9 +2464,9 @@ export function NetworkDevicesView({
                     <span className="scan-time">{discElapsedSec}s</span>
                   </div>
                   <div className="scan-sub">
-                    Sonda: <strong>{discActiveProbe?.hostname || discProbe?.elected_machine?.hostname || 'automática'}</strong>
-                    {discActiveProbe?.ip_address || discProbe?.elected_machine?.ip_address
-                      ? ` (${discActiveProbe?.ip_address || discProbe?.elected_machine?.ip_address})`
+                    Sonda: <strong>{discActiveProbe?.hostname || selectedDiscProbe?.hostname || 'automática'}</strong>
+                    {discActiveProbe?.ip_address || selectedDiscProbe?.ip_address
+                      ? ` (${discActiveProbe?.ip_address || selectedDiscProbe?.ip_address})`
                       : ''}
                     {discSubnet.trim() ? ` · Sub-rede ${discSubnet.trim()}` : ''}
                     . Costuma levar entre 10 e 25 segundos.

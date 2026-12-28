@@ -7117,3 +7117,139 @@ test('61. Ciclo #106.3: Bloqueia falsa atribuição por nome genérico "iR1643i 
   assert.equal(auditAfter.data.print_audit.by_user[0].user_name, 'secretario.ok');
   assert.equal(auditAfter.data.print_audit.totals.pages_period, 4);
 });
+
+test('62. Filtro por Setor no Relatório de Impressões e Relatórios Executivos (unit_id+sector_id e sector_id isolado)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  // Garante dois setores distintos na unidade 1
+  const sec1 = repository.sectors.find((s) => Number(s.unit_id) === 1);
+  assert.ok(sec1, 'Unidade 1 deve possuir ao menos um setor inicial');
+  const sec2Res = await requestJson('POST', '/api/units/1/sectors', {
+    headers: adminHdr,
+    body: { name: 'Faturamento Teste', code: 'FAT-TST' },
+  });
+  assert.equal(sec2Res.status, 201);
+  const sec2 = sec2Res.data.sector;
+  assert.ok(sec2 && Number(sec2.id) !== Number(sec1.id));
+
+  // Registra uma estação sonda na unidade 1
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c106-4-sec',
+      agent_token: 'tok-c106-4-sec',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: sec1.id,
+      inventory: { hostname: 'PC-SEC-FILTER', ip_address: '10.200.44.10', serial_number: 'SN-SEC-FILTER' },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 25, disk_usage_pct: 30, temperature_c: 36 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c106-4-sec', 'X-Agent-Token': 'tok-c106-4-sec' };
+
+  const mkPrinter = async (name, sectorId, ip, mac) => {
+    const res = await requestJson('POST', '/api/network/devices', {
+      headers: adminHdr,
+      body: {
+        unit_id: 1,
+        sector_id: sectorId,
+        name,
+        device_type: 'PRINTER',
+        ip_address: ip,
+        mac_address: mac,
+      },
+    });
+    assert.equal(res.status, 201);
+    return res.data.device.id;
+  };
+
+  const p1Id = await mkPrinter('Impressora Setor 1', sec1.id, '10.200.44.51', 'AA:BB:CC:DD:44:01');
+  const p2Id = await mkPrinter('Impressora Setor 2', sec2.id, '10.200.44.52', 'AA:BB:CC:DD:44:02');
+
+  // Registra deltas SNMP distintos para cada impressora
+  const probe1 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: agentHdr,
+    body: {
+      reports: [
+        { device_id: p1Id, reachable: true, latency_ms: 4, metrics: { page_count: 100 } },
+        { device_id: p2Id, reachable: true, latency_ms: 4, metrics: { page_count: 200 } },
+      ],
+    },
+  });
+  assert.equal(probe1.status, 200);
+  const probe2 = await requestJson('POST', '/api/agent/network-probe-report', {
+    headers: agentHdr,
+    body: {
+      reports: [
+        { device_id: p1Id, reachable: true, latency_ms: 4, metrics: { page_count: 112 } }, // +12 SNMP
+        { device_id: p2Id, reachable: true, latency_ms: 4, metrics: { page_count: 235 } }, // +35 SNMP
+      ],
+    },
+  });
+  assert.equal(probe2.status, 200);
+
+  // Registra jobs de impressão atribuídos a cada impressora
+  const jobRes = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        {
+          printer_ip: '10.200.44.51',
+          printer_name: 'Impressora Setor 1',
+          user_name: 'user.setor1',
+          event_record_id: 206201,
+          pages: 9,
+          status: 'COMPLETED',
+        },
+        {
+          printer_ip: '10.200.44.52',
+          printer_name: 'Impressora Setor 2',
+          user_name: 'user.setor2',
+          event_record_id: 206202,
+          pages: 21,
+          status: 'COMPLETED',
+        },
+      ],
+      queue: [],
+    },
+  });
+  assert.equal(jobRes.status, 200);
+
+  // 1. Filtra por unit_id + sector_id (Setor 1)
+  const r1 = await requestJson('GET', `/api/reports/executive?unit_id=1&sector_id=${sec1.id}`, {
+    headers: adminHdr,
+  });
+  assert.equal(r1.status, 200);
+  assert.equal(r1.data.filters.sector_id, Number(sec1.id));
+  assert.ok(r1.data.filters.scope_label.includes(sec1.name));
+  assert.equal(r1.data.printing.total_pages, 9);
+  assert.equal(r1.data.printing.total_snmp_pages, 12);
+  assert.equal(r1.data.printing.by_printer.length, 1);
+  assert.equal(r1.data.printing.by_printer[0].name, 'Impressora Setor 1');
+  assert.equal(r1.data.printing.by_printer[0].sector_name, sec1.name);
+  assert.deepEqual(
+    r1.data.printing.by_user.map((u) => u.user_name),
+    ['user.setor1']
+  );
+
+  // 2. Filtra apenas por sector_id (Setor 2, sem unit_id explícito)
+  const r2 = await requestJson('GET', `/api/reports/executive?sector_id=${sec2.id}`, {
+    headers: adminHdr,
+  });
+  assert.equal(r2.status, 200);
+  assert.equal(r2.data.filters.unit_id, 1);
+  assert.equal(r2.data.filters.sector_id, Number(sec2.id));
+  assert.ok(r2.data.filters.scope_label.includes('Faturamento Teste'));
+  assert.equal(r2.data.printing.total_pages, 21);
+  assert.equal(r2.data.printing.total_snmp_pages, 35);
+  assert.equal(r2.data.printing.by_printer.length, 1);
+  assert.equal(r2.data.printing.by_printer[0].name, 'Impressora Setor 2');
+  assert.equal(r2.data.printing.by_printer[0].sector_name, 'Faturamento Teste');
+  assert.deepEqual(
+    r2.data.printing.by_user.map((u) => u.user_name),
+    ['user.setor2']
+  );
+});

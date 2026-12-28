@@ -4262,6 +4262,7 @@ router.get(
       startDate: req.query.start_date || null,
       endDate: req.query.end_date || null,
       unitId: req.query.unit_id || null,
+      sectorId: req.query.sector_id || null,
       neighborhood: req.query.neighborhood || null,
       generatedBy: req.user.name || req.user.email,
     });
@@ -4290,6 +4291,7 @@ router.get(
       startDate: req.query.start_date || null,
       endDate: req.query.end_date || null,
       unitId: req.query.unit_id || null,
+      sectorId: req.query.sector_id || null,
       neighborhood: req.query.neighborhood || null,
       generatedBy: req.user.name || req.user.email,
     });

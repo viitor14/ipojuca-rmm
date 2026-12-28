@@ -733,6 +733,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
   const [endDate, setEndDate] = useState('');
   const [neighborhood, setNeighborhood] = useState('ALL');
   const [unitId, setUnitId] = useState('ALL');
+  const [sectorId, setSectorId] = useState('ALL');
   const [selectedSections, setSelectedSections] = useState(['SLA', 'ENERGY', 'PRINTING', 'INVENTORY']);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -757,6 +758,19 @@ export function ExecutiveReportsView({ token, units = [] }) {
     return sortByLabel(list, (u) => u.name);
   }, [units, neighborhood]);
 
+  const availableSectors = useMemo(() => {
+    const raw =
+      unitId === 'ALL'
+        ? filteredUnits.flatMap((u) =>
+            (u.sectors || []).map((s) => ({ ...s, unitName: fixTextEncoding(u.name) }))
+          )
+        : (() => {
+            const u = filteredUnits.find((item) => Number(item.id) === Number(unitId));
+            return (u?.sectors || []).map((s) => ({ ...s, unitName: fixTextEncoding(u.name) }));
+          })();
+    return sortByLabel(raw, (s) => `${s.name || ''} ${s.unitName || ''}`);
+  }, [filteredUnits, unitId]);
+
   const loadReport = useCallback(async () => {
     if (!token) return;
     setLoading(true);
@@ -767,6 +781,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
         startDate: preset === 'CUSTOM' ? startDate : null,
         endDate: preset === 'CUSTOM' ? endDate : null,
         unitId,
+        sectorId,
         neighborhood,
       });
       setReport(res);
@@ -775,7 +790,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
     } finally {
       setLoading(false);
     }
-  }, [token, preset, startDate, endDate, unitId, neighborhood]);
+  }, [token, preset, startDate, endDate, unitId, sectorId, neighborhood]);
 
   useEffect(() => {
     if (preset === 'CUSTOM' && (!startDate || !endDate)) return;
@@ -802,6 +817,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
         startDate: preset === 'CUSTOM' ? startDate : null,
         endDate: preset === 'CUSTOM' ? endDate : null,
         unitId,
+        sectorId,
         neighborhood,
         sections: selectedSections,
       });
@@ -914,6 +930,7 @@ export function ExecutiveReportsView({ token, units = [] }) {
                 onChange={(e) => {
                   setNeighborhood(e.target.value);
                   setUnitId('ALL');
+                  setSectorId('ALL');
                 }}
               >
                 <option value="ALL">Todos os bairros</option>
@@ -930,12 +947,37 @@ export function ExecutiveReportsView({ token, units = [] }) {
               <select
                 data-report-filter="unit"
                 value={unitId}
-                onChange={(e) => setUnitId(e.target.value)}
+                onChange={(e) => {
+                  setUnitId(e.target.value);
+                  setSectorId('ALL');
+                }}
               >
                 <option value="ALL">Todas as unidades ({filteredUnits.length})</option>
                 {filteredUnits.map((u) => (
                   <option key={u.id} value={u.id}>
                     {fixTextEncoding(u.name)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Setor
+              <select
+                data-report-filter="sector"
+                value={sectorId}
+                onChange={(e) => setSectorId(e.target.value)}
+              >
+                <option value="ALL">
+                  {unitId === 'ALL'
+                    ? `Todos os setores (${availableSectors.length})`
+                    : `Todos os setores da unidade (${availableSectors.length})`}
+                </option>
+                {availableSectors.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {unitId === 'ALL'
+                      ? `${fixTextEncoding(s.name)} — ${s.unitName}`
+                      : fixTextEncoding(s.name)}
                   </option>
                 ))}
               </select>
