@@ -698,8 +698,6 @@ router.post("/heartbeat", heartbeatLimiter, async (req, res) => {
         });
       }
       alertTriggered = alert;
-    } else if (evaluation.health_status === "NORMAL") {
-      await repository.resolveMachineAlertsIfHealthy(updatedMachine.id);
     }
 
     // Alerta patrimonial e trilha para alterações físicas de hardware (Ciclo #93)
@@ -1604,6 +1602,99 @@ router.get("/alerts", requireAuth, asyncHandler(async (req, res) => {
   const alerts = await repository.listAlerts(100);
   res.json({ alerts });
 }));
+
+// 9.0.1 Confirmação manual de resolução de alertas (individual e em grupo)
+router.post(
+  "/alerts/:id/resolve",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const resolvedBy = req.user.name || req.user.email;
+    const alert = await repository.resolveAlertById(req.params.id, resolvedBy);
+    if (!alert) {
+      return res.status(404).json({ error: "Alerta não encontrado." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: alert.machine_id || null,
+      actionType: "ALERT_RESOLVED",
+      ipAddress: req.ip,
+      details: {
+        alert_id: alert.id,
+        metric_name: alert.metric_name,
+        severity: alert.severity,
+        hostname: alert.hostname,
+      },
+    });
+    socketHub.broadcastToDashboard("alert:resolved", { alert });
+    return res.json({ status: "resolved", alert });
+  }),
+);
+
+router.post(
+  "/alerts/resolve-group",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const resolvedBy = req.user.name || req.user.email;
+    const machineId = Number(req.body?.machine_id) || null;
+    const networkDeviceId = Number(req.body?.network_device_id) || null;
+    const includeInactivityAck = Boolean(req.body?.include_inactivity_ack);
+
+    if (!machineId && !networkDeviceId) {
+      return res.status(400).json({ error: "Informe machine_id ou network_device_id." });
+    }
+
+    if (networkDeviceId) {
+      const updatedAlerts = await repository.resolveOpenNetworkAlertsForDeviceManual(
+        networkDeviceId,
+        resolvedBy,
+      );
+      await repository.recordAuditLog({
+        userId: req.user.id,
+        machineId: null,
+        actionType: "ALERT_GROUP_RESOLVED",
+        ipAddress: req.ip,
+        details: {
+          network_device_id: networkDeviceId,
+          resolved_count: updatedAlerts.length,
+        },
+      });
+      for (const al of updatedAlerts) {
+        socketHub.broadcastToDashboard("network:alert", { action: "resolved", alert: al });
+      }
+      return res.json({
+        status: "resolved",
+        resolved_count: updatedAlerts.length,
+        alerts: updatedAlerts,
+      });
+    }
+
+    const result = await repository.resolveAlertsForMachine(machineId, {
+      resolvedBy,
+      recordInactivityAck: includeInactivityAck,
+    });
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId,
+      actionType: "ALERT_GROUP_RESOLVED",
+      ipAddress: req.ip,
+      details: {
+        machine_id: machineId,
+        resolved_count: result.alerts.length,
+        include_inactivity_ack: includeInactivityAck,
+      },
+    });
+    for (const al of result.alerts) {
+      socketHub.broadcastToDashboard("alert:resolved", { alert: al });
+    }
+    return res.json({
+      status: "resolved",
+      resolved_count: result.alerts.length,
+      alerts: result.alerts,
+    });
+  }),
+);
 
 // 9.1. Histórico Consolidado de Alterações de Hardware (Ciclos #59 e #93)
 router.get("/inventory/changes", requireAuth, asyncHandler(async (req, res) => {
@@ -3865,6 +3956,34 @@ router.post(
   }),
 );
 
+router.post(
+  "/network/alerts/:id/resolve",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const updated = await repository.resolveNetworkDeviceAlertById(
+      req.params.id,
+      req.user.name || req.user.email,
+    );
+    if (!updated) {
+      return res.status(404).json({ error: "Alerta de ativo de rede não encontrado." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "NETWORK_ALERT_RESOLVED",
+      ipAddress: req.ip,
+      details: {
+        alert_id: updated.id,
+        device_id: updated.device_id,
+        alert_type: updated.alert_type,
+      },
+    });
+    socketHub.broadcastToDashboard("network:alert", { action: "resolved", alert: updated });
+    return res.json({ status: "resolved", alert: updated });
+  }),
+);
+
 // 17.10 Agente Sonda reporta resultados de sondagem de ativos de rede (requireAgentAuth)
 router.post(
   "/agent/network-probe-report",
@@ -4939,8 +5058,6 @@ router.put(
           metricName: item.evaluation.primary_metric,
           message: item.evaluation.reason,
         });
-      } else if (item.evaluation?.health_status === "NORMAL") {
-        await repository.resolveMachineAlertsIfHealthy(m.id);
       }
       socketHub.broadcastToDashboard("machine:updated", sanitizeMachine(m));
     }

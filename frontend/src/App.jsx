@@ -2726,7 +2726,18 @@ function DashboardApp() {
         }
       },
       onAlertTriggered: (newAlert) => {
-        setAlerts((prev) => [newAlert, ...prev.filter((a) => a.id !== newAlert.id).slice(0, 99)]);
+        setAlerts((prev) => [newAlert, ...prev.filter((a) => Number(a.id) !== Number(newAlert.id)).slice(0, 199)]);
+      },
+      onAlertResolved: (payload) => {
+        const resolved = payload?.alert;
+        if (!resolved || !resolved.id) return;
+        setAlerts((prev) => {
+          const exists = prev.some((a) => Number(a.id) === Number(resolved.id));
+          if (exists) {
+            return prev.map((a) => (Number(a.id) === Number(resolved.id) ? { ...a, ...resolved } : a));
+          }
+          return [resolved, ...prev].slice(0, 200);
+        });
       },
       onTaskUpdated: (updatedTask) => {
         if (updatedTask) {
@@ -2904,12 +2915,24 @@ function DashboardApp() {
         if (!payload?.alert) return;
         setNetworkAlerts((prev) => {
           const id = Number(payload.alert.id);
-          if (payload.action === 'resolved') {
-            return prev.filter((a) => Number(a.id) !== id);
-          }
           const exists = prev.some((a) => Number(a.id) === id);
-          if (exists) return prev.map((a) => (Number(a.id) === id ? payload.alert : a));
-          return [payload.alert, ...prev];
+          if (exists) {
+            return prev.map((a) =>
+              Number(a.id) === id
+                ? {
+                    ...a,
+                    ...payload.alert,
+                    status: payload.action === 'resolved' ? 'RESOLVED' : payload.alert.status,
+                  }
+                : a
+            );
+          }
+          return [
+            payload.action === 'resolved'
+              ? { ...payload.alert, status: 'RESOLVED' }
+              : payload.alert,
+            ...prev,
+          ];
         });
       },
       onNetworkProbeUpdated: () => {
@@ -5497,6 +5520,30 @@ function DashboardApp() {
                     setActiveModule('SETTINGS');
                   }}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
+                  onAlertResolvedLocally={({ alerts: resolvedMachineAlerts, networkAlerts: resolvedNetAlerts }) => {
+                    if (Array.isArray(resolvedMachineAlerts) && resolvedMachineAlerts.length > 0) {
+                      setAlerts((prev) => {
+                        const map = new Map(prev.map((a) => [Number(a.id), a]));
+                        for (const r of resolvedMachineAlerts) {
+                          map.set(Number(r.id), { ...(map.get(Number(r.id)) || {}), ...r });
+                        }
+                        return [...map.values()].sort(
+                          (x, y) =>
+                            (Date.parse(y.triggered_at || y.created_at || '') || 0) -
+                            (Date.parse(x.triggered_at || x.created_at || '') || 0)
+                        );
+                      });
+                    }
+                    if (Array.isArray(resolvedNetAlerts) && resolvedNetAlerts.length > 0) {
+                      setNetworkAlerts((prev) => {
+                        const map = new Map(prev.map((a) => [Number(a.id), a]));
+                        for (const r of resolvedNetAlerts) {
+                          map.set(Number(r.id), { ...(map.get(Number(r.id)) || {}), ...r, status: 'RESOLVED' });
+                        }
+                        return [...map.values()];
+                      });
+                    }
+                  }}
                 />
               )}
               {activeModule === 'SETTINGS' && (

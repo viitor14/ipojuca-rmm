@@ -346,6 +346,19 @@ export const rmmApi = {
   getAlerts(token) {
     return request('/api/alerts', { token });
   },
+  resolveAlert(token, alertId) {
+    return request(`/api/alerts/${encodeURIComponent(alertId)}/resolve`, {
+      method: 'POST',
+      token,
+    });
+  },
+  resolveAlertGroup(token, payload) {
+    return request('/api/alerts/resolve-group', {
+      method: 'POST',
+      token,
+      body: payload,
+    });
+  },
   getPolicyCatalog(token) {
     return request('/api/policies/catalog', { token });
   },
@@ -592,6 +605,12 @@ export const rmmApi = {
   acknowledgeNetworkAlert(token, alertId) {
     return request(`/api/network/alerts/${alertId}/ack`, { method: 'POST', token });
   },
+  resolveNetworkAlert(token, alertId) {
+    return request(`/api/network/alerts/${encodeURIComponent(alertId)}/resolve`, {
+      method: 'POST',
+      token,
+    });
+  },
   getHealthThresholds(token) {
     return request('/api/settings/health-thresholds', { token });
   },
@@ -735,6 +754,9 @@ export function connectDashboardSocket(token, handlers = {}) {
   }
   if (handlers.onAlertTriggered) {
     socket.on('alert:triggered', handlers.onAlertTriggered);
+  }
+  if (handlers.onAlertResolved) {
+    socket.on('alert:resolved', handlers.onAlertResolved);
   }
   if (handlers.onTaskUpdated) {
     socket.on('task:updated', handlers.onTaskUpdated);

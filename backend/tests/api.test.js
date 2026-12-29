@@ -1333,15 +1333,26 @@ test('18. Ciclo #48: Alerta Automático de Inatividade > 24h (Online Ocioso e Of
   });
   assert.equal(idleHb2.data.inactivity_alert.id, idleHb1.data.inactivity_alert.id);
 
-  // 2. Quando usuário volta a mexer (idle_seconds < 24h), alerta resolve automaticamente
+  // 2. Quando usuário volta a mexer (idle_seconds < 24h), alerta permanece OPEN até confirmação explícita do operador
   const activePoll = await requestJson('GET', '/api/agent/pending?idle_seconds=12', {
     headers: agentHeaders,
   });
   assert.equal(activePoll.status, 200);
   const afterActive = repository.alerts.find((a) => a.id === idleHb1.data.inactivity_alert.id);
+  assert.equal(afterActive.status, 'OPEN', 'Alerta de inatividade não deve ser auto-resolvido silenciosamente');
+
+  // Confirmação manual pelo operador resolve o alerta e impede reabertura nas próximas 24h
+  const adminUser18 = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr18 = { Authorization: `Bearer ${createJwtToken(adminUser18)}` };
+  const manualRes = await requestJson('POST', `/api/alerts/${idleHb1.data.inactivity_alert.id}/resolve`, {
+    headers: adminHdr18,
+  });
+  assert.equal(manualRes.status, 200);
+  assert.equal(manualRes.data.alert.status, 'RESOLVED');
   assert.equal(afterActive.status, 'RESOLVED');
 
-  // 3. Máquina OFFLINE há >24h gera alerta via worker checkInactiveMachinesAndAlert
+  // 3. Como foi resolvido manualmente há <24h, não reabre imediatamente; após >24h da resolução, volta a disparar
+  afterActive.resolved_at = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
   const storedMachine = repository.machines.find((x) => x.id === m.id);
   storedMachine.health_status = 'OFFLINE';
   storedMachine.idle_seconds = 0;
@@ -2917,12 +2928,19 @@ test('31. Ciclo #72: Monitoramento de Ativos de Rede via Sonda Local (SNMP Vault
   const swAfter2 = await requestJson('GET', `/api/network/devices/${switchId}`, { headers: viewerHdr });
   assert.equal(swAfter2.data.device.health_status, 'OFFLINE');
 
-  // Recuperação resolve o alerta automaticamente
+  // Recuperação não auto-resolve silenciosamente — operador deve confirmar resolução manualmente
   const recSw = await requestJson('POST', '/api/agent/network-probe-report', {
     headers: probe1Hdr,
     body: { reports: [{ device_id: switchId, reachable: true, latency_ms: 3 }] },
   });
-  assert.equal(recSw.data.resolved_alerts, 1);
+  assert.equal(recSw.data.resolved_alerts, 0);
+  const openSwAlerts = await requestJson('GET', `/api/network/alerts?deviceId=${switchId}&status=OPEN`, { headers: viewerHdr });
+  assert.equal(openSwAlerts.data.alerts.length, 1);
+  const manualSwRes = await requestJson('POST', `/api/network/alerts/${openSwAlerts.data.alerts[0].id}/resolve`, {
+    headers: techHdr,
+  });
+  assert.equal(manualSwRes.status, 200);
+  assert.equal(manualSwRes.data.alert.status, 'RESOLVED');
 
   // 9. Failover automático da Sonda: se probe1 cair OFFLINE, probe2 assume imediatamente!
   const probe1Mem = repository.machines.find((m) => m.id === probe1.id);
@@ -7722,4 +7740,96 @@ test('66. Contadores SNMP diários: protege pages_delta contra sondagem sem page
     repoSrc,
     /UPDATE network_printer_daily_counters SET first_page_count = last_page_count, pages_delta = 0 WHERE first_page_count = 0 AND last_page_count > 0/
   );
+});
+
+test('67. Resolução manual de alertas (fim da auto-resolução), RBAC e supressão de inatividade por 24h', async () => {
+  repository.resetMemoryStore();
+  const m = await enrollTestMachine();
+  const agentHdr = {
+    'X-Agent-Uuid': 'agt-usf-nso-rec01',
+    'X-Agent-Token': 'tok-usf-nso-rec01-secret',
+  };
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const demoUser = repository.users.find((u) => u.role === 'DEMO');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+  const demoHdr = demoUser ? { Authorization: `Bearer ${createJwtToken(demoUser)}` } : null;
+
+  // 1. Dispara alerta crítico de CPU
+  const critHb = await requestJson('POST', '/api/heartbeat', {
+    headers: agentHdr,
+    body: {
+      agent_version: '2.22.0-native-exe',
+      inventory: { hostname: 'USF-NSO-REC01', ip_address: '10.14.1.11' },
+      metrics: { cpu_usage_pct: 99, ram_usage_pct: 30, disk_usage_pct: 40, uptime_seconds: 600, spooler_running: true },
+    },
+  });
+  assert.equal(critHb.status, 200);
+  const createdAlert = repository.alerts.find((a) => Number(a.machine_id) === Number(m.id));
+  assert.ok(createdAlert);
+  assert.equal(createdAlert.status, 'OPEN');
+
+  // 2. Volta ao NORMAL mas o alerta NÃO some sozinho
+  const normHb = await requestJson('POST', '/api/heartbeat', {
+    headers: agentHdr,
+    body: {
+      agent_version: '2.22.0-native-exe',
+      inventory: { hostname: 'USF-NSO-REC01', ip_address: '10.14.1.11' },
+      metrics: { cpu_usage_pct: 12, ram_usage_pct: 30, disk_usage_pct: 40, uptime_seconds: 660, spooler_running: true },
+    },
+  });
+  assert.equal(normHb.status, 200);
+  assert.equal(normHb.data.health_status, 'NORMAL');
+  assert.equal(createdAlert.status, 'OPEN', 'Heartbeat NORMAL não deve auto-resolver alerta');
+
+  // 3. RBAC: VIEWER/DEMO não podem confirmar resolução
+  const forbidViewer = await requestJson('POST', `/api/alerts/${createdAlert.id}/resolve`, { headers: viewerHdr });
+  assert.equal(forbidViewer.status, 403);
+  if (demoHdr) {
+    const forbidDemo = await requestJson('POST', `/api/alerts/${createdAlert.id}/resolve`, { headers: demoHdr });
+    assert.equal(forbidDemo.status, 403);
+  }
+  const forbidGroup = await requestJson('POST', '/api/alerts/resolve-group', {
+    headers: viewerHdr,
+    body: { machine_id: m.id },
+  });
+  assert.equal(forbidGroup.status, 403);
+
+  // 4. TECH_N1 confirma resolução individual
+  const okSingle = await requestJson('POST', `/api/alerts/${createdAlert.id}/resolve`, { headers: techHdr });
+  assert.equal(okSingle.status, 200);
+  assert.equal(okSingle.data.alert.status, 'RESOLVED');
+
+  // 5. resolve-group resolve múltiplos alertas abertos + ack de inatividade
+  await repository.findOrCreateActiveAlert({ machineId: m.id, severity: 'WARNING', metricName: 'RAM_USAGE_PCT', message: 'RAM alta' });
+  await repository.findOrCreateActiveAlert({ machineId: m.id, severity: 'CRITICAL', metricName: 'DISK_USAGE_PCT', message: 'Disco cheio' });
+  const okGroup = await requestJson('POST', '/api/alerts/resolve-group', {
+    headers: adminHdr,
+    body: { machine_id: m.id, include_inactivity_ack: true },
+  });
+  assert.equal(okGroup.status, 200);
+  assert.equal(okGroup.data.resolved_count, 3, '2 abertos + 1 ack de inatividade');
+  assert.equal(repository.alerts.filter((a) => Number(a.machine_id) === Number(m.id) && a.status !== 'RESOLVED').length, 0);
+
+  // 6. Resolução manual de alerta de rede via /api/network/alerts/:id/resolve
+  const netDev = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: { unit_id: 1, sector_id: 4, name: 'Switch Core', device_type: 'SWITCH', ip_address: '10.14.1.250' },
+  });
+  assert.equal(netDev.status, 201, `createNetworkDevice falhou: ${JSON.stringify(netDev.data)}`);
+  const devObj = await repository.findNetworkDeviceByIdRaw(netDev.data.device.id);
+  assert.ok(devObj, 'Switch Core deve existir no repositório');
+  const netAlert = await repository.upsertOpenNetworkAlert(devObj, {
+    alert_type: 'OFFLINE',
+    severity: 'CRITICAL',
+    message: 'Switch fora do ar',
+  });
+  const forbidNet = await requestJson('POST', `/api/network/alerts/${netAlert.alert.id}/resolve`, { headers: viewerHdr });
+  assert.equal(forbidNet.status, 403);
+  const okNet = await requestJson('POST', `/api/network/alerts/${netAlert.alert.id}/resolve`, { headers: techHdr });
+  assert.equal(okNet.status, 200);
+  assert.equal(okNet.data.alert.status, 'RESOLVED');
 });

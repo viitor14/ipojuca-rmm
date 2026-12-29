@@ -18,6 +18,7 @@ import {
   IconClose,
   IconChevronDown,
   IconChevronRight,
+  IconCheck,
 } from './Icons';
 
 const PageContainer = styled.div`
@@ -380,7 +381,7 @@ const AlertGroupSubList = styled.div`
 
   .ag-row {
     display: grid;
-    grid-template-columns: 90px minmax(0, 1fr) 150px;
+    grid-template-columns: 90px minmax(0, 1fr) 150px auto;
     align-items: center;
     gap: 10px;
     padding: 8px 10px;
@@ -1212,6 +1213,9 @@ const ACTION_LABELS = {
   AGENT_POWER_SCHEDULED_SHUTDOWN: 'Desligamento automático executado',
   AGENT_POWER_USER_DEFERRED: 'Desligamento adiado pelo usuário',
   PRINT_QUEUE_ENTRY_DISMISSED: 'Erro de fila de impressão excluído',
+  ALERT_RESOLVED: 'Alerta confirmado como resolvido',
+  ALERT_GROUP_RESOLVED: 'Alertas do equipamento resolvidos',
+  NETWORK_ALERT_RESOLVED: 'Alerta de rede resolvido',
 };
 
 function formatActionLabel(actionType) {
@@ -1766,9 +1770,12 @@ export function MonitoringAuditView({
   onOpenEnergySettings,
   onOpenPowerSchedules,
   onRefreshFleet,
+  onAlertResolvedLocally,
 }) {
   const isAdmin = currentUser?.role === 'ADMIN_N2';
   const isDemo = currentUser?.role === 'DEMO';
+  const canOperate = currentUser?.role === 'TECH_N1' || currentUser?.role === 'ADMIN_N2';
+  const [resolvingKey, setResolvingKey] = useState(null);
   const [activeTab, setActiveTab] = useState(() =>
     isAdmin && auditTargetRequest?.machineId ? 'AUDIT' : 'ALERTS'
   );
@@ -2374,11 +2381,13 @@ export function MonitoringAuditView({
         const idleSec = Math.max(0, Math.floor(Number(m.idle_seconds || 0)));
         const sec = isOffline ? offSec : idleSec;
         if (sec < 86400) return null;
+        const cutoffMs = nowMs - 24 * 3600 * 1000;
         const alreadyExists = alerts.some(
           (a) =>
             Number(a.machine_id) === Number(m.id) &&
             a.metric_name === 'INACTIVITY_24H' &&
-            a.status !== 'RESOLVED'
+            (a.status !== 'RESOLVED' ||
+              (a.resolved_at && Date.parse(a.resolved_at) >= cutoffMs))
         );
         if (alreadyExists) return null;
         const stableCreatedAt = isOffline
@@ -2403,6 +2412,7 @@ export function MonitoringAuditView({
 
     const normalizedNetAlerts = (networkAlerts || []).map((na) => ({
       id: `net-${na.id}`,
+      raw_id: na.id,
       machine_id: null,
       network_device_id: na.device_id,
       unit_id: na.unit_id,
@@ -2499,16 +2509,26 @@ export function MonitoringAuditView({
   }, [contextAlerts, statusFilter]);
 
   const filteredAlerts = useMemo(() => {
-    return contextAlerts.filter((a) => {
-      if (severityFilter !== 'ALL' && a.severity !== severityFilter) return false;
-      if (statusFilter === 'OPEN' && a.status === 'RESOLVED') return false;
-      if (statusFilter === 'RESOLVED' && a.status !== 'RESOLVED') return false;
-      if (metricFilter === 'INACTIVITY_24H' && a.metric_name !== 'INACTIVITY_24H') return false;
-      if (alertCategoryFilter !== 'ALL' && classifyAlertAssetCategory(a) !== alertCategoryFilter) {
-        return false;
-      }
-      return true;
-    });
+    return contextAlerts
+      .filter((a) => {
+        if (severityFilter !== 'ALL' && a.severity !== severityFilter) return false;
+        if (statusFilter === 'OPEN' && a.status === 'RESOLVED') return false;
+        if (statusFilter === 'RESOLVED' && a.status !== 'RESOLVED') return false;
+        if (metricFilter === 'INACTIVITY_24H' && a.metric_name !== 'INACTIVITY_24H') return false;
+        if (alertCategoryFilter !== 'ALL' && classifyAlertAssetCategory(a) !== alertCategoryFilter) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const aOpen = a.status !== 'RESOLVED' ? 1 : 0;
+        const bOpen = b.status !== 'RESOLVED' ? 1 : 0;
+        if (aOpen !== bOpen) return bOpen - aOpen;
+        const aTs = Date.parse(a.triggered_at || a.created_at || '') || 0;
+        const bTs = Date.parse(b.triggered_at || b.created_at || '') || 0;
+        if (aTs !== bTs) return bTs - aTs;
+        return comparePtBr(a.hostname, b.hostname);
+      });
   }, [contextAlerts, severityFilter, statusFilter, metricFilter, alertCategoryFilter]);
 
   const groupedAlerts = useMemo(() => {
@@ -2523,6 +2543,7 @@ export function MonitoringAuditView({
         map.set(key, {
           key,
           machine_id: a.machine_id || null,
+          network_device_id: a.network_device_id || null,
           is_network_device: Boolean(a.is_network_device),
           hostname: a.hostname || `PC #${a.machine_id}`,
           unit_name: a.unit_name || '',
@@ -2553,25 +2574,16 @@ export function MonitoringAuditView({
     }
     const groups = [...map.values()].map((g) => ({
       ...g,
-      isOnlyInactivity: g.items.every((x) => x.metric_name === 'INACTIVITY_24H'),
       items: [...g.items].sort(
         (x, y) =>
           (Date.parse(y.triggered_at || y.created_at || '') || 0) -
           (Date.parse(x.triggered_at || x.created_at || '') || 0)
       ),
     }));
+    // Novo alerta sempre no topo: abertos antes de resolvidos e mais recente primeiro
     return groups.sort((a, b) => {
-      if ((b.criticalCount > 0) !== (a.criticalCount > 0)) {
-        return b.criticalCount > 0 ? 1 : -1;
-      }
       if ((b.openCount > 0) !== (a.openCount > 0)) {
         return b.openCount > 0 ? 1 : -1;
-      }
-      if (a.isOnlyInactivity !== b.isOnlyInactivity) {
-        return a.isOnlyInactivity ? 1 : -1;
-      }
-      if (a.isOnlyInactivity && b.isOnlyInactivity) {
-        return comparePtBr(a.hostname, b.hostname);
       }
       if (b.latestAt !== a.latestAt) {
         return b.latestAt - a.latestAt;
@@ -2579,6 +2591,53 @@ export function MonitoringAuditView({
       return comparePtBr(a.hostname, b.hostname);
     });
   }, [filteredAlerts]);
+
+  const handleResolveGroup = async (group) => {
+    if (!canOperate || !group || resolvingKey) return;
+    setResolvingKey(group.key);
+    try {
+      if (group.is_network_device && group.network_device_id) {
+        const res = await rmmApi.resolveAlertGroup(token, {
+          network_device_id: Number(group.network_device_id),
+        });
+        onAlertResolvedLocally?.({ networkAlerts: res?.alerts || [] });
+      } else if (group.machine_id) {
+        const hasInactivity = group.items.some(
+          (i) => i.metric_name === 'INACTIVITY_24H' && i.status !== 'RESOLVED'
+        );
+        const res = await rmmApi.resolveAlertGroup(token, {
+          machine_id: Number(group.machine_id),
+          include_inactivity_ack: hasInactivity,
+        });
+        onAlertResolvedLocally?.({ alerts: res?.alerts || [] });
+      }
+    } finally {
+      setResolvingKey(null);
+    }
+  };
+
+  const handleResolveSingleAlert = async (al) => {
+    if (!canOperate || !al || resolvingKey) return;
+    const key = String(al.id || al.incident_key);
+    setResolvingKey(key);
+    try {
+      if (al.is_network_device && al.raw_id) {
+        const res = await rmmApi.resolveNetworkAlert(token, al.raw_id);
+        if (res?.alert) onAlertResolvedLocally?.({ networkAlerts: [res.alert] });
+      } else if (String(al.id || '').startsWith('live-inact-') && al.machine_id) {
+        const res = await rmmApi.resolveAlertGroup(token, {
+          machine_id: Number(al.machine_id),
+          include_inactivity_ack: true,
+        });
+        onAlertResolvedLocally?.({ alerts: res?.alerts || [] });
+      } else if (al.id) {
+        const res = await rmmApi.resolveAlert(token, al.id);
+        if (res?.alert) onAlertResolvedLocally?.({ alerts: [res.alert] });
+      }
+    } finally {
+      setResolvingKey(null);
+    }
+  };
 
   const hasAlertFilters =
     Boolean(alertSearch.trim()) ||
@@ -3336,6 +3395,24 @@ export function MonitoringAuditView({
                             </td>
                             <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                                {canOperate && !isAllResolved && (
+                                  <MiniBtn
+                                    type="button"
+                                    disabled={resolvingKey === group.key}
+                                    onClick={() => handleResolveGroup(group)}
+                                    title="Confirmar que o incidente foi resolvido"
+                                    style={{
+                                      borderColor: 'rgba(45, 106, 79, 0.35)',
+                                      background: 'rgba(45, 106, 79, 0.08)',
+                                      color: '#1B4332',
+                                    }}
+                                  >
+                                    <IconCheck size={12} />
+                                    <span>
+                                      {resolvingKey === group.key ? 'Salvando...' : 'Confirmar resolvido'}
+                                    </span>
+                                  </MiniBtn>
+                                )}
                                 {hasMany && (
                                   <MiniBtn
                                     type="button"
@@ -3359,7 +3436,7 @@ export function MonitoringAuditView({
                                     <IconMapPin size={12} />
                                     <span>Abrir no mapa</span>
                                   </MiniBtn>
-                                ) : !hasMany ? (
+                                ) : !hasMany && !(canOperate && !isAllResolved) ? (
                                   '—'
                                 ) : null}
                               </div>
@@ -3399,6 +3476,30 @@ export function MonitoringAuditView({
                                         </div>
                                         <div className="ag-time">
                                           {formatDateTime(al.triggered_at || al.created_at)}
+                                        </div>
+                                        <div>
+                                          {canOperate && !itemRes && (
+                                            <MiniBtn
+                                              type="button"
+                                              disabled={resolvingKey === String(al.id || al.incident_key)}
+                                              onClick={() => handleResolveSingleAlert(al)}
+                                              title="Confirmar que esta ocorrência foi resolvida"
+                                              style={{
+                                                borderColor: 'rgba(45, 106, 79, 0.35)',
+                                                background: 'rgba(45, 106, 79, 0.08)',
+                                                color: '#1B4332',
+                                                height: 24,
+                                                fontSize: '0.68rem',
+                                              }}
+                                            >
+                                              <IconCheck size={11} />
+                                              <span>
+                                                {resolvingKey === String(al.id || al.incident_key)
+                                                  ? 'Salvando...'
+                                                  : 'Confirmar resolvido'}
+                                              </span>
+                                            </MiniBtn>
+                                          )}
                                         </div>
                                       </div>
                                     );
@@ -3483,18 +3584,40 @@ export function MonitoringAuditView({
                             <div className="sub">{formatAlertCompactDate(alTs)}</div>
                           </td>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            {al.machine_id ? (
-                              <MiniBtn
-                                type="button"
-                                onClick={() => openAlertInMap(al)}
-                                title="Abrir estação afetada no mapa"
-                              >
-                                <IconMapPin size={12} />
-                                <span>Abrir no mapa</span>
-                              </MiniBtn>
-                            ) : (
-                              '—'
-                            )}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                              {canOperate && !isRes && (
+                                <MiniBtn
+                                  type="button"
+                                  disabled={resolvingKey === String(al.id || al.incident_key)}
+                                  onClick={() => handleResolveSingleAlert(al)}
+                                  title="Confirmar que este alerta foi resolvido"
+                                  style={{
+                                    borderColor: 'rgba(45, 106, 79, 0.35)',
+                                    background: 'rgba(45, 106, 79, 0.08)',
+                                    color: '#1B4332',
+                                  }}
+                                >
+                                  <IconCheck size={12} />
+                                  <span>
+                                    {resolvingKey === String(al.id || al.incident_key)
+                                      ? 'Salvando...'
+                                      : 'Confirmar resolvido'}
+                                  </span>
+                                </MiniBtn>
+                              )}
+                              {al.machine_id ? (
+                                <MiniBtn
+                                  type="button"
+                                  onClick={() => openAlertInMap(al)}
+                                  title="Abrir estação afetada no mapa"
+                                >
+                                  <IconMapPin size={12} />
+                                  <span>Abrir no mapa</span>
+                                </MiniBtn>
+                              ) : !(canOperate && !isRes) ? (
+                                '—'
+                              ) : null}
+                            </div>
                           </td>
                         </tr>
                       );

@@ -2764,14 +2764,37 @@ class RmmRepository {
     const inactiveIdle = !isOffline && idleSec >= limitSec;
 
     if (!inactiveOffline && !inactiveIdle) {
-      if (this.mode === 'mysql') {
-        await this._ensureActiveInactivityAlertsSeeded();
-        if (!this._activeInactivityAlertMachines.has(Number(machine.id))) {
-          return { alert: null, isNew: false, resolved: false };
-        }
+      // Alertas só são resolvidos mediante confirmação explícita do operador.
+      return { alert: null, isNew: false, resolved: false };
+    }
+
+    // Não reabre alerta INACTIVITY_24H que o operador resolveu manualmente nas últimas 24h.
+    if (this.mode === 'mysql') {
+      const [recentResolved] = await this.pool.execute(
+        `SELECT id FROM alerts
+          WHERE machine_id = ?
+            AND metric_name = 'INACTIVITY_24H'
+            AND status = 'RESOLVED'
+            AND resolved_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
+          LIMIT 1`,
+        [Number(machine.id)]
+      );
+      if (recentResolved.length > 0) {
+        return { alert: null, isNew: false, resolved: false };
       }
-      await this.resolveMachineAlertByMetric(machine.id, 'INACTIVITY_24H');
-      return { alert: null, isNew: false, resolved: true };
+    } else {
+      const cutoffMs = Date.now() - 24 * 3600 * 1000;
+      const recentlyResolved = this.alerts.some(
+        (a) =>
+          Number(a.machine_id) === Number(machine.id) &&
+          a.metric_name === 'INACTIVITY_24H' &&
+          a.status === 'RESOLVED' &&
+          a.resolved_at &&
+          Date.parse(a.resolved_at) >= cutoffMs
+      );
+      if (recentlyResolved) {
+        return { alert: null, isNew: false, resolved: false };
+      }
     }
 
     const totalSec = inactiveOffline ? offlineSec : idleSec;
@@ -2793,6 +2816,157 @@ class RmmRepository {
       message,
     });
     return { alert, isNew, machine };
+  }
+
+  async resolveAlertById(alertId, resolvedBy = null) {
+    const id = Number(alertId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute('SELECT * FROM alerts WHERE id = ? LIMIT 1', [id]);
+      if (!rows[0]) return null;
+      if (rows[0].status !== 'RESOLVED') {
+        await this.pool.execute(
+          `UPDATE alerts SET status = 'RESOLVED', resolved_at = NOW() WHERE id = ?`,
+          [id]
+        );
+      }
+      if (rows[0].metric_name === 'INACTIVITY_24H') {
+        this._activeInactivityAlertMachines?.delete(Number(rows[0].machine_id));
+      }
+      const [updated] = await this.pool.execute(
+        `SELECT a.*, m.hostname, m.ip_address, m.unit_id, m.sector_id, u.name AS unit_name, s.name AS sector_name
+           FROM alerts a
+           JOIN machines m ON m.id = a.machine_id
+           JOIN health_units u ON u.id = m.unit_id
+           JOIN sectors s ON s.id = m.sector_id
+          WHERE a.id = ? LIMIT 1`,
+        [id]
+      );
+      return updated[0] || null;
+    }
+
+    const found = this.alerts.find((a) => Number(a.id) === id);
+    if (!found) return null;
+    if (found.status !== 'RESOLVED') {
+      found.status = 'RESOLVED';
+      found.resolved_at = new Date().toISOString();
+      if (resolvedBy) found.resolved_by = String(resolvedBy).slice(0, 120);
+    }
+    const m = this.machines.find((x) => Number(x.id) === Number(found.machine_id));
+    const u = this.units.find((x) => Number(x.id) === Number(m?.unit_id));
+    const s = this.sectors.find((x) => Number(x.id) === Number(m?.sector_id));
+    return {
+      ...found,
+      unit_id: m?.unit_id || null,
+      sector_id: m?.sector_id || null,
+      hostname: m?.hostname || 'N/A',
+      ip_address: m?.ip_address || '0.0.0.0',
+      unit_name: u?.name || 'Unidade',
+      sector_name: s?.name || 'Setor',
+    };
+  }
+
+  async resolveAlertsForMachine(machineId, { resolvedBy = null, recordInactivityAck = false } = {}) {
+    const mid = Number(machineId);
+    if (!Number.isInteger(mid) || mid <= 0) return { resolvedIds: [], alerts: [] };
+
+    if (this.mode === 'mysql') {
+      const [openRows] = await this.pool.execute(
+        `SELECT id, metric_name FROM alerts WHERE machine_id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+        [mid]
+      );
+      const resolvedIds = openRows.map((r) => Number(r.id));
+      const hadInactivity = openRows.some((r) => r.metric_name === 'INACTIVITY_24H');
+
+      if (resolvedIds.length > 0) {
+        await this.pool.execute(
+          `UPDATE alerts SET status = 'RESOLVED', resolved_at = NOW()
+            WHERE machine_id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+          [mid]
+        );
+      }
+
+      if (recordInactivityAck && !hadInactivity) {
+        const machine = await this.findMachineById(mid);
+        if (machine) {
+          const uniqueKey = `inc_${mid}_INACTIVITY_24H_ACK_${Date.now()}`;
+          const hostname = machine.hostname || `PC #${mid}`;
+          const [ins] = await this.pool.execute(
+            `INSERT INTO alerts (incident_key, machine_id, severity, metric_name, message, status, n8n_notified, resolved_at)
+             VALUES (?, ?, 'WARNING', 'INACTIVITY_24H', ?, 'RESOLVED', 1, NOW())`,
+            [
+              uniqueKey,
+              mid,
+              `Estação ${hostname} inativa (>24h) — confirmado como resolvido.`,
+            ]
+          );
+          resolvedIds.push(Number(ins.insertId));
+        }
+      }
+
+      this._activeInactivityAlertMachines?.delete(mid);
+      if (resolvedIds.length === 0) return { resolvedIds: [], alerts: [] };
+
+      const placeholders = resolvedIds.map(() => '?').join(',');
+      const [updated] = await this.pool.execute(
+        `SELECT a.*, m.hostname, m.ip_address, m.unit_id, m.sector_id, u.name AS unit_name, s.name AS sector_name
+           FROM alerts a
+           JOIN machines m ON m.id = a.machine_id
+           JOIN health_units u ON u.id = m.unit_id
+           JOIN sectors s ON s.id = m.sector_id
+          WHERE a.id IN (${placeholders})`,
+        resolvedIds
+      );
+      return { resolvedIds, alerts: updated };
+    }
+
+    const nowIso = new Date().toISOString();
+    const resolvedIds = [];
+    let hadInactivity = false;
+    for (const a of this.alerts) {
+      if (Number(a.machine_id) === mid && a.status !== 'RESOLVED') {
+        a.status = 'RESOLVED';
+        a.resolved_at = nowIso;
+        if (resolvedBy) a.resolved_by = String(resolvedBy).slice(0, 120);
+        resolvedIds.push(Number(a.id));
+        if (a.metric_name === 'INACTIVITY_24H') hadInactivity = true;
+      }
+    }
+    const m = this.machines.find((x) => Number(x.id) === mid);
+    const u = this.units.find((x) => Number(x.id) === Number(m?.unit_id));
+    const s = this.sectors.find((x) => Number(x.id) === Number(m?.sector_id));
+
+    if (recordInactivityAck && !hadInactivity && m) {
+      const ackAlert = {
+        id: this.alerts.length + 1,
+        incident_key: `inc_${mid}_INACTIVITY_24H_ACK_${Date.now()}`,
+        machine_id: mid,
+        severity: 'WARNING',
+        metric_name: 'INACTIVITY_24H',
+        message: `Estação ${m.hostname || `PC #${mid}`} inativa (>24h) — confirmado como resolvido.`,
+        status: 'RESOLVED',
+        n8n_notified: 1,
+        external_ticket_id: null,
+        triggered_at: nowIso,
+        resolved_at: nowIso,
+      };
+      this.alerts.unshift(ackAlert);
+      resolvedIds.push(Number(ackAlert.id));
+    }
+
+    const enriched = this.alerts
+      .filter((a) => resolvedIds.includes(Number(a.id)))
+      .map((a) => ({
+        ...a,
+        unit_id: m?.unit_id || null,
+        sector_id: m?.sector_id || null,
+        hostname: m?.hostname || 'N/A',
+        ip_address: m?.ip_address || '0.0.0.0',
+        unit_name: u?.name || 'Unidade',
+        sector_name: s?.name || 'Setor',
+      }));
+    return { resolvedIds, alerts: enriched };
   }
 
   async checkInactiveMachinesAndAlert(thresholdSeconds = env.inactivityAlertSeconds) {
@@ -8602,10 +8776,7 @@ class RmmRepository {
         }
       }
 
-      const resolvedNow = await this.resolveOpenNetworkAlertsByDevice(devId, activeTypes);
-      for (const ra of resolvedNow) {
-        resolvedAlerts.push({ alert: ra, device: freshDev });
-      }
+      // Alertas de ativos de rede não são auto-resolvidos: permanecem até confirmação do operador.
     }
 
     if (updatedDevices.length > 0 && probeMachine?.unit_id) {
@@ -8884,6 +9055,129 @@ class RmmRepository {
       found.acknowledged_by = ackBy;
     }
     return { ...found };
+  }
+
+  async resolveNetworkDeviceAlertById(alertId, resolvedBy = null) {
+    const id = Number(alertId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    const ackBy = String(resolvedBy || 'Operador').trim().slice(0, 120);
+
+    if (this.mode === 'mysql') {
+      const [rows] = await this.pool.execute('SELECT * FROM network_device_alerts WHERE id = ? LIMIT 1', [
+        id,
+      ]);
+      if (!rows[0]) return null;
+      if (rows[0].status !== 'RESOLVED') {
+        await this.pool.execute(
+          `UPDATE network_device_alerts
+              SET status = 'RESOLVED',
+                  resolved_at = NOW(),
+                  acknowledged_at = COALESCE(acknowledged_at, NOW()),
+                  acknowledged_by = COALESCE(acknowledged_by, ?)
+            WHERE id = ?`,
+          [ackBy, id]
+        );
+      }
+      const [updated] = await this.pool.execute(
+        `SELECT a.*,
+                nd.name AS device_name,
+                nd.device_type,
+                nd.ip_address AS device_ip,
+                u.name AS unit_name,
+                s.name AS sector_name
+           FROM network_device_alerts a
+           JOIN network_devices nd ON nd.id = a.device_id
+           JOIN health_units u ON u.id = a.unit_id
+           LEFT JOIN sectors s ON s.id = nd.sector_id
+          WHERE a.id = ? LIMIT 1`,
+        [id]
+      );
+      return updated[0] || null;
+    }
+
+    const found = this.networkDeviceAlerts.find((a) => Number(a.id) === id);
+    if (!found) return null;
+    const nowIso = new Date().toISOString();
+    if (found.status !== 'RESOLVED') {
+      found.status = 'RESOLVED';
+      found.resolved_at = nowIso;
+      if (!found.acknowledged_at) found.acknowledged_at = nowIso;
+      if (!found.acknowledged_by) found.acknowledged_by = ackBy;
+    }
+    const d = this.networkDevices.find((x) => Number(x.id) === Number(found.device_id));
+    const u = this.units.find((x) => Number(x.id) === Number(found.unit_id));
+    const s = this.sectors.find((x) => Number(x.id) === Number(d?.sector_id));
+    return {
+      ...found,
+      device_name: d?.name || 'Ativo de Rede',
+      device_type: d?.device_type || 'OTHER',
+      device_ip: d?.ip_address || '',
+      unit_name: u?.name || 'Unidade',
+      sector_name: s?.name || null,
+    };
+  }
+
+  async resolveOpenNetworkAlertsForDeviceManual(deviceId, resolvedBy = null) {
+    const devId = Number(deviceId);
+    if (!Number.isInteger(devId) || devId <= 0) return [];
+    const ackBy = String(resolvedBy || 'Operador').trim().slice(0, 120);
+
+    if (this.mode === 'mysql') {
+      const [openRows] = await this.pool.execute(
+        `SELECT id FROM network_device_alerts WHERE device_id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+        [devId]
+      );
+      if (openRows.length === 0) return [];
+      const ids = openRows.map((r) => Number(r.id));
+      await this.pool.execute(
+        `UPDATE network_device_alerts
+            SET status = 'RESOLVED',
+                resolved_at = NOW(),
+                acknowledged_at = COALESCE(acknowledged_at, NOW()),
+                acknowledged_by = COALESCE(acknowledged_by, ?)
+          WHERE device_id = ? AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+        [ackBy, devId]
+      );
+      const placeholders = ids.map(() => '?').join(',');
+      const [updated] = await this.pool.execute(
+        `SELECT a.*,
+                nd.name AS device_name,
+                nd.device_type,
+                nd.ip_address AS device_ip,
+                u.name AS unit_name,
+                s.name AS sector_name
+           FROM network_device_alerts a
+           JOIN network_devices nd ON nd.id = a.device_id
+           JOIN health_units u ON u.id = a.unit_id
+           LEFT JOIN sectors s ON s.id = nd.sector_id
+          WHERE a.id IN (${placeholders})`,
+        ids
+      );
+      return updated;
+    }
+
+    const nowIso = new Date().toISOString();
+    const resolved = [];
+    for (const a of this.networkDeviceAlerts) {
+      if (Number(a.device_id) === devId && (a.status === 'OPEN' || a.status === 'ACKNOWLEDGED')) {
+        a.status = 'RESOLVED';
+        a.resolved_at = nowIso;
+        if (!a.acknowledged_at) a.acknowledged_at = nowIso;
+        if (!a.acknowledged_by) a.acknowledged_by = ackBy;
+        const d = this.networkDevices.find((x) => Number(x.id) === Number(a.device_id));
+        const u = this.units.find((x) => Number(x.id) === Number(a.unit_id));
+        const s = this.sectors.find((x) => Number(x.id) === Number(d?.sector_id));
+        resolved.push({
+          ...a,
+          device_name: d?.name || 'Ativo de Rede',
+          device_type: d?.device_type || 'OTHER',
+          device_ip: d?.ip_address || '',
+          unit_name: u?.name || 'Unidade',
+          sector_name: s?.name || null,
+        });
+      }
+    }
+    return resolved;
   }
 
   // =========================================================================
