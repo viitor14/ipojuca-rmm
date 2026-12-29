@@ -8,6 +8,13 @@ const { verifyJwtToken, hashAgentToken, sanitizeMachine } = require('../middlewa
  *  - /agents: conexão autenticada individualmente para cada serviço Windows
  *  - /dashboard: conexão autenticada por JWT para operadores do painel 2D/3D
  */
+const RESTRICTED_DEMO_EVENTS = new Set([
+  'remote:config_updated',
+  'remote:session_updated',
+  'remote:recording_updated',
+  'remote:machine_updated',
+]);
+
 class SocketHub {
   constructor() {
     this.io = null;
@@ -153,12 +160,25 @@ class SocketHub {
     this.io.of('/dashboard').to(`role:${role}`).emit(event, data);
   }
 
+  broadcastToRoles(roles, event, data) {
+    if (!this.io || !Array.isArray(roles) || roles.length === 0) return;
+    let target = this.io.of('/dashboard');
+    for (const r of roles) {
+      if (r) target = target.to(`role:${r}`);
+    }
+    target.emit(event, data);
+  }
+
   broadcastToDashboard(event, data) {
     if (!this.io) return;
     const safePayload =
       event === 'machine:updated' && data && typeof data === 'object'
         ? sanitizeMachine(data)
         : data;
+    if (RESTRICTED_DEMO_EVENTS.has(event)) {
+      this.broadcastToRoles(['ADMIN_N2', 'TECH_N1', 'VIEWER'], event, safePayload);
+      return;
+    }
     this.io.of('/dashboard').emit(event, safePayload);
   }
 

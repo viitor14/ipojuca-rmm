@@ -2889,6 +2889,11 @@ router.get(
   "/remote/sessions",
   requireAuth,
   asyncHandler(async (req, res) => {
+    if (req.user?.role === "DEMO") {
+      return res.status(403).json({
+        error: "Perfil de demonstração não tem permissão para consultar sessões remotas.",
+      });
+    }
     const sessions = await repository.listRemoteSessions({
       machineId: req.query.machine_id ? Number(req.query.machine_id) : null,
       limit: req.query.limit ? Number(req.query.limit) : 40,
@@ -2902,6 +2907,11 @@ router.get(
   "/machines/:id/remote-status",
   requireAuth,
   asyncHandler(async (req, res) => {
+    if (req.user?.role === "DEMO") {
+      return res.status(403).json({
+        error: "Perfil de demonstração não tem permissão para consultar status de acesso remoto.",
+      });
+    }
     const status = await repository.getMachineRemoteStatusView(req.params.id);
     if (!status) {
       return res.status(404).json({ error: "Computador não encontrado." });
@@ -4029,6 +4039,76 @@ router.delete(
   }),
 );
 
+// 17.14 Remover todos os erros/itens da fila de impressão de uma impressora no painel (TECH_N1 / ADMIN_N2, auditado)
+router.delete(
+  "/network/devices/:id/print-queue",
+  requireAuth,
+  requireRole(["TECH_N1", "ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const deviceId = Number(req.params.id);
+    if (!Number.isInteger(deviceId) || deviceId <= 0) {
+      return res.status(400).json({ error: "Identificador de impressora inválido." });
+    }
+    const result = await repository.dismissAllPrintQueueForDevice(deviceId);
+    if (!result) {
+      return res.status(404).json({ error: "Impressora não encontrada." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "PRINT_QUEUE_DEVICE_DISMISSED",
+      ipAddress: req.ip,
+      details: {
+        device_id: deviceId,
+        removed_count: result.removed_count,
+      },
+    });
+    socketHub.broadcastToDashboard("network:print_updated", {
+      unit_id: result.unit_id || null,
+      machine_id: null,
+      device_ids: [deviceId],
+      inserted_jobs: 0,
+      queue_count: 0,
+    });
+    return res.json({ status: "ok", device_id: deviceId, removed_count: result.removed_count });
+  }),
+);
+
+// 17.15 Limpar histórico auditado de impressões (network_print_jobs) de uma impressora, preservando contadores reais SNMP (ADMIN_N2, auditado)
+router.delete(
+  "/network/devices/:id/print-jobs",
+  requireAuth,
+  requireRole(["ADMIN_N2"]),
+  asyncHandler(async (req, res) => {
+    const deviceId = Number(req.params.id);
+    if (!Number.isInteger(deviceId) || deviceId <= 0) {
+      return res.status(400).json({ error: "Identificador de impressora inválido." });
+    }
+    const result = await repository.clearPrintJobsForDevice(deviceId);
+    if (!result) {
+      return res.status(404).json({ error: "Impressora não encontrada." });
+    }
+    await repository.recordAuditLog({
+      userId: req.user.id,
+      machineId: null,
+      actionType: "PRINT_JOBS_DEVICE_CLEARED",
+      ipAddress: req.ip,
+      details: {
+        device_id: deviceId,
+        removed_count: result.removed_count,
+      },
+    });
+    socketHub.broadcastToDashboard("network:print_updated", {
+      unit_id: result.unit_id || null,
+      machine_id: null,
+      device_ids: [deviceId],
+      inserted_jobs: 0,
+      queue_count: 0,
+    });
+    return res.json({ status: "ok", device_id: deviceId, removed_count: result.removed_count });
+  }),
+);
+
 // =============================================================================
 // 18. CICLO #73 — MONITORAMENTO E GESTÃO DE CONSUMO DE ENERGIA ELÉTRICA
 // =============================================================================
@@ -4077,7 +4157,7 @@ router.get(
 router.put(
   "/energy/settings",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const updated = await repository.updateEnergySettings(req.body || {}, req.user.email);
@@ -4114,7 +4194,7 @@ router.put(
 router.put(
   "/energy/units/:unitId/settings",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const unitSetting = await repository.updateUnitEnergySettings(
@@ -4149,7 +4229,7 @@ router.put(
 router.put(
   "/energy/machines/:id/calibration",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const updated = await repository.updateMachineEnergyCalibration(
@@ -4182,7 +4262,7 @@ router.put(
 router.put(
   "/energy/network-devices/:id/calibration",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const updated = await repository.updateNetworkDeviceEnergyCalibration(
@@ -4213,7 +4293,7 @@ router.put(
 router.put(
   "/machines/:id/chassis",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const updated = await repository.updateMachineChassisType(
@@ -4369,7 +4449,7 @@ router.get(
 router.post(
   "/power/schedules",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const schedule = await repository.createPowerShutdownSchedule(req.body || {}, req.user.email);
@@ -4401,7 +4481,7 @@ router.post(
 router.put(
   "/power/schedules/:id",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     try {
       const schedule = await repository.updatePowerShutdownSchedule(
@@ -4435,7 +4515,7 @@ router.put(
 router.delete(
   "/power/schedules/:id",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   asyncHandler(async (req, res) => {
     const deleted = await repository.deletePowerShutdownSchedule(Number(req.params.id));
     if (!deleted) {
@@ -4459,7 +4539,7 @@ router.delete(
 router.post(
   "/power/bulk-shutdown",
   requireAuth,
-  requireRole("ADMIN_N2"),
+  requireRole(["ADMIN_N2"]),
   commandLimiter,
   asyncHandler(async (req, res) => {
     const {

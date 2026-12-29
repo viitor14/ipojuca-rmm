@@ -511,6 +511,455 @@ const SearchInput = styled.div`
   }
 `;
 
+const ContextNote = styled.div`
+  padding: 9px 13px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  color: ${({ theme }) => theme.colors.textSecondary};
+  font-size: 0.75rem;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+`;
+
+const SectionLabel = styled.div`
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: ${({ theme }) => theme.colors.textSecondary};
+  margin-top: 2px;
+`;
+
+const NowFourGrid = styled.section`
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 1180px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 639px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const ExecCard = styled.div`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+
+  .ec-title {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    margin: 0;
+  }
+
+  .ec-sub {
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    margin-top: 2px;
+  }
+
+  .ec-big {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 1.65rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    color: ${({ theme }) => theme.colors.textPrimary};
+
+    .unit {
+      font-size: 0.86rem;
+      font-weight: 500;
+      color: ${({ theme }) => theme.colors.textMuted};
+      margin-left: 2px;
+    }
+
+    &.green {
+      color: #2d6a4f;
+    }
+
+    &.amber {
+      color: #b45309;
+    }
+  }
+
+  .ec-callout {
+    background: rgba(45, 106, 79, 0.08);
+    border: 1px solid rgba(45, 106, 79, 0.14);
+    border-radius: ${({ theme }) => theme.radius.md};
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.71rem;
+    color: #1e2420;
+
+    strong.val {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      font-size: 1.08rem;
+      color: #2d6a4f;
+    }
+
+    .muted {
+      color: ${({ theme }) => theme.colors.textSecondary};
+      font-size: 0.68rem;
+    }
+  }
+
+  .ec-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.73rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    padding-top: 6px;
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+
+    .rv {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+      white-space: nowrap;
+    }
+  }
+
+  .ec-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 0.73rem;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .ec-leg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: ${({ theme }) => theme.colors.textSecondary};
+
+    .lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .val {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+      white-space: nowrap;
+    }
+  }
+`;
+
+const PeriodSixGrid = styled.section`
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+
+  @media (max-width: 1240px) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  @media (max-width: 639px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+`;
+
+const PeriodTile = styled.button`
+  text-align: left;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid
+    ${({ $active, theme }) => ($active ? '#2D6A4F' : theme.colors.borderSubtle)};
+  box-shadow: ${({ $active }) => ($active ? '0 0 0 1px rgba(45,106,79,0.2)' : 'none')};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: ${({ $interactive }) => ($interactive ? 'pointer' : 'default')};
+  transition: border-color 140ms ease, background 140ms ease;
+  min-width: 0;
+
+  &:hover {
+    border-color: ${({ $interactive, $active, theme }) =>
+      $active ? '#2D6A4F' : $interactive ? theme.colors.borderStrong : theme.colors.borderSubtle};
+  }
+
+  .pt-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .pt-tag {
+    font-size: 0.62rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    font-weight: 500;
+  }
+
+  .pt-val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 1.22rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pt-bar {
+    height: 5px;
+    border-radius: 999px;
+    background: #e7ebe8;
+    overflow: hidden;
+    display: flex;
+
+    .work {
+      background: #2d6a4f;
+      height: 100%;
+    }
+    .after {
+      background: #92400e;
+      height: 100%;
+    }
+  }
+
+  .pt-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.68rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+
+    .lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+
+    .num {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+  }
+`;
+
+const ThreeDiagGrid = styled.section`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 1024px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const SavingsRulesGrid = styled.section`
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 12px;
+
+  @media (max-width: 980px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const SavingsPillsRow = styled.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+
+  @media (max-width: 639px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const SavingsPill = styled.div`
+  background: rgba(45, 106, 79, 0.08);
+  border: 1px solid rgba(45, 106, 79, 0.14);
+  border-radius: ${({ theme }) => theme.radius.md};
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  .sp-lbl {
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-weight: 600;
+  }
+
+  .sp-val {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 1.18rem;
+    font-weight: 700;
+    color: #2d6a4f;
+  }
+`;
+
+const MiniActionLink = styled.button`
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: #2d6a4f;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    text-decoration: underline;
+  }
+`;
+
+function EnergyRingSvg({ segments = [], size = 86, stroke = 11, centerLabel = '0', centerSub = '' }) {
+  const radius = (size - stroke) / 2;
+  const circ = 2 * Math.PI * radius;
+  const total = segments.reduce((acc, s) => acc + Math.max(0, Number(s.value || 0)), 0);
+  let offset = 0;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      style={{ flexShrink: 0 }}
+      aria-hidden="true"
+    >
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke="#E4E8E5"
+        strokeWidth={stroke}
+      />
+      {total > 0 &&
+        segments.map((seg, i) => {
+          const val = Math.max(0, Number(seg.value || 0));
+          if (val <= 0) return null;
+          const dash = (val / total) * circ;
+          const el = (
+            <circle
+              key={i}
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={stroke}
+              strokeDasharray={`${dash} ${circ - dash}`}
+              strokeDashoffset={-offset}
+              transform={`rotate(-90 ${size / 2} ${size / 2})`}
+              strokeLinecap="butt"
+            />
+          );
+          offset += dash;
+          return el;
+        })}
+      <text
+        x="50%"
+        y={centerSub ? '48%' : '52%'}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fill="#1E2420"
+        fontSize={size >= 90 ? 18 : 16}
+        fontWeight="700"
+        fontFamily="'JetBrains Mono', monospace"
+      >
+        {centerLabel}
+      </text>
+      {centerSub && (
+        <text
+          x="50%"
+          y="65%"
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fill="#64748B"
+          fontSize="9"
+          fontWeight="600"
+        >
+          {centerSub}
+        </text>
+      )}
+    </svg>
+  );
+}
+
+function classifyConsumerCategory(item) {
+  if (item.asset_type === 'MACHINE') {
+    return item.inferred_chassis === 'LAPTOP' ? 'NOTEBOOKS' : 'DESKTOPS';
+  }
+  if (item.device_type === 'PRINTER' || item.inferred_chassis === 'PRINTER') {
+    return 'PRINTERS';
+  }
+  return 'NETWORK';
+}
+
+function getCurrentHourInTz(tz = 'America/Recife') {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date());
+    const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+    return { hour: h === 24 ? 0 : h, minute: m };
+  } catch {
+    const now = new Date();
+    return { hour: now.getHours(), minute: now.getMinutes() };
+  }
+}
+
 const CHASSIS_LABELS = {
   DESKTOP: 'Desktop',
   MINI_PC: 'Mini PC',
@@ -669,6 +1118,15 @@ export function EnergyMonitoringView({
     [days, data, hist30Data, neighborhoodFilter, unitFilter]
   );
 
+  const hist30Insights = useMemo(
+    () =>
+      computeEnergyInsights(hist30Data || data, hist30Data || data, {
+        neighborhoodFilter,
+        unitFilter,
+      }),
+    [hist30Data, data, neighborhoodFilter, unitFilter]
+  );
+
   const real = data?.real_consumption || {};
   const installed = data?.installed_capacity || {};
   const settings = data?.settings || {};
@@ -685,6 +1143,198 @@ export function EnergyMonitoringView({
   );
   const byLocality = insights?.byLocality || [];
   const timeSeries = data?.time_series || [];
+
+  const shiftContext = useMemo(() => {
+    const startH = Number(settings.work_start_hour ?? 7);
+    const endH = Number(settings.work_end_hour ?? 17);
+    const tz = settings.timezone || 'America/Recife';
+    const { hour, minute } = getCurrentHourInTz(tz);
+    const curFrac = hour + minute / 60;
+    const isInShift = curFrac >= startH && curFrac < endH;
+    const remainingHours = isInShift ? Math.max(0.5, endH - curFrac) : 0;
+    const liveRate = Number(insights?.liveCostPerHourBrl || 0);
+    return {
+      startH,
+      endH,
+      hour,
+      minute,
+      isInShift,
+      remainingHours,
+      remainingLabel: `${Math.floor(remainingHours)}h${Math.round((remainingHours % 1) * 60)
+        .toString()
+        .padStart(2, '0')}`,
+      forecastUntilEndBrl: isInShift ? liveRate * remainingHours : liveRate * 8,
+    };
+  }, [settings.work_start_hour, settings.work_end_hour, settings.timezone, insights?.liveCostPerHourBrl]);
+
+  const categoryBreakdown = useMemo(() => {
+    const buckets = {
+      DESKTOPS: { key: 'DESKTOPS', label: 'Desktops', color: '#92400E', liveWatts: 0, liveBrlPerHour: 0, periodCostBrl: 0, onlineCount: 0 },
+      NOTEBOOKS: { key: 'NOTEBOOKS', label: 'Notebooks', color: '#2D6A4F', liveWatts: 0, liveBrlPerHour: 0, periodCostBrl: 0, onlineCount: 0 },
+      PRINTERS: { key: 'PRINTERS', label: 'Impressoras', color: '#0F766E', liveWatts: 0, liveBrlPerHour: 0, periodCostBrl: 0, onlineCount: 0 },
+      NETWORK: { key: 'NETWORK', label: 'Rede', color: '#334155', liveWatts: 0, liveBrlPerHour: 0, periodCostBrl: 0, onlineCount: 0 },
+    };
+    const effTariff = Number(settings.effective_tariff_brl || 1.125);
+    const consumers = (data?.top_consumers || []).filter(
+      (c) => neighborhoodFilter === 'ALL' || scopedUnitIds.has(Number(c.unit_id))
+    );
+    let totalSampleLiveW = 0;
+    let totalSamplePeriodBrl = 0;
+    for (const c of consumers) {
+      const cat = classifyConsumerCategory(c);
+      const b = buckets[cat];
+      const w = c.is_online ? Number(c.live_watts || 0) : 0;
+      const pCost = Number(c.period_cost_brl || 0);
+      b.liveWatts += w;
+      b.liveBrlPerHour += (w / 1000) * effTariff;
+      b.periodCostBrl += pCost;
+      if (c.is_online) b.onlineCount += 1;
+      totalSampleLiveW += w;
+      totalSamplePeriodBrl += pCost;
+    }
+    const items = Object.values(buckets);
+    const liveGapBrl = Math.max(0, Number(insights?.liveCostPerHourBrl || 0) - (totalSampleLiveW / 1000) * effTariff);
+    const periodGapBrl = Math.max(0, Number(insights?.periodCostBrl || 0) - totalSamplePeriodBrl);
+    return {
+      items,
+      liveTotalBrlPerHour: items.reduce((a, x) => a + x.liveBrlPerHour, 0),
+      periodTotalBrl: items.reduce((a, x) => a + x.periodCostBrl, 0),
+      liveGapBrl,
+      periodGapBrl,
+      sampleCount: consumers.length,
+    };
+  }, [data?.top_consumers, neighborhoodFilter, scopedUnitIds, settings.effective_tariff_brl, insights?.liveCostPerHourBrl, insights?.periodCostBrl]);
+
+  const afterHoursStats = useMemo(() => {
+    const unit24Ids = new Set(byUnit.filter((u) => u.is_24h).map((u) => Number(u.unit_id)));
+    const consumers = (data?.top_consumers || []).filter(
+      (c) => neighborhoodFilter === 'ALL' || scopedUnitIds.has(Number(c.unit_id))
+    );
+    const offenders = consumers.filter((c) => Number(c.after_hours_cost_brl || 0) > 0);
+    const in24hUnits = offenders.filter((c) => unit24Ids.has(Number(c.unit_id))).length;
+    const totalCostBrl = Number(insights?.afterHoursCostBrl || 0);
+    const periodDays = Math.max(1, Number(days || 30));
+    const conservativeMonthly = (totalCostBrl / periodDays) * 30 * 0.7;
+    return {
+      count: offenders.length,
+      in24hUnits,
+      totalCostBrl,
+      units24hCount: unit24Ids.size,
+      savingsDay: conservativeMonthly / 30,
+      savingsMonth: conservativeMonthly,
+      savingsYear: conservativeMonthly * 12,
+    };
+  }, [byUnit, data?.top_consumers, neighborhoodFilter, scopedUnitIds, insights?.afterHoursCostBrl, days]);
+
+  const periodTiles = useMemo(() => {
+    const h30 = hist30Insights;
+    const base30Total = Number(h30?.periodCostBrl || 0);
+    const base30Work = Number(h30?.workCostBrl || 0);
+    const base30After = Number(h30?.afterHoursCostBrl || 0);
+
+    const tile24 =
+      days === 1 && insights
+        ? {
+            total: insights.periodCostBrl,
+            work: insights.workCostBrl,
+            after: insights.afterHoursCostBrl,
+            hasData: insights.periodCostBrl > 0 || insights.periodKwh > 0,
+            tag: 'ativo',
+          }
+        : {
+            total: h30?.today?.totalBrl || 0,
+            work: h30?.today?.workBrl || 0,
+            after: h30?.today?.afterHoursBrl || 0,
+            hasData: Boolean(h30?.today?.hasData),
+            tag: 'hoje',
+          };
+
+    const tile7 =
+      days === 7 && insights
+        ? {
+            total: insights.periodCostBrl,
+            work: insights.workCostBrl,
+            after: insights.afterHoursCostBrl,
+            hasData: insights.periodCostBrl > 0 || insights.periodKwh > 0,
+            tag: 'ativo',
+          }
+        : {
+            total: h30?.thisWeek7d?.totalBrl || 0,
+            work: h30?.thisWeek7d?.workBrl || 0,
+            after: h30?.thisWeek7d?.afterHoursBrl || 0,
+            hasData: Boolean(h30?.thisWeek7d?.hasData),
+            tag: '7 dias',
+          };
+
+    return [
+      {
+        key: 'yesterday',
+        label: 'Ontem',
+        tag: h30?.yesterday?.hasData ? 'real' : 'sem reg.',
+        total: h30?.yesterday?.totalBrl || 0,
+        work: h30?.yesterday?.workBrl || 0,
+        after: h30?.yesterday?.afterHoursBrl || 0,
+        hasData: Boolean(h30?.yesterday?.hasData),
+        active: false,
+        onClick: null,
+      },
+      {
+        key: '24h',
+        label: '24 horas',
+        tag: tile24.tag,
+        total: tile24.total,
+        work: tile24.work,
+        after: tile24.after,
+        hasData: tile24.hasData,
+        active: days === 1,
+        onClick: () => setDays(1),
+      },
+      {
+        key: '7d',
+        label: '7 dias',
+        tag: tile7.tag,
+        total: tile7.total,
+        work: tile7.work,
+        after: tile7.after,
+        hasData: tile7.hasData,
+        active: days === 7,
+        onClick: () => setDays(7),
+      },
+      {
+        key: '30d',
+        label: '30 dias',
+        tag: days === 30 ? 'ativo' : 'real',
+        total: base30Total,
+        work: base30Work,
+        after: base30After,
+        hasData: base30Total > 0 || Number(h30?.periodKwh || 0) > 0,
+        active: days === 30,
+        onClick: () => setDays(30),
+      },
+      {
+        key: '6m',
+        label: '6 meses',
+        tag: 'projeção',
+        total: base30Total * 6,
+        work: base30Work * 6,
+        after: base30After * 6,
+        hasData: base30Total > 0,
+        active: false,
+        onClick: null,
+      },
+      {
+        key: '1y',
+        label: '1 ano',
+        tag: 'projeção',
+        total: base30Total * 12,
+        work: base30Work * 12,
+        after: base30After * 12,
+        hasData: base30Total > 0,
+        active: false,
+        onClick: null,
+      },
+    ];
+  }, [hist30Insights, insights, days]);
 
   const activeScheduleLabel = useMemo(() => {
     if (unitFilter !== 'ALL') {
@@ -913,285 +1563,360 @@ export function EnergyMonitoringView({
         </Card>
       ) : (
         <>
-          {/* RESUMO EXECUTIVO IMEDIATO EM REAIS (Online agora, Ontem, Semana passada e Off) */}
-          {viewMode === 'REAL' && insights && (
-            <div
-              data-energy-quick-summary="true"
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: 12,
-              }}
-            >
-              <div
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid rgba(30, 36, 32, 0.09)',
-                  borderLeft: '3px solid #2D6A4F',
-                  borderRadius: 12,
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 5,
-                }}
-              >
-                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
-                  Gastando agora (Online)
+          {/* PAINEL EXECUTIVO DE ENERGIA (Etapa 3.2 — dados 100% reais) */}
+          {viewMode === 'REAL' && insights ? (
+            <>
+              <ContextNote>
+                <span>
+                  Expediente padrão considerado: <strong>{String(shiftContext.startH).padStart(2, '0')}h00 às {String(shiftContext.endH).padStart(2, '0')}h00</strong>{' '}
+                  ({settings.timezone || 'America/Recife'}). Fora do expediente: das{' '}
+                  <strong>{String(shiftContext.endH).padStart(2, '0')}h01 às {String(Math.max(0, shiftContext.startH - 1)).padStart(2, '0')}h59</strong>.
+                  Valores medidos em tempo real pelo servidor; 6 meses e 1 ano são projeções lineares da base de 30 dias.
                 </span>
-                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
-                  {fmtBrl(insights.liveCostPerHourBrl)}/hora
-                </span>
-                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
-                  <strong>{insights.onlineAssets}</strong> ativos ligados · {formatWattsShort(insights.liveWatts)} agora
-                </span>
-              </div>
-
-              <div
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid rgba(30, 36, 32, 0.09)',
-                  borderLeft: '3px solid #D97706',
-                  borderRadius: 12,
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 5,
-                }}
-              >
-                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
-                  Ontem (dentro vs fora do expediente)
-                </span>
-                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
-                  {insights.yesterday.hasData ? fmtBrl(insights.yesterday.totalBrl) : 'Sem registro'}
-                </span>
-                {insights.yesterday.hasData && (
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      height: 6,
-                      borderRadius: 999,
-                      background: 'rgba(30,36,32,0.08)',
-                      overflow: 'hidden',
-                      display: 'flex',
-                    }}
+                {insights.lastWeek7d.hasData && insights.weekDeltaPct !== null && (
+                  <Pill
+                    $bg={insights.weekDeltaPct <= 0 ? 'rgba(45,106,79,0.12)' : 'rgba(180,83,9,0.12)'}
+                    $fg={insights.weekDeltaPct <= 0 ? '#166534' : '#92400E'}
                   >
-                    <div
-                      style={{
-                        width: `${insights.yesterday.totalKwh > 0 ? (insights.yesterday.workKwh / insights.yesterday.totalKwh) * 100 : 100}%`,
-                        background: '#2D6A4F',
-                      }}
-                    />
-                    <div
-                      style={{
-                        width: `${insights.yesterday.totalKwh > 0 ? (insights.yesterday.afterHoursKwh / insights.yesterday.totalKwh) * 100 : 0}%`,
-                        background: '#D97706',
-                      }}
-                    />
-                  </div>
+                    7d vs semana anterior: {insights.weekDeltaPct > 0 ? `+${insights.weekDeltaPct}%` : `${insights.weekDeltaPct}%`}
+                  </Pill>
                 )}
-                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
-                  {insights.yesterday.hasData ? (
-                    <>
-                      Expediente: <strong>{fmtBrl(insights.yesterday.workBrl)}</strong> · Fora:{' '}
-                      <strong style={{ color: '#B45309' }}>{fmtBrl(insights.yesterday.afterHoursBrl)}</strong>
-                    </>
-                  ) : (
-                    'Aguardando fechamento diário desta seleção'
-                  )}
-                </span>
-              </div>
+              </ContextNote>
 
-              <div
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid rgba(30, 36, 32, 0.09)',
-                  borderLeft: '3px solid #0F766E',
-                  borderRadius: 12,
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 5,
-                }}
-              >
-                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
-                  Últimos 7 dias vs semana passada
-                </span>
-                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
-                  {fmtBrl(insights.thisWeek7d.totalBrl)}
-                </span>
-                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
-                  {insights.lastWeek7d.hasData ? (
-                    <>
-                      Semana passada: <strong>{fmtBrl(insights.lastWeek7d.totalBrl)}</strong>
-                      {insights.weekDeltaPct !== null && (
-                        <strong
-                          style={{
-                            marginLeft: 6,
-                            color: insights.weekDeltaPct <= 0 ? '#2D6A4F' : '#B45309',
-                          }}
-                        >
-                          ({insights.weekDeltaPct > 0 ? `+${insights.weekDeltaPct}%` : `${insights.weekDeltaPct}%`})
-                        </strong>
+              <SectionLabel>
+                {shiftContext.isInShift
+                  ? `Agora, em expediente (${String(shiftContext.startH).padStart(2, '0')}h às ${String(shiftContext.endH).padStart(2, '0')}h)`
+                  : `Agora, fora do expediente (${String(shiftContext.hour).padStart(2, '0')}h${String(shiftContext.minute).padStart(2, '0')})`}
+              </SectionLabel>
+
+              <NowFourGrid data-energy-quick-summary="true" data-energy-kpis="REAL">
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Máquinas ligadas e desligadas</h4>
+                    <div className="ec-sub">{insights.totalAssets} equipamentos monitorados</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <EnergyRingSvg
+                      size={88}
+                      stroke={11}
+                      centerLabel={String(insights.onlineAssets)}
+                      segments={[
+                        { value: insights.onlineAssets, color: '#2D6A4F' },
+                        { value: insights.offlineAssets, color: '#CBD5D1' },
+                      ]}
+                    />
+                    <div className="ec-legend">
+                      <div className="ec-leg-row">
+                        <span className="lbl"><span className="dot" style={{ background: '#2D6A4F' }} />Online</span>
+                        <span className="val">{insights.onlineAssets}</span>
+                      </div>
+                      <div className="ec-leg-row">
+                        <span className="lbl"><span className="dot" style={{ background: '#CBD5D1' }} />Offline</span>
+                        <span className="val">{insights.offlineAssets}</span>
+                      </div>
+                      <div className="ec-leg-row" style={{ fontSize: '0.68rem', paddingTop: 4, borderTop: '1px solid rgba(30,36,32,0.07)' }}>
+                        <span className="lbl">Computadores online</span>
+                        <span className="val">{insights.onlineMachines}</span>
+                      </div>
+                      <div className="ec-leg-row" style={{ fontSize: '0.68rem' }}>
+                        <span className="lbl">Impressoras e rede</span>
+                        <span className="val">{insights.onlineNet}</span>
+                      </div>
+                    </div>
+                  </div>
+                </ExecCard>
+
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Gastando agora</h4>
+                    <div className="ec-sub">Só o que está online</div>
+                  </div>
+                  <div>
+                    <div className="ec-big">
+                      {fmtBrl(insights.liveCostPerHourBrl)}
+                      <span className="unit">/h</span>
+                    </div>
+                    <div className="ec-sub" style={{ marginTop: 4 }}>
+                      {formatWattsShort(insights.liveWatts)} de potência ativa
+                    </div>
+                  </div>
+                  <div className="ec-callout">
+                    <span>
+                      {shiftContext.isInShift
+                        ? `Previsão até as ${String(shiftContext.endH).padStart(2, '0')}h00 (${shiftContext.remainingLabel} restantes)`
+                        : 'Projeção para 8h no ritmo atual'}
+                    </span>
+                    <strong className="val">{fmtBrl(shiftContext.forecastUntilEndBrl)}</strong>
+                    <span className="muted">Conta simples: ritmo atual × horas restantes</span>
+                  </div>
+                </ExecCard>
+
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Economia das desligadas</h4>
+                    <div className="ec-sub">O que deixa de gastar agora</div>
+                  </div>
+                  <div>
+                    <div className="ec-big green">
+                      {fmtBrl(insights.offlineSavedPerHourBrl)}
+                      <span className="unit">/h</span>
+                    </div>
+                    <div className="ec-sub" style={{ marginTop: 4 }}>
+                      {insights.offlineAssets} equipamentos sem consumo
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div className="ec-row">
+                      <span>Hoje, de 00h até agora</span>
+                      <span className="rv">
+                        {insights.today.hasData ? fmtBrl(insights.today.totalBrl) : 'Sem registro'}
+                      </span>
+                    </div>
+                    <div className="ec-row">
+                      <span>Gasto delas em {days === 1 ? '24h' : `${days}d`}</span>
+                      <span className="rv">{fmtBrl(insights.offlineHistoricalCostBrl)}</span>
+                    </div>
+                  </div>
+                </ExecCard>
+
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Quem gasta agora</h4>
+                    <div className="ec-sub">Por categoria (online)</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 'auto', marginBottom: 'auto' }}>
+                    <div style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', fontSize: '1.08rem', fontWeight: 700, color: '#1E2420', whiteSpace: 'nowrap' }}>
+                      {fmtBrl(insights.liveCostPerHourBrl)}
+                      <div style={{ fontSize: '0.67rem', color: '#7B857F', fontWeight: 500 }}>/hora</div>
+                    </div>
+                    <div className="ec-legend">
+                      {categoryBreakdown.items.map((item) => (
+                        <div className="ec-leg-row" key={item.key}>
+                          <span className="lbl">
+                            <span className="dot" style={{ background: item.color }} />
+                            {item.label}
+                          </span>
+                          <span className="val">{fmtBrl(item.liveBrlPerHour)}</span>
+                        </div>
+                      ))}
+                      {categoryBreakdown.liveGapBrl > 0.05 && (
+                        <div className="ec-leg-row" style={{ fontSize: '0.66rem' }}>
+                          <span className="lbl">Demais online</span>
+                          <span className="val">{fmtBrl(categoryBreakdown.liveGapBrl)}</span>
+                        </div>
                       )}
-                    </>
-                  ) : (
-                    'Sem 14 dias completos de histórico ainda'
+                    </div>
+                  </div>
+                </ExecCard>
+              </NowFourGrid>
+
+              <SectionLabel>Consumo por período, todo o parque</SectionLabel>
+
+              <PeriodSixGrid>
+                {periodTiles.map((tile) => {
+                  const totalSafe = tile.total > 0 ? tile.total : 0;
+                  const workPct = totalSafe > 0 ? (tile.work / totalSafe) * 100 : 0;
+                  const afterPct = totalSafe > 0 ? (tile.after / totalSafe) * 100 : 0;
+                  return (
+                    <PeriodTile
+                      key={tile.key}
+                      type="button"
+                      $active={tile.active}
+                      $interactive={Boolean(tile.onClick)}
+                      onClick={() => tile.onClick && tile.onClick()}
+                      title={tile.onClick ? `Clique para analisar o período de ${tile.label}` : undefined}
+                    >
+                      <div className="pt-label">
+                        <span>{tile.label}</span>
+                        <span className="pt-tag">{tile.tag}</span>
+                      </div>
+                      <div className="pt-val">
+                        {tile.hasData ? fmtBrl(tile.total) : 'Sem reg.'}
+                      </div>
+                      <div className="pt-bar" aria-hidden="true">
+                        <div className="work" style={{ width: `${workPct}%` }} />
+                        <div className="after" style={{ width: `${afterPct}%` }} />
+                      </div>
+                      <div className="pt-line">
+                        <span className="lbl">
+                          <span className="dot" style={{ background: '#2D6A4F' }} />
+                          Dentro
+                        </span>
+                        <span className="num">{tile.hasData ? fmtBrl(tile.work) : '—'}</span>
+                      </div>
+                      <div className="pt-line">
+                        <span className="lbl">
+                          <span className="dot" style={{ background: '#92400E' }} />
+                          Fora
+                        </span>
+                        <span className="num">{tile.hasData ? fmtBrl(tile.after) : '—'}</span>
+                      </div>
+                    </PeriodTile>
+                  );
+                })}
+              </PeriodSixGrid>
+
+              <ThreeDiagGrid>
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Dentro × fora do expediente</h4>
+                    <div className="ec-sub">{days === 1 ? 'Últimas 24 horas' : `Últimos ${days} dias`}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <EnergyRingSvg
+                      size={88}
+                      stroke={12}
+                      centerLabel={`${Math.round(insights.afterHoursPct)}%`}
+                      segments={[
+                        { value: insights.afterHoursKwh, color: '#92400E' },
+                        { value: insights.workKwh, color: '#2D6A4F' },
+                      ]}
+                    />
+                    <div className="ec-legend">
+                      <div className="ec-leg-row">
+                        <span className="lbl">
+                          <span className="dot" style={{ background: '#2D6A4F' }} />
+                          Dentro ({activeScheduleLabel})
+                        </span>
+                        <span className="val">{fmtBrl(insights.workCostBrl)}</span>
+                      </div>
+                      <div className="ec-leg-row">
+                        <span className="lbl">
+                          <span className="dot" style={{ background: '#92400E' }} />
+                          Fora do expediente
+                        </span>
+                        <span className="val">{fmtBrl(insights.afterHoursCostBrl)}</span>
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: '#7B857F', marginTop: 4, lineHeight: 1.35 }}>
+                        {fmtNum(insights.periodKwh, 2)} kWh totais · {fmtNum(insights.afterHoursKwh, 2)} kWh fora do horário.
+                      </div>
+                    </div>
+                  </div>
+                </ExecCard>
+
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Por categoria</h4>
+                    <div className="ec-sub">Acumulado em {days === 1 ? '24 horas' : `${days} dias`}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 'auto', marginBottom: 'auto' }}>
+                    <div style={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', fontSize: '1.08rem', fontWeight: 700, color: '#1E2420', whiteSpace: 'nowrap' }}>
+                      {fmtBrl(insights.periodCostBrl)}
+                    </div>
+                    <div className="ec-legend">
+                      {categoryBreakdown.items.map((item) => (
+                        <div className="ec-leg-row" key={item.key}>
+                          <span className="lbl">
+                            <span className="dot" style={{ background: item.color }} />
+                            {item.label}
+                          </span>
+                          <span className="val">{fmtBrl(item.periodCostBrl)}</span>
+                        </div>
+                      ))}
+                      {categoryBreakdown.periodGapBrl > 0.25 && (
+                        <div className="ec-leg-row" style={{ fontSize: '0.66rem' }}>
+                          <span className="lbl">Demais equipamentos</span>
+                          <span className="val">{fmtBrl(categoryBreakdown.periodGapBrl)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </ExecCard>
+
+                <ExecCard>
+                  <div>
+                    <h4 className="ec-title">Fora do expediente</h4>
+                    <div className="ec-sub">Equipamentos com gasto fora do horário</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+                    <div>
+                      <span className="ec-big amber">{afterHoursStats.count}</span>{' '}
+                      <span style={{ fontSize: '0.73rem', color: '#64748B' }}>ativos</span>
+                    </div>
+                    <div>
+                      <span className="ec-big">{fmtBrl(afterHoursStats.totalCostBrl)}</span>{' '}
+                      <span style={{ fontSize: '0.73rem', color: '#64748B' }}>gasto</span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: '#5B655F', lineHeight: 1.4, marginTop: 'auto' }}>
+                    {afterHoursStats.in24hUnits > 0
+                      ? `Desses, ${afterHoursStats.in24hUnits} ficam em unidades 24h e podem ser considerados normais.`
+                      : 'Estações ligadas fora do expediente são candidatas a desligamento automático.'}
+                  </div>
+                  {isAdmin && onOpenPowerSchedules && (
+                    <MiniActionLink type="button" onClick={onOpenPowerSchedules}>
+                      Configurar desligamento automático ›
+                    </MiniActionLink>
                   )}
-                </span>
-              </div>
-
-              <div
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid rgba(30, 36, 32, 0.09)',
-                  borderLeft: '3px solid #64748B',
-                  borderRadius: 12,
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 5,
-                }}
-              >
-                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#526058' }}>
-                  Equipamentos desligados (Off)
-                </span>
-                <span style={{ fontFamily: 'monospace', fontSize: '1.38rem', fontWeight: 700, color: '#1E2420' }}>
-                  {fmtBrl(insights.offlineHistoricalCostBrl)}
-                </span>
-                <span style={{ fontSize: '0.72rem', color: '#526058' }}>
-                  Gasto deles em {days === 1 ? '24h' : `${days}d`} · <strong>{insights.offlineAssets}</strong> off agora (poupam ~{fmtBrl(insights.offlineSavedPerHourBrl)}/h)
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* FAIXA DE KPIs ADAPTADA AO MODO SELECIONADO */}
-          {viewMode === 'REAL' ? (
+                </ExecCard>
+              </ThreeDiagGrid>
+            </>
+          ) : viewMode === 'REAL' ? (
             <KpiBand data-energy-kpis="REAL">
               <KpiCell $dot="#2D6A4F">
                 <span className="k-label">
                   <span className="k-dot" /> Total no período ({days === 1 ? '24h' : `${days}d`})
                 </span>
-                <span className="k-val">{fmtBrl(insights ? insights.periodCostBrl : real.period_cost_brl)}</span>
-                <span className="k-sub">
-                  {fmtNum(insights ? insights.periodKwh : real.period_kwh, 2)} kWh · Projeção ~{fmtBrl(insights ? insights.projectedMonthCostBrl : real.projected_month_cost_brl)}/mês
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#1F7A54">
-                <span className="k-label">
-                  <span className="k-dot" /> Dentro do expediente
-                </span>
-                <span className="k-val">{fmtBrl(insights ? insights.workCostBrl : Math.max(0, Number(real.period_cost_brl || 0) - Number(real.after_hours_cost_brl || 0)))}</span>
-                <span className="k-sub">
-                  {fmtNum(insights ? insights.workKwh : Math.max(0, Number(real.period_kwh || 0) - Number(real.after_hours_kwh || 0)), 2)} kWh · {activeScheduleLabel}
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#D97706">
-                <span className="k-label">
-                  <span className="k-dot" /> Fora do expediente
-                </span>
-                <span className="k-val">{fmtBrl(insights ? insights.afterHoursCostBrl : real.after_hours_cost_brl)}</span>
-                <span className="k-sub">
-                  {fmtNum(insights ? insights.afterHoursKwh : real.after_hours_kwh, 2)} kWh ({fmtNum(insights ? insights.afterHoursPct : real.after_hours_pct, 1)}% do consumo)
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#1D4ED8">
-                <span className="k-label">
-                  <span className="k-dot" /> Potência online agora
-                </span>
-                <span className="k-val">{fmtWatts(insights ? insights.liveWatts : real.live_watts)}</span>
-                <span className="k-sub">
-                  {insights ? `${insights.onlineMachines}/${insights.totalMachines} PCs · ${insights.onlineNet}/${insights.totalNet} rede` : `${real.online_assets_count || 0} ativo(s) ligado(s)`}
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#475569">
-                <span className="k-label">
-                  <span className="k-dot" /> Tarifa & CO₂
-                </span>
-                <span className="k-val">{fmtNum((insights ? insights.periodKwh : Number(real.period_kwh || 0)) * Number(settings.co2_kg_per_kwh || 0.0385), 2)} kg</span>
-                <span className="k-sub">
-                  {settings.city_name || 'Ipojuca - PE'} · {fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh
-                </span>
+                <span className="k-val">{fmtBrl(real.period_cost_brl)}</span>
+                <span className="k-sub">{fmtNum(real.period_kwh, 2)} kWh</span>
               </KpiCell>
             </KpiBand>
           ) : (
-            <KpiBand data-energy-kpis="INSTALLED">
-              <KpiCell $dot="#1E2420">
-                <span className="k-label">
-                  <span className="k-dot" /> Potência da frota
-                </span>
-                <span className="k-val">{fmtWatts(installed.total_installed_watts)}</span>
-                <span className="k-sub">
-                  {installed.total_assets || 0} equipamento(s) ({installed.machines_count || 0} PCs · {installed.network_devices_count || 0} rede)
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#1D4ED8">
-                <span className="k-label">
-                  <span className="k-dot" /> Custo por hora
-                </span>
-                <span className="k-val">{fmtBrl(installed.per_hour?.cost_brl, 3)}</span>
-                <span className="k-sub">
-                  {fmtNum(installed.per_hour?.kwh, 3)} kWh/hora (todos em operação)
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#2D6A4F">
-                <span className="k-label">
-                  <span className="k-dot" /> Custo por dia
-                </span>
-                <span className="k-val">{fmtBrl(installed.per_day?.cost_brl)}</span>
-                <span className="k-sub">
-                  {fmtNum(installed.per_day?.kwh, 2)} kWh/dia (conforme expediente de cada unidade)
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#0F766E">
-                <span className="k-label">
-                  <span className="k-dot" /> Custo por mês
-                </span>
-                <span className="k-val">{fmtBrl(installed.per_month?.cost_brl)}</span>
-                <span className="k-sub">
-                  {fmtNum(installed.per_month?.kwh, 1)} kWh/mês · {settings.utility_provider || 'Neoenergia PE'}
-                </span>
-              </KpiCell>
-              <KpiCell $dot="#475569">
-                <span className="k-label">
-                  <span className="k-dot" /> Pegada mensal estimada
-                </span>
-                <span className="k-val">{fmtNum(installed.per_month?.co2_kg, 1)} kg</span>
-                <span className="k-sub">
-                  CO₂ eq./mês (matriz elétrica Brasil · SIN)
-                </span>
-              </KpiCell>
-            </KpiBand>
-          )}
+            <>
+              <KpiBand data-energy-kpis="INSTALLED">
+                <KpiCell $dot="#1E2420">
+                  <span className="k-label">
+                    <span className="k-dot" /> Potência da frota
+                  </span>
+                  <span className="k-val">{fmtWatts(installed.total_installed_watts)}</span>
+                  <span className="k-sub">
+                    {installed.total_assets || 0} equipamento(s) ({installed.machines_count || 0} PCs · {installed.network_devices_count || 0} rede)
+                  </span>
+                </KpiCell>
+                <KpiCell $dot="#1D4ED8">
+                  <span className="k-label">
+                    <span className="k-dot" /> Custo por hora
+                  </span>
+                  <span className="k-val">{fmtBrl(installed.per_hour?.cost_brl, 3)}</span>
+                  <span className="k-sub">
+                    {fmtNum(installed.per_hour?.kwh, 3)} kWh/hora (todos em operação)
+                  </span>
+                </KpiCell>
+                <KpiCell $dot="#2D6A4F">
+                  <span className="k-label">
+                    <span className="k-dot" /> Custo por dia
+                  </span>
+                  <span className="k-val">{fmtBrl(installed.per_day?.cost_brl)}</span>
+                  <span className="k-sub">
+                    {fmtNum(installed.per_day?.kwh, 2)} kWh/dia (conforme expediente de cada unidade)
+                  </span>
+                </KpiCell>
+                <KpiCell $dot="#0F766E">
+                  <span className="k-label">
+                    <span className="k-dot" /> Custo por mês
+                  </span>
+                  <span className="k-val">{fmtBrl(installed.per_month?.cost_brl)}</span>
+                  <span className="k-sub">
+                    {fmtNum(installed.per_month?.kwh, 1)} kWh/mês · {settings.utility_provider || 'Neoenergia PE'}
+                  </span>
+                </KpiCell>
+                <KpiCell $dot="#475569">
+                  <span className="k-label">
+                    <span className="k-dot" /> Pegada mensal estimada
+                  </span>
+                  <span className="k-val">{fmtNum(installed.per_month?.co2_kg, 1)} kg</span>
+                  <span className="k-sub">
+                    CO₂ eq./mês (matriz elétrica Brasil · SIN)
+                  </span>
+                </KpiCell>
+              </KpiBand>
 
-          {/* BANNER INFORMATIVO / SIMULADOR DE ECONOMIA */}
-          {viewMode === 'REAL' ? (
-            real.after_hours_cost_brl > 0 ? (
-              <InsightBanner $tone="warn">
-                <span>
-                  <IconAlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  <strong>Oportunidade de economia:</strong> desligando estações ociosas fora do expediente ({activeScheduleLabel}), a rede pode economizar aproximadamente{' '}
-                  <strong>{fmtBrl(real.estimated_monthly_savings_brl)}/mês</strong> ({fmtNum((real.after_hours_kwh * (days === 30 ? 1 : 30 / days)), 1)} kWh/mês).
-                </span>
-                <span style={{ fontSize: '0.71rem', opacity: 0.9 }}>
-                  Unidades 24h e switches/roteadores não entram como desperdício.
-                </span>
-              </InsightBanner>
-            ) : (
               <InsightBanner $tone="ok">
                 <span>
-                  <IconClock size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                  <strong>Medição real ativa (amostragem minuto a minuto):</strong> soma kWh apenas enquanto cada equipamento permanece ligado (`ONLINE`). Quer simular o orçamento total mesmo com equipamentos desligados? Alterne para{' '}
-                  <strong>Projeção por frota (hora / dia / mês)</strong> acima.
+                  <strong>Modo Projeção por Frota Cadastrada:</strong> calcula o consumo por <strong>hora, dia e mês</strong> considerando todos os equipamentos cadastrados em cada unidade — <strong>mesmo que estejam desligados agora</strong> (PCs/impressoras pelo expediente da unidade; switches, roteadores e APs em regime 24h).
                 </span>
               </InsightBanner>
-            )
-          ) : (
-            <InsightBanner $tone="ok">
-              <span>
-                <strong>Modo Projeção por Frota Cadastrada:</strong> calcula o consumo por <strong>hora, dia e mês</strong> considerando todos os equipamentos cadastrados em cada unidade — <strong>mesmo que estejam desligados agora</strong> (PCs/impressoras pelo expediente da unidade; switches, roteadores e APs em regime 24h).
-              </span>
-            </InsightBanner>
+            </>
           )}
 
           {/* GRÁFICOS: SÉRIE TEMPORAL / COMPARATIVO POR UNIDADE */}
@@ -1458,6 +2183,74 @@ export function EnergyMonitoringView({
               </CardBody>
             </Card>
           </TwoCol>
+
+          {/* SIMULAÇÃO DE ECONOMIA + REGRAS DO CÁLCULO (modo REAL) */}
+          {viewMode === 'REAL' && insights && (
+            <SavingsRulesGrid>
+              <ExecCard>
+                <div>
+                  <h4 className="ec-title">Simulação de economia</h4>
+                  <div className="ec-sub">
+                    Se máquinas ociosas desligarem automaticamente após o expediente
+                  </div>
+                </div>
+                <SavingsPillsRow>
+                  <SavingsPill>
+                    <span className="sp-lbl">Economia por dia</span>
+                    <span className="sp-val">{fmtBrl(afterHoursStats.savingsDay)}</span>
+                  </SavingsPill>
+                  <SavingsPill>
+                    <span className="sp-lbl">Economia por mês</span>
+                    <span className="sp-val">{fmtBrl(afterHoursStats.savingsMonth)}</span>
+                  </SavingsPill>
+                  <SavingsPill>
+                    <span className="sp-lbl">Economia por ano</span>
+                    <span className="sp-val">{fmtBrl(afterHoursStats.savingsYear)}</span>
+                  </SavingsPill>
+                </SavingsPillsRow>
+                <div style={{ fontSize: '0.7rem', color: '#7B857F', lineHeight: 1.4 }}>
+                  Estimativa conservadora: 70% do gasto fora do expediente, preservando unidades 24h e ativos essenciais de rede.
+                </div>
+              </ExecCard>
+
+              <ExecCard>
+                <div>
+                  <h4 className="ec-title">Regras do cálculo</h4>
+                  <div className="ec-sub">Parâmetros ativos neste servidor</div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div className="ec-row">
+                    <span>Expediente padrão</span>
+                    <span className="rv">
+                      {String(shiftContext.startH).padStart(2, '0')}h00 às {String(shiftContext.endH).padStart(2, '0')}h00
+                    </span>
+                  </div>
+                  <div className="ec-row">
+                    <span>Unidades em plantão 24h</span>
+                    <span className="rv">
+                      {afterHoursStats.units24hCount > 0
+                        ? `${afterHoursStats.units24hCount} unidade(s)`
+                        : 'Nenhuma cadastrada'}
+                    </span>
+                  </div>
+                  <div className="ec-row">
+                    <span>Impressoras e rede</span>
+                    <span className="rv">Medição contínua</span>
+                  </div>
+                  <div className="ec-row">
+                    <span>Tarifa configurada ({settings.city_name || 'Ipojuca - PE'})</span>
+                    <span className="rv">{fmtBrl(settings.effective_tariff_brl || 1.125, 3)}/kWh</span>
+                  </div>
+                  <div className="ec-row">
+                    <span>Pegada CO₂ no período (SIN)</span>
+                    <span className="rv">
+                      {fmtNum(insights.periodKwh * Number(settings.co2_kg_per_kwh || 0.0385), 2)} kg
+                    </span>
+                  </div>
+                </div>
+              </ExecCard>
+            </SavingsRulesGrid>
+          )}
 
           {/* TABELA DETALHADA POR UNIDADE */}
           <Card data-energy-units-table="true">

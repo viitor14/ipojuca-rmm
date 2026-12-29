@@ -198,6 +198,11 @@ const KpiCell = styled.div`
     font-weight: 700;
     line-height: 1.1;
   }
+
+  .k-sub {
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textMuted || theme.colors.textSecondary};
+  }
 `;
 
 const AlertKpiBtn = styled.button`
@@ -266,6 +271,11 @@ const AlertKpiBtn = styled.button`
     font-size: 1.5rem;
     font-weight: 700;
     line-height: 1.1;
+  }
+
+  .k-sub {
+    font-size: 0.7rem;
+    color: ${({ theme }) => theme.colors.textMuted || theme.colors.textSecondary};
   }
 `;
 
@@ -370,7 +380,7 @@ const AlertGroupSubList = styled.div`
 
   .ag-row {
     display: grid;
-    grid-template-columns: 90px minmax(0, 1fr) 120px 150px;
+    grid-template-columns: 90px minmax(0, 1fr) 150px;
     align-items: center;
     gap: 10px;
     padding: 8px 10px;
@@ -446,6 +456,91 @@ function formatMetricLabel(metric) {
   if (!raw) return 'Telemetria';
   return METRIC_LABELS[raw] || raw.replace(/_/g, ' ');
 }
+
+function classifyAlertAssetCategory(alert) {
+  if (!alert?.is_network_device) return 'COMPUTERS';
+  const dt = String(alert.device_type || '').toUpperCase();
+  const metric = String(alert.metric_name || '').toUpperCase();
+  const host = String(alert.hostname || '');
+  if (
+    dt === 'PRINTER' ||
+    /PRINTER|TONER|SPOOLER/.test(metric) ||
+    /impressora|laserjet|ecotank|brother|epson|kyocera|lexmark|ricoh/i.test(host)
+  ) {
+    return 'PRINTERS';
+  }
+  return 'NETWORK';
+}
+
+const AlertQuickPillsRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+
+  .aq-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .aq-sep {
+    width: 1px;
+    height: 18px;
+    background: rgba(30, 36, 32, 0.12);
+    margin: 0 2px;
+  }
+`;
+
+const AlertQuickPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, $tone }) =>
+      $active
+        ? $tone === 'danger'
+          ? '#B91C1C'
+          : '#1E2420'
+        : 'rgba(30, 36, 32, 0.12)'};
+  background: ${({ $active, $tone }) =>
+    $active
+      ? $tone === 'danger'
+        ? '#B91C1C'
+        : '#1E2420'
+      : '#FFFFFF'};
+  color: ${({ $active, theme }) =>
+    $active ? '#FFFFFF' : theme.colors.textSecondary};
+  font-size: 0.74rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+
+  .aq-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.71rem;
+    font-weight: 700;
+    opacity: ${({ $active }) => ($active ? 0.92 : 0.85)};
+  }
+
+  &:hover {
+    border-color: ${({ $tone, theme }) =>
+      $tone === 'danger' ? 'rgba(185, 28, 28, 0.48)' : theme.colors.borderStrong};
+    color: ${({ $active, theme }) => ($active ? '#FFFFFF' : theme.colors.textPrimary)};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+`;
 
 const FilterBar = styled.div`
   display: flex;
@@ -995,6 +1090,41 @@ function formatDateTime(iso) {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+function formatAlertRelativeTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return 'agora';
+  if (diffMin < 60) return `há ${diffMin} min`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `há ${diffH}h`;
+  const diffD = Math.floor(diffH / 24);
+  return `há ${diffD}d`;
+}
+
+function formatAlertCompactDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const day = String(d.getDate()).padStart(2, '0');
+  const mon = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${day}/${mon} · ${hh}:${mm}`;
+}
+
+function getAlertAssetBadge(alert) {
+  const cat = classifyAlertAssetCategory(alert);
+  if (cat === 'PRINTERS') {
+    return { label: 'Impressora', bg: 'rgba(45,106,79,0.10)', color: '#1B4332' };
+  }
+  if (cat === 'NETWORK') {
+    return { label: 'Rede', bg: 'rgba(15,118,110,0.10)', color: '#0F766E' };
+  }
+  return null;
 }
 
 const ACTION_LABELS = {
@@ -1644,8 +1774,9 @@ export function MonitoringAuditView({
   );
   const [alertSearch, setAlertSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('OPEN');
   const [metricFilter, setMetricFilter] = useState('ALL');
+  const [alertCategoryFilter, setAlertCategoryFilter] = useState('ALL');
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [alertsViewMode, setAlertsViewMode] = useState(() => {
     try {
@@ -2250,6 +2381,9 @@ export function MonitoringAuditView({
             a.status !== 'RESOLVED'
         );
         if (alreadyExists) return null;
+        const stableCreatedAt = isOffline
+          ? m.last_seen_at || new Date(Math.floor(nowMs / 3600000) * 3600000).toISOString()
+          : new Date(Math.floor((nowMs - idleSec * 1000) / 3600000) * 3600000).toISOString();
         return {
           id: `live-inact-${m.id}`,
           machine_id: m.id,
@@ -2262,7 +2396,7 @@ export function MonitoringAuditView({
           message: isOffline
             ? `Estação sem comunicação há mais de 24h (${Math.floor(sec / 3600)}h).`
             : `Estação ligada sem interação há mais de 24h (${Math.floor(sec / 3600)}h).`,
-          created_at: m.last_seen_at || new Date().toISOString(),
+          created_at: stableCreatedAt,
         };
       })
       .filter(Boolean);
@@ -2280,6 +2414,7 @@ export function MonitoringAuditView({
       message: na.message,
       created_at: na.opened_at || new Date().toISOString(),
       external_ticket_id: na.external_ticket_id || null,
+      device_type: na.device_type || null,
       is_network_device: true,
     }));
 
@@ -2314,19 +2449,54 @@ export function MonitoringAuditView({
   const alertKpis = useMemo(() => {
     let open = 0;
     let critical = 0;
+    let warning = 0;
     let inactivity = 0;
     let resolved = 0;
+    let computers = 0;
+    let printers = 0;
+    let network = 0;
+    let catComputers = 0;
+    let catPrinters = 0;
+    let catNetwork = 0;
     for (const a of contextAlerts) {
+      const cat = classifyAlertAssetCategory(a);
+      const matchesStatus =
+        statusFilter === 'ALL' ||
+        (statusFilter === 'OPEN' && a.status !== 'RESOLVED') ||
+        (statusFilter === 'RESOLVED' && a.status === 'RESOLVED');
+      if (matchesStatus) {
+        if (cat === 'PRINTERS') catPrinters += 1;
+        else if (cat === 'NETWORK') catNetwork += 1;
+        else catComputers += 1;
+      }
+
       if (a.status === 'RESOLVED') {
         resolved += 1;
       } else {
         open += 1;
         if (a.severity === 'CRITICAL') critical += 1;
+        else warning += 1;
         if (a.metric_name === 'INACTIVITY_24H') inactivity += 1;
+        if (cat === 'PRINTERS') printers += 1;
+        else if (cat === 'NETWORK') network += 1;
+        else computers += 1;
       }
     }
-    return { open, critical, inactivity, resolved, total: contextAlerts.length };
-  }, [contextAlerts]);
+    return {
+      open,
+      critical,
+      warning,
+      inactivity,
+      resolved,
+      computers,
+      printers,
+      network,
+      catComputers,
+      catPrinters,
+      catNetwork,
+      total: contextAlerts.length,
+    };
+  }, [contextAlerts, statusFilter]);
 
   const filteredAlerts = useMemo(() => {
     return contextAlerts.filter((a) => {
@@ -2334,9 +2504,12 @@ export function MonitoringAuditView({
       if (statusFilter === 'OPEN' && a.status === 'RESOLVED') return false;
       if (statusFilter === 'RESOLVED' && a.status !== 'RESOLVED') return false;
       if (metricFilter === 'INACTIVITY_24H' && a.metric_name !== 'INACTIVITY_24H') return false;
+      if (alertCategoryFilter !== 'ALL' && classifyAlertAssetCategory(a) !== alertCategoryFilter) {
+        return false;
+      }
       return true;
     });
-  }, [contextAlerts, severityFilter, statusFilter, metricFilter]);
+  }, [contextAlerts, severityFilter, statusFilter, metricFilter, alertCategoryFilter]);
 
   const groupedAlerts = useMemo(() => {
     const map = new Map();
@@ -2380,6 +2553,7 @@ export function MonitoringAuditView({
     }
     const groups = [...map.values()].map((g) => ({
       ...g,
+      isOnlyInactivity: g.items.every((x) => x.metric_name === 'INACTIVITY_24H'),
       items: [...g.items].sort(
         (x, y) =>
           (Date.parse(y.triggered_at || y.created_at || '') || 0) -
@@ -2393,23 +2567,34 @@ export function MonitoringAuditView({
       if ((b.openCount > 0) !== (a.openCount > 0)) {
         return b.openCount > 0 ? 1 : -1;
       }
-      return b.latestAt - a.latestAt;
+      if (a.isOnlyInactivity !== b.isOnlyInactivity) {
+        return a.isOnlyInactivity ? 1 : -1;
+      }
+      if (a.isOnlyInactivity && b.isOnlyInactivity) {
+        return comparePtBr(a.hostname, b.hostname);
+      }
+      if (b.latestAt !== a.latestAt) {
+        return b.latestAt - a.latestAt;
+      }
+      return comparePtBr(a.hostname, b.hostname);
     });
   }, [filteredAlerts]);
 
   const hasAlertFilters =
     Boolean(alertSearch.trim()) ||
     severityFilter !== 'ALL' ||
-    statusFilter !== 'ALL' ||
+    statusFilter !== 'OPEN' ||
     unitFilter !== 'ALL' ||
-    metricFilter !== 'ALL';
+    metricFilter !== 'ALL' ||
+    alertCategoryFilter !== 'ALL';
 
   const handleClearAlertFilters = () => {
     setAlertSearch('');
     setSeverityFilter('ALL');
-    setStatusFilter('ALL');
+    setStatusFilter('OPEN');
     setUnitFilter('ALL');
     setMetricFilter('ALL');
+    setAlertCategoryFilter('ALL');
   };
 
   const agentAuthFailedCount = useMemo(
@@ -2729,6 +2914,171 @@ export function MonitoringAuditView({
         />
       ) : activeTab === 'ALERTS' ? (
         <>
+          <KpiBand aria-label="Resumo operacional de alertas">
+            <AlertKpiBtn
+              type="button"
+              $color="#B45309"
+              $active={
+                statusFilter === 'OPEN' &&
+                severityFilter === 'ALL' &&
+                metricFilter === 'ALL'
+              }
+              onClick={() => {
+                setStatusFilter('OPEN');
+                setSeverityFilter('ALL');
+                setMetricFilter('ALL');
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Alertas ativos
+              </span>
+              <span className="k-val">{alertKpis.open}</span>
+              <span className="k-sub">abertos agora</span>
+            </AlertKpiBtn>
+            <AlertKpiBtn
+              type="button"
+              $color="#C81E1E"
+              $active={
+                statusFilter === 'OPEN' &&
+                severityFilter === 'CRITICAL' &&
+                metricFilter === 'ALL'
+              }
+              onClick={() => {
+                if (
+                  statusFilter === 'OPEN' &&
+                  severityFilter === 'CRITICAL' &&
+                  metricFilter === 'ALL'
+                ) {
+                  setStatusFilter('OPEN');
+                  setSeverityFilter('ALL');
+                } else {
+                  setStatusFilter('OPEN');
+                  setSeverityFilter('CRITICAL');
+                  setMetricFilter('ALL');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Críticos abertos
+              </span>
+              <span className="k-val">{alertKpis.critical}</span>
+              <span className="k-sub">ação imediata</span>
+            </AlertKpiBtn>
+            <AlertKpiBtn
+              type="button"
+              $color="#B45309"
+              $active={metricFilter === 'INACTIVITY_24H'}
+              onClick={() => {
+                if (metricFilter === 'INACTIVITY_24H') {
+                  setMetricFilter('ALL');
+                  setStatusFilter('OPEN');
+                } else {
+                  setStatusFilter('OPEN');
+                  setSeverityFilter('ALL');
+                  setMetricFilter('INACTIVITY_24H');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Inatividade &gt;24h
+              </span>
+              <span className="k-val">{alertKpis.inactivity}</span>
+              <span className="k-sub">sem uso recente</span>
+            </AlertKpiBtn>
+            <AlertKpiBtn
+              type="button"
+              $color="#2D6A4F"
+              $active={statusFilter === 'RESOLVED'}
+              onClick={() => {
+                if (statusFilter === 'RESOLVED') {
+                  setStatusFilter('OPEN');
+                } else {
+                  setStatusFilter('RESOLVED');
+                  setSeverityFilter('ALL');
+                  setMetricFilter('ALL');
+                }
+              }}
+            >
+              <span className="k-label">
+                <span className="k-dot" />
+                Resolvidos
+              </span>
+              <span className="k-val">{alertKpis.resolved}</span>
+              <span className="k-sub">histórico concluído</span>
+            </AlertKpiBtn>
+          </KpiBand>
+
+          <AlertQuickPillsRow aria-label="Filtros rápidos de alertas">
+            <div className="aq-group" role="group" aria-label="Filtrar por situação">
+              <AlertQuickPill
+                type="button"
+                $active={statusFilter === 'OPEN'}
+                onClick={() => setStatusFilter('OPEN')}
+              >
+                <span>Abertos</span>
+                <span className="aq-cnt">{alertKpis.open}</span>
+              </AlertQuickPill>
+              <AlertQuickPill
+                type="button"
+                $active={statusFilter === 'RESOLVED'}
+                onClick={() => {
+                  setStatusFilter('RESOLVED');
+                  setMetricFilter('ALL');
+                }}
+              >
+                <span>Resolvidos</span>
+                <span className="aq-cnt">{alertKpis.resolved}</span>
+              </AlertQuickPill>
+              <AlertQuickPill
+                type="button"
+                $active={statusFilter === 'ALL'}
+                onClick={() => {
+                  setStatusFilter('ALL');
+                  setMetricFilter('ALL');
+                }}
+              >
+                <span>Todos</span>
+                <span className="aq-cnt">{alertKpis.total}</span>
+              </AlertQuickPill>
+            </div>
+
+            <div className="aq-group" role="group" aria-label="Filtrar por tipo de ativo">
+              <AlertQuickPill
+                type="button"
+                $active={alertCategoryFilter === 'COMPUTERS'}
+                onClick={() => {
+                  setAlertCategoryFilter((p) => (p === 'COMPUTERS' ? 'ALL' : 'COMPUTERS'));
+                }}
+              >
+                <span>Computadores</span>
+                <span className="aq-cnt">{alertKpis.catComputers}</span>
+              </AlertQuickPill>
+              <AlertQuickPill
+                type="button"
+                $active={alertCategoryFilter === 'PRINTERS'}
+                onClick={() => {
+                  setAlertCategoryFilter((p) => (p === 'PRINTERS' ? 'ALL' : 'PRINTERS'));
+                }}
+              >
+                <span>Impressoras</span>
+                <span className="aq-cnt">{alertKpis.catPrinters}</span>
+              </AlertQuickPill>
+              <AlertQuickPill
+                type="button"
+                $active={alertCategoryFilter === 'NETWORK'}
+                onClick={() => {
+                  setAlertCategoryFilter((p) => (p === 'NETWORK' ? 'ALL' : 'NETWORK'));
+                }}
+              >
+                <span>Rede</span>
+                <span className="aq-cnt">{alertKpis.catNetwork}</span>
+              </AlertQuickPill>
+            </div>
+          </AlertQuickPillsRow>
+
           <FilterBar>
             <div className="search-box">
               <span className="search-ico">
@@ -2737,7 +3087,7 @@ export function MonitoringAuditView({
               <input
                 type="text"
                 aria-label="Filtrar alertas"
-                placeholder="Buscar estação, unidade, métrica ou mensagem..."
+                placeholder="Buscar equipamento, unidade, métrica ou mensagem..."
                 value={alertSearch}
                 onChange={(e) => setAlertSearch(e.target.value)}
               />
@@ -2751,16 +3101,6 @@ export function MonitoringAuditView({
               <option value="ALL">Todas severidades</option>
               <option value="CRITICAL">Crítico</option>
               <option value="WARNING">Atenção</option>
-            </select>
-
-            <select
-              aria-label="Filtrar por situação"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="ALL">Todas situações</option>
-              <option value="OPEN">Abertos</option>
-              <option value="RESOLVED">Resolvidos</option>
             </select>
 
             <select
@@ -2822,13 +3162,13 @@ export function MonitoringAuditView({
                     <IconClose size={11} />
                   </ActiveChipBtn>
                 )}
-                {statusFilter !== 'ALL' && (
+                {statusFilter !== 'OPEN' && (
                   <ActiveChipBtn
                     type="button"
-                    onClick={() => setStatusFilter('ALL')}
-                    title="Remover filtro de situação"
+                    onClick={() => setStatusFilter('OPEN')}
+                    title="Voltar para alertas abertos"
                   >
-                    <span>Situação: {statusFilter === 'OPEN' ? 'Abertos' : 'Resolvidos'}</span>
+                    <span>Situação: {statusFilter === 'ALL' ? 'Todos' : 'Resolvidos'}</span>
                     <IconClose size={11} />
                   </ActiveChipBtn>
                 )}
@@ -2839,6 +3179,23 @@ export function MonitoringAuditView({
                     title="Remover filtro de métrica"
                   >
                     <span>Métrica: {formatMetricLabel(metricFilter)}</span>
+                    <IconClose size={11} />
+                  </ActiveChipBtn>
+                )}
+                {alertCategoryFilter !== 'ALL' && (
+                  <ActiveChipBtn
+                    type="button"
+                    onClick={() => setAlertCategoryFilter('ALL')}
+                    title="Remover filtro de categoria"
+                  >
+                    <span>
+                      Categoria:{' '}
+                      {alertCategoryFilter === 'COMPUTERS'
+                        ? 'Computadores'
+                        : alertCategoryFilter === 'PRINTERS'
+                          ? 'Impressoras'
+                          : 'Rede'}
+                    </span>
                     <IconClose size={11} />
                   </ActiveChipBtn>
                 )}
@@ -2858,7 +3215,7 @@ export function MonitoringAuditView({
                   Exibindo <strong>{filteredAlerts.length}</strong>{' '}
                   {filteredAlerts.length === 1 ? 'alerta' : 'alertas'} em{' '}
                   <strong>{groupedAlerts.length}</strong>{' '}
-                  {groupedAlerts.length === 1 ? 'estação' : 'estações'}
+                  {groupedAlerts.length === 1 ? 'equipamento' : 'equipamentos'}
                 </span>
                 <button type="button" className="afs-clear" onClick={handleClearAlertFilters}>
                   Limpar filtros
@@ -2866,107 +3223,6 @@ export function MonitoringAuditView({
               </div>
             </ActiveFilterStrip>
           )}
-
-          <KpiBand aria-label="Resumo operacional de alertas">
-            <AlertKpiBtn
-              type="button"
-              $color="#B45309"
-              $active={
-                statusFilter === 'OPEN' &&
-                severityFilter === 'ALL' &&
-                metricFilter === 'ALL'
-              }
-              onClick={() => {
-                if (
-                  statusFilter === 'OPEN' &&
-                  severityFilter === 'ALL' &&
-                  metricFilter === 'ALL'
-                ) {
-                  setStatusFilter('ALL');
-                } else {
-                  setStatusFilter('OPEN');
-                  setSeverityFilter('ALL');
-                  setMetricFilter('ALL');
-                }
-              }}
-            >
-              <span className="k-label">
-                <span className="k-dot" />
-                Alertas ativos
-              </span>
-              <span className="k-val">{alertKpis.open}</span>
-            </AlertKpiBtn>
-            <AlertKpiBtn
-              type="button"
-              $color="#C81E1E"
-              $active={
-                statusFilter === 'OPEN' &&
-                severityFilter === 'CRITICAL' &&
-                metricFilter === 'ALL'
-              }
-              onClick={() => {
-                if (
-                  statusFilter === 'OPEN' &&
-                  severityFilter === 'CRITICAL' &&
-                  metricFilter === 'ALL'
-                ) {
-                  setStatusFilter('ALL');
-                  setSeverityFilter('ALL');
-                } else {
-                  setStatusFilter('OPEN');
-                  setSeverityFilter('CRITICAL');
-                  setMetricFilter('ALL');
-                }
-              }}
-            >
-              <span className="k-label">
-                <span className="k-dot" />
-                Críticos abertos
-              </span>
-              <span className="k-val">{alertKpis.critical}</span>
-            </AlertKpiBtn>
-            <AlertKpiBtn
-              type="button"
-              $color="#B45309"
-              $active={metricFilter === 'INACTIVITY_24H'}
-              onClick={() => {
-                if (metricFilter === 'INACTIVITY_24H') {
-                  setMetricFilter('ALL');
-                  setStatusFilter('ALL');
-                } else {
-                  setStatusFilter('OPEN');
-                  setSeverityFilter('ALL');
-                  setMetricFilter('INACTIVITY_24H');
-                }
-              }}
-            >
-              <span className="k-label">
-                <span className="k-dot" />
-                Inatividade &gt;24h
-              </span>
-              <span className="k-val">{alertKpis.inactivity}</span>
-            </AlertKpiBtn>
-            <AlertKpiBtn
-              type="button"
-              $color="#2D6A4F"
-              $active={statusFilter === 'RESOLVED'}
-              onClick={() => {
-                if (statusFilter === 'RESOLVED') {
-                  setStatusFilter('ALL');
-                } else {
-                  setStatusFilter('RESOLVED');
-                  setSeverityFilter('ALL');
-                  setMetricFilter('ALL');
-                }
-              }}
-            >
-              <span className="k-label">
-                <span className="k-dot" />
-                Resolvidos
-              </span>
-              <span className="k-val">{alertKpis.resolved}</span>
-            </AlertKpiBtn>
-          </KpiBand>
 
           <TableCard>
             <TableScroller>
@@ -2979,9 +3235,8 @@ export function MonitoringAuditView({
                   <thead>
                     <tr>
                       <th>Severidade</th>
-                      <th>Estação</th>
+                      <th>Equipamento</th>
                       <th>Ocorrência mais recente</th>
-                      <th>Situação</th>
                       <th>Registro</th>
                       <th>Ação</th>
                     </tr>
@@ -2993,6 +3248,8 @@ export function MonitoringAuditView({
                       const latest = group.latestItem;
                       const isExpanded = Boolean(expandedAlertGroups[group.key]);
                       const hasMany = group.items.length > 1;
+                      const assetBadge = getAlertAssetBadge(latest);
+                      const latestTs = latest.triggered_at || latest.created_at;
                       const toggleGroup = () =>
                         setExpandedAlertGroups((prev) => ({
                           ...prev,
@@ -3005,7 +3262,14 @@ export function MonitoringAuditView({
                             style={{ cursor: hasMany ? 'pointer' : 'default' }}
                             onClick={hasMany ? toggleGroup : undefined}
                           >
-                            <td>
+                            <td
+                              style={{
+                                borderLeft:
+                                  isCrit && !isAllResolved
+                                    ? '3px solid #C81E1E'
+                                    : '3px solid transparent',
+                              }}
+                            >
                               <Pill
                                 $bg={isCrit ? 'rgba(200,30,30,0.10)' : 'rgba(180,83,9,0.11)'}
                                 $color={isCrit ? '#C81E1E' : '#B45309'}
@@ -3014,8 +3278,19 @@ export function MonitoringAuditView({
                               </Pill>
                             </td>
                             <td>
-                              <div style={{ fontWeight: 700 }}>
-                                {fixTextEncoding(group.hostname)}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span style={{ fontWeight: 700 }}>
+                                  {fixTextEncoding(group.hostname)}
+                                </span>
+                                {assetBadge && (
+                                  <Pill
+                                    $bg={assetBadge.bg}
+                                    $color={assetBadge.color}
+                                    style={{ fontSize: '0.64rem', padding: '1px 6px' }}
+                                  >
+                                    {assetBadge.label}
+                                  </Pill>
+                                )}
                               </div>
                               <div className="sub">{fixTextEncoding(group.unit_name || '—')}</div>
                             </td>
@@ -3025,8 +3300,23 @@ export function MonitoringAuditView({
                               </div>
                               <div className="sub" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 <span>{formatMetricLabel(latest.metric_name)}</span>
-                                {latest.external_ticket_id && (
-                                  <span>· Chamado #{latest.external_ticket_id}</span>
+                                {isAllResolved && (
+                                  <Pill
+                                    $bg="rgba(45,106,79,0.10)"
+                                    $color="#2D6A4F"
+                                    style={{ fontSize: '0.65rem', padding: '1px 6px' }}
+                                  >
+                                    Resolvido
+                                  </Pill>
+                                )}
+                                {!isAllResolved && group.openCount > 1 && (
+                                  <Pill
+                                    $bg="rgba(180,83,9,0.11)"
+                                    $color="#B45309"
+                                    style={{ fontSize: '0.65rem', padding: '1px 6px' }}
+                                  >
+                                    {group.openCount} abertos
+                                  </Pill>
                                 )}
                                 {hasMany && (
                                   <Pill
@@ -3040,30 +3330,17 @@ export function MonitoringAuditView({
                                 )}
                               </div>
                             </td>
-                            <td>
-                              <Pill
-                                $bg={isAllResolved ? 'rgba(45,106,79,0.10)' : 'rgba(180,83,9,0.11)'}
-                                $color={isAllResolved ? '#2D6A4F' : '#B45309'}
-                              >
-                                {isAllResolved
-                                  ? 'Resolvido'
-                                  : group.openCount > 1
-                                    ? `${group.openCount} abertos`
-                                    : latest.metric_name === 'INACTIVITY_24H'
-                                      ? 'Inativo >24h'
-                                      : latest.status || 'Aberto'}
-                              </Pill>
+                            <td className="mono" style={{ whiteSpace: 'nowrap' }} title={formatDateTime(latestTs)}>
+                              <div style={{ fontWeight: 600 }}>{formatAlertRelativeTime(latestTs)}</div>
+                              <div className="sub">{formatAlertCompactDate(latestTs)}</div>
                             </td>
-                            <td className="mono">
-                              {formatDateTime(latest.triggered_at || latest.created_at)}
-                            </td>
-                            <td onClick={(e) => e.stopPropagation()}>
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
                                 {hasMany && (
                                   <MiniBtn
                                     type="button"
                                     onClick={toggleGroup}
-                                    title={isExpanded ? 'Recolher ocorrências' : 'Expandir todas as ocorrências desta estação'}
+                                    title={isExpanded ? 'Recolher ocorrências' : 'Expandir todas as ocorrências deste equipamento'}
                                   >
                                     {isExpanded ? (
                                       <IconChevronDown size={12} />
@@ -3090,7 +3367,7 @@ export function MonitoringAuditView({
                           </tr>
                           {hasMany && isExpanded && (
                             <tr data-alert-group-expanded="true">
-                              <td colSpan={6} style={{ padding: 0 }}>
+                              <td colSpan={5} style={{ padding: 0 }}>
                                 <AlertGroupSubList>
                                   {group.items.map((al) => {
                                     const itemCrit = al.severity === 'CRITICAL';
@@ -3107,22 +3384,18 @@ export function MonitoringAuditView({
                                         </div>
                                         <div>
                                           <div className="ag-msg">{fixTextEncoding(al.message)}</div>
-                                          <div className="ag-metric">
-                                            {formatMetricLabel(al.metric_name)}
-                                            {al.external_ticket_id ? ` · Chamado #${al.external_ticket_id}` : ''}
+                                          <div className="ag-metric" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                            <span>{formatMetricLabel(al.metric_name)}</span>
+                                            {itemRes && (
+                                              <Pill
+                                                $bg="rgba(45,106,79,0.10)"
+                                                $color="#2D6A4F"
+                                                style={{ fontSize: '0.64rem', padding: '1px 6px' }}
+                                              >
+                                                Resolvido
+                                              </Pill>
+                                            )}
                                           </div>
-                                        </div>
-                                        <div>
-                                          <Pill
-                                            $bg={itemRes ? 'rgba(45,106,79,0.10)' : 'rgba(180,83,9,0.11)'}
-                                            $color={itemRes ? '#2D6A4F' : '#B45309'}
-                                          >
-                                            {itemRes
-                                              ? 'Resolvido'
-                                              : al.metric_name === 'INACTIVITY_24H'
-                                                ? 'Inativo >24h'
-                                                : al.status || 'Aberto'}
-                                          </Pill>
                                         </div>
                                         <div className="ag-time">
                                           {formatDateTime(al.triggered_at || al.created_at)}
@@ -3144,9 +3417,8 @@ export function MonitoringAuditView({
                   <thead>
                     <tr>
                       <th>Severidade</th>
-                      <th>Estação</th>
+                      <th>Equipamento</th>
                       <th>Ocorrência</th>
-                      <th>Situação</th>
                       <th>Registro</th>
                       <th>Ação</th>
                     </tr>
@@ -3155,9 +3427,18 @@ export function MonitoringAuditView({
                     {filteredAlerts.map((al) => {
                       const isCrit = al.severity === 'CRITICAL';
                       const isRes = al.status === 'RESOLVED';
+                      const assetBadge = getAlertAssetBadge(al);
+                      const alTs = al.triggered_at || al.created_at;
                       return (
                         <tr key={al.id || al.incident_key}>
-                          <td>
+                          <td
+                            style={{
+                              borderLeft:
+                                isCrit && !isRes
+                                  ? '3px solid #C81E1E'
+                                  : '3px solid transparent',
+                            }}
+                          >
                             <Pill
                               $bg={isCrit ? 'rgba(200,30,30,0.10)' : 'rgba(180,83,9,0.11)'}
                               $color={isCrit ? '#C81E1E' : '#B45309'}
@@ -3166,32 +3447,42 @@ export function MonitoringAuditView({
                             </Pill>
                           </td>
                           <td>
-                            <div style={{ fontWeight: 700 }}>
-                              {fixTextEncoding(al.hostname || `PC #${al.machine_id}`)}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 700 }}>
+                                {fixTextEncoding(al.hostname || `PC #${al.machine_id}`)}
+                              </span>
+                              {assetBadge && (
+                                <Pill
+                                  $bg={assetBadge.bg}
+                                  $color={assetBadge.color}
+                                  style={{ fontSize: '0.64rem', padding: '1px 6px' }}
+                                >
+                                  {assetBadge.label}
+                                </Pill>
+                              )}
                             </div>
                             <div className="sub">{fixTextEncoding(al.unit_name || '—')}</div>
                           </td>
                           <td>
                             <div style={{ fontWeight: 500 }}>{fixTextEncoding(al.message)}</div>
-                            <div className="sub">
-                              {formatMetricLabel(al.metric_name)}
-                              {al.external_ticket_id ? ` · Chamado #${al.external_ticket_id}` : ''}
+                            <div className="sub" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span>{formatMetricLabel(al.metric_name)}</span>
+                              {isRes && (
+                                <Pill
+                                  $bg="rgba(45,106,79,0.10)"
+                                  $color="#2D6A4F"
+                                  style={{ fontSize: '0.65rem', padding: '1px 6px' }}
+                                >
+                                  Resolvido
+                                </Pill>
+                              )}
                             </div>
                           </td>
-                          <td>
-                            <Pill
-                              $bg={isRes ? 'rgba(45,106,79,0.10)' : 'rgba(180,83,9,0.11)'}
-                              $color={isRes ? '#2D6A4F' : '#B45309'}
-                            >
-                              {isRes
-                                ? 'Resolvido'
-                                : al.metric_name === 'INACTIVITY_24H'
-                                  ? 'Inativo >24h'
-                                  : al.status || 'Aberto'}
-                            </Pill>
+                          <td className="mono" style={{ whiteSpace: 'nowrap' }} title={formatDateTime(alTs)}>
+                            <div style={{ fontWeight: 600 }}>{formatAlertRelativeTime(alTs)}</div>
+                            <div className="sub">{formatAlertCompactDate(alTs)}</div>
                           </td>
-                          <td className="mono">{formatDateTime(al.triggered_at || al.created_at)}</td>
-                          <td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
                             {al.machine_id ? (
                               <MiniBtn
                                 type="button"

@@ -67,7 +67,12 @@ function isWeakPlaceholder(value) {
  * Bloqueia boot com segredos fracos/placeholder ou CORS aberto (*).
  */
 function validateProductionConfig() {
-  if (env.nodeEnv !== 'production' || process.env.ALLOW_INSECURE_DEFAULTS === '1') {
+  if (env.nodeEnv !== 'production') {
+    return;
+  }
+
+  if (process.env.ALLOW_INSECURE_DEFAULTS === '1') {
+    console.warn('[RMM-Security] AVISO: ALLOW_INSECURE_DEFAULTS=1 ativo em produção.');
     return;
   }
 
@@ -99,6 +104,23 @@ function validateProductionConfig() {
 
   if (issues.length > 0) {
     throw new Error(`[RMM-Security] Boot bloqueado em producao:\n - ${issues.join('\n - ')}`);
+  }
+
+  // Avisos de transicao segura (SEC-05): nao bloqueiam boot atual para preservar agentes/gravacoes
+  if (String(process.env.AGENT_ENROLLMENT_KEY || '').trim() === 'rmm-ipojuca-enroll-2026') {
+    console.warn(
+      '[RMM-Security] AVISO: AGENT_ENROLLMENT_KEY usa o valor padrão conhecido. Planeje rotação coordenada com o instalador dos agentes.'
+    );
+  }
+  if (!String(process.env.RECORDING_ENCRYPTION_KEY || '').trim()) {
+    console.warn(
+      '[RMM-Security] AVISO: RECORDING_ENCRYPTION_KEY não definida (derivando de TASK_SIGNING_SECRET + JWT_SECRET). Defina uma chave dedicada em produção antes de novos clientes.'
+    );
+  }
+  if (!String(process.env.AUDIT_CHAIN_KEY || '').trim()) {
+    console.warn(
+      '[RMM-Security] AVISO: AUDIT_CHAIN_KEY não definida (derivando de TASK_SIGNING_SECRET + JWT_SECRET). Defina uma chave dedicada para isolamento da cadeia forense.'
+    );
   }
 }
 

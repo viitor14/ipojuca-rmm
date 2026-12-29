@@ -748,6 +748,8 @@ class RmmRepository {
     this.nextPrintJobId = 1;
     this.networkPrintQueue = [];
     this.nextPrintQueueId = 1;
+    this.dismissedPrintQueueKeys = new Map();
+    this.dismissedPrintQueueLoaded = false;
     this.pendingImmediateProbeByDevice = new Map();
     this.probeDispatchLeaseByDevice = new Map();
     this.pendingDiscoveryByUnit = new Map();
@@ -1218,6 +1220,18 @@ class RmmRepository {
       `ALTER TABLE network_printer_daily_counters ADD COLUMN pages_color_delta INT UNSIGNED NOT NULL DEFAULT 0 AFTER last_color_count`,
       `ALTER TABLE network_printer_daily_counters ADD COLUMN last_min_toner_pct TINYINT UNSIGNED NULL DEFAULT NULL AFTER pages_color_delta`,
       `ALTER TABLE network_printer_daily_counters ADD COLUMN last_toners_json TEXT NULL DEFAULT NULL AFTER last_min_toner_pct`,
+      // Supressao persistente de erros/itens da fila excluidos pela lixeira (auto-limpa quando somem do Spooler)
+      `CREATE TABLE IF NOT EXISTS network_print_queue_dismissals (
+        machine_id INT NOT NULL,
+        spooler_job_id INT UNSIGNED NOT NULL DEFAULT 0,
+        printer_key VARCHAR(120) NOT NULL,
+        dismissed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (machine_id, spooler_job_id, printer_key),
+        INDEX idx_npqd_dismissed (dismissed_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      // Auto-cura de contadores SNMP diarios afetados pelo bug de VALUES(last_page_count)=0 zerando first_page_count
+      `UPDATE network_printer_daily_counters SET first_page_count = last_page_count, pages_delta = 0 WHERE first_page_count = 0 AND last_page_count > 0`,
+      `UPDATE network_printer_daily_counters SET pages_delta = CASE WHEN last_page_count >= first_page_count AND (last_page_count - first_page_count) <= 10000 THEN (last_page_count - first_page_count) ELSE 0 END WHERE first_page_count > 0 AND pages_delta <> (last_page_count - first_page_count)`,
     ];
     let migratedPrinterPollDefault = false;
     for (const ddl of identityMigrations) {
@@ -8995,6 +9009,13 @@ class RmmRepository {
     const jobs = rawJobs.map(sanitizePrintJobEntry).filter(Boolean);
     const queue = rawQueue.map(sanitizePrintQueueEntry).filter(Boolean);
 
+    await this.ensureDismissedPrintQueueLoaded();
+    const reportedKeys = new Set(
+      queue.map((q) => this.makePrintQueueDismissKey(mid, q.spooler_job_id, q))
+    );
+    await this.cleanupClearedPrintQueueDismissals(mid, reportedKeys);
+    const activeQueue = queue.filter((q) => !this.isPrintQueueDismissed(mid, q));
+
     // Mapeia IPs e Hostnames -> device_id na unidade (compatível com DHCP + hostport)
     let unitDevices = [];
     if (this.mode === 'mysql') {
@@ -9046,10 +9067,8 @@ class RmmRepository {
         const exactNameMatches = printersOnly.filter(
           (d) => normPrinterTokens(d.name) === targetName
         );
-        if (exactNameMatches.length === 1) {
-          const cand = exactNameMatches[0];
-          // Ciclo #106.3: evita atribuir nome genérico do modelo (ex.: "iR1643i II") quando há outras impressoras do mesmo modelo na unidade
-          const isAmbiguousGenericModelName = printersOnly.some((other) => {
+        const isAmbiguousGenericModelName = (cand) =>
+          printersOnly.some((other) => {
             if (Number(other.id) === Number(cand.id)) return false;
             const otherModel = normPrinterTokens(other.model);
             const otherName = normPrinterTokens(other.name);
@@ -9058,7 +9077,31 @@ class RmmRepository {
               (otherName.length >= 5 && otherName.startsWith(`${targetName} `))
             );
           });
-          if (!isAmbiguousGenericModelName) return Number(cand.id);
+        const isAmbiguousFuzzyCandidate = (cand) => {
+          const candName = normPrinterTokens(cand.name);
+          const candModel = normPrinterTokens(cand.model);
+          return printersOnly.some((other) => {
+            if (Number(other.id) === Number(cand.id)) return false;
+            const otherModel = normPrinterTokens(other.model);
+            const otherName = normPrinterTokens(other.name);
+            return (
+              (otherModel.length >= 5 &&
+                (otherModel === targetName ||
+                  otherModel.includes(targetName) ||
+                  targetName.includes(otherModel) ||
+                  (candModel.length >= 5 && otherModel === candModel) ||
+                  (candName.length >= 5 && otherModel.includes(candName)))) ||
+              (otherName.length >= 5 &&
+                (otherName.startsWith(`${targetName} `) ||
+                  targetName.startsWith(`${otherName} `) ||
+                  (candName.length >= 5 && otherName.startsWith(`${candName} `))))
+            );
+          });
+        };
+        if (exactNameMatches.length === 1) {
+          const cand = exactNameMatches[0];
+          // Ciclo #106.3: evita atribuir nome genérico do modelo (ex.: "iR1643i II") quando há outras impressoras do mesmo modelo na unidade
+          if (!isAmbiguousGenericModelName(cand)) return Number(cand.id);
           return null;
         }
         const nameMatches = printersOnly.filter((d) => {
@@ -9069,7 +9112,11 @@ class RmmRepository {
             (candName.length >= 5 && (targetName.includes(candName) || candName.includes(targetName)))
           );
         });
-        if (nameMatches.length === 1) return Number(nameMatches[0].id);
+        if (nameMatches.length === 1) {
+          const cand = nameMatches[0];
+          if (!isAmbiguousFuzzyCandidate(cand)) return Number(cand.id);
+          return null;
+        }
       }
       return null;
     };
@@ -9113,7 +9160,7 @@ class RmmRepository {
 
         // Atualiza fila ao vivo desta estação (substituição limpa para refletir conclusão/remoção)
         await this.pool.execute('DELETE FROM network_print_queue WHERE machine_id = ?', [mid]);
-        for (const q of queue) {
+        for (const q of activeQueue) {
           const devId = resolveDeviceId(q.printer_ip, q.printer_hostname, q.printer_mac, q.printer_name);
           const matchedDev = devId ? unitDevices.find((d) => Number(d.id) === devId) : null;
           const storedIp = q.printer_ip || matchedDev?.ip_address || null;
@@ -9175,7 +9222,7 @@ class RmmRepository {
 
       const nowIso = new Date().toISOString();
       this.networkPrintQueue = this.networkPrintQueue.filter((q) => Number(q.machine_id) !== mid);
-      for (const q of queue) {
+      for (const q of activeQueue) {
         const devId = resolveDeviceId(q.printer_ip, q.printer_hostname, q.printer_mac, q.printer_name);
         const matchedDev = devId ? unitDevices.find((d) => Number(d.id) === devId) : null;
         if (devId) touchedDeviceIds.add(devId);
@@ -9195,9 +9242,110 @@ class RmmRepository {
 
     return {
       inserted_jobs: insertedJobs,
-      queue_count: queue.length,
+      queue_count: activeQueue.length,
       touched_device_ids: [...touchedDeviceIds],
     };
+  }
+
+  getPrintQueuePrinterKey(entry) {
+    return String(entry?.printer_ip || entry?.printer_hostname || entry?.printer_name || '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 120);
+  }
+
+  makePrintQueueDismissKey(machineId, spoolerJobId, entryOrKey) {
+    const mid = Number(machineId || 0);
+    const jid = Math.max(0, Math.round(Number(spoolerJobId || 0)));
+    const pKey =
+      typeof entryOrKey === 'string'
+        ? entryOrKey.trim().toLowerCase().slice(0, 120)
+        : this.getPrintQueuePrinterKey(entryOrKey);
+    return `${mid}|${jid}|${pKey}`;
+  }
+
+  async ensureDismissedPrintQueueLoaded() {
+    if (!(this.dismissedPrintQueueKeys instanceof Map)) {
+      this.dismissedPrintQueueKeys = new Map();
+    }
+    if (this.mode !== 'mysql' || this.dismissedPrintQueueLoaded) return;
+    this.dismissedPrintQueueLoaded = true;
+    try {
+      const [rows] = await this.pool.execute(
+        `SELECT machine_id, spooler_job_id, printer_key, dismissed_at
+           FROM network_print_queue_dismissals
+          WHERE dismissed_at >= (NOW() - INTERVAL 7 DAY)`
+      );
+      for (const r of rows) {
+        const key = this.makePrintQueueDismissKey(r.machine_id, r.spooler_job_id, r.printer_key);
+        const ts = r.dismissed_at ? new Date(r.dismissed_at).getTime() : Date.now();
+        this.dismissedPrintQueueKeys.set(key, Number.isFinite(ts) ? ts : Date.now());
+      }
+    } catch (err) {
+      if (err?.code !== 'ER_NO_SUCH_TABLE') {
+        this.dismissedPrintQueueLoaded = false;
+      }
+    }
+  }
+
+  isPrintQueueDismissed(machineId, entry) {
+    if (!(this.dismissedPrintQueueKeys instanceof Map)) return false;
+    const key = this.makePrintQueueDismissKey(machineId, entry?.spooler_job_id, entry);
+    const ts = this.dismissedPrintQueueKeys.get(key);
+    if (!ts) return false;
+    const ttlMs = 7 * 24 * 60 * 60 * 1000;
+    if (Date.now() - ts > ttlMs) {
+      this.dismissedPrintQueueKeys.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  async registerPrintQueueDismissal(row) {
+    if (!row || !row.machine_id) return;
+    await this.ensureDismissedPrintQueueLoaded();
+    const mid = Number(row.machine_id);
+    const jid = Math.max(0, Math.round(Number(row.spooler_job_id || 0)));
+    const pKey = this.getPrintQueuePrinterKey(row);
+    const key = this.makePrintQueueDismissKey(mid, jid, pKey);
+    this.dismissedPrintQueueKeys.set(key, Date.now());
+    if (this.mode === 'mysql') {
+      try {
+        await this.pool.execute(
+          `INSERT INTO network_print_queue_dismissals (machine_id, spooler_job_id, printer_key, dismissed_at)
+           VALUES (?, ?, ?, NOW())
+           ON DUPLICATE KEY UPDATE dismissed_at = NOW()`,
+          [mid, jid, pKey]
+        );
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    }
+  }
+
+  async cleanupClearedPrintQueueDismissals(machineId, reportedKeysSet) {
+    if (!(this.dismissedPrintQueueKeys instanceof Map) || this.dismissedPrintQueueKeys.size === 0) return;
+    const prefix = `${Number(machineId)}|`;
+    const toDelete = [];
+    for (const key of this.dismissedPrintQueueKeys.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      if (!reportedKeysSet.has(key)) {
+        toDelete.push(key);
+      }
+    }
+    for (const key of toDelete) {
+      this.dismissedPrintQueueKeys.delete(key);
+      if (this.mode === 'mysql') {
+        const [, jidStr, ...rest] = key.split('|');
+        const pKey = rest.join('|');
+        this.pool
+          .execute(
+            'DELETE FROM network_print_queue_dismissals WHERE machine_id = ? AND spooler_job_id = ? AND printer_key = ?',
+            [Number(machineId), Number(jidStr || 0), pKey]
+          )
+          .catch(() => {});
+      }
+    }
   }
 
   async dismissPrintQueueEntry(entryId) {
@@ -9211,6 +9359,7 @@ class RmmRepository {
         );
         if (!rows.length) return null;
         await this.pool.execute('DELETE FROM network_print_queue WHERE id = ?', [id]);
+        await this.registerPrintQueueDismissal(rows[0]);
         return rows[0];
       } catch (err) {
         if (err?.code === 'ER_NO_SUCH_TABLE') return null;
@@ -9220,7 +9369,129 @@ class RmmRepository {
     const idx = this.networkPrintQueue.findIndex((q) => Number(q.id) === id);
     if (idx < 0) return null;
     const [removed] = this.networkPrintQueue.splice(idx, 1);
+    await this.registerPrintQueueDismissal(removed);
     return removed;
+  }
+
+  async dismissAllPrintQueueForDevice(deviceId) {
+    const dev = await this.findNetworkDeviceByIdRaw(deviceId);
+    if (!dev) return null;
+    const devId = Number(dev.id);
+    const uid = Number(dev.unit_id);
+    const ip = String(dev.ip_address || '').trim();
+    const host = String(dev.hostname || dev.sys_name || '').trim();
+    const uniqueHost = host && (await this.isHostnameUniqueInUnit(uid, devId, host)) ? host : '';
+
+    let entries = [];
+    if (this.mode === 'mysql') {
+      try {
+        const [rows] = await this.pool.execute(
+          `SELECT * FROM network_print_queue
+            WHERE unit_id = ?
+              AND (
+                device_id = ?
+                OR (
+                  device_id IS NULL
+                  AND (
+                    (? <> '' AND printer_ip = ?)
+                    OR (? <> '' AND LOWER(printer_hostname) = LOWER(?))
+                  )
+                )
+              )`,
+          [uid, devId, ip, ip, uniqueHost, uniqueHost]
+        );
+        entries = rows;
+        if (entries.length > 0) {
+          const ids = entries.map((r) => Number(r.id)).filter((n) => Number.isInteger(n) && n > 0);
+          if (ids.length > 0) {
+            const ph = ids.map(() => '?').join(',');
+            await this.pool.execute(`DELETE FROM network_print_queue WHERE id IN (${ph})`, ids);
+          }
+          for (const row of entries) {
+            await this.registerPrintQueueDismissal(row);
+          }
+        }
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      const matchesDev = (row) => {
+        if (Number(row.unit_id) !== uid) return false;
+        if (row.device_id != null) return Number(row.device_id) === devId;
+        return Boolean(
+          (ip && row.printer_ip === ip) ||
+            (uniqueHost && hostnameMatches(row.printer_hostname, uniqueHost))
+        );
+      };
+      const kept = [];
+      for (const row of this.networkPrintQueue) {
+        if (matchesDev(row)) entries.push(row);
+        else kept.push(row);
+      }
+      this.networkPrintQueue = kept;
+      for (const row of entries) {
+        await this.registerPrintQueueDismissal(row);
+      }
+    }
+
+    return {
+      unit_id: uid,
+      device_id: devId,
+      removed_count: entries.length,
+      entries,
+    };
+  }
+
+  async clearPrintJobsForDevice(deviceId) {
+    const dev = await this.findNetworkDeviceByIdRaw(deviceId);
+    if (!dev) return null;
+    const devId = Number(dev.id);
+    const uid = Number(dev.unit_id);
+    const ip = String(dev.ip_address || '').trim();
+    const host = String(dev.hostname || dev.sys_name || '').trim();
+    const uniqueHost = host && (await this.isHostnameUniqueInUnit(uid, devId, host)) ? host : '';
+
+    let removedCount = 0;
+    if (this.mode === 'mysql') {
+      try {
+        const [res] = await this.pool.execute(
+          `DELETE FROM network_print_jobs
+            WHERE unit_id = ?
+              AND (
+                device_id = ?
+                OR (
+                  device_id IS NULL
+                  AND (
+                    (? <> '' AND printer_ip = ?)
+                    OR (? <> '' AND LOWER(printer_hostname) = LOWER(?))
+                  )
+                )
+              )`,
+          [uid, devId, ip, ip, uniqueHost, uniqueHost]
+        );
+        removedCount = Number(res?.affectedRows || 0);
+      } catch (err) {
+        if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+      }
+    } else {
+      const matchesDev = (row) => {
+        if (Number(row.unit_id) !== uid) return false;
+        if (row.device_id != null) return Number(row.device_id) === devId;
+        return Boolean(
+          (ip && row.printer_ip === ip) ||
+            (uniqueHost && hostnameMatches(row.printer_hostname, uniqueHost))
+        );
+      };
+      const before = this.networkPrintJobs.length;
+      this.networkPrintJobs = this.networkPrintJobs.filter((j) => !matchesDev(j));
+      removedCount = before - this.networkPrintJobs.length;
+    }
+
+    return {
+      unit_id: uid,
+      device_id: devId,
+      removed_count: removedCount,
+    };
   }
 
   async getPrinterAuditSummary(device, { days = 30 } = {}) {
@@ -11367,16 +11638,36 @@ class RmmRepository {
       if (j.machine_hostname) ue.machines.add(j.machine_hostname);
     }
 
-    // Ciclo #106: consolida custo estimado em R$ e excedente de franquia por impressora
+    // Ciclo #106: consolida custo estimado em R$, volume unificado (SNMP + Agentes sem dupla contagem) e excedente de franquia
     let totalEstimatedPrintCostBrl = 0;
     let hasPrintCostConfigured = false;
+    let totalConsolidatedPages = 0;
+    const consolidatedByUnit = new Map();
     for (const entry of printByPrinter.values()) {
+      const snmpP = Number(entry.snmp_pages_period || 0);
+      const agentP = Number(entry.pages_total || 0);
+      const consolidatedP = Math.max(snmpP, agentP);
+      entry.consolidated_pages = consolidatedP;
+      entry.source_mode =
+        snmpP > 0 && agentP > 0
+          ? 'SNMP_AND_AGENT'
+          : snmpP > 0
+          ? 'SNMP'
+          : agentP > 0
+          ? 'AGENT'
+          : 'NONE';
+      totalConsolidatedPages += consolidatedP;
+      consolidatedByUnit.set(
+        Number(entry.unit_id),
+        (consolidatedByUnit.get(Number(entry.unit_id)) || 0) + consolidatedP
+      );
+
       if (!entry.device_id) continue;
       const dev = printerById.get(Number(entry.device_id));
       if (!dev) continue;
       const est = computePrintingCostEstimate({
         device: dev,
-        pagesPeriod: Math.max(Number(entry.snmp_pages_period || 0), Number(entry.pages_total || 0)),
+        pagesPeriod: consolidatedP,
         pagesMono: Number(entry.snmp_mono_pages_period || 0),
         pagesColor: Number(entry.snmp_color_pages_period || 0),
         periodDays: period.days,
@@ -11390,6 +11681,113 @@ class RmmRepository {
       }
     }
     totalEstimatedPrintCostBrl = Math.round(totalEstimatedPrintCostBrl * 100) / 100;
+    const unidentifiedPages = Math.max(0, totalConsolidatedPages - totalPrintedPages);
+
+    // Acumulado desde o início do mês atual (sempre no mesmo escopo filtrado)
+    let monthToDate = null;
+    if (period.preset === 'CURRENT_MONTH') {
+      monthToDate = {
+        start_iso: period.start_iso,
+        end_iso: period.end_iso,
+        label: period.label,
+        consolidated_pages: totalConsolidatedPages,
+        audited_pages: totalPrintedPages,
+        snmp_pages: totalSnmpPages,
+        total_jobs: totalPrintJobs,
+      };
+    } else {
+      const mtdPeriod = resolveReportPeriod({ preset: 'CURRENT_MONTH' });
+      const mtdStartMs = mtdPeriod.start_date.getTime();
+      const mtdEndMs = mtdPeriod.end_date.getTime();
+      const mtdSnmpMap = await this.getPrinterSnmpPageDeltas({
+        deviceIds: printers.map((p) => Number(p.id)),
+        sinceDate: mtdPeriod.start_date,
+        untilDate: mtdPeriod.end_date,
+      });
+      let mtdPrintJobs = [];
+      if (this.mode === 'mysql') {
+        try {
+          const [mtdRows] = await this.pool.execute(
+            `SELECT id, unit_id, device_id, machine_id, printer_ip, printer_hostname,
+                    printer_name, pages, copies, status, printed_at
+               FROM network_print_jobs
+              WHERE printed_at >= ? AND printed_at <= ?
+              LIMIT 5000`,
+            [toMysqlDatetime(mtdPeriod.start_date), toMysqlDatetime(mtdPeriod.end_date)]
+          );
+          mtdPrintJobs = mtdRows.filter((r) => allowedUnitIds.has(Number(r.unit_id)));
+        } catch {
+          mtdPrintJobs = [];
+        }
+      } else {
+        mtdPrintJobs = (this.networkPrintJobs || []).filter((j) => {
+          if (!allowedUnitIds.has(Number(j.unit_id))) return false;
+          const ts = new Date(j.printed_at || 0).getTime();
+          return ts >= mtdStartMs && ts <= mtdEndMs;
+        });
+      }
+
+      const mtdByKey = new Map();
+      let mtdSnmpPages = 0;
+      for (const p of printers) {
+        const d = mtdSnmpMap.get(Number(p.id)) || { delta_pages: 0 };
+        const sp = Number(d.delta_pages || 0);
+        mtdSnmpPages += sp;
+        mtdByKey.set(`DEV:${p.id}`, { snmp: sp, agent: 0 });
+      }
+
+      let mtdAuditedPages = 0;
+      let mtdJobs = 0;
+      for (const j of mtdPrintJobs) {
+        const uid = Number(j.unit_id);
+        let matchedDev = j.device_id ? allUnitPrinterById.get(Number(j.device_id)) : null;
+        if (!matchedDev && j.printer_ip) {
+          matchedDev = allUnitPrinters.find(
+            (p) => Number(p.unit_id) === uid && p.ip_address && p.ip_address === j.printer_ip
+          );
+        }
+        if (!matchedDev && j.printer_hostname) {
+          const hostCandidates = allUnitPrinters.filter(
+            (p) =>
+              Number(p.unit_id) === uid &&
+              (hostnameMatches(p.hostname, j.printer_hostname) || hostnameMatches(p.sys_name, j.printer_hostname))
+          );
+          if (hostCandidates.length === 1) matchedDev = hostCandidates[0];
+        }
+        if (filterSectorId) {
+          if (matchedDev && matchedDev.sector_id) {
+            if (Number(matchedDev.sector_id) !== filterSectorId) continue;
+          } else if (machineSectorById.get(Number(j.machine_id)) !== filterSectorId) {
+            continue;
+          }
+        }
+        const isErr = String(j.status || '').toUpperCase() === 'ERROR';
+        if (isErr) continue;
+        const pages = Math.max(1, Number(j.pages || 1)) * Math.max(1, Number(j.copies || 1));
+        mtdJobs += 1;
+        mtdAuditedPages += pages;
+        const pKey = matchedDev
+          ? `DEV:${matchedDev.id}`
+          : `RAW:${uid}:${j.printer_ip || j.printer_hostname || j.printer_name || 'Impressora'}`;
+        const bucket = mtdByKey.get(pKey) || { snmp: 0, agent: 0 };
+        bucket.agent += pages;
+        mtdByKey.set(pKey, bucket);
+      }
+
+      let mtdConsolidatedPages = 0;
+      for (const b of mtdByKey.values()) {
+        mtdConsolidatedPages += Math.max(Number(b.snmp || 0), Number(b.agent || 0));
+      }
+      monthToDate = {
+        start_iso: mtdPeriod.start_iso,
+        end_iso: mtdPeriod.end_iso,
+        label: mtdPeriod.label,
+        consolidated_pages: mtdConsolidatedPages,
+        audited_pages: mtdAuditedPages,
+        snmp_pages: mtdSnmpPages,
+        total_jobs: mtdJobs,
+      };
+    }
 
     // --- SEÇÃO 4: INVENTÁRIO CRÍTICO & PRODUTIVIDADE TI ---
     let remoteSessionsCount = 0;
@@ -11549,6 +11947,7 @@ class RmmRepository {
         laptops_count: uLaptops,
         other_chassis_count: uOthers,
         total_network_devices: uNets.length,
+        printers_count: uNets.filter((d) => String(d.device_type).toUpperCase() === 'PRINTER').length,
         online_network_devices: uNetsOn,
         availability_pct: uAvail,
         energy_live_watts: Number(uEn.live_watts || 0),
@@ -11558,6 +11957,7 @@ class RmmRepository {
         energy_installed_month_brl: Number(uEn.installed_month_brl || 0),
         printed_pages: Number(uPr.pages_total || 0),
         snmp_printed_pages: Number(uPr.snmp_pages_total || 0),
+        consolidated_printed_pages: Number(consolidatedByUnit.get(uid) || 0),
         open_alerts: uOpenAlerts,
         support_actions: supportByUnit.get(uid) || 0,
       };
@@ -11622,8 +12022,11 @@ class RmmRepository {
       printing: {
         total_pages: totalPrintedPages,
         total_snmp_pages: totalSnmpPages,
+        total_consolidated_pages: totalConsolidatedPages,
+        unidentified_pages: unidentifiedPages,
         total_snmp_mono_pages: totalSnmpMonoPages,
         total_snmp_color_pages: totalSnmpColorPages,
+        month_to_date: monthToDate,
         has_cost_configured: hasPrintCostConfigured,
         total_estimated_cost_brl: hasPrintCostConfigured ? totalEstimatedPrintCostBrl : null,
         total_jobs: totalPrintJobs,
@@ -11631,8 +12034,8 @@ class RmmRepository {
         unique_users: printByUser.size,
         by_printer: [...printByPrinter.values()].sort(
           (a, b) =>
+            (b.consolidated_pages || 0) - (a.consolidated_pages || 0) ||
             b.pages_total - a.pages_total ||
-            (b.snmp_pages_period || 0) - (a.snmp_pages_period || 0) ||
             a.name.localeCompare(b.name)
         ),
         by_user: [...printByUser.values()]
@@ -11953,7 +12356,7 @@ class RmmRepository {
         }
         return [curVal, curVal, 0];
       };
-      const [initialFirst, initialLast, initialDelta] = initPair(pc > 0 ? pc : 0, prevLast);
+      const [initialFirst, initialLast, initialDelta] = initPair(pc > 0 ? pc : null, prevLast);
       const [initFirstMono, initLastMono, initDeltaMono] = initPair(pm, prevLastMono);
       const [initFirstColor, initLastColor, initDeltaColor] = initPair(pcol, prevLastColor);
 
@@ -11967,25 +12370,49 @@ class RmmRepository {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
            ON DUPLICATE KEY UPDATE
              unit_id = VALUES(unit_id),
-             first_page_count = CASE WHEN VALUES(last_page_count) > 0 THEN IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count))) ELSE first_page_count END,
-             last_page_count = GREATEST(last_page_count, VALUES(last_page_count)),
+             first_page_count = CASE
+               WHEN VALUES(last_page_count) > 0
+               THEN IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count)))
+               ELSE first_page_count
+             END,
+             last_page_count = CASE
+               WHEN VALUES(last_page_count) > 0
+               THEN GREATEST(last_page_count, VALUES(last_page_count))
+               ELSE last_page_count
+             END,
              pages_delta = CASE
-               WHEN GREATEST(last_page_count, VALUES(last_page_count)) - IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count))) BETWEEN 0 AND ?
-               THEN GREATEST(last_page_count, VALUES(last_page_count)) - IF(first_page_count = 0, VALUES(first_page_count), LEAST(first_page_count, VALUES(last_page_count)))
+               WHEN VALUES(last_page_count) > 0 AND first_page_count > 0 AND last_page_count >= first_page_count AND (last_page_count - first_page_count) <= ?
+               THEN (last_page_count - first_page_count)
                ELSE pages_delta
              END,
-             first_mono_count = COALESCE(first_mono_count, VALUES(first_mono_count)),
-             last_mono_count = CASE WHEN VALUES(last_mono_count) IS NOT NULL THEN GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count)) ELSE last_mono_count END,
+             first_mono_count = CASE
+               WHEN VALUES(last_mono_count) IS NOT NULL
+               THEN COALESCE(first_mono_count, VALUES(first_mono_count))
+               ELSE first_mono_count
+             END,
+             last_mono_count = CASE
+               WHEN VALUES(last_mono_count) IS NOT NULL
+               THEN GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count))
+               ELSE last_mono_count
+             END,
              pages_mono_delta = CASE
-               WHEN VALUES(last_mono_count) IS NOT NULL AND (GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count)) - COALESCE(first_mono_count, VALUES(first_mono_count))) BETWEEN 0 AND ?
-               THEN GREATEST(COALESCE(last_mono_count, 0), VALUES(last_mono_count)) - COALESCE(first_mono_count, VALUES(first_mono_count))
+               WHEN VALUES(last_mono_count) IS NOT NULL AND first_mono_count IS NOT NULL AND last_mono_count >= first_mono_count AND (last_mono_count - first_mono_count) <= ?
+               THEN (last_mono_count - first_mono_count)
                ELSE pages_mono_delta
              END,
-             first_color_count = COALESCE(first_color_count, VALUES(first_color_count)),
-             last_color_count = CASE WHEN VALUES(last_color_count) IS NOT NULL THEN GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count)) ELSE last_color_count END,
+             first_color_count = CASE
+               WHEN VALUES(last_color_count) IS NOT NULL
+               THEN COALESCE(first_color_count, VALUES(first_color_count))
+               ELSE first_color_count
+             END,
+             last_color_count = CASE
+               WHEN VALUES(last_color_count) IS NOT NULL
+               THEN GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count))
+               ELSE last_color_count
+             END,
              pages_color_delta = CASE
-               WHEN VALUES(last_color_count) IS NOT NULL AND (GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count)) - COALESCE(first_color_count, VALUES(first_color_count))) BETWEEN 0 AND ?
-               THEN GREATEST(COALESCE(last_color_count, 0), VALUES(last_color_count)) - COALESCE(first_color_count, VALUES(first_color_count))
+               WHEN VALUES(last_color_count) IS NOT NULL AND first_color_count IS NOT NULL AND last_color_count >= first_color_count AND (last_color_count - first_color_count) <= ?
+               THEN (last_color_count - first_color_count)
                ELSE pages_color_delta
              END,
              last_min_toner_pct = COALESCE(VALUES(last_min_toner_pct), last_min_toner_pct),
@@ -12077,7 +12504,7 @@ class RmmRepository {
     const key = `${devId}:${dateKey}`;
     const existing = this.networkPrinterDailyCounters.get(key);
     if (!existing) {
-      const [firstCount, lastCount, pagesDelta] = initPairMem(pc > 0 ? pc : 0, prevLast);
+      const [firstCount, lastCount, pagesDelta] = initPairMem(pc > 0 ? pc : null, prevLast);
       const [firstMono, lastMono, deltaMono] = initPairMem(pm, prevLastMono);
       const [firstColor, lastColor, deltaColor] = initPairMem(pcol, prevLastColor);
       this.networkPrinterDailyCounters.set(key, {
@@ -12412,11 +12839,16 @@ class RmmRepository {
             r.count_date instanceof Date
               ? r.count_date.toISOString().slice(0, 10)
               : String(r.count_date || '').slice(0, 10);
+          const first = Number(r.first_page_count || 0);
+          const last = Number(r.last_page_count || 0);
+          const rawDelta = Math.max(0, Number(r.pages_delta || 0));
+          const safeDailyDelta =
+            first > 0 && last >= first ? Math.min(rawDelta, last - first) : rawDelta;
           dailyRows.push({
             count_date: dk,
-            first_page_count: Number(r.first_page_count || 0),
-            last_page_count: Number(r.last_page_count || 0),
-            pages_delta: Math.max(0, Number(r.pages_delta || 0)),
+            first_page_count: first,
+            last_page_count: last,
+            pages_delta: safeDailyDelta,
             samples_count: Number(r.samples_count || 0),
           });
         }
@@ -12458,11 +12890,16 @@ class RmmRepository {
               baselineCount = Number(row.last_page_count);
             }
           } else if (row.count_date >= periodStartKey && row.count_date <= todayKey) {
+            const first = Number(row.first_page_count || 0);
+            const last = Number(row.last_page_count || 0);
+            const rawDelta = Math.max(0, Number(row.pages_delta || 0));
+            const safeDailyDelta =
+              first > 0 && last >= first ? Math.min(rawDelta, last - first) : rawDelta;
             dailyRows.push({
               count_date: row.count_date,
-              first_page_count: Number(row.first_page_count || 0),
-              last_page_count: Number(row.last_page_count || 0),
-              pages_delta: Math.max(0, Number(row.pages_delta || 0)),
+              first_page_count: first,
+              last_page_count: last,
+              pages_delta: safeDailyDelta,
               samples_count: Number(row.samples_count || 0),
             });
           }

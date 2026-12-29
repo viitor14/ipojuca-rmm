@@ -544,6 +544,18 @@ export const rmmApi = {
       token,
     });
   },
+  dismissAllPrintQueueForDevice(token, deviceId) {
+    return request(`/api/network/devices/${encodeURIComponent(String(deviceId))}/print-queue`, {
+      method: 'DELETE',
+      token,
+    });
+  },
+  clearPrintJobsForDevice(token, deviceId) {
+    return request(`/api/network/devices/${encodeURIComponent(String(deviceId))}/print-jobs`, {
+      method: 'DELETE',
+      token,
+    });
+  },
   createNetworkDevice(token, payload) {
     return request('/api/network/devices', { method: 'POST', token, body: payload });
   },

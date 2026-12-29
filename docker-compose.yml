@@ -67,6 +67,9 @@ services:
       DASHBOARD_PUBLIC_URL: "${DASHBOARD_PUBLIC_URL:-http://31.97.86.253:8095}"
       # Ciclo #78: Volume persistente para gravacoes criptografadas AES-256-GCM de sessoes remotas
       RECORDINGS_DIR: "${RECORDINGS_DIR:-/var/lib/pulso-rmm/recordings}"
+      # SEC-05: Chaves dedicadas opcionais (vazio mantem derivacao atual sem quebrar dados existentes)
+      RECORDING_ENCRYPTION_KEY: "${RECORDING_ENCRYPTION_KEY:-}"
+      AUDIT_CHAIN_KEY: "${AUDIT_CHAIN_KEY:-}"
     volumes:
       - recordings_data:/var/lib/pulso-rmm/recordings
     # Porta 4000 ja ocupada por api-chamados-node -> Usa 4005 externa

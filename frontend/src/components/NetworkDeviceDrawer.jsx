@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import styled, { keyframes } from 'styled-components';
 import { rmmApi } from '../services/api';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { isDeviceColorPrinter, resolveTonerColorKey } from '../utils/tonerColor';
 import {
   IconClose,
   IconRefresh,
@@ -1149,6 +1150,52 @@ export function NetworkDeviceDrawer({
     }
   };
 
+  const handleDismissAllQueueEntries = async () => {
+    if (!canOperate || busy || !device?.id) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await rmmApi.dismissAllPrintQueueForDevice(token, device.id);
+      setQueueModalItem(null);
+      await loadDetail();
+      const cnt = Number(res?.removed_count || 0);
+      setFeedback({
+        tone: 'ok',
+        text:
+          cnt === 1
+            ? '1 erro de fila removido do painel.'
+            : `${cnt} erros de fila removidos do painel.`,
+      });
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message || 'Falha ao remover erros da fila.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearPrintHistory = async () => {
+    if (!isAdmin || busy || !device?.id) return;
+    const confirmed = window.confirm(
+      `Limpar o histórico auditado de usuários de "${device.name}"?\n\nIsso remove apenas os registros antigos reportados pelas estações (network_print_jobs). Os contadores reais SNMP da impressora serão preservados.`
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await rmmApi.clearPrintJobsForDevice(token, device.id);
+      await loadDetail();
+      const cnt = Number(res?.removed_count || 0);
+      setFeedback({
+        tone: 'ok',
+        text: `Histórico auditado limpo (${cnt} registro${cnt === 1 ? '' : 's'} removido${cnt === 1 ? '' : 's'}). Contadores reais SNMP preservados.`,
+      });
+    } catch (err) {
+      setFeedback({ tone: 'danger', text: err.message || 'Falha ao limpar histórico auditado.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!device || !isAdmin || busy) return;
     if (!window.confirm(`Remover "${device.name}" (${device.ip_address || device.hostname || 'sem IP'}) do monitoramento?`)) return;
@@ -1276,7 +1323,7 @@ export function NetworkDeviceDrawer({
                     </Btn>
                   )}
 
-                  {unitProbe?.elected_machine && onOpenProbeMachine && (
+                  {device.device_type !== 'PRINTER' && unitProbe?.elected_machine && onOpenProbeMachine && (
                     <Btn
                       type="button"
                       onClick={() => onOpenProbeMachine(unitProbe.elected_machine.id)}
@@ -1310,9 +1357,9 @@ export function NetworkDeviceDrawer({
                     </Btn>
                   )}
 
-                  {canOperate && (
+                  {canOperate && device.maintenance_mode && (
                     <Btn type="button" onClick={handleToggleMaintenance} disabled={busy}>
-                      {device.maintenance_mode ? 'Sair de manutenção' : 'Modo manutenção'}
+                      Sair de manutenção
                     </Btn>
                   )}
 
@@ -1339,7 +1386,7 @@ export function NetworkDeviceDrawer({
                         <IconPrinter size={14} /> Tinta / Toner & Status de Hardware
                       </span>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        {device.is_color_printer && (
+                        {isDeviceColorPrinter(device) ? (
                           <span
                             title="Impressora colorida (CMYK)"
                             style={{
@@ -1352,6 +1399,20 @@ export function NetworkDeviceDrawer({
                             }}
                           >
                             Colorida
+                          </span>
+                        ) : (
+                          <span
+                            title="Impressora monocromática (P&B)"
+                            style={{
+                              fontSize: '0.62rem',
+                              fontWeight: 700,
+                              padding: '2px 6px',
+                              borderRadius: 999,
+                              background: 'rgba(100, 116, 139, 0.1)',
+                              color: '#475569',
+                            }}
+                          >
+                            Monocromática
                           </span>
                         )}
                         {metrics.printer_status && (
@@ -1383,22 +1444,39 @@ export function NetworkDeviceDrawer({
                       </NoticeBanner>
                     )}
 
+                    {Array.isArray(metrics.toners) && metrics.toners.length > 0 && metrics.toners_stale && (
+                      <span
+                        className="sec-sub"
+                        style={{
+                          fontSize: '0.69rem',
+                          color: '#64748B',
+                          fontStyle: 'italic',
+                        }}
+                      >
+                        Exibindo última leitura de tinta válida (impressora em repouso/offline na última sondagem)
+                      </span>
+                    )}
+
                     {Array.isArray(metrics.toners) && metrics.toners.length > 0 ? (
                       metrics.toners.map((t, idx) => {
                         const pct = t.level_pct;
                         const isCrit = pct !== null && pct <= Number(device.toner_crit_pct ?? 5);
                         const isWarn = pct !== null && !isCrit && pct <= Number(device.toner_warn_pct ?? 15);
+                        const colorKey = resolveTonerColorKey(t.color, t.name);
                         const barColor =
-                          t.color && t.color.startsWith('#')
-                            ? t.color
-                            : TONER_COLORS[t.color] || TONER_COLORS.black;
+                          colorKey && colorKey.startsWith('#')
+                            ? colorKey
+                            : TONER_COLORS[colorKey] || TONER_COLORS.black;
                         const forecastList = Array.isArray(printAudit?.toner_forecast?.by_toner)
                           ? printAudit.toner_forecast.by_toner
                           : [];
                         const fMatch =
                           forecastList.find(
                             (f) => String(f.name || '').toLowerCase() === String(t.name || '').toLowerCase()
-                          ) || forecastList.find((f) => f.color && f.color === t.color);
+                          ) ||
+                          forecastList.find(
+                            (f) => f.color && resolveTonerColorKey(f.color, f.name) === colorKey
+                          );
                         return (
                           <TonerRow
                             key={`${t.name}-${idx}`}
@@ -1459,6 +1537,22 @@ export function NetworkDeviceDrawer({
                           : ''}
                       </span>
                     </div>
+
+                    {canOperate && printAudit?.live_queue?.length > 1 && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <Btn
+                          type="button"
+                          $variant="danger"
+                          data-queue-dismiss-all-btn="true"
+                          style={{ height: 24, padding: '0 9px', fontSize: '0.68rem' }}
+                          disabled={busy}
+                          onClick={handleDismissAllQueueEntries}
+                          title="Remover todos os erros desta fila do painel (não voltam no próximo envio)"
+                        >
+                          <IconTrash size={11} /> Remover todos ({printAudit.live_queue.length})
+                        </Btn>
+                      </div>
+                    )}
 
                     {printAudit?.live_queue && printAudit.live_queue.length > 0 ? (
                       printAudit.live_queue.map((q) => (
@@ -1543,6 +1637,22 @@ export function NetworkDeviceDrawer({
                     </div>
 
                     {auditLoading && <AuditProgressLine aria-hidden="true" />}
+
+                    {isAdmin && Number(printAudit?.totals?.jobs_period || 0) > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <Btn
+                          type="button"
+                          $variant="danger"
+                          data-printer-clear-history-btn="true"
+                          style={{ height: 24, padding: '0 9px', fontSize: '0.68rem' }}
+                          disabled={busy || auditLoading}
+                          onClick={handleClearPrintHistory}
+                          title="Remove apenas registros auditados antigos (preserva contadores reais SNMP)"
+                        >
+                          <IconTrash size={11} /> Limpar histórico auditado
+                        </Btn>
+                      </div>
+                    )}
 
                     <AuditBodyFade $loading={auditLoading}>
                       <MiniKpiGrid>

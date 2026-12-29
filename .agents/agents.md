@@ -49,6 +49,7 @@ Todos os agentes devem respeitar a arquitetura aprovada, os requisitos do projet
 - `.agents/skills/security/threat_modeling.md`
 - `.agents/skills/security/endpoint_security.md`
 - `.agents/skills/security/security_audit.md`
+- `.agents/skills/security-appsec-rmm/SKILL.md`
 
 **Atribuições:**
 
@@ -84,6 +85,9 @@ Todos os agentes devem respeitar a arquitetura aprovada, os requisitos do projet
 
 - `.agents/skills/designer/design_system.md`
 - `.agents/skills/designer/ux_dashboard.md`
+- `.agents/skills/ux-product-impeccable/SKILL.md`
+- `.agents/skills/design-taste-frontend/SKILL.md`
+- `DESIGN.md` e `PRODUCT.md`
 
 **Atribuições:**
 
@@ -120,6 +124,9 @@ Todos os agentes devem respeitar a arquitetura aprovada, os requisitos do projet
 
 - `.agents/skills/frontend/react_dashboard.md`
 - `.agents/skills/frontend/digital_twin_3d.md`
+- `.agents/skills/web-design-react-audit/SKILL.md`
+- `.agents/skills/ux-product-impeccable/SKILL.md`
+- `DESIGN.md`
 
 **Atribuições:**
 
@@ -138,6 +145,7 @@ Todos os agentes devem respeitar a arquitetura aprovada, os requisitos do projet
 
 - `.agents/skills/qa/test_strategy.md`
 - `.agents/skills/qa/quality_audit.md`
+- `.agents/skills/qa-webapp-playwright/SKILL.md`
 
 **Atribuições:**
 

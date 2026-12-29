@@ -27,3 +27,7 @@ Thumbs.db
 # Third-party installed agent skills (restorable via skills-lock.json)
 .agents/skills/design-taste-frontend/
 .taste-skill/
+
+# Playwright E2E artifacts
+frontend/test-results/
+frontend/playwright-report/

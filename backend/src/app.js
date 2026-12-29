@@ -5,6 +5,10 @@ const apiRouter = require('./routes/api');
 
 const app = express();
 
+if (typeof app.disable === 'function') {
+  app.disable('x-powered-by');
+}
+
 if (env.trustProxy && typeof app.set === 'function') {
   app.set('trust proxy', 1);
 }
@@ -15,6 +19,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   next();
 });
 

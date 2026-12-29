@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "vite build",
-    "preview": "vite preview --port 4173"
+    "preview": "vite preview --port 4173",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@react-three/drei": "^9.114.0",
@@ -18,8 +19,8 @@
     "three": "^0.169.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@vitejs/plugin-react": "^4.7.0",
     "vite": "^6.4.6"
   }
 }
-

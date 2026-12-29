@@ -1367,6 +1367,315 @@ const SoftwareSubTabBtn = styled.button`
   }
 `;
 
+const ChassisQuickRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+`;
+
+const ChassisQuickPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active }) =>
+      $active ? 'rgba(45, 106, 79, 0.38)' : 'rgba(30, 36, 32, 0.11)'};
+  background: ${({ $active }) => ($active ? 'rgba(45, 106, 79, 0.11)' : '#FFFFFF')};
+  color: ${({ $active, theme }) =>
+    $active ? theme.colors.brandPrimary : theme.colors.textSecondary};
+  font-size: 0.74rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+
+  .cq-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.71rem;
+    font-weight: 700;
+    color: ${({ $active, theme }) =>
+      $active ? theme.colors.brandPrimary : theme.colors.textPrimary};
+  }
+
+  &:hover {
+    border-color: rgba(45, 106, 79, 0.36);
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+`;
+
+const HardwareSummaryGrid = styled.section`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 920px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const HwMiniCard = styled.div`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+
+  .hw-head {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+
+    h4 {
+      margin: 0;
+      font-size: 0.83rem;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+
+    span {
+      font-size: 0.7rem;
+      color: ${({ theme }) => theme.colors.textMuted};
+    }
+  }
+
+  .hw-body {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .hw-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .hw-row {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 3px 6px;
+    margin: 0 -6px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.74rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    cursor: pointer;
+    text-align: left;
+    transition: background 120ms ease;
+
+    &:hover:not(:disabled) {
+      background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+
+    &[data-active='true'] {
+      background: rgba(45, 106, 79, 0.1);
+      color: ${({ theme }) => theme.colors.textPrimary};
+      font-weight: 700;
+    }
+
+    &:disabled {
+      cursor: default;
+    }
+
+    .lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .val {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+      white-space: nowrap;
+    }
+  }
+`;
+
+const StatusQuickBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+
+  .sq-pills {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
+  .sq-hint {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+    white-space: nowrap;
+  }
+`;
+
+const StatusQuickPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, $tone }) =>
+      $active
+        ? $tone === 'danger'
+          ? '#B91C1C'
+          : $tone === 'warn'
+            ? '#B45309'
+            : '#1E2420'
+        : $tone === 'warn'
+          ? 'rgba(180, 83, 9, 0.28)'
+          : $tone === 'danger'
+            ? 'rgba(185, 28, 28, 0.25)'
+            : 'rgba(30, 36, 32, 0.12)'};
+  background: ${({ $active, $tone }) =>
+    $active
+      ? $tone === 'danger'
+        ? '#B91C1C'
+        : $tone === 'warn'
+          ? '#B45309'
+          : '#1E2420'
+      : $tone === 'warn'
+        ? 'rgba(180, 83, 9, 0.08)'
+        : $tone === 'danger'
+          ? 'rgba(185, 28, 28, 0.06)'
+          : '#FFFFFF'};
+  color: ${({ $active, $tone, theme }) =>
+    $active
+      ? '#FFFFFF'
+      : $tone === 'warn'
+        ? '#92400E'
+        : $tone === 'danger'
+          ? '#991B1B'
+          : theme.colors.textSecondary};
+  font-size: 0.73rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+
+  .sq-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.7rem;
+    font-weight: 700;
+    opacity: ${({ $active }) => ($active ? 0.92 : 0.85)};
+  }
+
+  &:hover {
+    border-color: ${({ $tone, theme }) =>
+      $tone === 'danger'
+        ? 'rgba(185, 28, 28, 0.5)'
+        : $tone === 'warn'
+          ? 'rgba(180, 83, 9, 0.5)'
+          : theme.colors.borderStrong};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+`;
+
+function MiniRingSvg({ segments = [], size = 68, stroke = 9, centerLabel = '0' }) {
+  const radius = (size - stroke) / 2;
+  const circ = 2 * Math.PI * radius;
+  const total = segments.reduce((acc, s) => acc + Math.max(0, Number(s.value || 0)), 0);
+  let offset = 0;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      style={{ flexShrink: 0 }}
+      aria-hidden="true"
+    >
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke="#E4E8E5"
+        strokeWidth={stroke}
+      />
+      {total > 0 &&
+        segments.map((seg, i) => {
+          const val = Math.max(0, Number(seg.value || 0));
+          if (val <= 0) return null;
+          const dash = (val / total) * circ;
+          const el = (
+            <circle
+              key={i}
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={stroke}
+              strokeDasharray={`${dash} ${circ - dash}`}
+              strokeDashoffset={-offset}
+              transform={`rotate(-90 ${size / 2} ${size / 2})`}
+              strokeLinecap="butt"
+            />
+          );
+          offset += dash;
+          return el;
+        })}
+      <text
+        x="50%"
+        y="52%"
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fill="#1E2420"
+        fontSize="14"
+        fontWeight="700"
+        fontFamily="'JetBrains Mono', monospace"
+      >
+        {centerLabel}
+      </text>
+    </svg>
+  );
+}
+
 function matchesRamFilter(machine, ramFilter) {
   if (!ramFilter || ramFilter === 'ALL') return true;
   const ramGb = resolveNominalRamGb(machine);
@@ -1752,7 +2061,7 @@ export function InventoryView({
   });
   const [printReportModal, setPrintReportModal] = useState({
     open: false,
-    preset: '30D',
+    preset: 'CURRENT_MONTH',
     startDate: '',
     endDate: '',
     unitId: 'ALL',
@@ -1818,8 +2127,14 @@ export function InventoryView({
     setRamFilter(filterRequest.ram || 'ALL');
     setDiskTypeFilter(filterRequest.diskType || 'ALL');
     setOsFilter(filterRequest.os || 'ALL');
-    setVersionFilter('ALL');
-    if (filterRequest.ram || filterRequest.diskType || filterRequest.os || filterRequest.chassis) {
+    setVersionFilter(filterRequest.version || 'ALL');
+    if (
+      (filterRequest.ram && filterRequest.ram !== 'ALL') ||
+      (filterRequest.diskType && filterRequest.diskType !== 'ALL') ||
+      (filterRequest.os && filterRequest.os !== 'ALL') ||
+      (filterRequest.chassis && filterRequest.chassis !== 'ALL') ||
+      (filterRequest.version && filterRequest.version !== 'ALL')
+    ) {
       setAdvancedFiltersOpen(true);
     }
     onConsumeFilterRequest?.();
@@ -1945,11 +2260,14 @@ export function InventoryView({
     [allMachines]
   );
 
-  const matchesBaseContextFilters = (m, { ignoreUnit = false, ignoreSector = false } = {}) => {
+  const matchesBaseContextFilters = (
+    m,
+    { ignoreUnit = false, ignoreSector = false, ignoreChassis = false } = {}
+  ) => {
     if (neighborhoodFilter !== 'ALL' && !allowedUnitIdSet.has(Number(m.unit_id))) return false;
     if (!ignoreUnit && unitFilter !== 'ALL' && Number(m.unit_id) !== Number(unitFilter)) return false;
     if (!ignoreSector && sectorFilter !== 'ALL' && Number(m.sector_id) !== Number(sectorFilter)) return false;
-    if (chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) return false;
+    if (!ignoreChassis && chassisFilter !== 'ALL' && resolveMachineChassis(m) !== chassisFilter) return false;
     if (!matchesRamFilter(m, ramFilter)) return false;
     if (!matchesDiskFilter(m, diskTypeFilter)) return false;
     if (!matchesOsFilter(m, osFilter)) return false;
@@ -2167,6 +2485,61 @@ export function InventoryView({
       laptops,
     };
   }, [contextFilteredMachines, latestAgentVersion]);
+
+  const chassisCounts = useMemo(() => {
+    const counts = {
+      ALL: 0,
+      LAPTOP: 0,
+      DESKTOP: 0,
+      MINI_PC: 0,
+      ALL_IN_ONE: 0,
+      SERVER: 0,
+    };
+    for (const m of activeMachines) {
+      if (!matchesBaseContextFilters(m, { ignoreChassis: true })) continue;
+      counts.ALL += 1;
+      const ch = resolveMachineChassis(m);
+      if (counts[ch] !== undefined) counts[ch] += 1;
+    }
+    return counts;
+  }, [
+    activeMachines,
+    neighborhoodFilter,
+    allowedUnitIdSet,
+    unitFilter,
+    sectorFilter,
+    ramFilter,
+    diskTypeFilter,
+    osFilter,
+    search,
+  ]);
+
+  const hardwareSummary = useMemo(() => {
+    const ram = { gb4: 0, gb8: 0, gb16Plus: 0, unknown: 0, total: 0 };
+    const os = { win11: 0, win10: 0, other: 0, total: 0 };
+    const disk = { ssd: 0, hdd: 0, unknown: 0, total: 0 };
+    for (const m of contextFilteredMachines) {
+      const gb = resolveNominalRamGb(m);
+      ram.total += 1;
+      if (gb <= 0) ram.unknown += 1;
+      else if (gb <= 4) ram.gb4 += 1;
+      else if (gb <= 8) ram.gb8 += 1;
+      else ram.gb16Plus += 1;
+
+      const osStr = String(m?.os_version || '').toLowerCase();
+      os.total += 1;
+      if (/windows\s*11/.test(osStr)) os.win11 += 1;
+      else if (/windows\s*10/.test(osStr)) os.win10 += 1;
+      else os.other += 1;
+
+      const dt = String(m?.disk_type || '').toLowerCase();
+      disk.total += 1;
+      if (/\bhdd\b|\bhd\b|sata\s*hd|mecan/.test(dt)) disk.hdd += 1;
+      else if (dt.includes('ssd') || dt.includes('nvme')) disk.ssd += 1;
+      else disk.unknown += 1;
+    }
+    return { ram, os, disk };
+  }, [contextFilteredMachines]);
 
   const availableSectorsForDropdown = useMemo(() => {
     const rawSectors =
@@ -2647,7 +3020,7 @@ export function InventoryView({
     const start = new Date(end.getTime() - 29 * 86400000);
     setPrintReportModal({
       open: true,
-      preset: '30D',
+      preset: 'CURRENT_MONTH',
       startDate: start.toISOString().slice(0, 10),
       endDate: end.toISOString().slice(0, 10),
       unitId: unitFilter !== 'ALL' ? String(unitFilter) : 'ALL',
@@ -3400,6 +3773,82 @@ export function InventoryView({
         </>
       ) : activeTab === 'EQUIPMENT' ? (
         <>
+          {/* 0) ATALHOS RÁPIDOS DE CATEGORIA (Print 4 — 100% dados reais) */}
+          <ChassisQuickRow aria-label="Categorias rápidas do parque">
+            <ChassisQuickPill
+              type="button"
+              $active={chassisFilter === 'ALL'}
+              onClick={() => setChassisFilter('ALL')}
+            >
+              <span>Todos</span>
+              <span className="cq-cnt">{chassisCounts.ALL}</span>
+            </ChassisQuickPill>
+            <ChassisQuickPill
+              type="button"
+              $active={chassisFilter === 'LAPTOP'}
+              onClick={() => setChassisFilter((p) => (p === 'LAPTOP' ? 'ALL' : 'LAPTOP'))}
+            >
+              <span>Notebooks</span>
+              <span className="cq-cnt">{chassisCounts.LAPTOP}</span>
+            </ChassisQuickPill>
+            <ChassisQuickPill
+              type="button"
+              $active={chassisFilter === 'DESKTOP'}
+              onClick={() => setChassisFilter((p) => (p === 'DESKTOP' ? 'ALL' : 'DESKTOP'))}
+            >
+              <span>Desktops</span>
+              <span className="cq-cnt">{chassisCounts.DESKTOP}</span>
+            </ChassisQuickPill>
+            {chassisCounts.MINI_PC > 0 && (
+              <ChassisQuickPill
+                type="button"
+                $active={chassisFilter === 'MINI_PC'}
+                onClick={() => setChassisFilter((p) => (p === 'MINI_PC' ? 'ALL' : 'MINI_PC'))}
+              >
+                <span>Mini PC</span>
+                <span className="cq-cnt">{chassisCounts.MINI_PC}</span>
+              </ChassisQuickPill>
+            )}
+            {chassisCounts.ALL_IN_ONE > 0 && (
+              <ChassisQuickPill
+                type="button"
+                $active={chassisFilter === 'ALL_IN_ONE'}
+                onClick={() => setChassisFilter((p) => (p === 'ALL_IN_ONE' ? 'ALL' : 'ALL_IN_ONE'))}
+              >
+                <span>All-in-One</span>
+                <span className="cq-cnt">{chassisCounts.ALL_IN_ONE}</span>
+              </ChassisQuickPill>
+            )}
+            {chassisCounts.SERVER > 0 && (
+              <ChassisQuickPill
+                type="button"
+                $active={chassisFilter === 'SERVER'}
+                onClick={() => setChassisFilter((p) => (p === 'SERVER' ? 'ALL' : 'SERVER'))}
+              >
+                <span>Servidores</span>
+                <span className="cq-cnt">{chassisCounts.SERVER}</span>
+              </ChassisQuickPill>
+            )}
+            <ChassisQuickPill
+              type="button"
+              $active={false}
+              onClick={() => setActiveTab('PRINTERS')}
+              title="Abrir aba de Impressoras"
+            >
+              <span>Impressoras</span>
+              <span className="cq-cnt">{printersCount}</span>
+            </ChassisQuickPill>
+            <ChassisQuickPill
+              type="button"
+              $active={false}
+              onClick={() => setActiveTab('NETWORK_DEVICES')}
+              title="Abrir aba de Ativos de Rede"
+            >
+              <span>Ativos de Rede</span>
+              <span className="cq-cnt">{nonPrinterNetworkCount}</span>
+            </ChassisQuickPill>
+          </ChassisQuickRow>
+
           {/* A) FILTROS NO TOPO */}
           <FilterBar>
             <div className="search-box">
@@ -3848,6 +4297,158 @@ export function InventoryView({
             </ClickableKpiCell>
           </KpiBand>
 
+          {/* B2) RESUMO RÁPIDO DE HARDWARE (Print 4 — mini-donuts clicáveis) */}
+          <HardwareSummaryGrid aria-label="Distribuição rápida de hardware do grupo filtrado">
+            <HwMiniCard>
+              <div className="hw-head">
+                <h4>Memória RAM instalada</h4>
+                <span>Clique em uma faixa para filtrar</span>
+              </div>
+              <div className="hw-body">
+                <MiniRingSvg
+                  centerLabel={String(hardwareSummary.ram.total)}
+                  segments={[
+                    { value: hardwareSummary.ram.gb4, color: '#92400E' },
+                    { value: hardwareSummary.ram.gb8, color: '#2D6A4F' },
+                    { value: hardwareSummary.ram.gb16Plus, color: '#1E2420' },
+                    { value: hardwareSummary.ram.unknown, color: '#CBD5D1' },
+                  ]}
+                />
+                <div className="hw-legend">
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={ramFilter === '4'}
+                    onClick={() => setRamFilter((p) => (p === '4' ? 'ALL' : '4'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#92400E' }} />4 GB</span>
+                    <span className="val">{hardwareSummary.ram.gb4}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={ramFilter === '8'}
+                    onClick={() => setRamFilter((p) => (p === '8' ? 'ALL' : '8'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#2D6A4F' }} />8 GB</span>
+                    <span className="val">{hardwareSummary.ram.gb8}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={ramFilter === '16'}
+                    disabled={hardwareSummary.ram.gb16Plus === 0}
+                    onClick={() => setRamFilter((p) => (p === '16' ? 'ALL' : '16'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#1E2420' }} />16+ GB</span>
+                    <span className="val">{hardwareSummary.ram.gb16Plus}</span>
+                  </button>
+                  {hardwareSummary.ram.unknown > 0 && (
+                    <button
+                      type="button"
+                      className="hw-row"
+                      data-active={ramFilter === 'UNKNOWN'}
+                      onClick={() => setRamFilter((p) => (p === 'UNKNOWN' ? 'ALL' : 'UNKNOWN'))}
+                    >
+                      <span className="lbl"><span className="dot" style={{ background: '#CBD5D1' }} />Não informada</span>
+                      <span className="val">{hardwareSummary.ram.unknown}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </HwMiniCard>
+
+            <HwMiniCard>
+              <div className="hw-head">
+                <h4>Sistema operacional</h4>
+                <span>Windows reportado pelo agente</span>
+              </div>
+              <div className="hw-body">
+                <MiniRingSvg
+                  centerLabel={String(hardwareSummary.os.total)}
+                  segments={[
+                    { value: hardwareSummary.os.win10, color: '#92400E' },
+                    { value: hardwareSummary.os.win11, color: '#2D6A4F' },
+                    { value: hardwareSummary.os.other, color: '#64748B' },
+                  ]}
+                />
+                <div className="hw-legend">
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={osFilter === 'WIN10'}
+                    onClick={() => setOsFilter((p) => (p === 'WIN10' ? 'ALL' : 'WIN10'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#92400E' }} />Windows 10</span>
+                    <span className="val">{hardwareSummary.os.win10}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={osFilter === 'WIN11'}
+                    onClick={() => setOsFilter((p) => (p === 'WIN11' ? 'ALL' : 'WIN11'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#2D6A4F' }} />Windows 11</span>
+                    <span className="val">{hardwareSummary.os.win11}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={osFilter === 'OTHER'}
+                    disabled={hardwareSummary.os.other === 0}
+                    onClick={() => setOsFilter((p) => (p === 'OTHER' ? 'ALL' : 'OTHER'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#64748B' }} />Server / Outros</span>
+                    <span className="val">{hardwareSummary.os.other}</span>
+                  </button>
+                </div>
+              </div>
+            </HwMiniCard>
+
+            <HwMiniCard>
+              <div className="hw-head">
+                <h4>Armazenamento</h4>
+                <span>Tipo de disco principal</span>
+              </div>
+              <div className="hw-body">
+                <MiniRingSvg
+                  centerLabel={String(hardwareSummary.disk.total)}
+                  segments={[
+                    { value: hardwareSummary.disk.ssd, color: '#2D6A4F' },
+                    { value: hardwareSummary.disk.hdd, color: '#B45309' },
+                    { value: hardwareSummary.disk.unknown, color: '#CBD5D1' },
+                  ]}
+                />
+                <div className="hw-legend">
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={diskTypeFilter === 'SSD'}
+                    onClick={() => setDiskTypeFilter((p) => (p === 'SSD' ? 'ALL' : 'SSD'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#2D6A4F' }} />SSD / NVMe</span>
+                    <span className="val">{hardwareSummary.disk.ssd}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="hw-row"
+                    data-active={diskTypeFilter === 'HDD'}
+                    onClick={() => setDiskTypeFilter((p) => (p === 'HDD' ? 'ALL' : 'HDD'))}
+                  >
+                    <span className="lbl"><span className="dot" style={{ background: '#B45309' }} />HD mecânico</span>
+                    <span className="val">{hardwareSummary.disk.hdd}</span>
+                  </button>
+                  {hardwareSummary.disk.unknown > 0 && (
+                    <button type="button" className="hw-row" disabled>
+                      <span className="lbl"><span className="dot" style={{ background: '#CBD5D1' }} />Não informado</span>
+                      <span className="val">{hardwareSummary.disk.unknown}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </HwMiniCard>
+          </HardwareSummaryGrid>
+
           {/* C) ANALYTICS COLAPSÁVEL (GRÁFICOS PIZZA & TORRE / LISTA) */}
           <AnalyticsBar>
             <div className="ab-left">
@@ -4074,6 +4675,84 @@ export function InventoryView({
                 </QuantColumn>
               </QuantPanel>
             ))}
+
+          {/* C2) PILLS RÁPIDOS DE SITUAÇÃO ACIMA DA TABELA (Print 4) */}
+          <StatusQuickBar aria-label="Atalhos de situação da lista">
+            <div className="sq-pills">
+              <StatusQuickPill
+                type="button"
+                $active={statusFilter === 'ALL' && versionFilter === 'ALL'}
+                onClick={() => {
+                  setVersionFilter('ALL');
+                  setStatusFilter('ALL');
+                }}
+              >
+                <span>Todos</span>
+                <span className="sq-cnt">{kpis.total}</span>
+              </StatusQuickPill>
+              <StatusQuickPill
+                type="button"
+                $tone="danger"
+                $active={statusFilter === 'CRITICAL' && versionFilter === 'ALL'}
+                onClick={() => {
+                  setVersionFilter('ALL');
+                  setStatusFilter((p) => (p === 'CRITICAL' && versionFilter === 'ALL' ? 'ALL' : 'CRITICAL'));
+                }}
+              >
+                <span>Críticos</span>
+                <span className="sq-cnt">{kpis.critical}</span>
+              </StatusQuickPill>
+              <StatusQuickPill
+                type="button"
+                $tone="warn"
+                $active={statusFilter === 'WARNING' && versionFilter === 'ALL'}
+                onClick={() => {
+                  setVersionFilter('ALL');
+                  setStatusFilter((p) => (p === 'WARNING' && versionFilter === 'ALL' ? 'ALL' : 'WARNING'));
+                }}
+              >
+                <span>Atenção</span>
+                <span className="sq-cnt">{kpis.warning}</span>
+              </StatusQuickPill>
+              <StatusQuickPill
+                type="button"
+                $active={statusFilter === 'ONLINE' && versionFilter === 'ALL'}
+                onClick={() => {
+                  setVersionFilter('ALL');
+                  setStatusFilter((p) => (p === 'ONLINE' && versionFilter === 'ALL' ? 'ALL' : 'ONLINE'));
+                }}
+              >
+                <span>Online</span>
+                <span className="sq-cnt">{kpis.online}</span>
+              </StatusQuickPill>
+              <StatusQuickPill
+                type="button"
+                $active={statusFilter === 'OFFLINE' && versionFilter === 'ALL'}
+                onClick={() => {
+                  setVersionFilter('ALL');
+                  setStatusFilter((p) => (p === 'OFFLINE' && versionFilter === 'ALL' ? 'ALL' : 'OFFLINE'));
+                }}
+              >
+                <span>Offline</span>
+                <span className="sq-cnt">{kpis.offline}</span>
+              </StatusQuickPill>
+              <StatusQuickPill
+                type="button"
+                $tone="warn"
+                $active={statusFilter === 'OFFLINE_24H' && versionFilter === 'ALL'}
+                onClick={() => {
+                  setVersionFilter('ALL');
+                  setStatusFilter((p) =>
+                    p === 'OFFLINE_24H' && versionFilter === 'ALL' ? 'ALL' : 'OFFLINE_24H'
+                  );
+                }}
+              >
+                <span>Offline &gt;24h</span>
+                <span className="sq-cnt">{kpis.offline24h}</span>
+              </StatusQuickPill>
+            </div>
+            <span className="sq-hint">Clique em uma estação para abrir a ficha lateral</span>
+          </StatusQuickBar>
 
           {/* D) TABELA LIMPA DE ESTAÇÕES */}
           <TableCard>
@@ -4826,7 +5505,7 @@ export function InventoryView({
               </MiniActionBtn>
             </div>
             <p style={{ fontSize: '0.78rem', color: '#526058', lineHeight: 1.45, margin: 0 }}>
-              Consolida páginas impressas, trabalhos e falhas por unidade, impressora e usuário no padrão LGPD (A4 pronto para salvar em PDF).
+              Gera o resumo em PDF (A4) com o total consolidado de páginas impressas — unificando automaticamente o contador físico das impressoras e os registros por usuário — além do acumulado desde o início do mês.
             </p>
             <div className="m-field">
               <label htmlFor="inv-print-preset">Período</label>
@@ -4837,10 +5516,10 @@ export function InventoryView({
                   setPrintReportModal((p) => ({ ...p, preset: e.target.value, error: '' }))
                 }
               >
+                <option value="CURRENT_MONTH">Mês atual (desde dia 01)</option>
                 <option value="TODAY">Últimas 24 horas</option>
                 <option value="7D">Últimos 7 dias</option>
                 <option value="30D">Últimos 30 dias</option>
-                <option value="CURRENT_MONTH">Mês atual</option>
                 <option value="PREVIOUS_MONTH">Mês anterior</option>
                 <option value="CUSTOM">Personalizado</option>
               </select>

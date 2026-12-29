@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import styled, { keyframes } from 'styled-components';
 import { rmmApi } from '../services/api';
 import { comparePtBr, sortByLabel } from '../utils/sortOptions';
+import { isDeviceColorPrinter, resolveTonerColorKey } from '../utils/tonerColor';
 import {
   DEVICE_TYPE_META,
   DEVICE_STATUS_META,
@@ -328,6 +329,322 @@ const MiniTonerBar = styled.div`
   }
 `;
 
+const CmykDotsRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.63rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+`;
+
+const PrinterDiagGrid = styled.section`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (max-width: 980px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const DiagCard = styled.div`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+
+  .dc-head {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+
+    h4 {
+      margin: 0;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+
+    span {
+      font-size: 0.71rem;
+      color: ${({ theme }) => theme.colors.textMuted};
+    }
+  }
+
+  .dc-body {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .dc-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .dc-row {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 3px 6px;
+    margin: 0 -6px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.74rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    cursor: pointer;
+    text-align: left;
+    transition: background 120ms ease;
+
+    &:hover:not(:disabled) {
+      background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+
+    &[data-active='true'] {
+      background: rgba(45, 106, 79, 0.1);
+      color: ${({ theme }) => theme.colors.textPrimary};
+      font-weight: 700;
+    }
+
+    &:disabled {
+      cursor: default;
+    }
+
+    .lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .val {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: ${({ theme }) => theme.colors.textPrimary};
+      white-space: nowrap;
+    }
+  }
+
+  .dc-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 7px;
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+
+    strong {
+      font-family: ${({ theme }) => theme.fonts.mono};
+      font-variant-numeric: tabular-nums;
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+  }
+`;
+
+const QuickFilterBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+
+  .qf-pills {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+`;
+
+const QuickPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, $tone }) =>
+      $active
+        ? $tone === 'danger'
+          ? '#B91C1C'
+          : $tone === 'warn'
+            ? '#B45309'
+            : $tone === 'color'
+              ? '#1D4ED8'
+              : '#1E2420'
+        : $tone === 'warn'
+          ? 'rgba(180, 83, 9, 0.28)'
+          : $tone === 'danger'
+            ? 'rgba(185, 28, 28, 0.25)'
+            : 'rgba(30, 36, 32, 0.12)'};
+  background: ${({ $active, $tone }) =>
+    $active
+      ? $tone === 'danger'
+        ? '#B91C1C'
+        : $tone === 'warn'
+          ? '#B45309'
+          : $tone === 'color'
+            ? '#1D4ED8'
+            : '#1E2420'
+      : $tone === 'warn'
+        ? 'rgba(180, 83, 9, 0.08)'
+        : $tone === 'danger'
+          ? 'rgba(185, 28, 28, 0.06)'
+          : '#FFFFFF'};
+  color: ${({ $active, $tone, theme }) =>
+    $active
+      ? '#FFFFFF'
+      : $tone === 'warn'
+        ? '#92400E'
+        : $tone === 'danger'
+          ? '#991B1B'
+          : theme.colors.textSecondary};
+  font-size: 0.73rem;
+  font-weight: ${({ $active }) => ($active ? 700 : 600)};
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+
+  .qp-cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.7rem;
+    font-weight: 700;
+    opacity: 0.88;
+  }
+
+  &:hover {
+    border-color: ${({ theme }) => theme.colors.borderStrong};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+`;
+
+function MiniRingSvg({ segments = [], size = 72, stroke = 10, centerLabel = '0' }) {
+  const radius = (size - stroke) / 2;
+  const circ = 2 * Math.PI * radius;
+  const total = segments.reduce((acc, s) => acc + Math.max(0, Number(s.value || 0)), 0);
+  let offset = 0;
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      style={{ flexShrink: 0 }}
+      aria-hidden="true"
+    >
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke="#E4E8E5"
+        strokeWidth={stroke}
+      />
+      {total > 0 &&
+        segments.map((seg, i) => {
+          const val = Math.max(0, Number(seg.value || 0));
+          if (val <= 0) return null;
+          const dash = (val / total) * circ;
+          const el = (
+            <circle
+              key={i}
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth={stroke}
+              strokeDasharray={`${dash} ${circ - dash}`}
+              strokeDashoffset={-offset}
+              transform={`rotate(-90 ${size / 2} ${size / 2})`}
+              strokeLinecap="butt"
+            />
+          );
+          offset += dash;
+          return el;
+        })}
+      <text
+        x="50%"
+        y="52%"
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fill="#1E2420"
+        fontSize="15"
+        fontWeight="700"
+        fontFamily="'JetBrains Mono', monospace"
+      >
+        {centerLabel}
+      </text>
+    </svg>
+  );
+}
+
+const CMYK_DOT_COLORS = {
+  black: { hex: '#1F2937', short: 'K' },
+  cyan: { hex: '#0284C7', short: 'C' },
+  magenta: { hex: '#BE185D', short: 'M' },
+  yellow: { hex: '#CA8A04', short: 'Y' },
+  drum: { hex: '#64748B', short: 'D' },
+};
+
+function getTonerBand(device) {
+  const pct = device?.metrics?.min_toner_pct;
+  if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) return 'NONE';
+  const n = Number(pct);
+  if (n < 15) return 'LOW';
+  if (n <= 50) return 'MID';
+  return 'HIGH';
+}
+
 const shimmer = keyframes`
   0% { background-position: -220px 0; }
   100% { background-position: 220px 0; }
@@ -379,7 +696,7 @@ const ModalBackdrop = styled.div`
 `;
 
 const ModalCard = styled.div`
-  width: min(640px, 96vw);
+  width: ${({ $wide }) => ($wide ? 'min(820px, 95vw)' : 'min(640px, 96vw)')};
   max-height: 88vh;
   background: ${({ theme }) => theme.colors.bgSurface};
   border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
@@ -641,6 +958,185 @@ const DiscoveryScanCard = styled.div`
   }
 `;
 
+const DiscoveryControlBar = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+
+  .dcb-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.25fr) minmax(0, 0.95fr);
+    gap: 10px 12px;
+
+    @media (max-width: 720px) {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    min-width: 0;
+  }
+
+  input,
+  select {
+    height: 34px;
+    border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    border-radius: ${({ theme }) => theme.radius.sm};
+    padding: 0 9px;
+    font-size: 0.79rem;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    background: ${({ theme }) => theme.colors.bgSurface};
+    min-width: 0;
+  }
+
+  input:focus,
+  select:focus {
+    outline: none;
+    border-color: #2D6A4F;
+    box-shadow: 0 0 0 2px rgba(45, 106, 79, 0.14);
+  }
+
+  .dcb-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 8px;
+    border-top: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+    flex-wrap: wrap;
+  }
+
+  .probe-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.75rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    min-width: 0;
+    flex: 1 1 240px;
+    line-height: 1.35;
+
+    strong {
+      color: ${({ theme }) => theme.colors.textPrimary};
+      font-weight: 700;
+    }
+  }
+
+  .probe-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: ${({ $err }) => ($err ? '#DC2626' : '#1F7A54')};
+    box-shadow: 0 0 0 3px ${({ $err }) => ($err ? 'rgba(220,38,38,0.14)' : 'rgba(31,122,84,0.14)')};
+  }
+`;
+
+const DiscoveryFilterBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+
+  .df-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .df-search {
+    position: relative;
+    flex: 0 1 240px;
+    min-width: 180px;
+
+    .ico {
+      position: absolute;
+      left: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: ${({ theme }) => theme.colors.textMuted};
+      display: inline-flex;
+      pointer-events: none;
+    }
+
+    input {
+      width: 100%;
+      height: 30px;
+      border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+      border-radius: 999px;
+      padding: 0 11px 0 29px;
+      font-size: 0.75rem;
+      color: ${({ theme }) => theme.colors.textPrimary};
+      background: ${({ theme }) => theme.colors.bgSurface};
+    }
+
+    input:focus {
+      outline: none;
+      border-color: #2D6A4F;
+      box-shadow: 0 0 0 2px rgba(45, 106, 79, 0.14);
+    }
+  }
+`;
+
+const DiscoveryFilterPill = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid
+    ${({ $active, theme }) => ($active ? '#1B4332' : theme.colors.borderSubtle)};
+  background: ${({ $active, theme }) => ($active ? '#1B4332' : theme.colors.bgSurface)};
+  color: ${({ $active, theme }) => ($active ? '#FFFFFF' : theme.colors.textSecondary)};
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 120ms ease;
+
+  &:hover {
+    border-color: #2D6A4F;
+    color: ${({ $active }) => ($active ? '#FFFFFF' : '#1B4332')};
+  }
+
+  .cnt {
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-variant-numeric: tabular-nums;
+    font-size: 0.69rem;
+    opacity: ${({ $active }) => ($active ? 0.88 : 0.72)};
+  }
+`;
+
+function formatDiscoveredModel(vendor, model, hostnameHint) {
+  const v = String(vendor || '').trim();
+  const m = String(model || '').trim();
+  const h = String(hostnameHint || '').trim();
+  const primary = m || h;
+
+  if (!v && !primary) return '—';
+  if (!v) return primary;
+  if (!primary) return v;
+
+  const vLow = v.toLowerCase();
+  const pLow = primary.toLowerCase();
+  if (pLow === vLow) return primary;
+  if (pLow.startsWith(vLow)) return primary;
+  if (vLow.startsWith(pLow)) return v;
+  return `${v} ${primary}`;
+}
+
 function parseIpv4Number(ip) {
   const clean = String(ip || '').trim();
   const match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -716,6 +1212,8 @@ export function NetworkDevicesView({
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [colorFilter, setColorFilter] = useState('ALL');
+  const [tonerBandFilter, setTonerBandFilter] = useState('ALL');
   const [sortState, setSortState] = useState({ key: 'name', dir: 'asc' });
   const [selectedDeviceId, setSelectedDeviceId] = useState(null);
   const [banner, setBanner] = useState(null);
@@ -739,6 +1237,8 @@ export function NetworkDevicesView({
   const [discList, setDiscList] = useState([]);
   const [discProbe, setDiscProbe] = useState(null);
   const [discMsg, setDiscMsg] = useState(null);
+  const [discFilter, setDiscFilter] = useState('ALL');
+  const [discSearch, setDiscSearch] = useState('');
 
   // Modal Configuração de Sondas (ADMIN_N2)
   const [probeModalOpen, setProbeModalOpen] = useState(false);
@@ -829,6 +1329,8 @@ export function NetworkDevicesView({
 
   useEffect(() => {
     setTypeFilter('ALL');
+    setColorFilter('ALL');
+    setTonerBandFilter('ALL');
     setSelectedDeviceId(null);
   }, [scope]);
 
@@ -886,11 +1388,83 @@ export function NetworkDevicesView({
     );
   };
 
+  const printerDiagStats = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const ctx = scopedDevices.filter((d) => {
+      if (unitFilter !== 'ALL' && Number(d.unit_id) !== Number(unitFilter)) return false;
+      if (!q) return true;
+      return (
+        String(d.name || '').toLowerCase().includes(q) ||
+        String(d.ip_address || '').toLowerCase().includes(q) ||
+        String(d.hostname || '').toLowerCase().includes(q) ||
+        String(d.mac_address || '').toLowerCase().includes(q) ||
+        String(d.vendor || '').toLowerCase().includes(q) ||
+        String(d.model || '').toLowerCase().includes(q) ||
+        String(d.unit_name || '').toLowerCase().includes(q) ||
+        String(d.sector_name || '').toLowerCase().includes(q)
+      );
+    });
+    let high = 0;
+    let mid = 0;
+    let low = 0;
+    let none = 0;
+    let online = 0;
+    let attention = 0;
+    let offline = 0;
+    let colorCount = 0;
+    let monoCount = 0;
+    let pagesToday = 0;
+    let totalPages = 0;
+
+    for (const d of ctx) {
+      const band = getTonerBand(d);
+      if (band === 'HIGH') high += 1;
+      else if (band === 'MID') mid += 1;
+      else if (band === 'LOW') low += 1;
+      else none += 1;
+
+      if (d.health_status === 'OFFLINE') offline += 1;
+      else if (d.health_status === 'WARNING' || d.health_status === 'CRITICAL') {
+        attention += 1;
+      } else if (d.health_status === 'ONLINE' || d.health_status === 'NORMAL') {
+        online += 1;
+      }
+
+      if (isDeviceColorPrinter(d)) colorCount += 1;
+      else monoCount += 1;
+
+      pagesToday += Number(d.pages_today || 0);
+      totalPages += Number(d.metrics?.page_count || 0);
+    }
+
+    return {
+      total: ctx.length,
+      high,
+      mid,
+      low,
+      none,
+      online,
+      attention,
+      offline,
+      colorCount,
+      monoCount,
+      pagesToday,
+      totalPages,
+    };
+  }, [scopedDevices, unitFilter, search]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const base = scopedDevices.filter((d) => {
       if (unitFilter !== 'ALL' && Number(d.unit_id) !== Number(unitFilter)) return false;
       if (typeFilter !== 'ALL' && d.device_type !== typeFilter) return false;
+      if (isPrintersOnly && colorFilter !== 'ALL') {
+        if (colorFilter === 'COLOR' && !isDeviceColorPrinter(d)) return false;
+        if (colorFilter === 'MONO' && isDeviceColorPrinter(d)) return false;
+      }
+      if (isPrintersOnly && tonerBandFilter !== 'ALL') {
+        if (getTonerBand(d) !== tonerBandFilter) return false;
+      }
       if (statusFilter !== 'ALL') {
         if (statusFilter === 'ATTENTION') {
           if (d.health_status !== 'WARNING' && d.health_status !== 'CRITICAL') return false;
@@ -978,7 +1552,7 @@ export function NetworkDevicesView({
           return comparePtBr(a.name || a.ip_address || '', b.name || b.ip_address || '') * mult;
       }
     });
-  }, [scopedDevices, search, unitFilter, typeFilter, statusFilter, sortState]);
+  }, [scopedDevices, search, unitFilter, typeFilter, statusFilter, colorFilter, tonerBandFilter, isPrintersOnly, sortState]);
 
   const openCreateModal = (prefill = null) => {
     const defaultUnitId =
@@ -1163,12 +1737,75 @@ export function NetworkDevicesView({
     selectedDiscProbe?.agent_version
   );
 
+  const discStats = useMemo(() => {
+    let newCount = 0;
+    let printers = 0;
+    let network = 0;
+    let monitored = 0;
+    for (const item of discList) {
+      if (item.already_monitored) monitored += 1;
+      else newCount += 1;
+      if (item.suggested_type === 'PRINTER') printers += 1;
+      else network += 1;
+    }
+    return {
+      all: discList.length,
+      newCount,
+      printers,
+      network,
+      monitored,
+    };
+  }, [discList]);
+
+  const filteredDiscList = useMemo(() => {
+    const q = discSearch.trim().toLowerCase();
+    const list = discList.filter((item) => {
+      if (discFilter === 'NEW' && item.already_monitored) return false;
+      if (discFilter === 'MONITORED' && !item.already_monitored) return false;
+      if (discFilter === 'PRINTER' && item.suggested_type !== 'PRINTER') return false;
+      if (discFilter === 'NETWORK' && item.suggested_type === 'PRINTER') return false;
+      if (!q) return true;
+      const meta = DEVICE_TYPE_META[item.suggested_type] || DEVICE_TYPE_META.OTHER;
+      const hay = [
+        item.ip_address,
+        item.mac_address,
+        item.vendor,
+        item.model,
+        item.hostname_hint,
+        meta.label,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    return list.slice().sort((a, b) => {
+      const aMon = a.already_monitored ? 1 : 0;
+      const bMon = b.already_monitored ? 1 : 0;
+      if (aMon !== bMon) return aMon - bMon;
+
+      if (isPrintersOnly) {
+        const aPr = a.suggested_type === 'PRINTER' ? 0 : 1;
+        const bPr = b.suggested_type === 'PRINTER' ? 0 : 1;
+        if (aPr !== bPr) return aPr - bPr;
+      }
+
+      const aIp = parseIpv4Number(a.ip_address);
+      const bIp = parseIpv4Number(b.ip_address);
+      if (aIp !== null && bIp !== null && aIp !== bIp) return aIp - bIp;
+      return comparePtBr(a.ip_address, b.ip_address);
+    });
+  }, [discList, discFilter, discSearch, isPrintersOnly]);
+
   const openDiscoveryModal = () => {
     const uid = unitFilter !== 'ALL' ? String(unitFilter) : String(units[0]?.id || '');
     setDiscUnitId(uid);
     setDiscProbeMachineId('AUTO');
     setDiscSubnet('');
     setDiscMsg(null);
+    setDiscFilter('ALL');
+    setDiscSearch('');
     setDiscRunning(false);
     setDiscElapsedSec(0);
     setDiscActiveProbe(null);
@@ -1190,7 +1827,7 @@ export function NetworkDevicesView({
       setDiscActiveProbe(res.probe_machine || discProbe?.elected_machine || null);
       setDiscMsg({
         err: false,
-        text: `Descoberta enviada para a sonda ${res.probe_machine?.hostname || ''} (${res.probe_machine?.ip_address || 'LAN'}). Aguardando retorno da LAN (cerca de 10–20s)...`,
+        text: `Descoberta enviada para a sonda ${res.probe_machine?.hostname || ''} (${res.probe_machine?.ip_address || 'LAN'}). Aguardando retorno da LAN...`,
       });
     } catch (err) {
       setDiscRunning(false);
@@ -1304,26 +1941,63 @@ export function NetworkDevicesView({
           ) : (
             ''
           )}
-          {d.is_color_printer && (
+          {isDeviceColorPrinter(d) ? (
             <span
               title="Impressora colorida (CMYK)"
               style={{
                 display: 'inline-block',
                 marginLeft: 5,
-                padding: '0 4px',
-                borderRadius: 3,
+                padding: '0 5px',
+                borderRadius: 4,
                 background: 'rgba(37, 99, 235, 0.1)',
                 color: '#1D4ED8',
                 fontSize: '0.59rem',
                 fontWeight: 700,
               }}
             >
-              Color
+              Colorida
+            </span>
+          ) : (
+            <span
+              title="Impressora monocromática (P&B)"
+              style={{
+                display: 'inline-block',
+                marginLeft: 5,
+                padding: '0 5px',
+                borderRadius: 4,
+                background: 'rgba(100, 116, 139, 0.1)',
+                color: '#475569',
+                fontSize: '0.59rem',
+                fontWeight: 700,
+              }}
+            >
+              P&amp;B
             </span>
           )}
           {queueBadge}
         </div>
       );
+      const numericToners = Array.isArray(m.toners)
+        ? m.toners.filter((t) => t && t.level_pct !== null && t.level_pct !== undefined && Number.isFinite(Number(t.level_pct)))
+        : [];
+      const cmykRow =
+        numericToners.length > 1 ? (
+          <CmykDotsRow title={m.toners_stale ? 'Última leitura válida de tinta (impressora em repouso/offline)' : 'Níveis individuais por cartucho'}>
+            {numericToners.slice(0, 5).map((t, i) => {
+              const colorKey = resolveTonerColorKey(t.color, t.name);
+              const info = CMYK_DOT_COLORS[colorKey] || {
+                hex: colorKey && String(colorKey).startsWith('#') ? colorKey : '#1F2937',
+                short: String(t.name || '?').slice(0, 1).toUpperCase(),
+              };
+              return (
+                <span className="chip" key={`${t.name}-${i}`}>
+                  <span className="dot" style={{ background: info.hex }} />
+                  {info.short} {Number(t.level_pct)}%
+                </span>
+              );
+            })}
+          </CmykDotsRow>
+        ) : null;
       if (m.min_toner_pct !== null && m.min_toner_pct !== undefined) {
         const pct = Number(m.min_toner_pct);
         const col =
@@ -1358,6 +2032,7 @@ export function NetworkDevicesView({
                 </span>
               )}
             </MiniTonerBar>
+            {cmykRow}
             {pagesLine}
           </div>
         );
@@ -1538,6 +2213,152 @@ export function NetworkDevicesView({
         </KpiCell>
       </KpiBand>
 
+      {isPrintersOnly && !loading && (
+        <PrinterDiagGrid aria-label="Resumo executivo de impressoras">
+          <DiagCard>
+            <div className="dc-head">
+              <h4>Toner / Tinta</h4>
+              <span>Menor nível reportado ({printerDiagStats.total} impressoras)</span>
+            </div>
+            <div className="dc-body">
+              <MiniRingSvg
+                centerLabel={String(printerDiagStats.total)}
+                segments={[
+                  { value: printerDiagStats.high, color: '#2D6A4F' },
+                  { value: printerDiagStats.mid, color: '#92400E' },
+                  { value: printerDiagStats.low, color: '#B91C1C' },
+                  { value: printerDiagStats.none, color: '#CBD5D1' },
+                ]}
+              />
+              <div className="dc-legend">
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={tonerBandFilter === 'HIGH'}
+                  onClick={() => setTonerBandFilter((p) => (p === 'HIGH' ? 'ALL' : 'HIGH'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#2D6A4F' }} />Acima de 50%</span>
+                  <span className="val">{printerDiagStats.high}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={tonerBandFilter === 'MID'}
+                  onClick={() => setTonerBandFilter((p) => (p === 'MID' ? 'ALL' : 'MID'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#92400E' }} />15% a 50%</span>
+                  <span className="val">{printerDiagStats.mid}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={tonerBandFilter === 'LOW'}
+                  onClick={() => setTonerBandFilter((p) => (p === 'LOW' ? 'ALL' : 'LOW'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#B91C1C' }} />Abaixo de 15%</span>
+                  <span className="val">{printerDiagStats.low}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={tonerBandFilter === 'NONE'}
+                  onClick={() => setTonerBandFilter((p) => (p === 'NONE' ? 'ALL' : 'NONE'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#CBD5D1' }} />Sem % numérico</span>
+                  <span className="val">{printerDiagStats.none}</span>
+                </button>
+              </div>
+            </div>
+          </DiagCard>
+
+          <DiagCard>
+            <div className="dc-head">
+              <h4>Disponibilidade</h4>
+              <span>Situação atual na rede</span>
+            </div>
+            <div className="dc-body">
+              <MiniRingSvg
+                centerLabel={String(printerDiagStats.total)}
+                segments={[
+                  { value: printerDiagStats.online, color: '#2D6A4F' },
+                  { value: printerDiagStats.attention, color: '#B45309' },
+                  { value: printerDiagStats.offline, color: '#B91C1C' },
+                ]}
+              />
+              <div className="dc-legend">
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={statusFilter === 'ONLINE'}
+                  onClick={() => setStatusFilter((p) => (p === 'ONLINE' ? 'ALL' : 'ONLINE'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#2D6A4F' }} />Online</span>
+                  <span className="val">{printerDiagStats.online}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={statusFilter === 'ATTENTION'}
+                  onClick={() => setStatusFilter((p) => (p === 'ATTENTION' ? 'ALL' : 'ATTENTION'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#B45309' }} />Atenção / Crítico</span>
+                  <span className="val">{printerDiagStats.attention}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={statusFilter === 'OFFLINE'}
+                  onClick={() => setStatusFilter((p) => (p === 'OFFLINE' ? 'ALL' : 'OFFLINE'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#B91C1C' }} />Offline</span>
+                  <span className="val">{printerDiagStats.offline}</span>
+                </button>
+              </div>
+            </div>
+          </DiagCard>
+
+          <DiagCard>
+            <div className="dc-head">
+              <h4>Perfil de cor &amp; Volume</h4>
+              <span>Coloridas × monocromáticas (clique para filtrar)</span>
+            </div>
+            <div className="dc-body">
+              <MiniRingSvg
+                centerLabel={String(printerDiagStats.total)}
+                segments={[
+                  { value: printerDiagStats.monoCount, color: '#334155' },
+                  { value: printerDiagStats.colorCount, color: '#1D4ED8' },
+                ]}
+              />
+              <div className="dc-legend">
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={colorFilter === 'MONO'}
+                  onClick={() => setColorFilter((p) => (p === 'MONO' ? 'ALL' : 'MONO'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#334155' }} />Monocromáticas</span>
+                  <span className="val">{printerDiagStats.monoCount}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dc-row"
+                  data-active={colorFilter === 'COLOR'}
+                  onClick={() => setColorFilter((p) => (p === 'COLOR' ? 'ALL' : 'COLOR'))}
+                >
+                  <span className="lbl"><span className="dot" style={{ background: '#1D4ED8' }} />Coloridas</span>
+                  <span className="val">{printerDiagStats.colorCount}</span>
+                </button>
+              </div>
+            </div>
+            <div className="dc-foot">
+              <span>Hoje: <strong>{printerDiagStats.pagesToday.toLocaleString('pt-BR')}</strong> págs</span>
+              <span>Total: <strong>{printerDiagStats.totalPages.toLocaleString('pt-BR')}</strong></span>
+            </div>
+          </DiagCard>
+        </PrinterDiagGrid>
+      )}
+
       {banner && <InlineBanner $err={banner.err}>{banner.text}</InlineBanner>}
 
       <Toolbar>
@@ -1575,6 +2396,19 @@ export function NetworkDevicesView({
               </option>
             ))}
           </select>
+
+          {isPrintersOnly && (
+            <select
+              aria-label="Filtrar por tipo de cor"
+              data-printers-color-filter="true"
+              value={colorFilter}
+              onChange={(e) => setColorFilter(e.target.value)}
+            >
+              <option value="ALL">Todas as cores ({printerDiagStats.total})</option>
+              <option value="COLOR">Coloridas ({printerDiagStats.colorCount})</option>
+              <option value="MONO">Monocromáticas ({printerDiagStats.monoCount})</option>
+            </select>
+          )}
 
           {!isPrintersOnly && (
             <select
@@ -1628,6 +2462,91 @@ export function NetworkDevicesView({
           )}
         </div>
       </Toolbar>
+
+      {isPrintersOnly && (
+        <QuickFilterBar aria-label="Filtros rápidos de impressoras">
+          <div className="qf-pills">
+            <QuickPill
+              type="button"
+              $active={statusFilter === 'ALL' && colorFilter === 'ALL' && tonerBandFilter === 'ALL'}
+              onClick={() => {
+                setStatusFilter('ALL');
+                setColorFilter('ALL');
+                setTonerBandFilter('ALL');
+              }}
+            >
+              <span>Todas</span>
+              <span className="qp-cnt">{printerDiagStats.total}</span>
+            </QuickPill>
+            <QuickPill
+              type="button"
+              $tone="danger"
+              $active={statusFilter === 'ATTENTION'}
+              onClick={() => setStatusFilter((p) => (p === 'ATTENTION' ? 'ALL' : 'ATTENTION'))}
+            >
+              <span>Críticos / Atenção</span>
+              <span className="qp-cnt">{printerDiagStats.attention}</span>
+            </QuickPill>
+            <QuickPill
+              type="button"
+              $active={statusFilter === 'ONLINE'}
+              onClick={() => setStatusFilter((p) => (p === 'ONLINE' ? 'ALL' : 'ONLINE'))}
+            >
+              <span>Online</span>
+              <span className="qp-cnt">{printerDiagStats.online}</span>
+            </QuickPill>
+            <QuickPill
+              type="button"
+              $active={statusFilter === 'OFFLINE'}
+              onClick={() => setStatusFilter((p) => (p === 'OFFLINE' ? 'ALL' : 'OFFLINE'))}
+            >
+              <span>Offline</span>
+              <span className="qp-cnt">{printerDiagStats.offline}</span>
+            </QuickPill>
+            <QuickPill
+              type="button"
+              $tone="warn"
+              $active={tonerBandFilter === 'LOW'}
+              onClick={() => setTonerBandFilter((p) => (p === 'LOW' ? 'ALL' : 'LOW'))}
+            >
+              <span>Toner &lt; 15%</span>
+              <span className="qp-cnt">{printerDiagStats.low}</span>
+            </QuickPill>
+            <QuickPill
+              type="button"
+              $tone="color"
+              $active={colorFilter === 'COLOR'}
+              onClick={() => setColorFilter((p) => (p === 'COLOR' ? 'ALL' : 'COLOR'))}
+            >
+              <span>Coloridas</span>
+              <span className="qp-cnt">{printerDiagStats.colorCount}</span>
+            </QuickPill>
+            <QuickPill
+              type="button"
+              $active={colorFilter === 'MONO'}
+              onClick={() => setColorFilter((p) => (p === 'MONO' ? 'ALL' : 'MONO'))}
+            >
+              <span>Monocromáticas</span>
+              <span className="qp-cnt">{printerDiagStats.monoCount}</span>
+            </QuickPill>
+          </div>
+          {(statusFilter !== 'ALL' || colorFilter !== 'ALL' || tonerBandFilter !== 'ALL' || unitFilter !== 'ALL' || search.trim()) && (
+            <ActionBtn
+              type="button"
+              style={{ height: 28, padding: '0 10px', fontSize: '0.72rem' }}
+              onClick={() => {
+                setStatusFilter('ALL');
+                setColorFilter('ALL');
+                setTonerBandFilter('ALL');
+                setUnitFilter('ALL');
+                setSearch('');
+              }}
+            >
+              Limpar filtros
+            </ActionBtn>
+          )}
+        </QuickFilterBar>
+      )}
 
       <TableCard>
         {loading ? (
@@ -2321,7 +3240,7 @@ export function NetworkDevicesView({
       {/* MODAL DESCOBERTA ASSISTIDA NA LAN */}
       {discoveryOpen && (
         <ModalBackdrop onClick={() => setDiscoveryOpen(false)}>
-          <ModalCard onClick={(e) => e.stopPropagation()} data-netdev-modal="discovery">
+          <ModalCard $wide onClick={(e) => e.stopPropagation()} data-netdev-modal="discovery">
             <div className="m-head">
               <h3>Descobrir equipamentos na LAN da unidade</h3>
               <ActionBtn type="button" style={{ height: 28, padding: '0 8px' }} onClick={() => setDiscoveryOpen(false)}>
@@ -2329,123 +3248,133 @@ export function NetworkDevicesView({
               </ActionBtn>
             </div>
             <div className="m-body">
-              <FormGrid>
-                <label>
-                  Unidade de saúde
-                  <select
-                    value={discUnitId}
-                    onChange={(e) => {
-                      setDiscUnitId(e.target.value);
-                      setDiscProbeMachineId('AUTO');
-                      loadDiscoveredForUnit(e.target.value);
-                    }}
-                  >
-                    {sortedUnits.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <DiscoveryControlBar $err={Boolean(discProbe && !selectedDiscProbe)}>
+                <div className="dcb-grid">
+                  <label>
+                    Unidade de saúde
+                    <select
+                      value={discUnitId}
+                      onChange={(e) => {
+                        setDiscUnitId(e.target.value);
+                        setDiscProbeMachineId('AUTO');
+                        setDiscFilter('ALL');
+                        setDiscSearch('');
+                        loadDiscoveredForUnit(e.target.value);
+                      }}
+                    >
+                      {sortedUnits.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-                <label>
-                  Computador Sonda (Sub-rede)
-                  <select
-                    value={discProbeMachineId}
-                    onChange={(e) => setDiscProbeMachineId(e.target.value)}
-                  >
-                    <option value="AUTO">
-                      Automático ({discProbe?.elected_machine ? `${discProbe.elected_machine.hostname} · ${discProbe.elected_machine.ip_address || 'LAN'}` : 'Sonda eleita'})
-                    </option>
-                    {sortByLabel(
-                      (discProbe?.candidates || []).filter(
-                        (c) => String(c.health_status || '').toUpperCase() !== 'OFFLINE'
-                      ),
-                      (c) => c.hostname
-                    ).map((c) => {
+                  <label>
+                    Computador Sonda
+                    <select
+                      value={discProbeMachineId}
+                      onChange={(e) => setDiscProbeMachineId(e.target.value)}
+                    >
+                      <option value="AUTO">
+                        Automático (
+                        {discProbe?.elected_machine
+                          ? `${discProbe.elected_machine.hostname} · ${discProbe.elected_machine.ip_address || 'LAN'}`
+                          : 'Sonda eleita'}
+                        )
+                      </option>
+                      {sortByLabel(
+                        (discProbe?.candidates || []).filter(
+                          (c) => String(c.health_status || '').toUpperCase() !== 'OFFLINE'
+                        ),
+                        (c) => c.hostname
+                      ).map((c) => {
                         const parts = String(c.ip_address || '').trim().split('.');
-                        const subHint = parts.length === 4 ? ` · sub-rede ${parts[0]}.${parts[1]}.${parts[2]}.0/24` : '';
+                        const subHint =
+                          parts.length === 4 ? ` · ${parts[0]}.${parts[1]}.${parts[2]}.0/24` : '';
                         return (
                           <option key={c.id} value={String(c.id)}>
-                            {c.hostname} ({c.ip_address || 'sem IP'}{subHint})
+                            {c.hostname} ({c.ip_address || 'sem IP'}
+                            {subHint})
                           </option>
                         );
                       })}
-                  </select>
-                </label>
+                    </select>
+                  </label>
 
-                <label className="full">
-                  Sub-rede /24 (opcional — vazio usa a rede da sonda escolhida)
-                  <input
-                    placeholder="Ex.: 10.200.33.0/24"
-                    value={discSubnet}
-                    onChange={(e) => setDiscSubnet(e.target.value)}
-                  />
-                </label>
-              </FormGrid>
+                  <label>
+                    Sub-rede /24 (opcional)
+                    <input
+                      placeholder="Vazio usa a rede da sonda"
+                      value={discSubnet}
+                      onChange={(e) => setDiscSubnet(e.target.value)}
+                    />
+                  </label>
+                </div>
 
-              <p style={{ margin: '0', fontSize: '0.74rem', color: '#64748B', lineHeight: 1.4 }}>
-                No monitoramento contínuo após cadastrar o equipamento, o servidor direciona cada impressora automaticamente para um PC ONLINE na mesma sub-rede /24, evitando falso offline quando há múltiplas redes na unidade.
-              </p>
+                <div className="dcb-foot">
+                  <div
+                    className="probe-line"
+                    title="Após cadastrar, o servidor direciona cada impressora automaticamente para um PC ONLINE na mesma sub-rede /24, evitando falso offline em unidades com múltiplas redes."
+                  >
+                    {discProbe ? (
+                      selectedDiscProbe ? (
+                        <>
+                          <span className="probe-dot" aria-hidden="true" />
+                          <span>
+                            <strong>
+                              {isManualDiscProbe ? 'Sonda selecionada:' : 'Sonda automática:'}
+                            </strong>{' '}
+                            {selectedDiscProbe.hostname}
+                            {selectedDiscProbe.ip_address ? ` · ${selectedDiscProbe.ip_address}` : ''}
+                            {selectedDiscProbeCleanVersion
+                              ? ` · v${selectedDiscProbeCleanVersion}`
+                              : ''}
+                            {!selectedDiscProbeCapable && (
+                              <span style={{ color: '#B45309', fontWeight: 600 }}>
+                                {' '}
+                                — requer agente v2.10.0+ para varrer
+                              </span>
+                            )}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="probe-dot" aria-hidden="true" />
+                          <span style={{ color: '#B91C1C', fontWeight: 600 }}>
+                            Nenhuma estação ONLINE nesta unidade para executar a varredura.
+                          </span>
+                        </>
+                      )
+                    ) : (
+                      <span style={{ color: '#64748B', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <ScanRing $dark aria-hidden="true" />
+                        Consultando sonda local da unidade…
+                      </span>
+                    )}
+                  </div>
 
-              {discProbe && (
-                <InlineBanner $err={!selectedDiscProbe}>
-                  {selectedDiscProbe ? (
-                    <>
-                      <strong>
-                        {isManualDiscProbe ? 'Sonda selecionada:' : 'Sonda automática da unidade:'}
-                      </strong>{' '}
-                      {selectedDiscProbe.hostname}
-                      {selectedDiscProbe.ip_address ? ` · ${selectedDiscProbe.ip_address}` : ''}
-                      {selectedDiscProbeCleanVersion
-                        ? ` · Agente v${selectedDiscProbeCleanVersion}`
-                        : ''}
-                      {!selectedDiscProbeCapable && (
-                        <span> — aguarde atualização automática para v2.10.0 para varrer a LAN.</span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <IconAlertTriangle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      Nenhuma estação ONLINE nesta unidade para executar a varredura local.
-                    </>
-                  )}
-                </InlineBanner>
-              )}
+                  <ActionBtn
+                    type="button"
+                    $primary
+                    disabled={discRunning || !selectedDiscProbe}
+                    onClick={handleRunDiscovery}
+                  >
+                    {discRunning ? (
+                      <>
+                        <ScanRing aria-hidden="true" />
+                        <span>Varrendo LAN… {discElapsedSec}s</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconWifi size={14} /> Iniciar varredura
+                      </>
+                    )}
+                  </ActionBtn>
+                </div>
+              </DiscoveryControlBar>
 
               {!discRunning && discMsg && <InlineBanner $err={discMsg.err}>{discMsg.text}</InlineBanner>}
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.76rem', color: '#64748B', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  {discLoading && !discRunning ? (
-                    <>
-                      <ScanRing $dark aria-hidden="true" />
-                      Carregando últimos equipamentos descobertos…
-                    </>
-                  ) : discRunning ? (
-                    `Varrendo a rede local… (${discElapsedSec}s)`
-                  ) : (
-                    `${discList.length} equipamento(s) descoberto(s)`
-                  )}
-                </span>
-                <ActionBtn
-                  type="button"
-                  $primary
-                  disabled={discRunning || !selectedDiscProbe}
-                  onClick={handleRunDiscovery}
-                >
-                  {discRunning ? (
-                    <>
-                      <ScanRing aria-hidden="true" />
-                      <span>Varrendo LAN… {discElapsedSec}s</span>
-                    </>
-                  ) : (
-                    <>
-                      <IconWifi size={14} /> Iniciar varredura
-                    </>
-                  )}
-                </ActionBtn>
-              </div>
 
               {discRunning && (
                 <DiscoveryScanCard role="status" aria-live="polite">
@@ -2461,15 +3390,9 @@ export function NetworkDevicesView({
                         ? 'Varrendo endereços IP, portas e SNMP…'
                         : 'Consolidando modelos, fabricantes e endereços MAC…'}
                     </span>
-                    <span className="scan-time">{discElapsedSec}s</span>
-                  </div>
-                  <div className="scan-sub">
-                    Sonda: <strong>{discActiveProbe?.hostname || selectedDiscProbe?.hostname || 'automática'}</strong>
-                    {discActiveProbe?.ip_address || selectedDiscProbe?.ip_address
-                      ? ` (${discActiveProbe?.ip_address || selectedDiscProbe?.ip_address})`
-                      : ''}
-                    {discSubnet.trim() ? ` · Sub-rede ${discSubnet.trim()}` : ''}
-                    . Costuma levar entre 10 e 25 segundos.
+                    {discSubnet.trim() && (
+                      <span className="scan-time">{discSubnet.trim()}</span>
+                    )}
                   </div>
                   {discList.length === 0 && (
                     <div className="scan-skeletons" aria-hidden="true">
@@ -2481,83 +3404,256 @@ export function NetworkDevicesView({
                 </DiscoveryScanCard>
               )}
 
+              {discLoading && !discRunning && discList.length === 0 && (
+                <div
+                  style={{
+                    fontSize: '0.77rem',
+                    color: '#64748B',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 2px',
+                  }}
+                >
+                  <ScanRing $dark aria-hidden="true" />
+                  Carregando últimos equipamentos descobertos…
+                </div>
+              )}
+
+              {!discLoading && !discRunning && discList.length === 0 && !discMsg && (
+                <div
+                  style={{
+                    textAlign: 'center',
+                    padding: '26px 16px',
+                    borderRadius: 8,
+                    border: '1px dashed #CBD5E1',
+                    color: '#64748B',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  Nenhum equipamento descoberto ainda nesta unidade. Clique em{' '}
+                  <strong>Iniciar varredura</strong> para escanear a rede local.
+                </div>
+              )}
+
               {discList.length > 0 && (
-                <TableCard style={{ opacity: discRunning ? 0.52 : 1, transition: 'opacity 180ms ease' }}>
-                  <StyledTable>
-                    <thead>
-                      <tr>
-                        <th>IP</th>
-                        <th>Tipo / Modelo</th>
-                        <th>Portas / SNMP</th>
-                        <th style={{ textAlign: 'right' }}>Ação</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {discList.map((item) => {
-                        const meta = DEVICE_TYPE_META[item.suggested_type] || DEVICE_TYPE_META.OTHER;
-                        return (
-                          <tr key={item.ip_address} style={{ cursor: 'default' }}>
-                            <td style={{ fontFamily: 'monospace', fontWeight: 700 }}>
-                              {item.ip_address}
-                              {item.mac_address && (
-                                <div style={{ fontSize: '0.67rem', color: '#64748B' }}>{item.mac_address}</div>
-                              )}
-                            </td>
-                            <td>
-                              <div style={{ fontWeight: 600 }}>{meta.label}</div>
-                              <div style={{ fontSize: '0.7rem', color: '#64748B' }}>
-                                {[item.vendor, item.model || item.hostname_hint].filter(Boolean).join(' · ') || '—'}
-                              </div>
-                            </td>
-                            <td style={{ fontFamily: 'monospace', fontSize: '0.71rem' }}>
-                              {(item.open_ports || []).join(', ') || '—'}
-                              {item.snmp_responsive ? ' · SNMP' : ''}
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              {item.already_monitored ? (
-                                <Pill $bg="rgba(31,122,84,0.12)" $fg="#166534" $dot="#1F7A54">
-                                  <IconCheck size={11} /> Monitorado
-                                </Pill>
-                              ) : (
-                                <ActionBtn
-                                  type="button"
-                                  $primary
-                                  style={{ height: 28, padding: '0 9px', fontSize: '0.72rem' }}
-                                  onClick={() => {
-                                    setDiscoveryOpen(false);
-                                    const rawHint = String(item.hostname_hint || '').trim();
-                                    const validHost =
-                                      /^[a-zA-Z0-9]([a-zA-Z0-9._-]{0,118}[a-zA-Z0-9])?$/.test(rawHint) &&
-                                      !/^\d{1,3}(\.\d{1,3}){3}$/.test(rawHint)
-                                        ? rawHint
-                                        : '';
-                                    openCreateModal({
-                                      unit_id: Number(discUnitId),
-                                      device_type: item.suggested_type,
-                                      ip_address: item.ip_address,
-                                      hostname: validHost,
-                                      mac_address: item.mac_address || '',
-                                      vendor: item.vendor || '',
-                                      model: item.model || '',
-                                      name:
-                                        item.hostname_hint ||
-                                        `${meta.short} ${item.vendor || item.ip_address}`.trim(),
-                                    });
-                                  }}
-                                >
-                                  <IconPlus size={12} /> Monitorar
-                                </ActionBtn>
-                              )}
-                            </td>
+                <>
+                  <DiscoveryFilterBar>
+                    <div className="df-pills" role="tablist" aria-label="Filtrar equipamentos descobertos">
+                      {[
+                        { key: 'ALL', label: 'Todos', count: discStats.all },
+                        { key: 'NEW', label: 'Novos', count: discStats.newCount },
+                        { key: 'PRINTER', label: 'Impressoras', count: discStats.printers },
+                        { key: 'NETWORK', label: 'Rede', count: discStats.network },
+                        { key: 'MONITORED', label: 'Monitorados', count: discStats.monitored },
+                      ].map((tab) => (
+                        <DiscoveryFilterPill
+                          key={tab.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={discFilter === tab.key}
+                          $active={discFilter === tab.key}
+                          onClick={() => setDiscFilter(tab.key)}
+                        >
+                          <span>{tab.label}</span>
+                          <span className="cnt">{tab.count}</span>
+                        </DiscoveryFilterPill>
+                      ))}
+                    </div>
+
+                    <div className="df-search">
+                      <span className="ico" aria-hidden="true">
+                        <IconSearch size={13} />
+                      </span>
+                      <input
+                        type="search"
+                        aria-label="Buscar equipamento descoberto"
+                        placeholder="Buscar IP, modelo ou MAC…"
+                        value={discSearch}
+                        onChange={(e) => setDiscSearch(e.target.value)}
+                      />
+                    </div>
+                  </DiscoveryFilterBar>
+
+                  {filteredDiscList.length > 0 ? (
+                    <TableCard style={{ opacity: discRunning ? 0.52 : 1, transition: 'opacity 180ms ease' }}>
+                      <StyledTable>
+                        <thead>
+                          <tr>
+                            <th>Equipamento / Modelo</th>
+                            <th>IP &amp; MAC</th>
+                            <th>Protocolos</th>
+                            <th style={{ textAlign: 'right' }}>Ação</th>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </StyledTable>
-                </TableCard>
+                        </thead>
+                        <tbody>
+                          {filteredDiscList.map((item) => {
+                            const meta = DEVICE_TYPE_META[item.suggested_type] || DEVICE_TYPE_META.OTHER;
+                            const modelText = formatDiscoveredModel(
+                              item.vendor,
+                              item.model,
+                              item.hostname_hint
+                            );
+                            const rawHint = String(item.hostname_hint || '').trim();
+                            const showDistinctHint =
+                              rawHint &&
+                              !modelText.toLowerCase().includes(rawHint.toLowerCase()) &&
+                              rawHint !== item.ip_address;
+                            const ports = Array.isArray(item.open_ports) ? item.open_ports : [];
+                            return (
+                              <tr key={item.ip_address} style={{ cursor: 'default' }}>
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                                    <span
+                                      aria-hidden="true"
+                                      style={{
+                                        width: 28,
+                                        height: 28,
+                                        borderRadius: 7,
+                                        background: `${meta.color}18`,
+                                        color: meta.color,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {renderDeviceTypeIcon(item.suggested_type, 14)}
+                                    </span>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontWeight: 700, fontSize: '0.79rem', color: '#1E2420' }}>
+                                        {meta.label}
+                                      </div>
+                                      <div
+                                        style={{
+                                          fontSize: '0.72rem',
+                                          color: '#64748B',
+                                          whiteSpace: 'nowrap',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          maxWidth: 260,
+                                        }}
+                                        title={modelText}
+                                      >
+                                        {modelText}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td style={{ fontFamily: 'monospace' }}>
+                                  <div style={{ fontWeight: 700, fontSize: '0.78rem', color: '#1E2420' }}>
+                                    {item.ip_address}
+                                  </div>
+                                  <div style={{ fontSize: '0.67rem', color: '#64748B' }}>
+                                    {item.mac_address || 'MAC indisponível'}
+                                    {showDistinctHint ? ` · ${rawHint}` : ''}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                    {item.snmp_responsive && (
+                                      <span
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          padding: '1px 6px',
+                                          borderRadius: 999,
+                                          fontSize: '0.64rem',
+                                          fontWeight: 700,
+                                          background: 'rgba(31,122,84,0.12)',
+                                          color: '#166534',
+                                        }}
+                                      >
+                                        SNMP
+                                      </span>
+                                    )}
+                                    <span style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: '#475569' }}>
+                                      {ports.length > 0 ? ports.join(', ') : '—'}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                  {item.already_monitored ? (
+                                    <Pill $bg="rgba(31,122,84,0.12)" $fg="#166534" $dot="#1F7A54">
+                                      <IconCheck size={11} /> Monitorado
+                                    </Pill>
+                                  ) : (
+                                    <ActionBtn
+                                      type="button"
+                                      $primary
+                                      style={{ height: 28, padding: '0 10px', fontSize: '0.72rem' }}
+                                      onClick={() => {
+                                        setDiscoveryOpen(false);
+                                        const validHost =
+                                          /^[a-zA-Z0-9]([a-zA-Z0-9._-]{0,118}[a-zA-Z0-9])?$/.test(rawHint) &&
+                                          !/^\d{1,3}(\.\d{1,3}){3}$/.test(rawHint)
+                                            ? rawHint
+                                            : '';
+                                        openCreateModal({
+                                          unit_id: Number(discUnitId),
+                                          device_type: item.suggested_type,
+                                          ip_address: item.ip_address,
+                                          hostname: validHost,
+                                          mac_address: item.mac_address || '',
+                                          vendor: item.vendor || '',
+                                          model: item.model || '',
+                                          name:
+                                            rawHint ||
+                                            `${meta.short} ${modelText !== '—' ? modelText : item.ip_address}`.trim(),
+                                        });
+                                      }}
+                                    >
+                                      <IconPlus size={12} /> Monitorar
+                                    </ActionBtn>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </StyledTable>
+                    </TableCard>
+                  ) : (
+                    <div
+                      style={{
+                        textAlign: 'center',
+                        padding: '20px 14px',
+                        borderRadius: 8,
+                        border: '1px dashed #CBD5E1',
+                        color: '#64748B',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      Nenhum equipamento corresponde ao filtro atual.{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscFilter('ALL');
+                          setDiscSearch('');
+                        }}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#2D6A4F',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          padding: 0,
+                          textDecoration: 'underline',
+                        }}
+                      >
+                        Limpar filtros
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
-            <div className="m-foot">
+            <div className="m-foot" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                {discList.length > 0
+                  ? `Exibindo ${filteredDiscList.length} de ${discList.length} equipamento(s) descoberto(s)`
+                  : '0 equipamento(s) descoberto(s)'}
+              </span>
               <ActionBtn type="button" onClick={() => setDiscoveryOpen(false)}>
                 Fechar
               </ActionBtn>

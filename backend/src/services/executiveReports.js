@@ -7,6 +7,9 @@ const { buildXlsxBuffer } = require('./xlsxBuilder');
 
 function resolveReportPeriod({ preset = '30D', startDate = null, endDate = null } = {}) {
   const now = new Date();
+  const recifeNow = new Date(now.getTime() - 3 * 3600 * 1000);
+  const recifeY = recifeNow.getUTCFullYear();
+  const recifeM = recifeNow.getUTCMonth();
   const p = String(preset || '30D').toUpperCase();
   let start;
   let end = new Date(now.getTime());
@@ -19,13 +22,13 @@ function resolveReportPeriod({ preset = '30D', startDate = null, endDate = null 
     start = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
     label = 'Últimos 7 dias';
   } else if (p === 'CURRENT_MONTH') {
-    start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 3, 0, 0));
-    label = `Mês atual (${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()})`;
+    start = new Date(Date.UTC(recifeY, recifeM, 1, 3, 0, 0));
+    label = `Mês atual (${String(recifeM + 1).padStart(2, '0')}/${recifeY})`;
   } else if (p === 'PREVIOUS_MONTH') {
-    const prevM = now.getUTCMonth() === 0 ? 11 : now.getUTCMonth() - 1;
-    const prevY = now.getUTCMonth() === 0 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
+    const prevM = recifeM === 0 ? 11 : recifeM - 1;
+    const prevY = recifeM === 0 ? recifeY - 1 : recifeY;
     start = new Date(Date.UTC(prevY, prevM, 1, 3, 0, 0));
-    end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 2, 59, 59));
+    end = new Date(Date.UTC(recifeY, recifeM, 1, 2, 59, 59));
     label = `Mês anterior (${String(prevM + 1).padStart(2, '0')}/${prevY})`;
   } else if (p === 'CUSTOM' && startDate && endDate) {
     const s = new Date(`${String(startDate).slice(0, 10)}T00:00:00-03:00`);

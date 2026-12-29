@@ -161,13 +161,15 @@ function requireAuth(req, res, next) {
 }
 
 function requireRole(allowedRoles = []) {
+  const allowed = Array.isArray(allowedRoles) ? allowedRoles : [allowedRoles];
   return (req, res, next) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Usuário não autenticado.' });
     }
-    if (!allowedRoles.includes(req.user.role)) {
+    const role = req.user.role;
+    if (typeof role !== 'string' || !role.length || !allowed.includes(role)) {
       return res.status(403).json({
-        error: `Acesso negado. Perfil '${req.user.role}' não possui permissão para esta operação.`,
+        error: `Acesso negado. Perfil '${role}' não possui permissão para esta operação.`,
       });
     }
     return next();

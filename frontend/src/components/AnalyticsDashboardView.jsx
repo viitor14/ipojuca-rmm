@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { fixTextEncoding } from '../styles/theme';
+import { fixTextEncoding, isAgentOutdated } from '../styles/theme';
 import {
   deriveMachineOperationalState,
   resolveMachineChassis,
@@ -880,6 +880,545 @@ const EnergyMiniCard = styled.div`
   }
 `;
 
+/* ===== Etapa 3.1 — Layout Executivo (Protótipo do Gestor) ===== */
+
+const ShiftBadge = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: ${({ theme }) => theme.radius.sm};
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid
+    ${({ $inShift }) =>
+      $inShift ? 'rgba(180, 83, 9, 0.28)' : 'rgba(100, 116, 139, 0.26)'};
+  background: ${({ $inShift }) => ($inShift ? '#FDF3DD' : '#F1F5F9')};
+  color: ${({ $inShift }) => ($inShift ? '#8A5200' : '#475569')};
+
+  .sb-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: ${({ $inShift }) => ($inShift ? '#B45309' : '#64748B')};
+  }
+`;
+
+const CategoryGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(238px, 1fr));
+  gap: 12px;
+`;
+
+const CatCard = styled.button`
+  text-align: left;
+  font-family: inherit;
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid ${({ theme }) => theme.colors.borderSubtle};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 120ms ease;
+
+  &:hover {
+    border-color: rgba(45, 106, 79, 0.36);
+    box-shadow: 0 6px 18px rgba(30, 36, 32, 0.06);
+    transform: translateY(-1px);
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+
+  .cat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .cat-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .cat-code {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: rgba(45, 106, 79, 0.1);
+    color: #1b4332;
+    font-family: ${({ theme }) => theme.fonts.mono};
+    font-size: 0.66rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .cat-name {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cat-cta {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    flex-shrink: 0;
+  }
+
+  .cat-top {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+
+  .cat-donut-wrap {
+    position: relative;
+    width: 76px;
+    height: 76px;
+  }
+
+  .cat-donut-wrap svg {
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+
+  .cat-donut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .cat-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .cat-leg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.74rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cat-leg-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .cat-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .cat-leg-val {
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .cat-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(30, 36, 32, 0.06);
+  }
+
+  .cat-bar-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px 28px;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cat-bar-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cat-bar-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(30, 36, 32, 0.08);
+    overflow: hidden;
+  }
+
+  .cat-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+  }
+
+  .cat-bar-num {
+    text-align: right;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+`;
+
+const EmptyCatBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-radius: ${({ theme }) => theme.radius.md};
+  border: 1px dashed ${({ theme }) => theme.colors.borderStrong};
+  background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  font-size: 0.75rem;
+  color: ${({ theme }) => theme.colors.textSecondary};
+
+  .ecb-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+`;
+
+const AttentionStrip = styled.section`
+  background: ${({ theme }) => theme.colors.bgSurface};
+  border: 1px solid
+    ${({ $hasIssues }) =>
+      $hasIssues ? 'rgba(200, 30, 30, 0.36)' : 'rgba(45, 106, 79, 0.25)'};
+  border-radius: ${({ theme }) => theme.radius.lg};
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  .as-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .as-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: ${({ $hasIssues }) => ($hasIssues ? '#B91C1C' : '#1B4332')};
+  }
+
+  .as-hint {
+    font-size: 0.72rem;
+    color: ${({ theme }) => theme.colors.textMuted};
+  }
+
+  .as-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px;
+
+    @media (max-width: 1180px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @media (max-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+`;
+
+const AttentionMetricBtn = styled.button`
+  border: none;
+  background: transparent;
+  padding: 4px 8px 4px 12px;
+  border-left: 3px solid ${({ $accent }) => $accent || '#94A3B8'};
+  border-radius: 0 6px 6px 0;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background 140ms ease;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.colors.brandPrimary};
+    outline-offset: 2px;
+  }
+
+  .am-num {
+    font-size: 1.4rem;
+    font-weight: 800;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+    color: ${({ $accent }) => $accent || '#1E2420'};
+  }
+
+  .am-lbl {
+    font-size: 0.71rem;
+    line-height: 1.3;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+`;
+
+const StrategicGrid = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+
+  @media (max-width: 1180px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const MiniDonutsRow = styled.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+
+  @media (max-width: 620px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const MiniDonutCol = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+
+  .mdc-title {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .mdc-body {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mdc-ring {
+    position: relative;
+    width: 64px;
+    height: 64px;
+    flex-shrink: 0;
+  }
+
+  .mdc-ring svg {
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+
+  .mdc-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: ${({ theme }) => theme.colors.textPrimary};
+  }
+
+  .mdc-leg {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+  }
+
+  .mdc-leg button {
+    border: none;
+    background: transparent;
+    padding: 1px 2px;
+    border-radius: 4px;
+    text-align: left;
+    font-family: inherit;
+    font-size: 0.69rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    &:hover {
+      background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+      color: ${({ theme }) => theme.colors.textPrimary};
+    }
+  }
+`;
+
+const InsightCallout = styled.div`
+  background: #fbf3e0;
+  border: 1px solid rgba(180, 83, 9, 0.22);
+  border-radius: ${({ theme }) => theme.radius.sm};
+  padding: 8px 11px;
+  font-size: 0.73rem;
+  line-height: 1.4;
+  color: #5c3d0e;
+
+  strong {
+    color: #3d2807;
+  }
+`;
+
+const EnergyHeroPair = styled.div`
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+
+  .eh-val {
+    font-size: 1.4rem;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    line-height: 1.1;
+  }
+
+  .eh-unit {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colors.textSecondary};
+  }
+
+  .eh-sub {
+    font-size: 0.71rem;
+    color: ${({ theme }) => theme.colors.textSecondary};
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+  }
+`;
+
+const StackedUnitRow = styled.button`
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 4px 4px;
+  border-radius: 6px;
+  display: grid;
+  grid-template-columns: minmax(110px, 34%) minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 130ms ease;
+
+  &:hover {
+    background: ${({ theme }) => theme.colors.bgSurfaceSubtle};
+  }
+
+  .su-name {
+    font-size: 0.77rem;
+    font-weight: 500;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .su-track {
+    height: 10px;
+    border-radius: 999px;
+    background: rgba(30, 36, 32, 0.08);
+    overflow: hidden;
+    display: flex;
+  }
+
+  .su-val {
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    text-align: right;
+  }
+`;
+
+const BottomTripleGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+
+  @media (max-width: 1080px) {
+    grid-template-columns: 1fr;
+  }
+`;
+
+const SimpleRankRow = styled.button`
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 5px 4px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  font-family: inherit;
+  cursor: ${({ $clickable }) => ($clickable ? 'pointer' : 'default')};
+  transition: background 130ms ease;
+
+  &:hover {
+    background: ${({ $clickable, theme }) =>
+      $clickable ? theme.colors.bgSurfaceSubtle : 'transparent'};
+  }
+
+  .sr-lbl {
+    font-size: 0.77rem;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sr-val {
+    font-size: 0.79rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: ${({ theme }) => theme.colors.textPrimary};
+    flex-shrink: 0;
+  }
+`;
+
 /* =========================== HELPERS =========================== */
 
 const OEM_JUNK_RE =
@@ -1105,6 +1644,159 @@ function HorizontalBarCard({
   );
 }
 
+function formatTimeHm(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return d
+      .toLocaleTimeString('pt-BR', {
+        timeZone: 'America/Recife',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      .replace(':', 'h');
+  } catch {
+    return '';
+  }
+}
+
+function getRecifeHourNow(nowMs) {
+  try {
+    const h = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Recife',
+      hour: '2-digit',
+      hour12: false,
+    }).format(new Date(nowMs));
+    return Number(h) % 24;
+  } catch {
+    return new Date(nowMs).getHours();
+  }
+}
+
+function SvgMiniDonut({ segments = [], size = 64, stroke = 8, centerText = '' }) {
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const total = segments.reduce((acc, s) => acc + Math.max(0, Number(s.count || 0)), 0);
+  const nonZero = segments.filter((s) => Number(s.count || 0) > 0).length;
+  let offset = 0;
+
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke="rgba(30, 36, 32, 0.08)"
+        strokeWidth={stroke}
+      />
+      {total > 0 &&
+        segments
+          .filter((s) => Number(s.count || 0) > 0)
+          .map((s) => {
+            const val = Number(s.count || 0);
+            const rawLen = (val / total) * circ;
+            const gap = nonZero > 1 ? 1.8 : 0;
+            const dashLen = Math.max(0, rawLen - gap);
+            const curOffset = -offset;
+            offset += rawLen;
+            return (
+              <circle
+                key={s.key}
+                cx={size / 2}
+                cy={size / 2}
+                r={r}
+                fill="none"
+                stroke={s.color}
+                strokeWidth={stroke}
+                strokeDasharray={`${dashLen} ${circ - dashLen}`}
+                strokeDashoffset={curOffset}
+              />
+            );
+          })}
+      {centerText ? <title>{centerText}</title> : null}
+    </svg>
+  );
+}
+
+function CategoryDonutCard({
+  code,
+  name,
+  online = 0,
+  offline = 0,
+  critical = 0,
+  bars = [],
+  onClick,
+}) {
+  const total = online + offline;
+  const segs = [
+    { key: 'on', count: Math.max(0, online - critical), color: '#2D6A4F' },
+    { key: 'crit', count: critical, color: '#C81E1E' },
+    { key: 'off', count: offline, color: '#CBD5E1' },
+  ];
+  const barDenom = Math.max(1, total);
+
+  return (
+    <CatCard type="button" onClick={onClick}>
+      <div className="cat-head">
+        <span className="cat-id">
+          <span className="cat-code">{code}</span>
+          <span className="cat-name">{name}</span>
+        </span>
+        <span className="cat-cta">abrir ›</span>
+      </div>
+
+      <div className="cat-top">
+        <div className="cat-donut-wrap">
+          <SvgMiniDonut segments={segs} size={76} stroke={9} centerText={`${total} ${name}`} />
+          <div className="cat-donut-center">{total.toLocaleString('pt-BR')}</div>
+        </div>
+        <div className="cat-legend">
+          <div className="cat-leg-row">
+            <span className="cat-leg-left">
+              <span className="cat-dot" style={{ background: '#2D6A4F' }} />
+              Online
+            </span>
+            <span className="cat-leg-val">{online.toLocaleString('pt-BR')}</span>
+          </div>
+          <div className="cat-leg-row">
+            <span className="cat-leg-left">
+              <span className="cat-dot" style={{ background: '#94A3B8' }} />
+              Offline
+            </span>
+            <span className="cat-leg-val">{offline.toLocaleString('pt-BR')}</span>
+          </div>
+          <div className="cat-leg-row">
+            <span className="cat-leg-left">
+              <span className="cat-dot" style={{ background: '#C81E1E' }} />
+              Críticos
+            </span>
+            <span className="cat-leg-val">{critical.toLocaleString('pt-BR')}</span>
+          </div>
+        </div>
+      </div>
+
+      {bars.length > 0 && (
+        <div className="cat-bars">
+          {bars.map((b) => {
+            const pct = b.value > 0 ? Math.max(6, Math.round((b.value / barDenom) * 100)) : 0;
+            return (
+              <div className="cat-bar-row" key={b.label}>
+                <span className="cat-bar-label">{b.label}</span>
+                <div className="cat-bar-track">
+                  <div className="cat-bar-fill" style={{ width: `${pct}%`, background: b.color }} />
+                </div>
+                <span className="cat-bar-num">{b.value.toLocaleString('pt-BR')}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </CatCard>
+  );
+}
+
 /* =========================== COMPONENTE PRINCIPAL =========================== */
 
 export function AnalyticsDashboardView({
@@ -1120,6 +1812,7 @@ export function AnalyticsDashboardView({
   onOpenMachineInMap,
   onOpenMonitoring,
   onOpenEnergy,
+  latestAgentVersion = '2.22.0-native-exe',
   onRefreshFleet,
 }) {
   const [subTab, setSubTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'INVENTORY' | 'NETWORK'
@@ -1131,6 +1824,7 @@ export function AnalyticsDashboardView({
   const [softwareLoading, setSoftwareLoading] = useState(false);
   const [energyData, setEnergyData] = useState(null);
   const [energyLoading, setEnergyLoading] = useState(false);
+  const [showEmptyCats, setShowEmptyCats] = useState(false);
 
   // Carga sob demanda dos dados de energia na sub-aba Visão geral
   useEffect(() => {
@@ -1275,9 +1969,9 @@ export function AnalyticsDashboardView({
     });
   }, [alerts, networkAlerts, scopedMachines, allMachines, scopedUnitIdSet, unitNameById, nowTimestamp]);
 
-  // Carga sob demanda do catálogo de softwares apenas na sub-aba Inventário
+  // Carga sob demanda do catálogo de softwares nas sub-abas Visão geral e Inventário
   useEffect(() => {
-    if (subTab !== 'INVENTORY' || !token) return undefined;
+    if ((subTab !== 'INVENTORY' && subTab !== 'OVERVIEW') || !token) return undefined;
     let cancelled = false;
     setSoftwareLoading(true);
     rmmApi
@@ -1702,13 +2396,198 @@ export function AnalyticsDashboardView({
       }));
   }, [scopedNetDevices, unitNameById]);
 
-  const scopeSummaryText = `${scopedMachines.length} ${scopedMachines.length === 1 ? 'computador' : 'computadores'} · ${scopedNetDevices.length} ${scopedNetDevices.length === 1 ? 'ativo de rede' : 'ativos de rede'}${socketConnected ? ' · Tempo real ativo' : ''}`;
+  const scopeSummaryText = `${overviewStats.total} equipamento(s) monitorado(s) em ${scopedUnits.length} unidade(s) e ${neighborhoodOptions.length} bairro(s)${socketConnected ? ' · tempo real ativo' : ''}`;
 
-  const totalHealthDenom = Math.max(1, overviewStats.total);
-  const segHealthy = overviewStats.pcNormal + overviewStats.netNormal;
-  const segWarn = overviewStats.pcWarning + overviewStats.netWarning;
-  const segCrit = overviewStats.pcCritical + overviewStats.netCritical;
-  const segOff = overviewStats.pcOffline + overviewStats.netOffline;
+  const recifeHour = getRecifeHourNow(nowTimestamp);
+  const workStartH = Number(energyInsights?.workStartHour ?? 8);
+  const workEndH = Number(energyInsights?.workEndHour ?? 16);
+  const isInShiftNow = recifeHour >= workStartH && recifeHour < workEndH;
+
+  // Dados reais das categorias (Etapa 3.1 — Protótipo do Gestor)
+  const executiveCategoryData = useMemo(() => {
+    const buildMachineCat = (code, name, chassisTarget) => {
+      const list = scopedMachines.filter((m) =>
+        chassisTarget === 'LAPTOP'
+          ? resolveMachineChassis(m) === 'LAPTOP'
+          : resolveMachineChassis(m) !== 'LAPTOP'
+      );
+      const offline = list.filter((m) => m.health_status === 'OFFLINE').length;
+      const online = list.length - offline;
+      const critical = list.filter((m) => m.health_status === 'CRITICAL').length;
+      const ramHigh = list.filter((m) => m.health_status !== 'OFFLINE' && Number(m.ram_usage_pct || 0) >= 80).length;
+      const diskHigh = list.filter((m) => Number(m.disk_usage_pct || 0) >= 85).length;
+      const inact24 = list.filter((m) => deriveMachineOperationalState(m, nowTimestamp).isOffline24h).length;
+      return {
+        key: chassisTarget,
+        code,
+        name,
+        total: list.length,
+        online,
+        offline,
+        critical,
+        bars: [
+          { label: 'Críticos', value: critical, color: '#C81E1E' },
+          { label: 'RAM em uso ≥80%', value: ramHigh, color: '#B45309' },
+          { label: 'Disco ≥85%', value: diskHigh, color: '#B45309' },
+          { label: 'Inativos >24h', value: inact24, color: '#64748B' },
+        ],
+        onClick: () => openInv({ chassis: chassisTarget }),
+      };
+    };
+
+    const printersList = scopedNetDevices.filter((d) => d.device_type === 'PRINTER');
+    const prOffline = printersList.filter((d) => !d.maintenance_mode && d.health_status === 'OFFLINE').length;
+    const prOnline = printersList.length - prOffline;
+    const prCrit = printersList.filter((d) => !d.maintenance_mode && d.health_status === 'CRITICAL').length;
+    let prMidToner = 0;
+    let prLowToner = 0;
+    let prOkToner = 0;
+    for (const p of printersList) {
+      const pct = p.metrics?.min_toner_pct;
+      if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) prOkToner += 1;
+      else if (Number(pct) < 15) prLowToner += 1;
+      else if (Number(pct) <= 50) prMidToner += 1;
+      else prOkToner += 1;
+    }
+
+    const printersCat = {
+      key: 'PRINTER',
+      code: 'IM',
+      name: 'Impressoras',
+      total: printersList.length,
+      online: prOnline,
+      offline: prOffline,
+      critical: prCrit,
+      bars: [
+        { label: 'Offline', value: prOffline, color: '#C81E1E' },
+        { label: 'Toner 15% a 50%', value: prMidToner, color: '#B45309' },
+        { label: 'Toner abaixo de 15%', value: prLowToner, color: '#C81E1E' },
+        { label: 'OK ou sem %', value: prOkToner, color: '#475569' },
+      ],
+      onClick: () => openInv({ tab: 'PRINTERS' }),
+    };
+
+    const makeNetCat = (key, code, name, matcher) => {
+      const list = scopedNetDevices.filter(matcher);
+      const offline = list.filter((d) => !d.maintenance_mode && d.health_status === 'OFFLINE').length;
+      const critical = list.filter((d) => !d.maintenance_mode && d.health_status === 'CRITICAL').length;
+      return {
+        key,
+        code,
+        name,
+        total: list.length,
+        online: list.length - offline,
+        offline,
+        critical,
+        bars: [
+          { label: 'Offline', value: offline, color: '#64748B' },
+          { label: 'Críticos', value: critical, color: '#C81E1E' },
+        ],
+        onClick: () => openInv({ tab: 'NETWORK_DEVICES' }),
+      };
+    };
+
+    const allCats = [
+      buildMachineCat('NB', 'Notebooks', 'LAPTOP'),
+      buildMachineCat('DT', 'Desktops', 'DESKTOP'),
+      printersCat,
+      makeNetCat('AP', 'AP', 'Access points', (d) => d.device_type === 'ACCESS_POINT'),
+      makeNetCat('SW', 'SW', 'Switches', (d) => d.device_type === 'SWITCH'),
+      makeNetCat('RT', 'RT', 'Roteadores', (d) => d.device_type === 'ROUTER'),
+      makeNetCat('NO', 'NO', 'Nobreaks', (d) => d.device_type === 'UPS'),
+    ];
+    return {
+      active: allCats.filter((c) => c.total > 0),
+      empty: allCats.filter((c) => c.total === 0),
+    };
+  }, [scopedMachines, scopedNetDevices, nowTimestamp, unitFilter]);
+
+  const attentionSummary = useMemo(() => {
+    const diskHigh = scopedMachines.filter((m) => Number(m.disk_usage_pct || 0) >= 85).length;
+    const inact24 = scopedMachines.filter((m) => deriveMachineOperationalState(m, nowTimestamp).isOffline24h).length;
+    const outdated = scopedMachines.filter((m) => m.agent_version && isAgentOutdated(m.agent_version, latestAgentVersion)).length;
+    return {
+      criticalPcs: overviewStats.pcCritical,
+      warningPcs: overviewStats.pcWarning,
+      diskHigh,
+      printersOff: overviewStats.printersOff,
+      printersTotal: overviewStats.printers,
+      inact24,
+      outdated,
+      hasIssues:
+        overviewStats.pcCritical > 0 ||
+        overviewStats.pcWarning > 0 ||
+        diskHigh > 0 ||
+        overviewStats.printersOff > 0 ||
+        inact24 > 0 ||
+        outdated > 0,
+    };
+  }, [scopedMachines, overviewStats, nowTimestamp, latestAgentVersion]);
+
+  const hardwareCompact = useMemo(() => {
+    let ramLow = 0;
+    let ram8 = 0;
+    let ram16 = 0;
+    let win10 = 0;
+    let win11 = 0;
+    let ssd = 0;
+    let hdd = 0;
+    for (const m of scopedMachines) {
+      const gb = resolveNominalRamGb(m);
+      if (gb > 0 && gb <= 4) ramLow += 1;
+      else if (gb > 4 && gb <= 8) ram8 += 1;
+      else if (gb > 8) ram16 += 1;
+
+      const os = classifyOs(m);
+      if (os === 'WIN10') win10 += 1;
+      else if (os === 'WIN11') win11 += 1;
+
+      const dk = classifyDisk(m);
+      if (dk === 'SSD') ssd += 1;
+      else if (dk === 'HDD') hdd += 1;
+    }
+    const tot = Math.max(1, scopedMachines.length);
+    return {
+      total: scopedMachines.length,
+      ramLow,
+      ram8,
+      ram16,
+      win10,
+      win11,
+      ssd,
+      hdd,
+      win10Pct: Math.round((win10 / tot) * 100),
+      ramLowPct: Math.round((ramLow / tot) * 100),
+    };
+  }, [scopedMachines]);
+
+  const unitsStackedRows = useMemo(() => {
+    const map = new Map();
+    for (const m of scopedMachines) {
+      const uid = Number(m.unit_id || 0);
+      if (!map.has(uid)) {
+        map.set(uid, {
+          uid,
+          name: fixTextEncoding(m.unit_name || unitNameById.get(uid) || 'Unidade'),
+          online: 0,
+          critical: 0,
+          offline: 0,
+          total: 0,
+        });
+      }
+      const r = map.get(uid);
+      r.total += 1;
+      if (m.health_status === 'OFFLINE') r.offline += 1;
+      else if (m.health_status === 'CRITICAL') r.critical += 1;
+      else r.online += 1;
+    }
+    return [...map.values()].sort((a, b) => b.total - a.total).slice(0, 6);
+  }, [scopedMachines, unitNameById]);
+
+  const maxUnitTotal = Math.max(1, ...unitsStackedRows.map((u) => u.total));
+  const pcOnlineNow = overviewStats.pcNormal + overviewStats.pcWarning + overviewStats.pcCritical;
+  const pcOnlinePct =
+    scopedMachines.length > 0 ? Math.round((pcOnlineNow / scopedMachines.length) * 100) : 0;
 
   return (
     <PageContainer data-analytics-view="root">
@@ -1716,7 +2595,7 @@ export function AnalyticsDashboardView({
         <div className="h-copy">
           <h1>
             {subTab === 'OVERVIEW'
-              ? 'Visão geral do parque'
+              ? 'Inventário do parque'
               : subTab === 'INVENTORY'
                 ? 'Inventário em gráficos'
                 : 'Rede e impressoras em gráficos'}
@@ -1753,6 +2632,11 @@ export function AnalyticsDashboardView({
               </option>
             ))}
           </ScopeSelect>
+
+          <ShiftBadge $inShift={isInShiftNow} title={`Expediente padrão configurado: ${String(workStartH).padStart(2, '0')}h às ${String(workEndH).padStart(2, '0')}h`}>
+            <span className="sb-dot" />
+            {isInShiftNow ? 'Agora: em expediente' : 'Agora: fora do expediente'}
+          </ShiftBadge>
 
           <ActionBtn type="button" onClick={() => onRefreshFleet?.()}>
             <IconRefresh size={13} />
@@ -1793,309 +2677,392 @@ export function AnalyticsDashboardView({
 
       {subTab === 'OVERVIEW' && (
         <>
-          <KpiGrid aria-label="Indicadores executivos do parque">
-            <KpiCard
-              type="button"
-              $pillBg="rgba(45, 106, 79, 0.10)"
-              $pillColor="#1B4332"
-              onClick={() => openInv({ status: 'ALL' })}
-            >
-              <span className="k-title">Dispositivos monitorados</span>
-              <span className="k-value">{overviewStats.total.toLocaleString('pt-BR')}</span>
-              <span className="k-pill">
-                {scopedMachines.length} PCs · {scopedNetDevices.length} rede
+          {/* 1. Cards por Categoria (Mini-Donuts + Mini-barras reais) */}
+          <CategoryGrid aria-label="Inventário do parque por categoria">
+            {executiveCategoryData.active.map((cat) => (
+              <CategoryDonutCard
+                key={cat.key}
+                code={cat.code}
+                name={cat.name}
+                online={cat.online}
+                offline={cat.offline}
+                critical={cat.critical}
+                bars={cat.bars}
+                onClick={cat.onClick}
+              />
+            ))}
+          </CategoryGrid>
+
+          {executiveCategoryData.empty.length > 0 && (
+            <EmptyCatBar>
+              <span>
+                Outras categorias sem equipamentos cadastrados neste escopo:{' '}
+                <strong>{executiveCategoryData.empty.map((c) => c.name).join(', ')}</strong>
               </span>
-            </KpiCard>
-
-            <KpiCard
-              type="button"
-              $pillBg="rgba(45, 106, 79, 0.10)"
-              $pillColor="#1B4332"
-              onClick={() => openInv({ status: 'ONLINE' })}
-            >
-              <span className="k-title">Online agora</span>
-              <span className="k-value">{overviewStats.online.toLocaleString('pt-BR')}</span>
-              <span className="k-pill">{overviewStats.onlinePct}% do parque</span>
-            </KpiCard>
-
-            <KpiCard
-              type="button"
-              $pillBg={
-                overviewStats.criticalAlerts > 0
-                  ? 'rgba(200, 30, 30, 0.10)'
-                  : scopedAlerts.length > 0
-                    ? 'rgba(180, 83, 9, 0.11)'
-                    : 'rgba(45, 106, 79, 0.10)'
-              }
-              $pillColor={
-                overviewStats.criticalAlerts > 0
-                  ? '#C81E1E'
-                  : scopedAlerts.length > 0
-                    ? '#B45309'
-                    : '#1B4332'
-              }
-              onClick={() => onOpenMonitoring?.()}
-            >
-              <span className="k-title">Alertas abertos</span>
-              <span className="k-value">{scopedAlerts.length.toLocaleString('pt-BR')}</span>
-              <span className="k-pill">
-                {overviewStats.criticalAlerts > 0
-                  ? `${overviewStats.criticalAlerts} ${overviewStats.criticalAlerts === 1 ? 'crítico' : 'críticos'}`
-                  : scopedAlerts.length > 0
-                    ? 'Nenhum crítico'
-                    : 'Tudo normal'}
-              </span>
-            </KpiCard>
-
-            <KpiCard
-              type="button"
-              $pillBg={
-                overviewStats.lowToner > 0
-                  ? 'rgba(180, 83, 9, 0.12)'
-                  : 'rgba(45, 106, 79, 0.10)'
-              }
-              $pillColor={overviewStats.lowToner > 0 ? '#B45309' : '#1B4332'}
-              onClick={() => openInv({ tab: 'PRINTERS' })}
-            >
-              <span className="k-title">Toner crítico</span>
-              <span className="k-value">{overviewStats.lowToner.toLocaleString('pt-BR')}</span>
-              <span className="k-pill">
-                {overviewStats.lowToner > 0 ? 'abaixo de 15%' : 'Níveis normais'}
-              </span>
-            </KpiCard>
-          </KpiGrid>
-
-          <SurfaceCard data-dashboard-energy-card="true">
-            <CardHeader>
-              <div className="ch-titles">
-                <h2>Energia elétrica — leitura rápida em reais</h2>
-                <span className="ch-sub">
-                  Quanto os equipamentos ligados estão gastando agora, o custo de ontem e a comparação semanal
-                  {energyInsights?.isScaledEstimate ? ' (estimativa proporcional por localidade)' : ''}
-                </span>
+              <div className="ecb-actions">
+                <LinkBtn type="button" onClick={() => setShowEmptyCats((p) => !p)}>
+                  <span>{showEmptyCats ? 'Ocultar' : 'Mostrar cards'}</span>
+                </LinkBtn>
+                <LinkBtn type="button" onClick={() => openInv({ tab: 'NETWORK_DEVICES' })}>
+                  <span>Cadastrar ›</span>
+                </LinkBtn>
               </div>
-              <LinkBtn type="button" onClick={() => (onOpenEnergy ? onOpenEnergy() : onOpenMonitoring?.())}>
-                <span>Abrir análise de energia</span>
-                <IconArrowRight size={13} />
-              </LinkBtn>
-            </CardHeader>
+            </EmptyCatBar>
+          )}
 
-            {energyLoading && !energyInsights ? (
-              <EmptyBox>Calculando custos de energia em tempo real...</EmptyBox>
-            ) : !energyInsights ? (
-              <EmptyBox>Dados de energia indisponíveis no momento.</EmptyBox>
-            ) : (
-              <EnergyStripGrid>
-                <EnergyMiniCard $dot="#2D6A4F">
-                  <span className="em-label">
-                    <span className="em-dot" />
-                    Online agora (gastando)
-                  </span>
-                  <span className="em-val">{formatBrl(energyInsights.liveCostPerHourBrl)}/h</span>
-                  <span className="em-sub">
-                    {energyInsights.onlineAssets} ativos ligados · {formatWattsShort(energyInsights.liveWatts)} agora
-                  </span>
-                </EnergyMiniCard>
+          {showEmptyCats && executiveCategoryData.empty.length > 0 && (
+            <CategoryGrid aria-label="Categorias sem equipamentos cadastrados">
+              {executiveCategoryData.empty.map((cat) => (
+                <CategoryDonutCard
+                  key={cat.key}
+                  code={cat.code}
+                  name={cat.name}
+                  online={0}
+                  offline={0}
+                  critical={0}
+                  bars={[]}
+                  onClick={cat.onClick}
+                />
+              ))}
+            </CategoryGrid>
+          )}
 
-                <EnergyMiniCard $dot="#D97706">
-                  <span className="em-label">
-                    <span className="em-dot" />
-                    Gasto de ontem
-                  </span>
-                  <span className="em-val">
-                    {energyInsights.yesterday.hasData
-                      ? formatBrl(energyInsights.yesterday.totalBrl)
-                      : 'Sem registro'}
-                  </span>
-                  {energyInsights.yesterday.hasData && (
-                    <div className="em-bar" aria-hidden="true">
-                      <div
-                        style={{
-                          width: `${energyInsights.yesterday.totalKwh > 0 ? (energyInsights.yesterday.workKwh / energyInsights.yesterday.totalKwh) * 100 : 100}%`,
-                          background: '#2D6A4F',
-                        }}
-                      />
-                      <div
-                        style={{
-                          width: `${energyInsights.yesterday.totalKwh > 0 ? (energyInsights.yesterday.afterHoursKwh / energyInsights.yesterday.totalKwh) * 100 : 0}%`,
-                          background: '#D97706',
-                        }}
-                      />
-                    </div>
-                  )}
-                  <span className="em-sub">
-                    {energyInsights.yesterday.hasData
-                      ? `Expediente ${formatBrl(energyInsights.yesterday.workBrl)} · Fora ${formatBrl(energyInsights.yesterday.afterHoursBrl)}`
-                      : 'Aguardando fechamento do ciclo diário'}
-                  </span>
-                </EnergyMiniCard>
+          {/* 2. Faixa Precisa da sua atenção agora */}
+          <AttentionStrip $hasIssues={attentionSummary.hasIssues} aria-label="Precisa da sua atenção agora">
+            <div className="as-head">
+              <span className="as-title">
+                {attentionSummary.hasIssues
+                  ? 'Precisa da sua atenção agora'
+                  : 'Tudo saudável — nenhuma pendência crítica no momento'}
+              </span>
+              <span className="as-hint">clique para abrir a lista já filtrada</span>
+            </div>
+            <div className="as-grid">
+              <AttentionMetricBtn
+                type="button"
+                $accent={attentionSummary.criticalPcs > 0 ? '#C81E1E' : '#94A3B8'}
+                onClick={() => openInv({ status: 'CRITICAL' })}
+              >
+                <span className="am-num">{attentionSummary.criticalPcs}</span>
+                <span className="am-lbl">estações críticas (RAM, CPU ou disco)</span>
+              </AttentionMetricBtn>
+              <AttentionMetricBtn
+                type="button"
+                $accent={attentionSummary.warningPcs > 0 ? '#B45309' : '#94A3B8'}
+                onClick={() => openInv({ status: 'WARNING' })}
+              >
+                <span className="am-num">{attentionSummary.warningPcs}</span>
+                <span className="am-lbl">estações em atenção</span>
+              </AttentionMetricBtn>
+              <AttentionMetricBtn
+                type="button"
+                $accent={attentionSummary.diskHigh > 0 ? '#B45309' : '#94A3B8'}
+                onClick={() => openInv({ status: 'CRITICAL' })}
+              >
+                <span className="am-num">{attentionSummary.diskHigh}</span>
+                <span className="am-lbl">com disco quase cheio (85% ou mais)</span>
+              </AttentionMetricBtn>
+              <AttentionMetricBtn
+                type="button"
+                $accent={attentionSummary.printersOff > 0 ? '#C81E1E' : '#94A3B8'}
+                onClick={() => openInv({ tab: 'PRINTERS' })}
+              >
+                <span className="am-num">{attentionSummary.printersOff}</span>
+                <span className="am-lbl">
+                  impressoras offline (de {attentionSummary.printersTotal})
+                </span>
+              </AttentionMetricBtn>
+              <AttentionMetricBtn
+                type="button"
+                $accent={attentionSummary.inact24 > 0 ? '#475569' : '#94A3B8'}
+                onClick={() => openInv({ status: 'OFFLINE_24H' })}
+              >
+                <span className="am-num">{attentionSummary.inact24}</span>
+                <span className="am-lbl">com inatividade acima de 24 h</span>
+              </AttentionMetricBtn>
+              <AttentionMetricBtn
+                type="button"
+                $accent={attentionSummary.outdated > 0 ? '#475569' : '#94A3B8'}
+                onClick={() => openInv({ version: 'OUTDATED' })}
+              >
+                <span className="am-num">{attentionSummary.outdated}</span>
+                <span className="am-lbl">agentes desatualizados</span>
+              </AttentionMetricBtn>
+            </div>
+          </AttentionStrip>
 
-                <EnergyMiniCard $dot="#0F766E">
-                  <span className="em-label">
-                    <span className="em-dot" />
-                    Últimos 7 dias
-                  </span>
-                  <span className="em-val">{formatBrl(energyInsights.thisWeek7d.totalBrl)}</span>
-                  <span className="em-sub">
-                    {energyInsights.lastWeek7d.hasData ? (
-                      <>
-                        Semana anterior: <strong>{formatBrl(energyInsights.lastWeek7d.totalBrl)}</strong>
-                        {energyInsights.weekDeltaPct !== null && (
-                          <span
-                            style={{
-                              marginLeft: 6,
-                              fontWeight: 700,
-                              color: energyInsights.weekDeltaPct <= 0 ? '#2D6A4F' : '#B45309',
-                            }}
-                          >
-                            ({energyInsights.weekDeltaPct > 0 ? `+${energyInsights.weekDeltaPct}%` : `${energyInsights.weekDeltaPct}%`})
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      `Projeção mensal: ~${formatBrl(energyInsights.projectedMonthCostBrl)}`
-                    )}
-                  </span>
-                </EnergyMiniCard>
-
-                <EnergyMiniCard $dot="#64748B">
-                  <span className="em-label">
-                    <span className="em-dot" />
-                    Desligados agora (Off)
-                  </span>
-                  <span className="em-val">{energyInsights.offlineAssets} ativos</span>
-                  <span className="em-sub">
-                    Economizando ~{formatBrl(energyInsights.offlineSavedPerHourBrl)}/h · Gasto deles (30d):{' '}
-                    <strong>{formatBrl(energyInsights.offlineHistoricalCostBrl)}</strong>
-                  </span>
-                </EnergyMiniCard>
-              </EnergyStripGrid>
-            )}
-          </SurfaceCard>
-
-          <MidGrid>
+          {/* 3. Três cards estratégicos (Saúde + Hardware do parque + Energia) */}
+          <StrategicGrid>
             <SurfaceCard>
               <CardHeader>
                 <div className="ch-titles">
-                  <h2>Saúde do parque</h2>
-                  <span className="ch-sub">Distribuição combinada de estações e ativos de rede</span>
+                  <h2>Saúde dos computadores</h2>
+                  <span className="ch-sub">{scopedMachines.length} estações</span>
                 </div>
               </CardHeader>
-
-              <HealthBarTrack aria-hidden="true">
-                {segHealthy > 0 && (
-                  <div
-                    className="hb-seg"
-                    style={{ width: `${(segHealthy / totalHealthDenom) * 100}%`, background: '#2D6A4F' }}
+              <div style={{ display: 'grid', gridTemplateColumns: '112px minmax(0, 1fr)', alignItems: 'center', gap: 14 }}>
+                <div style={{ position: 'relative', width: 112, height: 112 }}>
+                  <SvgMiniDonut
+                    size={112}
+                    stroke={14}
+                    centerText={`${pcOnlinePct}% online`}
+                    segments={[
+                      { key: 'ok', count: overviewStats.pcNormal, color: '#2D6A4F' },
+                      { key: 'w', count: overviewStats.pcWarning, color: '#B45309' },
+                      { key: 'c', count: overviewStats.pcCritical, color: '#C81E1E' },
+                      { key: 'o', count: overviewStats.pcOffline, color: '#CBD5E1' },
+                    ]}
                   />
-                )}
-                {segWarn > 0 && (
-                  <div
-                    className="hb-seg"
-                    style={{ width: `${(segWarn / totalHealthDenom) * 100}%`, background: '#D97706' }}
-                  />
-                )}
-                {segCrit > 0 && (
-                  <div
-                    className="hb-seg"
-                    style={{ width: `${(segCrit / totalHealthDenom) * 100}%`, background: '#C81E1E' }}
-                  />
-                )}
-                {segOff > 0 && (
-                  <div
-                    className="hb-seg"
-                    style={{ width: `${(segOff / totalHealthDenom) * 100}%`, background: '#94A3B8' }}
-                  />
-                )}
-              </HealthBarTrack>
-
-              <HealthLegendRow>
-                <span className="hl-item">
-                  <span className="hl-dot" style={{ background: '#2D6A4F' }} />
-                  Saudáveis <strong>{segHealthy}</strong>
-                </span>
-                <span className="hl-item">
-                  <span className="hl-dot" style={{ background: '#D97706' }} />
-                  Atenção <strong>{segWarn}</strong>
-                </span>
-                <span className="hl-item">
-                  <span className="hl-dot" style={{ background: '#C81E1E' }} />
-                  Críticos <strong>{segCrit}</strong>
-                </span>
-                <span className="hl-item">
-                  <span className="hl-dot" style={{ background: '#94A3B8' }} />
-                  Offline <strong>{segOff}</strong>
-                </span>
-              </HealthLegendRow>
-
-              <MiniCategoryGrid>
-                <MiniCategoryTile
-                  type="button"
-                  $footColor={overviewStats.desktopsOff > 0 ? '#B45309' : '#2D6A4F'}
-                  onClick={() => openInv({ chassis: 'DESKTOP' })}
-                >
-                  <span className="mc-head">
-                    <IconMonitor size={13} />
-                    Desktops
-                  </span>
-                  <span className="mc-val">{overviewStats.desktops}</span>
-                  <span className="mc-foot">
-                    {overviewStats.desktopsOff > 0
-                      ? `${overviewStats.desktopsOff} offline`
-                      : 'Todos online'}
-                  </span>
-                </MiniCategoryTile>
-
-                <MiniCategoryTile
-                  type="button"
-                  $footColor={overviewStats.laptopsOff > 0 ? '#B45309' : '#2D6A4F'}
-                  onClick={() => openInv({ chassis: 'LAPTOP' })}
-                >
-                  <span className="mc-head">
-                    <IconMonitor size={13} />
-                    Notebooks
-                  </span>
-                  <span className="mc-val">{overviewStats.laptops}</span>
-                  <span className="mc-foot">
-                    {overviewStats.laptopsOff > 0
-                      ? `${overviewStats.laptopsOff} offline`
-                      : 'Todos online'}
-                  </span>
-                </MiniCategoryTile>
-
-                <MiniCategoryTile
-                  type="button"
-                  $footColor={overviewStats.printersOff > 0 ? '#C81E1E' : '#2D6A4F'}
-                  onClick={() => openInv({ tab: 'PRINTERS' })}
-                >
-                  <span className="mc-head">
-                    <IconPrinter size={13} />
-                    Impressoras
-                  </span>
-                  <span className="mc-val">{overviewStats.printers}</span>
-                  <span className="mc-foot">
-                    {overviewStats.printersOff > 0
-                      ? `${overviewStats.printersOff} offline`
-                      : scopedNetDevices.length > overviewStats.printers
-                        ? `+${scopedNetDevices.length - overviewStats.printers} rede`
-                        : 'Todas online'}
-                  </span>
-                </MiniCategoryTile>
-              </MiniCategoryGrid>
+                  <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.15rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                    {pcOnlinePct}%
+                  </div>
+                </div>
+                <DonutLegend>
+                  {[
+                    { key: 'NORMAL', label: 'Saudáveis', count: overviewStats.pcNormal, color: '#2D6A4F' },
+                    { key: 'WARNING', label: 'Atenção', count: overviewStats.pcWarning, color: '#B45309' },
+                    { key: 'CRITICAL', label: 'Críticos', count: overviewStats.pcCritical, color: '#C81E1E' },
+                    { key: 'OFFLINE', label: 'Offline', count: overviewStats.pcOffline, color: '#CBD5E1' },
+                  ].map((s) => (
+                    <DonutLegendRow
+                      key={s.key}
+                      type="button"
+                      $clickable
+                      onClick={() => openInv({ status: s.key })}
+                    >
+                      <span className="dl-left">
+                        <span className="dl-dot" style={{ background: s.color }} />
+                        <span>{s.label}</span>
+                      </span>
+                      <span className="dl-right">
+                        <span className="dl-val">{s.count}</span>
+                      </span>
+                    </DonutLegendRow>
+                  ))}
+                </DonutLegend>
+              </div>
+              <span style={{ fontSize: '0.73rem', color: '#5B655F', lineHeight: 1.4 }}>
+                {isInShiftNow
+                  ? `Agora são cerca de ${recifeHour}h (expediente ativo) e ${100 - pcOnlinePct}% das estações estão offline.`
+                  : `Agora são cerca de ${recifeHour}h (fora do expediente). Estações desligadas fora do horário geram economia automática.`}
+              </span>
             </SurfaceCard>
 
             <SurfaceCard>
               <CardHeader>
                 <div className="ch-titles">
-                  <h2>Alertas recentes</h2>
-                  <span className="ch-sub">Ocorrências abertas priorizadas por gravidade</span>
+                  <h2>Hardware do parque</h2>
+                  <span className="ch-sub">Base real para decisão de renovação e upgrades</span>
                 </div>
-                <LinkBtn type="button" onClick={() => onOpenMonitoring?.()}>
-                  <span>Ver todos</span>
-                  <IconArrowRight size={13} />
+              </CardHeader>
+              <MiniDonutsRow>
+                <MiniDonutCol>
+                  <span className="mdc-title">Memória RAM</span>
+                  <div className="mdc-body">
+                    <div className="mdc-ring">
+                      <SvgMiniDonut
+                        size={64}
+                        stroke={8}
+                        segments={[
+                          { key: 'r4', count: hardwareCompact.ramLow, color: '#9A6700' },
+                          { key: 'r8', count: hardwareCompact.ram8, color: '#2D6A4F' },
+                          { key: 'r16', count: hardwareCompact.ram16, color: '#1B4332' },
+                        ]}
+                      />
+                      <div className="mdc-center">{hardwareCompact.total}</div>
+                    </div>
+                    <div className="mdc-leg">
+                      <button type="button" onClick={() => openInv({ ram: '4' })}>≤4 GB · {hardwareCompact.ramLow}</button>
+                      <button type="button" onClick={() => openInv({ ram: '8' })}>8 GB · {hardwareCompact.ram8}</button>
+                      <button type="button" onClick={() => openInv({ ram: '16' })}>16+ GB · {hardwareCompact.ram16}</button>
+                    </div>
+                  </div>
+                </MiniDonutCol>
+
+                <MiniDonutCol>
+                  <span className="mdc-title">Sistema</span>
+                  <div className="mdc-body">
+                    <div className="mdc-ring">
+                      <SvgMiniDonut
+                        size={64}
+                        stroke={8}
+                        segments={[
+                          { key: 'w10', count: hardwareCompact.win10, color: '#9A6700' },
+                          { key: 'w11', count: hardwareCompact.win11, color: '#2D6A4F' },
+                        ]}
+                      />
+                      <div className="mdc-center">{hardwareCompact.total}</div>
+                    </div>
+                    <div className="mdc-leg">
+                      <button type="button" onClick={() => openInv({ os: 'WIN10' })}>Win 10 · {hardwareCompact.win10}</button>
+                      <button type="button" onClick={() => openInv({ os: 'WIN11' })}>Win 11 · {hardwareCompact.win11}</button>
+                    </div>
+                  </div>
+                </MiniDonutCol>
+
+                <MiniDonutCol>
+                  <span className="mdc-title">Armazenamento</span>
+                  <div className="mdc-body">
+                    <div className="mdc-ring">
+                      <SvgMiniDonut
+                        size={64}
+                        stroke={8}
+                        segments={[
+                          { key: 'ssd', count: hardwareCompact.ssd, color: '#2D6A4F' },
+                          { key: 'hdd', count: hardwareCompact.hdd, color: '#9A6700' },
+                        ]}
+                      />
+                      <div className="mdc-center">{hardwareCompact.total}</div>
+                    </div>
+                    <div className="mdc-leg">
+                      <button type="button" onClick={() => openInv({ diskType: 'SSD' })}>SSD · {hardwareCompact.ssd}</button>
+                      <button type="button" onClick={() => openInv({ diskType: 'HDD' })}>HD · {hardwareCompact.hdd}</button>
+                    </div>
+                  </div>
+                </MiniDonutCol>
+              </MiniDonutsRow>
+
+              {hardwareCompact.win10 > 0 && (
+                <InsightCallout>
+                  <strong>{hardwareCompact.win10} máquina(s) ({hardwareCompact.win10Pct}%) usam Windows 10</strong>, cujo suporte padrão da Microsoft terminou em 14/10/2025 (salvo licença ESU).
+                </InsightCallout>
+              )}
+              {(hardwareCompact.ramLow > 0 || hardwareCompact.hdd > 0) && (
+                <InsightCallout>
+                  <strong>{hardwareCompact.ramLow} máquina(s) ({hardwareCompact.ramLowPct}%) têm ≤4 GB de RAM</strong>
+                  {hardwareCompact.hdd > 0 ? ` e ${hardwareCompact.hdd} usam HD mecânico` : ''}: candidatas prioritárias a upgrade.
+                </InsightCallout>
+              )}
+            </SurfaceCard>
+
+            <SurfaceCard data-dashboard-energy-card="true">
+              <CardHeader>
+                <div className="ch-titles">
+                  <h2>Energia</h2>
+                  <span className="ch-sub">Consumo em reais em tempo real</span>
+                </div>
+                <LinkBtn type="button" onClick={() => (onOpenEnergy ? onOpenEnergy() : onOpenMonitoring?.())}>
+                  <span>abrir ›</span>
                 </LinkBtn>
               </CardHeader>
+              {energyLoading && !energyInsights ? (
+                <EmptyBox>Calculando custos de energia...</EmptyBox>
+              ) : !energyInsights ? (
+                <EmptyBox>Dados de energia indisponíveis no momento.</EmptyBox>
+              ) : (
+                <>
+                  <EnergyHeroPair>
+                    <div>
+                      <div className="eh-val">
+                        {formatBrl(energyInsights.liveCostPerHourBrl)}
+                        <span className="eh-unit">/h</span>
+                      </div>
+                      <div className="eh-sub">
+                        agora, {energyInsights.onlineAssets} ligado(s) · {formatWattsShort(energyInsights.liveWatts)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="eh-val">{formatBrl(energyInsights.thisWeek7d.totalBrl)}</div>
+                      <div className="eh-sub">
+                        7 dias
+                        {energyInsights.weekDeltaPct !== null && (
+                          <strong style={{ marginLeft: 5, color: energyInsights.weekDeltaPct <= 0 ? '#2D6A4F' : '#B45309' }}>
+                            {energyInsights.weekDeltaPct > 0 ? `+${energyInsights.weekDeltaPct}%` : `${energyInsights.weekDeltaPct}%`}
+                          </strong>
+                        )}
+                      </div>
+                    </div>
+                  </EnergyHeroPair>
 
+                  {energyInsights.yesterday.hasData ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <div style={{ fontSize: '0.73rem', color: '#5B655F', fontVariantNumeric: 'tabular-nums' }}>
+                        Gasto de ontem: <strong style={{ color: '#1E2420' }}>{formatBrl(energyInsights.yesterday.totalBrl)}</strong>
+                      </div>
+                      <div style={{ height: 8, borderRadius: 999, background: 'rgba(30,36,32,0.08)', overflow: 'hidden', display: 'flex' }}>
+                        <div style={{ width: `${energyInsights.yesterday.totalKwh > 0 ? (energyInsights.yesterday.workKwh / energyInsights.yesterday.totalKwh) * 100 : 100}%`, background: '#2D6A4F' }} />
+                        <div style={{ width: `${energyInsights.yesterday.totalKwh > 0 ? (energyInsights.yesterday.afterHoursKwh / energyInsights.yesterday.totalKwh) * 100 : 0}%`, background: '#9A6700' }} />
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: '#5B655F', fontVariantNumeric: 'tabular-nums', lineHeight: 1.35 }}>
+                        <strong style={{ color: '#8A5200' }}>
+                          {energyInsights.yesterday.totalKwh > 0 ? Math.round((energyInsights.yesterday.afterHoursKwh / energyInsights.yesterday.totalKwh) * 100) : 0}% ({formatBrl(energyInsights.yesterday.afterHoursBrl)})
+                        </strong>{' '}
+                        fora do expediente. Dentro: {formatBrl(energyInsights.yesterday.workBrl)}.
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: '0.72rem', color: '#64748B' }}>
+                      Aguardando fechamento do ciclo diário de ontem.
+                    </div>
+                  )}
+
+                  <div style={{ paddingTop: 8, borderTop: '1px solid rgba(30,36,32,0.06)', fontSize: '0.72rem', color: '#5B655F', fontVariantNumeric: 'tabular-nums' }}>
+                    Economia das desligadas: <strong style={{ color: '#2D6A4F' }}>~{formatBrl(energyInsights.offlineSavedPerHourBrl)}/h</strong> ({energyInsights.offlineAssets} off)
+                  </div>
+                </>
+              )}
+            </SurfaceCard>
+          </StrategicGrid>
+
+          {/* 4. Unidades + Alertas abertos */}
+          <MidGrid>
+            <SurfaceCard>
+              <CardHeader>
+                <div className="ch-titles">
+                  <h2>Unidades</h2>
+                  <span className="ch-sub">Computadores por unidade. Clique para abrir.</span>
+                </div>
+                <LinkBtn type="button" onClick={() => openInv({ status: 'ALL' })}>
+                  <span>ver todas ›</span>
+                </LinkBtn>
+              </CardHeader>
+              {unitsStackedRows.length === 0 ? (
+                <EmptyBox>Nenhuma unidade com estações cadastradas neste escopo.</EmptyBox>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {unitsStackedRows.map((u) => {
+                    const widthPct = Math.max(8, Math.round((u.total / maxUnitTotal) * 100));
+                    const onP = u.total > 0 ? (u.online / u.total) * 100 : 0;
+                    const crP = u.total > 0 ? (u.critical / u.total) * 100 : 0;
+                    const ofP = Math.max(0, 100 - onP - crP);
+                    return (
+                      <StackedUnitRow
+                        key={u.uid}
+                        type="button"
+                        onClick={() => openInv({ unitId: u.uid, status: 'ALL' })}
+                        title={`${u.name}: ${u.online} online, ${u.critical} crítico(s), ${u.offline} offline`}
+                      >
+                        <span className="su-name">{u.name}</span>
+                        <div className="su-track">
+                          <div style={{ width: `${widthPct}%`, display: 'flex', height: '100%' }}>
+                            {onP > 0 && <div style={{ width: `${onP}%`, background: '#2D6A4F' }} />}
+                            {crP > 0 && <div style={{ width: `${crP}%`, background: '#C81E1E' }} />}
+                            {ofP > 0 && <div style={{ width: `${ofP}%`, background: '#CBD5E1' }} />}
+                          </div>
+                        </div>
+                        <span className="su-val">{u.total}</span>
+                      </StackedUnitRow>
+                    );
+                  })}
+                  <HealthLegendRow style={{ marginTop: 4 }}>
+                    <span className="hl-item"><span className="hl-dot" style={{ background: '#2D6A4F' }} />Online</span>
+                    <span className="hl-item"><span className="hl-dot" style={{ background: '#C81E1E' }} />Crítico</span>
+                    <span className="hl-item"><span className="hl-dot" style={{ background: '#CBD5E1' }} />Offline</span>
+                  </HealthLegendRow>
+                </div>
+              )}
+            </SurfaceCard>
+
+            <SurfaceCard>
+              <CardHeader>
+                <div className="ch-titles">
+                  <h2>Alertas abertos</h2>
+                  <span className="ch-sub">Ocorrências priorizadas por gravidade</span>
+                </div>
+                <LinkBtn type="button" onClick={() => onOpenMonitoring?.()}>
+                  <span>{scopedAlerts.length} no total, {overviewStats.criticalAlerts} críticos ›</span>
+                </LinkBtn>
+              </CardHeader>
               {scopedAlerts.length === 0 ? (
                 <EmptyBox>
                   <IconCheckCircle size={18} color="#2D6A4F" />
@@ -2105,6 +3072,7 @@ export function AnalyticsDashboardView({
                 <AlertList>
                   {scopedAlerts.slice(0, 5).map((al) => {
                     const isCrit = al.severity === 'CRITICAL';
+                    const hm = formatTimeHm(al.created_at);
                     return (
                       <AlertListItem
                         key={al.id}
@@ -2130,7 +3098,7 @@ export function AnalyticsDashboardView({
                           <div className="al-msg">{al.message}</div>
                           <div className="al-meta">
                             {al.location}
-                            {al.created_at ? ` · ${formatRelativeAgo(al.created_at, nowTimestamp)}` : ''}
+                            {hm ? ` · ${hm}` : al.created_at ? ` · ${formatRelativeAgo(al.created_at, nowTimestamp)}` : ''}
                           </div>
                         </div>
                       </AlertListItem>
@@ -2141,100 +3109,96 @@ export function AnalyticsDashboardView({
             </SurfaceCard>
           </MidGrid>
 
-          <SurfaceCard>
-            <CardHeader>
-              <div className="ch-titles">
-                <h2>Dispositivos que precisam de atenção</h2>
-                <span className="ch-sub">
-                  Estações críticas, em atenção, desligadas ou impressoras com toner baixo
-                </span>
-              </div>
-
-              <FilterPillRow role="group" aria-label="Filtrar dispositivos por tipo">
-                {[
-                  { id: 'ALL', label: 'Todos' },
-                  { id: 'DESKTOP', label: 'Desktops' },
-                  { id: 'LAPTOP', label: 'Notebooks' },
-                  { id: 'PRINTER', label: 'Impressoras' },
-                ].map((opt) => (
-                  <FilterPillBtn
-                    key={opt.id}
+          {/* 5. Três cards de base (Impressão + Programas + Disco quase cheio — Print 3) */}
+          <BottomTripleGrid>
+            <SurfaceCard>
+              <CardHeader>
+                <div className="ch-titles">
+                  <h2>Impressão</h2>
+                  <span className="ch-sub">Páginas impressas (contador real)</span>
+                </div>
+                <SegToggle role="group" aria-label="Período de impressão">
+                  <button
                     type="button"
-                    $active={attentionTypeFilter === opt.id}
-                    onClick={() => setAttentionTypeFilter(opt.id)}
+                    data-active={pagesRankingMode === 'TODAY'}
+                    onClick={() => setPagesRankingMode('TODAY')}
                   >
-                    {opt.label}
-                  </FilterPillBtn>
-                ))}
-              </FilterPillRow>
-            </CardHeader>
+                    Hoje
+                  </button>
+                  <button
+                    type="button"
+                    data-active={pagesRankingMode === 'TOTAL'}
+                    onClick={() => setPagesRankingMode('TOTAL')}
+                  >
+                    Total
+                  </button>
+                </SegToggle>
+              </CardHeader>
+              {pagesByUnitBars.length === 0 ? (
+                <EmptyBox>
+                  {pagesRankingMode === 'TODAY'
+                    ? 'Nenhuma página registrada hoje.'
+                    : 'Nenhum contador reportado ainda.'}
+                </EmptyBox>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {pagesByUnitBars.slice(0, 5).map((r) => (
+                    <SimpleRankRow key={r.key} type="button" $clickable onClick={r.onClick}>
+                      <span className="sr-lbl">{r.label}</span>
+                      <span className="sr-val">{Number(r.value || 0).toLocaleString('pt-BR')}</span>
+                    </SimpleRankRow>
+                  ))}
+                </div>
+              )}
+            </SurfaceCard>
 
-            {attentionRows.length === 0 ? (
-              <EmptyBox>
-                <IconCheckCircle size={18} color="#2D6A4F" />
-                <span>Nenhum dispositivo precisando de atenção neste filtro.</span>
-              </EmptyBox>
-            ) : (
-              <>
-                <TableScroller>
-                  <StyledTable>
-                    <thead>
-                      <tr>
-                        <th>Dispositivo</th>
-                        <th>Tipo</th>
-                        <th>Local</th>
-                        <th>Status</th>
-                        <th className="t-right">Detalhe / Conexão</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {attentionRows.slice(0, 10).map((row) => {
-                        const isCrit = row.status === 'CRITICAL';
-                        const isWarn = row.status === 'WARNING';
-                        return (
-                          <tr key={row.key} onClick={row.onClick}>
-                            <td>
-                              <div className="t-main">{row.name}</div>
-                              {row.sub && <div className="t-sub">{row.sub}</div>}
-                            </td>
-                            <td>{row.typeLabel}</td>
-                            <td>{row.location}</td>
-                            <td>
-                              <Pill
-                                $bg={
-                                  isCrit
-                                    ? 'rgba(200, 30, 30, 0.10)'
-                                    : isWarn
-                                      ? 'rgba(180, 83, 9, 0.12)'
-                                      : 'rgba(100, 116, 139, 0.12)'
-                                }
-                                $color={
-                                  isCrit ? '#C81E1E' : isWarn ? '#B45309' : '#475569'
-                                }
-                              >
-                                {isCrit ? 'Crítico' : isWarn ? 'Atenção' : 'Offline'}
-                              </Pill>
-                            </td>
-                            <td className="t-right" style={{ color: '#526058' }}>
-                              {row.detail}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </StyledTable>
-                </TableScroller>
-                {attentionRows.length > 10 && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <LinkBtn type="button" onClick={() => openInv({ status: 'ATTENTION' })}>
-                      <span>Ver todos os {attentionRows.length} no Inventário</span>
-                      <IconArrowRight size={13} />
-                    </LinkBtn>
-                  </div>
-                )}
-              </>
-            )}
-          </SurfaceCard>
+            <SurfaceCard>
+              <CardHeader>
+                <div className="ch-titles">
+                  <h2>Programas mais instalados</h2>
+                  <span className="ch-sub">Entre {scopedMachines.length} computadores</span>
+                </div>
+              </CardHeader>
+              {softwareLoading ? (
+                <EmptyBox>Carregando programas...</EmptyBox>
+              ) : topSoftwareBars.length === 0 ? (
+                <EmptyBox>Nenhum software inventariado neste escopo.</EmptyBox>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {topSoftwareBars.slice(0, 5).map((r) => (
+                    <SimpleRankRow key={r.key} type="button" $clickable onClick={r.onClick}>
+                      <span className="sr-lbl">{r.label}</span>
+                      <span className="sr-val">{Number(r.value || 0).toLocaleString('pt-BR')}</span>
+                    </SimpleRankRow>
+                  ))}
+                </div>
+              )}
+            </SurfaceCard>
+
+            <SurfaceCard>
+              <CardHeader>
+                <div className="ch-titles">
+                  <h2>Disco quase cheio</h2>
+                  <span className="ch-sub">Computadores com 85% ou mais de uso</span>
+                </div>
+              </CardHeader>
+              {diskFullByUnitBars.length === 0 ? (
+                <EmptyBox>
+                  <IconCheckCircle size={16} color="#2D6A4F" />
+                  <span>Nenhuma estação com disco acima de 85%.</span>
+                </EmptyBox>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {diskFullByUnitBars.slice(0, 5).map((r) => (
+                    <SimpleRankRow key={r.key} type="button" $clickable onClick={r.onClick}>
+                      <span className="sr-lbl">{r.label}</span>
+                      <span className="sr-val">{Number(r.value || 0).toLocaleString('pt-BR')}</span>
+                    </SimpleRankRow>
+                  ))}
+                </div>
+              )}
+            </SurfaceCard>
+          </BottomTripleGrid>
         </>
       )}
 

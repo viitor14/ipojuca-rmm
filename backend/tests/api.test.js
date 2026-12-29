@@ -7168,8 +7168,9 @@ test('62. Filtro por Setor no Relatório de Impressões e Relatórios Executivos
 
   const p1Id = await mkPrinter('Impressora Setor 1', sec1.id, '10.200.44.51', 'AA:BB:CC:DD:44:01');
   const p2Id = await mkPrinter('Impressora Setor 2', sec2.id, '10.200.44.52', 'AA:BB:CC:DD:44:02');
+  await mkPrinter('Impressora Sem SNMP S1', sec1.id, '10.200.44.53', 'AA:BB:CC:DD:44:03');
 
-  // Registra deltas SNMP distintos para cada impressora
+  // Registra deltas SNMP distintos para cada impressora (Impressora Sem SNMP S1 fica sem coleta SNMP)
   const probe1 = await requestJson('POST', '/api/agent/network-probe-report', {
     headers: agentHdr,
     body: {
@@ -7205,6 +7206,14 @@ test('62. Filtro por Setor no Relatório de Impressões e Relatórios Executivos
           status: 'COMPLETED',
         },
         {
+          printer_ip: '10.200.44.53',
+          printer_name: 'Impressora Sem SNMP S1',
+          user_name: 'user.setor1',
+          event_record_id: 206203,
+          pages: 6,
+          status: 'COMPLETED',
+        },
+        {
           printer_ip: '10.200.44.52',
           printer_name: 'Impressora Setor 2',
           user_name: 'user.setor2',
@@ -7218,22 +7227,43 @@ test('62. Filtro por Setor no Relatório de Impressões e Relatórios Executivos
   });
   assert.equal(jobRes.status, 200);
 
-  // 1. Filtra por unit_id + sector_id (Setor 1)
+  // 1. Filtra por unit_id + sector_id (Setor 1) — consolidado = max(12,9) + max(0,6) = 18 sem dupla contagem
   const r1 = await requestJson('GET', `/api/reports/executive?unit_id=1&sector_id=${sec1.id}`, {
     headers: adminHdr,
   });
   assert.equal(r1.status, 200);
   assert.equal(r1.data.filters.sector_id, Number(sec1.id));
   assert.ok(r1.data.filters.scope_label.includes(sec1.name));
-  assert.equal(r1.data.printing.total_pages, 9);
+  assert.equal(r1.data.printing.total_pages, 15);
   assert.equal(r1.data.printing.total_snmp_pages, 12);
-  assert.equal(r1.data.printing.by_printer.length, 1);
+  assert.equal(r1.data.printing.total_consolidated_pages, 18);
+  assert.equal(r1.data.printing.unidentified_pages, 3);
+  assert.equal(r1.data.printing.month_to_date.consolidated_pages, 18);
+  assert.equal(r1.data.printing.by_printer.length, 2);
   assert.equal(r1.data.printing.by_printer[0].name, 'Impressora Setor 1');
+  assert.equal(r1.data.printing.by_printer[0].consolidated_pages, 12);
+  assert.equal(r1.data.printing.by_printer[0].source_mode, 'SNMP_AND_AGENT');
   assert.equal(r1.data.printing.by_printer[0].sector_name, sec1.name);
+  assert.equal(r1.data.printing.by_printer[1].name, 'Impressora Sem SNMP S1');
+  assert.equal(r1.data.printing.by_printer[1].consolidated_pages, 6);
+  assert.equal(r1.data.printing.by_printer[1].source_mode, 'AGENT');
   assert.deepEqual(
     r1.data.printing.by_user.map((u) => u.user_name),
     ['user.setor1']
   );
+
+  // 1b. Preset 7D e TODAY continuam trazendo month_to_date consolidado desde o dia 01
+  const r7d = await requestJson('GET', `/api/reports/executive?preset=7D&unit_id=1&sector_id=${sec1.id}`, {
+    headers: adminHdr,
+  });
+  assert.equal(r7d.status, 200);
+  assert.equal(r7d.data.printing.total_consolidated_pages, 18);
+  assert.equal(r7d.data.printing.month_to_date.consolidated_pages, 18);
+  const rToday = await requestJson('GET', `/api/reports/executive?preset=TODAY&unit_id=1&sector_id=${sec1.id}`, {
+    headers: adminHdr,
+  });
+  assert.equal(rToday.status, 200);
+  assert.equal(rToday.data.printing.month_to_date.consolidated_pages, 18);
 
   // 2. Filtra apenas por sector_id (Setor 2, sem unit_id explícito)
   const r2 = await requestJson('GET', `/api/reports/executive?sector_id=${sec2.id}`, {
@@ -7245,11 +7275,451 @@ test('62. Filtro por Setor no Relatório de Impressões e Relatórios Executivos
   assert.ok(r2.data.filters.scope_label.includes('Faturamento Teste'));
   assert.equal(r2.data.printing.total_pages, 21);
   assert.equal(r2.data.printing.total_snmp_pages, 35);
+  assert.equal(r2.data.printing.total_consolidated_pages, 35);
+  assert.equal(r2.data.printing.month_to_date.consolidated_pages, 35);
   assert.equal(r2.data.printing.by_printer.length, 1);
   assert.equal(r2.data.printing.by_printer[0].name, 'Impressora Setor 2');
   assert.equal(r2.data.printing.by_printer[0].sector_name, 'Faturamento Teste');
   assert.deepEqual(
     r2.data.printing.by_user.map((u) => u.user_name),
     ['user.setor2']
+  );
+});
+
+test('63. Etapa 1 (@security Ciclo #107): Hardening Nginx, requireRole sem type confusion, bloqueio DEMO remoto (REST+Socket) e headers Express', async () => {
+  repository.resetMemoryStore();
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const httpMod = require('http');
+  const appMod = require('../src/app');
+  const socketHubMod = require('../src/realtime/socketHub');
+  const { requireRole } = require('../src/middlewares/auth');
+
+  // 1. SEC-02: requireRole("ADMIN_N2") não pode sofrer type confusion / substring match
+  const guard = requireRole('ADMIN_N2');
+  const runGuard = (role) => {
+    let calledNext = false;
+    let statusCode = 200;
+    const req = { user: { id: 99, role } };
+    const res = {
+      status(c) {
+        statusCode = c;
+        return this;
+      },
+      json() {
+        return this;
+      },
+    };
+    guard(req, res, () => {
+      calledNext = true;
+    });
+    return { calledNext, statusCode };
+  };
+  assert.deepEqual(runGuard(''), { calledNext: false, statusCode: 403 });
+  assert.deepEqual(runGuard('ADMIN'), { calledNext: false, statusCode: 403 });
+  assert.deepEqual(runGuard(null), { calledNext: false, statusCode: 403 });
+  assert.deepEqual(runGuard('ADMIN_N2'), { calledNext: true, statusCode: 200 });
+
+  // 2. SEC-03: DEMO recebe 403 em /remote/sessions e /machines/:id/remote-status; VIEWER continua 200
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-sec63-demo',
+      agent_token: 'tok-sec63-demo',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-SEC63', ip_address: '10.200.55.10', serial_number: 'SN-SEC63' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 20, disk_usage_pct: 30, temperature_c: 35 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const machineId = hb.data.machine_id;
+
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const viewerUser = repository.users.find((u) => u.role === 'VIEWER');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+  const viewerHdr = { Authorization: `Bearer ${createJwtToken(viewerUser)}` };
+
+  const demoCreated = await requestJson('POST', '/api/users', {
+    headers: adminHdr,
+    body: {
+      name: 'Demo Sec63',
+      email: 'demo.sec63@ipojuca.local',
+      password: 'DemoPass@2026',
+      role: 'DEMO',
+    },
+  });
+  assert.equal(demoCreated.status, 201);
+  const demoHdr = { Authorization: `Bearer ${createJwtToken(demoCreated.data.user)}` };
+
+  assert.equal(
+    (await requestJson('GET', '/api/remote/sessions', { headers: demoHdr })).status,
+    403
+  );
+  assert.equal(
+    (await requestJson('GET', `/api/machines/${machineId}/remote-status`, { headers: demoHdr })).status,
+    403
+  );
+  assert.equal(
+    (await requestJson('GET', '/api/remote/sessions', { headers: viewerHdr })).status,
+    200
+  );
+  assert.equal(
+    (await requestJson('GET', `/api/machines/${machineId}/remote-status`, { headers: viewerHdr })).status,
+    200
+  );
+
+  // 3. SEC-03: Socket.io restringe eventos remote:* para ADMIN_N2/TECH_N1/VIEWER (sem role:DEMO)
+  const roomsTargeted = [];
+  let emittedEvent = null;
+  let globalEmitted = false;
+  const origIo = socketHubMod.io;
+  const chainTarget = {
+    to(room) {
+      roomsTargeted.push(room);
+      return chainTarget;
+    },
+    emit(evt) {
+      emittedEvent = evt;
+    },
+  };
+  socketHubMod.io = {
+    of() {
+      return {
+        to(room) {
+          roomsTargeted.push(room);
+          return chainTarget;
+        },
+        emit() {
+          globalEmitted = true;
+        },
+      };
+    },
+  };
+  try {
+    socketHubMod.broadcastToDashboard('remote:config_updated', { enabled: true });
+    assert.equal(globalEmitted, false);
+    assert.equal(emittedEvent, 'remote:config_updated');
+    assert.deepEqual(roomsTargeted, ['role:ADMIN_N2', 'role:TECH_N1', 'role:VIEWER']);
+    assert.ok(!roomsTargeted.includes('role:DEMO'));
+  } finally {
+    socketHubMod.io = origIo;
+  }
+
+  // 4. SEC-04: Headers Express reais (sem x-powered-by e com x-permitted-cross-domain-policies: none)
+  const srv = httpMod.createServer(appMod);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = srv.address();
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-powered-by'), null);
+    assert.equal(res.headers.get('x-permitted-cross-domain-policies'), 'none');
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+
+  // 5. SEC-01: Validação estática do nginx.conf (server_tokens off + CSP em /index.html e /assets/)
+  const nginxPath = pathMod.join(__dirname, '../../frontend/nginx.conf');
+  const nginxConf = fsMod.readFileSync(nginxPath, 'utf8');
+  assert.match(nginxConf, /server_tokens\s+off;/);
+  const indexBlock = nginxConf.match(/location\s*=\s*\/index\.html\s*\{[\s\S]*?\}/);
+  assert.ok(indexBlock, 'Bloco location = /index.html deve existir');
+  assert.match(indexBlock[0], /Content-Security-Policy/);
+  assert.match(indexBlock[0], /X-Frame-Options\s+"DENY"/);
+  const assetsBlock = nginxConf.match(/location\s+\/assets\/\s*\{[\s\S]*?\}/);
+  assert.ok(assetsBlock, 'Bloco location /assets/ deve existir');
+  assert.match(assetsBlock[0], /Content-Security-Policy/);
+});
+
+test('64. Impressoras coloridas: eleição de sonda mais nova, códigos C/M/Y/K e preservação de níveis CMYK', async () => {
+  const netMonMod = require('../src/services/networkMonitoring');
+
+  // 1. resolveUnitProbeMachine deve eleger agente mais recente (2.22.0) mesmo com ID maior
+  const probeRes = netMonMod.resolveUnitProbeMachine([
+    { id: 10, hostname: 'PC-ANTIGO', ip_address: '10.200.1.10', agent_version: '2.15.0-native-exe', health_status: 'NORMAL', is_revoked: 0 },
+    { id: 25, hostname: 'PC-NOVO', ip_address: '10.200.1.25', agent_version: '2.22.0-native-exe', health_status: 'NORMAL', is_revoked: 0 },
+  ]);
+  assert.equal(probeRes.machine?.id, 25, 'Deve priorizar agente mais atualizado (2.22.0 > 2.15.0)');
+
+  // 2. Códigos HP/Epson (Toner C/M/Y/K) são reconhecidos como CMYK e detected_color_printer = true
+  const baseDevice = {
+    id: 901,
+    name: 'HP Color Recepção',
+    device_type: 'PRINTER',
+    ip_address: '10.200.1.88',
+    toner_warn_pct: 15,
+    toner_crit_pct: 5,
+    is_color_printer: null,
+    consecutive_failures: 0,
+    maintenance_mode: 0,
+    metrics_json: '{}',
+  };
+  const firstEval = netMonMod.evaluateNetworkDeviceProbe(baseDevice, {
+    reachable: true,
+    latency_ms: 4,
+    metrics: {
+      snmp_ok: true,
+      page_count: 1200,
+      toners: [
+        { name: 'Toner K', color: 'K', level_pct: 80 },
+        { name: 'Toner C', color: 'C', level_pct: 65 },
+        { name: 'Toner M', color: 'M', level_pct: 50 },
+        { name: 'Toner Y', color: 'Y', level_pct: 40 },
+      ],
+    },
+  });
+  assert.equal(firstEval.metrics.detected_color_printer, true);
+  assert.equal(firstEval.metrics.toners_stale, false);
+  assert.deepEqual(
+    firstEval.metrics.toners.map((t) => t.color),
+    ['black', 'cyan', 'magenta', 'yellow']
+  );
+
+  // 3. Se sondagem seguinte vier offline ou sem toners, preserva os 4 níveis CMYK anteriores (toners_stale = true)
+  const devWithCache = {
+    ...baseDevice,
+    last_online_at: '2026-12-29T12:00:00.000Z',
+    metrics_json: JSON.stringify(firstEval.metrics),
+  };
+  const offlineEval = netMonMod.evaluateNetworkDeviceProbe(devWithCache, {
+    reachable: false,
+    metrics: { snmp_ok: false, toners: [] },
+  });
+  assert.equal(offlineEval.metrics.toners.length, 4, 'Não deve apagar os níveis CMYK ao ficar offline');
+  assert.equal(offlineEval.metrics.toners_stale, true);
+  assert.equal(offlineEval.metrics.min_toner_pct, 40);
+  assert.equal(offlineEval.metrics.page_count, 1200);
+  assert.equal(offlineEval.metrics.detected_color_printer, true);
+
+  const emptyOnlineEval = netMonMod.evaluateNetworkDeviceProbe(devWithCache, {
+    reachable: true,
+    latency_ms: 6,
+    metrics: { snmp_ok: true, toners: [{ name: 'Toner C', color: 'C', level_pct: null }] },
+  });
+  assert.equal(emptyOnlineEval.metrics.toners.length, 4, 'Não deve sobrescrever percentuais válidos com null');
+  assert.equal(emptyOnlineEval.metrics.toners_stale, true);
+
+  // 4. sanitizeNetworkDevice resolve is_color_printer=true em modo AUTO mesmo sem flag prévia
+  const sanitized = netMonMod.sanitizeNetworkDevice({
+    id: 902,
+    unit_id: 1,
+    device_type: 'PRINTER',
+    is_color_printer: null,
+    metrics_json: JSON.stringify({
+      toners: [
+        { name: 'Toner K', level_pct: 90 },
+        { name: 'Toner C', level_pct: 70 },
+      ],
+    }),
+  });
+  assert.equal(sanitized.is_color_printer_mode, 'AUTO');
+  assert.equal(sanitized.is_color_printer, true);
+
+  // 5. Part-numbers Kyocera (TK-5232C/M/Y/K + Waste Toner Box) mesmo com color='black' legado no banco
+  const kyocera = netMonMod.sanitizeNetworkDevice({
+    id: 903,
+    unit_id: 1,
+    device_type: 'PRINTER',
+    model: 'ECOSYS P5021cdn',
+    is_color_printer: null,
+    metrics_json: JSON.stringify({
+      toners: [
+        { name: 'TK-5232C', color: 'black', level_pct: 64 },
+        { name: 'TK-5232M', color: 'black', level_pct: 58 },
+        { name: 'TK-5232Y', color: 'black', level_pct: 56 },
+        { name: 'TK-5232K', color: 'black', level_pct: 43 },
+        { name: 'Waste Toner Box', color: 'black', level_pct: null, supply_status: 'OK' },
+      ],
+    }),
+  });
+  assert.equal(kyocera.is_color_printer, true);
+  assert.deepEqual(
+    kyocera.metrics.toners.map((t) => t.color),
+    ['cyan', 'magenta', 'yellow', 'black', 'drum']
+  );
+
+  // 6. Garante que part-number HP mono CF280XC NÃO dá falso positivo como colorida
+  const hpMono = netMonMod.sanitizeNetworkDevice({
+    id: 904,
+    unit_id: 1,
+    device_type: 'PRINTER',
+    model: 'HP LaserJet Pro M401',
+    is_color_printer: null,
+    metrics_json: JSON.stringify({
+      toners: [{ name: 'Black Cartridge HP CF280XC', color: 'black', level_pct: 72 }],
+    }),
+  });
+  assert.equal(hpMono.is_color_printer, false);
+  assert.equal(hpMono.metrics.toners[0].color, 'black');
+});
+
+test('65. Supressão persistente de erros da fila de impressão (auto-limpeza e remoção em lote)', async () => {
+  repository.resetMemoryStore();
+  const adminUser = repository.users.find((u) => u.role === 'ADMIN_N2');
+  const adminHdr = { Authorization: `Bearer ${createJwtToken(adminUser)}` };
+
+  const hb = await requestJson('POST', '/api/heartbeat', {
+    body: {
+      agent_uuid: 'agt-c108-q',
+      agent_token: 'tok-c108-q',
+      enrollment_key: env.agentEnrollmentKey,
+      agent_version: '2.22.0-native-exe',
+      unit_id: 1,
+      sector_id: 1,
+      inventory: { hostname: 'PC-COMPRAS-01', ip_address: '10.200.33.55', serial_number: 'SN-C108-1' },
+      metrics: { cpu_usage_pct: 10, ram_usage_pct: 25, disk_usage_pct: 20, temperature_c: 40 },
+    },
+  });
+  assert.equal(hb.status, 200);
+  const agentHdr = { 'X-Agent-Uuid': 'agt-c108-q', 'X-Agent-Token': 'tok-c108-q' };
+
+  const prt = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: {
+      unit_id: 1,
+      sector_id: 1,
+      name: 'ECOSYS M3540idn',
+      device_type: 'PRINTER',
+      ip_address: '10.200.33.100',
+    },
+  });
+  assert.equal(prt.status, 201);
+  const prtId = prt.data.device.id;
+
+  // 1. Agente envia 1 item travado (job 77)
+  await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [],
+      queue: [
+        { printer_ip: '10.200.33.100', spooler_job_id: 77, user_name: 'wanessa.silva', pages_total: 2, job_status: 'Erro | Imprimindo', is_error: true },
+      ],
+    },
+  });
+  let det = await requestJson('GET', `/api/network/devices/${prtId}/print-audit?days=7`, { headers: adminHdr });
+  assert.equal(det.data.print_audit.live_queue.length, 1);
+  const qId = det.data.print_audit.live_queue[0].id;
+
+  // 2. Usuário clica na lixeira -> exclui
+  const del = await requestJson('DELETE', `/api/network/print-queue/${qId}`, { headers: adminHdr });
+  assert.equal(del.status, 200);
+
+  // 3. Agente reenvia o MESMO job travado (77) -> DEVE continuar suprimido
+  const repSame = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [],
+      queue: [
+        { printer_ip: '10.200.33.100', spooler_job_id: 77, user_name: 'wanessa.silva', pages_total: 2, job_status: 'Erro | Imprimindo', is_error: true },
+      ],
+    },
+  });
+  assert.equal(repSame.data.queue_count, 0, 'Job excluído não deve voltar enquanto continuar preso no Spooler');
+
+  // 4. Agente envia fila vazia (saiu do Spooler) -> auto-limpa supressão; novo job 77 volta a aparecer
+  await requestJson('POST', '/api/agent/print-audit-report', { headers: agentHdr, body: { jobs: [], queue: [] } });
+  const repNew = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [],
+      queue: [
+        { printer_ip: '10.200.33.100', spooler_job_id: 77, user_name: 'novo.usuario', pages_total: 1, job_status: 'Imprimindo', is_error: false },
+        { printer_ip: '10.200.33.100', spooler_job_id: 88, user_name: 'outro.usuario', pages_total: 1, job_status: 'Erro', is_error: true },
+      ],
+    },
+  });
+  assert.equal(repNew.data.queue_count, 2);
+
+  // 5. Limpeza em lote via DELETE /api/network/devices/:id/print-queue remove os 2 e suprime no reenvio
+  const delAll = await requestJson('DELETE', `/api/network/devices/${prtId}/print-queue`, { headers: adminHdr });
+  assert.equal(delAll.status, 200);
+  assert.equal(delAll.data.removed_count, 2);
+  const repAfterAll = await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [],
+      queue: [
+        { printer_ip: '10.200.33.100', spooler_job_id: 77, user_name: 'novo.usuario', pages_total: 1, job_status: 'Imprimindo', is_error: false },
+        { printer_ip: '10.200.33.100', spooler_job_id: 88, user_name: 'outro.usuario', pages_total: 1, job_status: 'Erro', is_error: true },
+      ],
+    },
+  });
+  assert.equal(repAfterAll.data.queue_count, 0);
+
+  // 6. Blindagem contra nome com prefixo do fabricante ("Canon iR1643i II") sem IP/MAC quando há 2+ impressoras iguais
+  const prtIr1 = await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: { unit_id: 1, sector_id: 1, name: 'iR1643i II', model: 'iR1643i II', device_type: 'PRINTER', ip_address: '10.200.33.185' },
+  });
+  await requestJson('POST', '/api/network/devices', {
+    headers: adminHdr,
+    body: { unit_id: 1, sector_id: 1, name: 'iR1643i II ADM', model: 'iR1643i II', device_type: 'PRINTER', ip_address: '10.200.33.186' },
+  });
+  const ir1Id = prtIr1.data.device.id;
+
+  await requestJson('POST', '/api/agent/print-audit-report', {
+    headers: agentHdr,
+    body: {
+      jobs: [
+        { printer_name: 'Canon iR1643i II', user_name: 'claudia.barreto', event_record_id: 9901, pages: 10, status: 'COMPLETED' },
+        { printer_ip: '10.200.33.185', printer_name: 'Canon iR1643i II', user_name: 'real.user', event_record_id: 9902, pages: 3, status: 'COMPLETED' },
+      ],
+      queue: [],
+    },
+  });
+  const ir1Audit = await requestJson('GET', `/api/network/devices/${ir1Id}/print-audit?days=30`, { headers: adminHdr });
+  assert.equal(ir1Audit.data.print_audit.totals.pages_period, 3, 'Somente impressão com IP confirmado deve entrar em 10.200.33.185');
+
+  // 7. DELETE /api/network/devices/:id/print-jobs exige ADMIN_N2 e limpa apenas o histórico auditado
+  const techUser = repository.users.find((u) => u.role === 'TECH_N1');
+  const techHdr = { Authorization: `Bearer ${createJwtToken(techUser)}` };
+  const forbidClear = await requestJson('DELETE', `/api/network/devices/${ir1Id}/print-jobs`, { headers: techHdr });
+  assert.equal(forbidClear.status, 403);
+
+  const okClear = await requestJson('DELETE', `/api/network/devices/${ir1Id}/print-jobs`, { headers: adminHdr });
+  assert.equal(okClear.status, 200);
+  assert.equal(okClear.data.removed_count, 1);
+
+  const ir1AfterClear = await requestJson('GET', `/api/network/devices/${ir1Id}/print-audit?days=30`, { headers: adminHdr });
+  assert.equal(ir1AfterClear.data.print_audit.totals.pages_period, 0);
+});
+
+test('66. Contadores SNMP diários: protege pages_delta contra sondagem sem page_count (min_toner_pct apenas)', async () => {
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  repository.resetMemoryStore();
+
+  const fixedTs = new Date('2026-12-29T14:00:00-03:00');
+  const dateKey = '2026-12-29';
+
+  // Cenário 1: pageCount=561 + toner=100%, depois pageCount=null + toner=100% -> delta DEVE ficar 0
+  await repository.upsertPrinterDailyCounter(701, 1, { pageCount: 561, minTonerPct: 100 }, fixedTs);
+  await repository.upsertPrinterDailyCounter(701, 1, { pageCount: null, minTonerPct: 100 }, new Date(fixedTs.getTime() + 60000));
+  const row1 = repository.networkPrinterDailyCounters.get(`701:${dateKey}`);
+  assert.ok(row1);
+  assert.equal(row1.first_page_count, 561);
+  assert.equal(row1.last_page_count, 561);
+  assert.equal(row1.pages_delta, 0, 'Sondagem sem page_count nunca deve inflar pages_delta para 561');
+
+  // Cenário 2: pageCount=null + toner=100%, depois pageCount=561 + toner=100% -> first/last=561, delta=0
+  await repository.upsertPrinterDailyCounter(702, 1, { pageCount: null, minTonerPct: 100 }, fixedTs);
+  await repository.upsertPrinterDailyCounter(702, 1, { pageCount: 561, minTonerPct: 100 }, new Date(fixedTs.getTime() + 60000));
+  const row2 = repository.networkPrinterDailyCounters.get(`702:${dateKey}`);
+  assert.ok(row2);
+  assert.equal(row2.first_page_count, 561);
+  assert.equal(row2.last_page_count, 561);
+  assert.equal(row2.pages_delta, 0, 'Primeira leitura real após sondagem só de toner não deve gerar delta falso');
+
+  // Cenário 3: validação estática do SQL MySQL em repository.js garantindo guarda WHEN VALUES(last_page_count) > 0
+  const repoSrc = fsMod.readFileSync(pathMod.join(__dirname, '../src/database/repository.js'), 'utf8');
+  assert.match(
+    repoSrc,
+    /pages_delta\s*=\s*CASE[\s\S]{0,120}WHEN VALUES\(last_page_count\) > 0 AND first_page_count > 0/
+  );
+  assert.match(
+    repoSrc,
+    /UPDATE network_printer_daily_counters SET first_page_count = last_page_count, pages_delta = 0 WHERE first_page_count = 0 AND last_page_count > 0/
   );
 });

@@ -1950,3 +1950,34 @@ Verificado no navegador (Vite dev em `10.200.33.30:5181` apontando para backend 
 - `frontend/src/components/MonitoringAuditView.jsx`
 
 **Parecer do Gate de Qualidade (`@qa` + `@security` + `@lead` + `@engineer` + `@frontend`):** **100% APROVADO (`56/56 PASS` + `PROBE_EXIT=0` + build limpo + OTA pronto)**.
+
+
+---
+
+## Ciclo #107 — Etapa 2: Suíte QA E2E Visual em Navegador Real (Playwright)
+
+**Data:** 2026-12-29  
+**Responsável:** `@qa` (protocolo `.agents/skills/qa-webapp-playwright/SKILL.md`)  
+**Ambiente:** 100% local e isolado (`DB_MODE=memory` em `http://127.0.0.1:4010` + Vite em `http://127.0.0.1:5174`), usando Google Chrome instalado localmente (`channel: 'chrome'`). Nenhum teste foi executado contra a VPS de produção.
+
+### 1. Infraestrutura Criada
+- `frontend/playwright.config.js` — 2 viewports obrigatórios (`laptop-1366x768` e `desktop-1920x1080`), `workers: 1`, `webServer` automático para backend e frontend locais.
+- `frontend/tests/e2e/helpers.js` — seed idempotente (`ADMIN_N2`, `DEMO`, 2 estações e 1 impressora SNMP), guards de `console.error`, `pageerror`, HTTP `>= 500` e HTTP `404`, validação de overflow horizontal e validação geométrica de modais (`.m-foot` visível dentro da viewport + `.m-body` rolável).
+- Suítes E2E em `frontend/tests/e2e/`:
+  - `01-auth-and-rbac.spec.js` (login inválido, login `ADMIN_N2` abrindo Dashboard, bloqueios visuais do perfil `DEMO`).
+  - `02-dashboard-and-inventory.spec.js` (Dashboard → Inventário → painel inspetor → modal de Relatório de Impressões PDF com padrão `CURRENT_MONTH` e seletor de Setor).
+  - `03-network-and-modals.spec.js` (Impressoras, modais de Cadastro, Descoberta LAN sem `-native-exe`, Configuração de Sondas e Ativos de Rede).
+  - `04-monitoring-energy-reports.spec.js` (Alertas, Consumo de Energia, Relatórios Executivos + filtro de Setor, Trilha de Auditoria e Configurações).
+- Script adicionado em `frontend/package.json`: `"test:e2e": "playwright test"`.
+- `.gitignore` atualizado para ignorar `frontend/test-results/` e `frontend/playwright-report/`.
+
+### 2. Bug Real Capturado e Corrigido
+- **HTTP 404 `/favicon.ico` em todas as telas:** `frontend/index.html` não declarava favicon, gerando `console.error` 404 em todas as aberturas do sistema. **Corrigido** com favicon SVG inline da marca Pulso RMM (`#2D6A4F`, compatível com `img-src 'self' data: blob:` da CSP do Nginx).
+- **Observação de usabilidade (`1366×768`):** o painel inspetor lateral do Inventário sobrepõe o botão `Relatório de Impressões (PDF)` no topo direito enquanto está aberto — comportamento esperado em notebook; o usuário fecha o inspetor para acionar botões do cabeçalho.
+
+### 3. Resultado da Execução
+- **`npm --prefix frontend run test:e2e` → `12 passed (49.4s)` (`E2E_EXIT=0`)**
+  - `laptop-1366x768`: 6/6 aprovados.
+  - `desktop-1920x1080`: 6/6 aprovados.
+  - Zero `console.error`, zero `pageerror`, zero HTTP `5xx`, zero HTTP `404`, zero overflow horizontal, todos os modais com rodapé visível e scroll ativo.
+- **`npm --prefix backend test` → `63/63 PASS` (`TEST_EXIT=0`)** *(executado na Etapa 1, sem alterações de backend nesta etapa)*.

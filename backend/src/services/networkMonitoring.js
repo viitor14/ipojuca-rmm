@@ -468,6 +468,15 @@ function parseSemverTuple(version) {
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
+function compareSemverDesc(a, b) {
+  const ta = parseSemverTuple(a);
+  const tb = parseSemverTuple(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (tb[i] !== ta[i]) return tb[i] - ta[i];
+  }
+  return 0;
+}
+
 function isProbeCapableVersion(version) {
   const [maj, min, pat] = parseSemverTuple(version);
   const [tMaj, tMin, tPat] = MIN_PROBE_AGENT_VERSION;
@@ -529,6 +538,8 @@ function resolveUnitProbeMachine(unitMachines = [], probeSetting = null) {
   const sorted = [...onlineCandidates].sort((a, b) => {
     const capDiff = Number(isProbeCapableVersion(b.agent_version)) - Number(isProbeCapableVersion(a.agent_version));
     if (capDiff !== 0) return capDiff;
+    const verDiff = compareSemverDesc(a.agent_version, b.agent_version);
+    if (verDiff !== 0) return verDiff;
     const ipDiff = Number(isPrivateIpv4Strict(b.ip_address)) - Number(isPrivateIpv4Strict(a.ip_address));
     if (ipDiff !== 0) return ipDiff;
     return Number(a.id) - Number(b.id);
@@ -691,21 +702,24 @@ function sanitizeProbeMetrics(rawMetrics = {}) {
 
 function normalizeTonerColor(rawColor, name) {
   const c = String(rawColor || '').trim().toLowerCase();
-  if (c === '#00ffff' || c === 'cyan' || c === 'ciano') return 'cyan';
-  if (c === '#ff00ff' || c === 'magenta') return 'magenta';
-  if (c === '#ffff00' || c === 'yellow' || c === 'amarelo') return 'yellow';
-  if (c === '#000000' || c === 'black' || c === 'preto') return 'black';
+  const inferred = inferTonerColor(name);
+  if (c === '#00ffff' || c === 'cyan' || c === 'ciano' || c === 'c') return 'cyan';
+  if (c === '#ff00ff' || c === 'magenta' || c === 'm' || c === 'cmy' || c === 'tri-color' || c === 'tricolor' || c === 'color') return 'magenta';
+  if (c === '#ffff00' || c === 'yellow' || c === 'amarelo' || c === 'y') return 'yellow';
+  if (c === '#000000' || c === 'black' || c === 'preto' || c === 'k') {
+    return inferred !== 'black' ? inferred : 'black';
+  }
   if (c === 'drum') return 'drum';
   if (/^#[0-9a-f]{6}$/i.test(c)) return c;
-  return inferTonerColor(name);
+  return inferred;
 }
 
 function inferTonerColor(name) {
   const s = String(name || '').toLowerCase();
-  if (/cyan|ciano/.test(s)) return 'cyan';
-  if (/magenta/.test(s)) return 'magenta';
-  if (/yellow|amarel/.test(s)) return 'yellow';
-  if (/drum|cilindro|imagem|imaging|fuser|fusor|waste|residuo/.test(s)) return 'drum';
+  if (/cyan|ciano|\b(toner|tinta|ink|cartridge|cartucho)\s+c\b|\bclt[-\s]?c\d|\d{2,}c\b/.test(s)) return 'cyan';
+  if (/magenta|\b(toner|tinta|ink|cartridge|cartucho)\s+m\b|\bcmy\b|tri[-\s]?col|\bclt[-\s]?m\d|\d{2,}m\b/.test(s)) return 'magenta';
+  if (/yellow|amarel|\b(toner|tinta|ink|cartridge|cartucho)\s+y\b|\bclt[-\s]?y\d|\d{2,}y\b/.test(s)) return 'yellow';
+  if (/drum|cilindro|imagem|imaging|fuser|fusor|waste|residuo|maintenance|manuten[cç]|collector|absorber|transfer|belt/.test(s)) return 'drum';
   return 'black';
 }
 
@@ -804,6 +818,62 @@ function evaluateNetworkDeviceProbe(device, report = {}, options = {}) {
   const critPct = Number(device.toner_crit_pct ?? 5);
   const inMaintenance = Boolean(Number(device.maintenance_mode || 0));
 
+  const prevMetrics = parseJsonSafe(device.metrics_json, {});
+  const prevToners = Array.isArray(prevMetrics?.toners) ? prevMetrics.toners : [];
+
+  if (device.device_type === 'PRINTER') {
+    const hasNewNumeric = metrics.toners.some(
+      (t) => t.level_pct !== null && t.level_pct !== undefined
+    );
+    const hasPrevNumeric = prevToners.some(
+      (t) => t.level_pct !== null && t.level_pct !== undefined
+    );
+    if (
+      !reachable ||
+      (metrics.toners.length === 0 && prevToners.length > 0) ||
+      (!hasNewNumeric && hasPrevNumeric)
+    ) {
+      if (prevToners.length > 0) {
+        const normalizedPrev = prevToners.map((t) => ({
+          ...t,
+          color: normalizeTonerColor(t?.color, t?.name),
+        }));
+        const prevNumericLevels = normalizedPrev
+          .filter((t) => t.level_pct !== null && t.level_pct !== undefined && Number.isFinite(Number(t.level_pct)))
+          .map((t) => Number(t.level_pct));
+        metrics.toners = normalizedPrev;
+        metrics.min_toner_pct =
+          prevNumericLevels.length > 0 ? Math.min(...prevNumericLevels) : null;
+        metrics.toners_stale = true;
+        metrics.toners_cached_at =
+          prevMetrics?.toners_cached_at ||
+          device.last_online_at ||
+          device.last_checked_at ||
+          null;
+      }
+    } else if (metrics.toners.length > 0) {
+      metrics.toners_stale = false;
+      metrics.toners_cached_at = new Date().toISOString();
+    }
+
+    if (metrics.page_count === null && prevMetrics?.page_count != null) {
+      metrics.page_count = Number(prevMetrics.page_count);
+    }
+    if (metrics.page_count_mono === null && prevMetrics?.page_count_mono != null) {
+      metrics.page_count_mono = Number(prevMetrics.page_count_mono);
+    }
+    if (metrics.page_count_color === null && prevMetrics?.page_count_color != null) {
+      metrics.page_count_color = Number(prevMetrics.page_count_color);
+    }
+    metrics.detected_color_printer = Boolean(
+      metrics.detected_color_printer ||
+        prevMetrics?.detected_color_printer ||
+        metrics.toners.some((t) =>
+          ['cyan', 'magenta', 'yellow'].includes(normalizeTonerColor(t?.color, t?.name))
+        )
+    );
+  }
+
   const alertsToOpen = [];
   let healthStatus = 'ONLINE';
   const reasons = [];
@@ -873,9 +943,7 @@ function evaluateNetworkDeviceProbe(device, report = {}, options = {}) {
       }
 
       // Ciclo #106: detecção automática de possível troca prematura de toner (subiu >= +35 p.p. partindo de >= 25%)
-      const prevMetrics = parseJsonSafe(device.metrics_json, {});
-      const prevToners = Array.isArray(prevMetrics?.toners) ? prevMetrics.toners : [];
-      if (!inMaintenance && metrics.toners.length > 0 && prevToners.length > 0) {
+      if (!inMaintenance && !metrics.toners_stale && metrics.toners.length > 0 && prevToners.length > 0) {
         for (const t of metrics.toners) {
           if (t.level_pct === null || t.level_pct === undefined) continue;
           const tNameLow = String(t.name || '').trim().toLowerCase();
@@ -971,6 +1039,22 @@ function sanitizeNetworkDevice(row) {
   if (!row) return null;
   const { snmp_community_enc, ...safe } = row;
   const parsedMetrics = parseJsonSafe(safe.metrics_json, {});
+  const normalizedToners = Array.isArray(parsedMetrics?.toners)
+    ? parsedMetrics.toners.map((t) => ({
+        ...t,
+        color: normalizeTonerColor(t?.color, t?.name),
+      }))
+    : [];
+  const enrichedMetrics =
+    parsedMetrics && typeof parsedMetrics === 'object'
+      ? {
+          ...parsedMetrics,
+          ...(Array.isArray(parsedMetrics?.toners) ? { toners: normalizedToners } : {}),
+        }
+      : {};
+  const hasColorToner = normalizedToners.some((t) =>
+    ['cyan', 'magenta', 'yellow'].includes(t.color)
+  );
   const rawColorFlag = safe.is_color_printer;
   const isColorMode =
     rawColorFlag === null || rawColorFlag === undefined
@@ -980,7 +1064,7 @@ function sanitizeNetworkDevice(row) {
       : 'MONO';
   const isColorResolved =
     isColorMode === 'AUTO'
-      ? Boolean(parsedMetrics?.detected_color_printer)
+      ? Boolean(enrichedMetrics?.detected_color_printer || hasColorToner)
       : isColorMode === 'COLOR';
   const toOptNum = (v) =>
     v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
@@ -1020,7 +1104,7 @@ function sanitizeNetworkDevice(row) {
         : null,
     last_probe_machine_id: safe.last_probe_machine_id ? Number(safe.last_probe_machine_id) : null,
     tcp_ports: parseJsonSafe(safe.tcp_ports_json, DEFAULT_PORTS_BY_TYPE[safe.device_type] || []),
-    metrics: parsedMetrics,
+    metrics: enrichedMetrics,
     has_snmp_community: Boolean(snmp_community_enc),
   };
 }

@@ -2277,7 +2277,22 @@ function DashboardApp() {
   const [units, setUnits] = useState([]);
   const [selectedUnitId, setSelectedUnitId] = useState(1);
   const [allMachines, setAllMachines] = useState([]);
-  const [activeModule, setActiveModule] = useState('ANALYTICS');
+  const [activeModule, setActiveModule] = useState(() => {
+    try {
+      const saved = window.sessionStorage.getItem('pulso_active_module');
+      const allowed = ['ANALYTICS', 'NETWORK', 'MAP', 'MESSAGES', 'INVENTORY', 'MONITORING', 'SETTINGS'];
+      return allowed.includes(saved) ? saved : 'ANALYTICS';
+    } catch {
+      return 'ANALYTICS';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem('pulso_active_module', activeModule);
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }, [activeModule]);
   const [agentInfo, setAgentInfo] = useState(null);
   const [latestAuditEvent, setLatestAuditEvent] = useState(null);
   const [inboxTargetRequest, setInboxTargetRequest] = useState(null);
@@ -2481,6 +2496,11 @@ function DashboardApp() {
     setUnits([]);
     setAllMachines([]);
     setActiveModule('ANALYTICS');
+    try {
+      window.sessionStorage.removeItem('pulso_active_module');
+    } catch {
+      /* armazenamento indisponível */
+    }
     setDiagnostics(null);
     setChatMessages([]);
     setAlerts([]);
@@ -2503,6 +2523,11 @@ function DashboardApp() {
     saveSessionToken(res.token);
     setSessionNotice('');
     setActiveModule('ANALYTICS');
+    try {
+      window.sessionStorage.setItem('pulso_active_module', 'ANALYTICS');
+    } catch {
+      /* armazenamento indisponível */
+    }
     setAuth({ token: res.token, user: res.user, checking: false });
     return res;
   }, []);
@@ -3370,6 +3395,7 @@ function DashboardApp() {
     diskType = 'ALL',
     os = 'ALL',
     chassis = 'ALL',
+    version = 'ALL',
     search = '',
   } = {}) {
     const resolvedUnitId = unit?.id ? String(unit.id) : unitId ? String(unitId) : 'ALL';
@@ -3381,6 +3407,7 @@ function DashboardApp() {
       diskType: diskType || 'ALL',
       os: os || 'ALL',
       chassis: chassis || 'ALL',
+      version: version || 'ALL',
       search: search || '',
       nonce: Date.now(),
     });
@@ -5286,6 +5313,7 @@ function DashboardApp() {
                     setMonitoringInitialTab('ENERGY');
                     setActiveModule('MONITORING');
                   }}
+                  latestAgentVersion={agentInfo?.latest_version || '2.22.0-native-exe'}
                   onRefreshFleet={() => loadAllData(auth.token, selectedUnitId, selectedMachineId)}
                 />
               )}

@@ -2022,3 +2022,45 @@ Responda **`Approved`** (aceitando os padrões propostos para P1 e P2) ou indiqu
 | CA-140 | Regressão | `npm --prefix backend test`: 12 de 12 |
 
 **Fora do escopo:** o agente Node.js não implementa `REBOOT_WORKSTATION` (retorna 403); o agente C# em produção já executa `ScheduleSafeReboot()`. Cadastro/edição de impressoras pelo painel também não entrou neste ciclo.
+
+
+---
+
+## Ciclo #107 — Fase de Maturidade Comercial (UX/UI para Gestores, Segurança AppSec e QA E2E)
+
+**Data:** 2026-12-29  
+**Status:** Etapa 0 em execução (Aprovado pelo usuário — Opção A: skills auditadas localmente, ambiente sem domínio/HTTPS nesta fase).
+
+### 1. Contexto e Objetivo
+O Pulso RMM já opera em ambiente real de trabalho e apresenta demanda comercial de novos clientes. Esta nova fase prioriza:
+1. **Segurança essencial e LGPD** (prontidão para múltiplos clientes e auditoria técnica).
+2. **Prevenção automatizada de bugs visuais e funcionais** via testes E2E em navegador real (Playwright).
+3. **"Maquiagem" UX/UI na visão do gestor não-técnico**, removendo jargões, ruído visual e incorporando os relatos reais (prints) enviados pelos clientes.
+
+### 2. Decisões Aprovadas
+- **Skills (Opção A — Segurança de Cadeia de Suprimentos):** criação de 4 skills nativas em `.agents/skills/*/SKILL.md`, 100% auditadas e calibradas para a stack real (React 18 + Styled Components + Node/Express + MySQL + Agente C# Windows), sem scripts externos não confiáveis.
+- **Infraestrutura atual:** VPS permanece em `http://31.97.86.253:8095` sem domínio próprio/HTTPS nesta fase. Controles que exigiriam TLS obrigatório (HSTS, cookies `Secure`) não serão forçados agora para não derrubar o painel nem os agentes instalados; ficarão documentados/prontos para ativação futura.
+- **Reports dos clientes:** serão enviados posteriormente pelo usuário em lotes (prints) para priorização na Etapa 3 e inclusão como casos de regressão na Etapa 2.
+
+### 3. Etapas e Entregas
+- **Etapa 0 — Setup da Bancada Especialista (Concluída neste passo):**
+  - `.agents/skills/ux-product-impeccable/SKILL.md` (`pbakaus/impeccable` — modo `Operate`)
+  - `.agents/skills/web-design-react-audit/SKILL.md` (`vercel-labs/agent-skills`)
+  - `.agents/skills/security-appsec-rmm/SKILL.md` (`trailofbits/skills` — `insecure-defaults` + `differential-review`)
+  - `.agents/skills/qa-webapp-playwright/SKILL.md` (`anthropics/skills/webapp-testing`)
+  - `DESIGN.md`, `PRODUCT.md` e atualização de `.agents/agents.md`
+- **Etapa 1 — Auditoria Completa & Hardening de Segurança (`@security`):**
+  - Entrega de `production_artifacts/Security_Audit_Report.md`.
+  - Correção dos achados `CRITICAL`/`HIGH` já identificados (`frontend/nginx.conf` herança de headers, `backend/src/config/env.js` fail-fast, `docker-compose.yml` variáveis de criptografia) + varredura completa de API/RBAC/Socket.io/Agente C#.
+- **Etapa 2 — Suíte QA E2E Visual com Playwright (`@qa`):**
+  - Ambiente 100% local (`DB_MODE=memory` + Vite local) validando `1366×768` e `1920×1080`, perfis `ADMIN_N2` e `DEMO`, zero `console.error`/`pageerror`/HTTP 5xx, overflow e visibilidade de rodapés de modais.
+  - Atualização de `production_artifacts/QA_Report.md`.
+- **Etapa 3 — "Maquiagem" UX/UI na Visão do Gestor (`@designer` + `@frontend`):**
+  - Rodadas `critique → distill → audit → polish` nas telas prioritárias (Dashboard, Inventário/Drawer, Impressoras/Rede, Energia/Relatórios, Login/Navegação), incorporando os prints e feedbacks enviados pelo usuário.
+
+### 4. Critérios de Aceitação
+- As 4 novas `SKILL.md` seguem o padrão Antigravity (`name` + `description` em frontmatter YAML) e estão vinculadas em `.agents/agents.md`.
+- `npm --prefix backend test` verde (100% de aprovação + testes de regressão de segurança).
+- `npm --prefix frontend run build` verde (`BUILD_EXIT=0`).
+- `npm --prefix frontend run test:e2e` verde (a partir da Etapa 2) sem erros de console nem modais cortados.
+- Nenhum commit, push ou deploy sem aprovação explícita do usuário e sem revisão `differential-review`.
